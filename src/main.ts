@@ -272,6 +272,7 @@ const gameMode: GameMode = ctfMode ? "ctf" : map.offensive ? "offensive" : "domi
 const training=map.id==="training"?new TrainingSession():undefined;
 root.classList.toggle("training-active",!!training);
 let trainingReset=false;
+let trainingDebriefOpen=false;
 const trainingOverlay=document.createElement("aside");trainingOverlay.id="training-lesson";trainingOverlay.hidden=true;
 const trainingAction=document.createElement("aside");trainingAction.id="training-action";trainingAction.hidden=true;
 trainingAction.setAttribute("aria-live","polite");
@@ -425,6 +426,7 @@ function unpause() {
 const pointerLockSupported = "requestPointerLock" in Element.prototype;
 function mouseCaptureFailed() {
   mouseCapturePending = false;
+  if (trainingDebriefOpen) return;
   // Escape resumes immediately. A denied recapture must not pause it again;
   // wait for another fresh gameplay key/click instead of retrying on a timer.
   if (mouseCaptureNeeded && !paused) return;
@@ -459,6 +461,7 @@ function resume(fromEscape = false) {
 }
 function start() {
   trainingReset=false;
+  trainingDebriefOpen=false;
   recording?.dispose();
   recording = undefined;
   game = new Game(
@@ -511,7 +514,31 @@ function start() {
   resume();
   sound(500, 0.3);
 }
+function showTrainingDebrief(session: TrainingSession) {
+  trainingDebriefOpen = paused = true;
+  mouseCaptureNeeded = mouseCapturePending = false;
+  audio?.pause();
+  clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+
+  const title = session.completed === trainingStations.length ? "Training complete" : "Capture exercise complete";
+  const overlay = el("menu");
+  overlay.innerHTML = `<section class="panel training-debrief" aria-labelledby="training-debrief-title">
+    <h1 id="training-debrief-title" tabindex="-1">${title}</h1>
+    <p>Flag C secured. ${session.completed} of ${trainingStations.length} exercises completed.</p>
+    <div class="training-actions">
+      <button id="training-debrief-replay" class="secondary">Replay capture exercise</button>
+      <button id="training-debrief-practice" class="secondary">Free Practice</button>
+    </div>
+    <details class="training-settings"><summary>Choose a battlefield</summary>${battlefieldChoices()}</details>
+  </section>`;
+  overlay.classList.remove("hidden");
+  el("training-debrief-title").focus();
+  el("training-debrief-replay").onclick = () => { session.select(session.lesson, true); start(); };
+  el("training-debrief-practice").onclick = () => { session.free = true; session.select(0); start(); };
+}
 function pause() {
+  if (trainingDebriefOpen) return;
   escapePause.paused(performance.now());
   mouseCaptureNeeded = mouseCapturePending = false;
   paused = true;
@@ -1040,6 +1067,7 @@ function deploymentChoice(p: Soldier) {
 window.addEventListener("keydown", (e) => {
   if (controlsPanel.key(e)) return;
   if (e.code === "Escape") {
+    if (trainingDebriefOpen) return;
     const action = escapePause.press(e, {
       started,
       playing: started && game.phase === "playing",
@@ -1161,6 +1189,7 @@ window.addEventListener("mouseup", (e) => {
 window.addEventListener("contextmenu", (e) => e.preventDefault());
 document.addEventListener("pointerlockchange", () => {
   if (document.pointerLockElement === renderer?.canvas) {
+    if (trainingDebriefOpen) { document.exitPointerLock(); return; }
     mouseCaptureNeeded = mouseCapturePending = false;
     unpause();
   } else if (started && game.phase === "playing") pause();
@@ -1192,6 +1221,7 @@ function stepSimulation() {
   game.step(input);
   // ?tank=1: begin in command of your side's tank.
   if (game.tick === 1 && params.get("tank") === "1" && !autoplay) takeCommand(game, game.players[0]);
+  const finaleWasPassed = training?.finalePassed;
   training?.observe(game,input);
   battlePerformance.end("simulation",simStart);
   const player = game.players[0];
@@ -1217,10 +1247,11 @@ function stepSimulation() {
     };
   recording?.tick(game, input);
   battlePerformance.end("diagnostics",diagnosticsStart);
+  if (training?.finalePassed && !finaleWasPassed) showTrainingDebrief(training);
 }
 function advanceReview(ticks:number) {
   if(!renderReview||!started||paused||!Number.isInteger(ticks)||ticks<0||ticks>900)throw Error("Invalid review advance");
-  for(let i=0;i<ticks&&game.phase==="playing";i++) {
+  for(let i=0;i<ticks&&!paused&&game.phase==="playing";i++) {
     stepSimulation();
     renderer.deathView=combatFeedback.camera(game,game.tick,weaponAim(game.players[0]));
     renderer.draw(game,1,1/30,params.has("overview"));

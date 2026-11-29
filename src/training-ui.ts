@@ -5,6 +5,7 @@ import {dist,type Vec} from "./map";
 import {canDropEmptyFlame,flameRules} from "./flamethrower";
 import {masked} from "./gas";
 import {weaponProfile} from "./weapons";
+import {dominationRules,flagOccupant} from "./domination";
 import type {Game} from "./simulation";
 
 const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
@@ -51,7 +52,7 @@ export function trainingCue(session:TrainingSession,g:Game):TrainingCue|undefine
     case "tree": return {at:demolitionMarks.tree,label:"Marked pine",height:7.8};
     case "crater": return {at:demolitionMarks.crater,label:"Crater practice area",radius:2.5};
     case "gasCall": case "gasLand": return {at:s.target,label:"Gas target sector",radius:3.5};
-    case "capture": return {at:s.target,label:"Capture flag C",height:3,radius:2.5};
+    case "capture": return {at:g.sectors[0],label:g.sectors[0].owner===p.team?"Secured flag C":"Capture flag C",height:3,radius:dominationRules.radius};
   }
   const target=g.players.filter(q=>q.team==="red" && q.hp>0 && session.active.has(q.id))
     .reduce<typeof p|undefined>((nearest,q)=>!nearest || dist(p,q)<dist(p,nearest)?q:nearest,undefined);
@@ -73,7 +74,7 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
   const p=g.players[0],goal=session.nextGoal;
   if(!goal){
     const next=session.nextStation;
-    const action=next===null ? "Press Escape to replay a station, enter Free practice or choose a battlefield." :
+    const action=next===null ? "Press Escape to replay an exercise or choose a battlefield." :
       canDropEmptyFlame(g,p) ? "Press {interact} to drop the empty kit first." :
         `Press {interact} to deploy to ${trainingStations[next].name}.`;
     const title=session.completed===trainingStations.length ? "Training course complete" : "Station complete";
@@ -134,7 +135,15 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
     case "reaction": instruction="Fire close to an enemy to make them take cover.";break;
     case "defeat": instruction=`Help your squad defeat two opponents (${Math.min(2,p.kills)}/2).`;break;
     case "clear": instruction="Clear the remaining defenders near flag C.";break;
-    case "capture": instruction="Enter flag C’s circle and stay there until the drill completes.";break;
+    case "capture": {
+      const flag=g.sectors[0];
+      const progress=Math.floor(Math.max(0,p.team==="blue"?flag.control:-flag.control)*10)*10;
+      if(flag.owner===p.team) instruction="Enter the secured zone at flag C.";
+      else if(flag.contested) instruction="Flag C is contested. Clear the zone.";
+      else if(flagOccupant(g,p,flag)) instruction=`Hold flag C while it’s being secured · ${progress}%`;
+      else instruction=`Enter flag C’s marked capture zone · ${progress}% secured`;
+      break;
+    }
   }
   const step=session.goals.indexOf(goal)+1;
   return `<small>STEP ${step} / ${session.goals.length}</small><span>${controlsIn(instruction,settings)}</span>`;

@@ -6,7 +6,7 @@ import {dist, groundHeight, blocked, type Vec} from "./map";
 import {equipLoadout, type Loadout, type FactionId} from "./loadouts";
 import {weaponProfile} from "./weapons";
 import {soldierHealth} from "./weapon-stats";
-import {flagContains} from "./domination";
+import {flagOccupant} from "./domination";
 import {smokeRules} from "./smoke";
 import {trainingStations, trainingForwardZ, trainingYaw, movementMarks, demolitionMarks, type TrainingStationId} from "./training-map";
 
@@ -36,12 +36,13 @@ export class TrainingSession {
   private views=new Set<boolean>();
   private crouchedForDrill=false;
   private reloadingRifle=false;
-  private heldTicks=0;
+  private enteredCaptureZone=false;
   private gasDrill?: {id:number; calledAt:number};
   get station(){return trainingStations[this.lesson];}
   get goals():readonly TrainingGoal[]{return trainingLessons[this.lesson];}
   get combat(){return this.id==="squad" || this.id==="finale";}
   get passed(){return this.goals.every(goal=>this.progress[this.lesson].has(goal));}
+  get finalePassed(){return this.id==="finale" && !this.free && this.passed;}
   get completed(){return trainingLessons.filter((goals,i)=>goals.every(goal=>this.progress[i].has(goal))).length;}
   get standingAfterCrouch(){return this.crouchedForDrill;}
   get nextStation(){return this.lesson + 1 < trainingStations.length ? this.lesson + 1 : null;}
@@ -93,7 +94,7 @@ export class TrainingSession {
   }
   begin(g:Game){
     this.active.clear();this.shots.clear();this.previous=undefined;this.gasDrill=undefined;
-    this.heldTicks=0;this.resetDrill();
+    this.enteredCaptureZone=false;this.resetDrill();
     const s=this.station,p=g.players[0];
     if(this.id==="gas" && !this.passed){
       this.progress[this.lesson].clear();
@@ -234,8 +235,9 @@ export class TrainingSession {
     if(this.id==="gas" && p.hp>0 && this.gasDrill && (p.gasMask?.since??-1)>=this.gasDrill.calledAt && masked(p,g.tick)) credit("gasMask");
     if(this.id==="finale"){
       if([...this.active.keys()].every(id=>g.players[id].team!=="red" || g.players[id].hp<=0)) credit("clear");
-      if((this.free || done.has("clear")) && p.hp>0&&g.sectors[0].owner==="blue"&&flagContains(g,p,g.sectors[0])){if(++this.heldTicks>=90)credit("capture");}
-      else this.heldTicks=0;
+      const flag=g.sectors[0];
+      if(!this.enteredCaptureZone && flagOccupant(g,p,flag)) this.enteredCaptureZone=true;
+      if(done.has("clear") && this.enteredCaptureZone && flag.owner===p.team) credit("capture");
     }
     if(goal!==this.nextGoal && !this.free){
       this.resetDrill();
