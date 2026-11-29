@@ -1065,6 +1065,7 @@ a.armory-link:hover { background: #3f5856; }
 #menu > .panel {width:min(1440px,96vw); max-height:96vh; box-sizing:border-box; padding:28px 36px;}
 #menu > .training-debrief { width: min(760px, 96vw); }
 .training-debrief h1 { font-size: clamp(30px, 5vw, 52px); }
+.training-debrief h1:focus { outline: none; }
 .training-debrief .map-choice { margin-top: 12px; }
 @media(min-width:1100px) {#menu :is(.map-choice, .mode-choice) {grid-template-columns:repeat(3,minmax(0,1fr));}}
 @media(min-width:1400px) {#menu :is(.map-choice, .mode-choice) {grid-template-columns:repeat(4,minmax(0,1fr));}}
