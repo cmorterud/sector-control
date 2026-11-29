@@ -26,6 +26,8 @@
 }
 #training-action small {margin-bottom:3px;color:#e8c776;font-weight:700;}
 #training-action .training-passed {display:block;color:#b9dcab;}
+.training-instructor {display:block;color:#e8c776;}
+.training-instructor + span {display:block;margin-bottom:4px;}
 #training-action kbd {
   color:#ffdf8f;font:inherit;font-weight:700;
   border:1px solid #e8c77680;border-radius:3px;padding:0 4px;white-space:nowrap;

@@ -9,7 +9,7 @@ import { frameSeconds } from "./frame-timing";
 import {CombatFeedback} from "./combat-feedback";
 import {scoreboardTable} from "./scoreboard";
 import type {Entity} from "playcanvas";
-import {TrainingSession} from "./training";
+import {TrainingSession,type TrainingArrival} from "./training";
 import {trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
 import {TrainingMarker} from "./training-markers";
 import {trainingStations} from "./training-map";
@@ -398,7 +398,7 @@ function menu(
   }
   }
   updateBriefControls();
-  el("primary").onclick = action;
+  el("primary").onclick = () => action();
   el("controls-settings").onclick = () => controlsPanel.show(el("controls-settings"));
   el("volume").oninput = (e) => {
     audioVolume = Number((e.target as HTMLInputElement).value) / 100;
@@ -459,7 +459,10 @@ function resume(fromEscape = false) {
   if(document.pointerLockElement===renderer.canvas) unpause();
   else captureMouse();
 }
-function start() {
+function start(arrival?: TrainingArrival) {
+  // Walking input stays held as the next exercise is set up at the entrance.
+  const walkingKeys = arrival ? [settings.bindings.forward, settings.bindings.backward,
+    settings.bindings.left, settings.bindings.right, settings.bindings.sprint].filter(key => keys.has(key)) : [];
   trainingReset=false;
   trainingDebriefOpen=false;
   recording?.dispose();
@@ -475,7 +478,7 @@ function start() {
     { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: !training && tanksOn, rain: !training && rainOn },
   );
   game.selectLoadout(game.players[0], chosenLoadout);
-  training?.begin(game);
+  training?.begin(game,arrival);
   lives = training ? [] : [soldierIdentity(map, game.players[0].team, recordSeed + matchSerial++, 0)];
   identityNoticeUntil = game.tick + 150;
   if (bots||training) prepareNavigation(game.map);
@@ -501,7 +504,7 @@ function start() {
       audio.capture.stream,
     );
   yaw = game.players[0].yaw;
-  pitch = 0;
+  pitch = game.players[0].pitch;
   battlePerformance.reset();
   started = true;
   hitUntil = damageUntil = 0;
@@ -511,6 +514,7 @@ function start() {
   calloutUntil = 0;
   crouchInput.reset();
   clear();
+  for (const key of walkingKeys) keys.add(key);
   resume();
   sound(500, 0.3);
 }
@@ -1086,9 +1090,9 @@ window.addEventListener("keydown", (e) => {
   if (Object.values(settings.bindings).includes(e.code))
     e.preventDefault();
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if(training&&isKey("interact",e.code)&&!e.repeat&&!tacticalMap.open &&
+  if(training?.free&&isKey("interact",e.code)&&!e.repeat&&!tacticalMap.open &&
      !canDropEmptyFlame(game, game.players[0]) &&
-     (!training.free || (!mountedGun(game, game.players[0]) && !nearbyGun(game, game.players[0])))){
+     !mountedGun(game, game.players[0]) && !nearbyGun(game, game.players[0])){
     const index=training.interaction(game);
     if(index!==null){training.select(index);start();return;}
   }
@@ -1248,6 +1252,11 @@ function stepSimulation() {
   recording?.tick(game, input);
   battlePerformance.end("diagnostics",diagnosticsStart);
   if (training?.finalePassed && !finaleWasPassed) showTrainingDebrief(training);
+  const nextStation=training?.advanceRoute(game);
+  if(training && nextStation!=null){
+    training.select(nextStation);
+    start({x:player.x,z:player.z,yaw,pitch});
+  }
 }
 function advanceReview(ticks:number) {
   if(!renderReview||!started||paused||!Number.isInteger(ticks)||ticks<0||ticks>900)throw Error("Invalid review advance");
@@ -1329,8 +1338,8 @@ function frame(now: number) {
       // All of this frame's ticks share one navigation rebuild budget.
       game.navigationDeadline = performance.now() + navigationFrameMs;
       while (accumulator >= 1 / 30 && steps++ < maxCatchUpTicks) {
-        stepSimulation();
         accumulator -= 1 / 30;
+        stepSimulation();
         if (paused) break;
       }
       game.navigationDeadline = Infinity;
@@ -1399,6 +1408,7 @@ try {
       return row.map(q=>({id:q.id,faction:q.faction,loadout:q.loadout,weapon:q.weaponId}));
     },
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
+    trainingRoute:()=>({point:training?.routePoint?.at,yaw}),
     advance:advanceReview,
     // Rain: show the water as it stands this many seconds into the downpour.
     flood:(seconds:number)=>{if(!game.rain)throw Error("No rain on this operation");game.rainSince=game.tick-Math.round(seconds*30);renderer.draw(game,1,0,false);return {tick:game.tick};},
@@ -1592,7 +1602,7 @@ try {
   menu(
     map.id !== "industrial" ? map.name : "Sector Control",
     training
-      ? "Follow the highlighted markers through nine field exercises, from movement and weapons to gas drills and squad combat. Each station sends you straight to the next. Choose Free practice in the Training menu to explore the camp and pick your own kit."
+      ? "Meet the training sergeant and follow the gold markers through nine field exercises. Walk the camp road between stations. Choose Free practice in the Training menu to explore the camp with your own kit."
       : ctfMode
       ? `Capture the flag across the trench lines. Raid any of the enemy's three flags, carry it back to your support trench and defend your own. ${teamSize} soldiers per team · first to ${ctfRules.captureLimit} captures or eight minutes.${map.night ? " After dark you see about fifteen meters." : ""}`
       : map.id === "verdun"

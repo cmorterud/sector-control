@@ -93,7 +93,7 @@ Ypres, Ypres at night and Verdun sector also offer **capture the flag** (choose 
 
 ## Training grounds
 
-Choose **Training grounds** in the map selector to follow nine guided exercises. Gold markers show where to go or aim, and the next action appears near the center of the screen. Press the interact key after completing each station to deploy to the next. Escape opens station selection, resupply and Free practice with your choice of equipment. See [TRAINING_GROUNDS.md](docs/TRAINING_GROUNDS.md).
+Choose **Training grounds** in the map selector to follow nine guided exercises. Gold markers show where to go or aim, and the next action appears near the center of the screen. After completing a station, follow the marked camp road to the next exercise. It starts when you arrive. Escape opens station selection, resupply and Free practice with your choice of equipment. See [TRAINING_GROUNDS.md](docs/TRAINING_GROUNDS.md).
 
 ## Controls
 
