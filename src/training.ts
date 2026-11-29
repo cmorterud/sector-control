@@ -116,12 +116,13 @@ export class TrainingSession {
     const combat=this.combat;
     const forward=trainingForwardZ(s);
     const kitAt={x:s.x+6,z:s.z+forward*4};
-    for(const q of g.players.slice(1)){q.hp=0;q.respawnAt=Infinity;}
+    for(const q of g.players.slice(1)){q.hp=0;q.respawnAt=Infinity;delete q.unarmed;}
     if(this.id==="movement"){
       const instructor=g.players[3];
       instructor.hp=soldierHealth;
       this.place(g,instructor,trainingInstructor,Math.atan2(s.x-trainingInstructor.x,trainingInstructor.z-s.z));
       instructor.faction="british";
+      instructor.unarmed=true;
       equipLoadout(instructor,"rifleman","service");
       instructor.protectedUntil=Infinity;
     }

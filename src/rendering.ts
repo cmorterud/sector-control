@@ -173,7 +173,8 @@ const supportUpperLength = armLengths.upper;
 const supportForearmLength = armLengths.forearm;
 // What a soldier's built model depends on, to match warm-up soldiers to a match's.
 // ANZAC soldiers differ by hat and by shorts, which follow their face.
-export const standInKit = (p: Soldier) => `${p.team}|${p.faction}|${p.weapon}|${p.weaponId}${p.faction === "anzac" ? `|${soldierLookFor(p.id)}` : ""}`;
+const actorKit = (p: Soldier) => `${p.faction}-${p.weapon}-${p.weaponId}${p.unarmed ? "-unarmed" : ""}`;
+export const standInKit = (p: Soldier) => `${p.team}|${p.faction}|${p.weapon}|${p.weaponId}${p.faction === "anzac" ? `|${soldierLookFor(p.id)}` : ""}${p.unarmed ? "|unarmed" : ""}`;
 type SoldierRig = {
   // One world-space box for all of this soldier's batched parts (boundSoldiers).
   bounds?: pc.BoundingBox;
@@ -3334,7 +3335,9 @@ export class Renderer implements CollisionWorld {
         elbow,
         "limb",
       );
-      if (!support && !refined)
+      if (p.unarmed)
+        part("relaxed hand", 0, -armLengths.forearm-.035, 0, .095, .14, .065, skin, elbow, "limb");
+      else if (!support && !refined)
         part(
           "hand",
           0,
@@ -3346,7 +3349,7 @@ export class Renderer implements CollisionWorld {
           skin,
           elbow,
         );
-      if(!support && refined)this.gripHand("hand",elbow,"right").setLocalPosition(0,-armLengths.forearm,0);
+      if(!p.unarmed && !support && refined)this.gripHand("hand",elbow,"right").setLocalPosition(0,-armLengths.forearm,0);
       if(refined && !anzac)part("sleeve cuff",0,-armLengths.forearm+.024,0,.15,.07,.17,shirt,elbow,"pouch");
       return { shoulder, elbow };
     });
@@ -3644,6 +3647,12 @@ export class Renderer implements CollisionWorld {
     );
     if(refined)this.gripHand("left hand",supportHand,"left");
     else part("left hand", 0, 0, 0, 0.115, 0.15, 0.15, skin, supportHand);
+    if (p.unarmed) {
+      // Keep the shared rig joints, but remove equipment meshes before batching.
+      for (const equipment of [rifle, reloadMagazine, heldGrenade])
+        for (const component of equipment.findComponents("render"))
+          component.entity.removeComponent("render");
+    }
     if (this.app.graphicsDevice) this.mergeSoldierKit(upper, p, refined ? look : undefined);
     // The gas mask: rubberised facepiece, two eyepieces and a filter tin under
     // the chin. A joint of its own, scaled away while it is not worn, so
@@ -4235,6 +4244,15 @@ export class Renderer implements CollisionWorld {
         0,
         0,
       );
+    }
+    if (p.unarmed) {
+      for (const [i, arm] of rig.arms.entries()) {
+        const side = i === 0 ? -1 : 1;
+        arm.shoulder.setLocalPosition(side * .29, .41, 0);
+        arm.shoulder.setLocalEulerAngles(3 + breath, 0, side * 6);
+        arm.elbow.setLocalEulerAngles(9, 0, 0);
+      }
+      return;
     }
     const armSwing = stride * (ready ? 3 : 16 + 12 * rig.sprint);
     rig.arms[1].shoulder.setLocalEulerAngles(
@@ -4937,7 +4955,7 @@ export class Renderer implements CollisionWorld {
       const reuse = kept.get(p.id);
       if (reuse) this.reuseSoldier(p, reuse.root, reuse.rig);
       else { this.createSoldier(p); built++; }
-      this.actorKits.set(p.id, `${p.faction}-${p.weapon}-${p.weaponId}`);
+      this.actorKits.set(p.id, actorKit(p));
     }
     // Merge each distinct rendered kit once during deployment, not mid-blast.
     for (const p of g.players) this.casualtyMesh(p);
@@ -5491,7 +5509,7 @@ export class Renderer implements CollisionWorld {
         continue;
       }
       const visible=visualWeapon(p,g.tick-1+alpha);
-      const kit = `${p.faction}-${visible.weapon}-${visible.weaponId}`;
+      const kit = actorKit(visible);
       const previousKit = this.actorKits.get(p.id);
       if (previousKit !== undefined && previousKit !== kit && p.hp > 0) {
         const old = this.people[p.id];
@@ -5524,7 +5542,7 @@ export class Renderer implements CollisionWorld {
       // Far enough away, a living soldier is drawn as a stand-in and its
       // jointed model is hidden and left alone (src/soldier-standins.ts).
       const standKey = `${p.team}|${kit}`;
-      if (this.distantSoldiers && p.id !== 0 && p.hp > 0 && rig.alive && p.mountedGun === undefined
+      if (this.distantSoldiers && p.id !== 0 && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined
         && standInDue(Math.hypot(x - eye.x, y + 1 - eye.y, z - eye.z), !!rig.standIn, zoomed, this.standInDistance)) {
         if (!this.distantSoldiers.has(standKey)) this.bakeStandIn(p, standKey);
         if (!rig.standIn) {

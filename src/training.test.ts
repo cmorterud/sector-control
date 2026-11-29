@@ -305,7 +305,7 @@ describe("training grounds",()=>{
       }
       step({},10);
     };
-    expect(g.players[3]).toMatchObject({...trainingInstructor,hp:100,faction:"british"});
+    expect(g.players[3]).toMatchObject({...trainingInstructor,hp:100,faction:"british",unarmed:true});
     expect(trainingPrompt(session,g,freshControls())).toContain("Training sergeant");
     expect(trainingCue(session,g)?.at).toEqual(movementMarks.walk);
     const marker=trainingCue(session,g)!;
