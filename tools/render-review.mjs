@@ -343,7 +343,10 @@ try {
   console.log(JSON.stringify({map,combatChecks:report.combatChecks}));
  }
  if(!visualOnly&&map==='training'){
-  await client.evaluate(`(()=>{const b=window.sectorRenderReview;b.manual();b.training(0);b.advance(2);})()`);
+  await client.evaluate(`(()=>{
+   const b=window.sectorRenderReview;b.manual();b.training(0);b.advance(2);
+   if(b.state().training.collapses!==0)throw Error('Inactive soldiers appeared as casualties in the muster yard');
+  })()`);
   await screenshot('training-guided-movement');
   report.trainingControls=await client.evaluate(`(()=>{
    const b=window.sectorRenderReview,check=(ok,text)=>{if(!ok)throw Error(text);};

@@ -5485,6 +5485,11 @@ export class Renderer implements CollisionWorld {
     const eye = this.camera.getPosition(), look = this.camera.forward, zoomed = this.camera.camera!.fov < 45;
     this.distantSoldiers?.begin();
     for (const p of g.players) {
+      // Training reserves inactive actors for other stations.
+      if (g.map.id === "training" && p.id !== 0 && p.hp <= 0 && p.deaths === 0) {
+        this.people[p.id].setLocalScale(pc.Vec3.ZERO);
+        continue;
+      }
       const visible=visualWeapon(p,g.tick-1+alpha);
       const kit = `${p.faction}-${visible.weapon}-${visible.weaponId}`;
       const previousKit = this.actorKits.get(p.id);
