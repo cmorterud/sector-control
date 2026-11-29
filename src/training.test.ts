@@ -11,6 +11,7 @@ import {gasStrikeRules,gasRules} from "./gas";
 import {artillerySector} from "./artillery-sectors";
 import {placementFor} from "./emplacements";
 import {architecturePieces} from "./architecture-geometry";
+import {dominationRules} from "./domination";
 
 function freePractice(){
   const session=new TrainingSession();session.free=true;return session;
@@ -213,14 +214,56 @@ describe("training grounds",()=>{
     expect(g.players.filter(p=>p.team==="blue"&&p.id!==0&&p.hp>0).length).toBeGreaterThan(0);
     expect(shots).toBeGreaterThan(0);expect(reactions).toBeGreaterThan(0);
   });
-  it("final defenders stay defeated and capture requires the player at a genuinely blue flag",()=>{
-    const {g,p,step,done}=exercise(8);
+  it.each(["stays inside", "steps out before capture", "enters after capture"])(
+    "finishes on the tick both flag requirements are met when the player %s", (route) => {
+    const {g,p,step,done,session}=exercise(8,new TrainingSession());
+    const flag=g.sectors[0], spawn={x:p.x,y:p.y,z:p.z};
+    const inZone={x:flag.x,z:flag.z,y:groundHeight(flag.x,flag.z,g.map)};
+    g.commandOverride=()=>idle();
+    const settings=freshControls();
+    expect(trainingPrompt(session,g,settings)).toContain("Clear the remaining defenders");
     for(const q of g.players.slice(4))if(q.hp>0)g.explode({x:q.x,y:q.y+.5,z:q.z},0,"blue",{...artilleryExplosionProfile,radius:2,damage:1000,partialCover:false,structuralRadius:0,craterRadius:0,terrainReach:0});
-    step();expect(done.has("clear")).toBe(true);
-    step({},100);expect(done.has("capture")).toBe(false);
-    Object.assign(p,{x:40,z:-65,y:0});step({},700);
-    expect(g.sectors[0].owner,JSON.stringify({s:g.sectors[0],p:{x:p.x,z:p.z,hp:p.hp,y:p.y},players:g.players.map(q=>({id:q.id,hp:q.hp,x:q.x,z:q.z}))})).toBe("blue");expect(done.has("capture")).toBe(true);
+    step();
+    expect(done.has("clear")).toBe(true);
+    expect(trainingPrompt(session,g,settings)).toContain("Enter flag C’s marked capture zone");
+    expect(trainingCue(session,g)?.radius).toBe(dominationRules.radius);
+
+    Object.assign(g.players[1],{...inZone,x:inZone.x+2});
+    if(route!=="enters after capture") {
+      Object.assign(p,inZone);
+      step();
+      if(route==="steps out before capture") Object.assign(p,spawn);
+    }
+    for(let tick=0;flag.owner!=="blue" && tick<dominationRules.captureTicks;tick++) {
+      expect(done.has("capture")).toBe(false);
+      step();
+    }
+    expect(flag.owner).toBe("blue");
+    if(route==="enters after capture") {
+      expect(session.finalePassed).toBe(false);
+      expect(trainingPrompt(session,g,settings)).toContain("Enter the secured zone");
+      Object.assign(p,inZone);
+      step();
+    }
+    expect(session.finalePassed).toBe(true);
     expect(g.players.slice(4).every(q=>q.hp<=0)).toBe(true);
+    session.free=true;
+    expect(session.finalePassed).toBe(false);
+  });
+
+  it("clears the player's prior flag entry when the capture exercise is replayed",()=>{
+    const {g,p,session,step}=exercise(8,new TrainingSession());
+    const flag=g.sectors[0];
+    Object.assign(p,{x:flag.x,z:flag.z,y:groundHeight(flag.x,flag.z,g.map)});
+    step();
+
+    session.select(8,true);
+    const replay=exercise(8,session);
+    for(const defender of replay.g.players.slice(4)) defender.hp=0;
+    Object.assign(replay.g.sectors[0],{owner:"blue",control:1});
+    replay.step();
+    expect(replay.done.has("clear")).toBe(true);
+    expect(replay.done.has("capture")).toBe(false);
   });
   it("resupplies consumables and artillery, recognizes board interaction and preserves completed tasks across gear changes",()=>{
     const {g,p,session,step}=exercise(1);

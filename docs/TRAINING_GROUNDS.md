@@ -12,13 +12,15 @@ Open `?map=training` from the map selector or the published game URL. This is a 
 | Demolition yard | Breach the two-story house, fell the marked pine and cut a crater; continue destroying supports to experiment with full collapse |
 | Gas drill | Select Gas Shells on the tactical map, fire on the highlighted sector, seal your gas mask and watch the cloud form |
 | Squad exercise | Observe real suppression/cover reactions and defeat two enemies alongside friendly bots |
-| Capture exercise | Clear defenders, then stand in a blue objective for three seconds after its actual capture |
+| Capture exercise | Clear the defenders, enter flag C’s capture zone, and secure the flag with your squad |
 
 The entrance road winds past the muster yard and separates the weapon range from the grenade bay. Both face away from the road into earth banks. The rifle range has a marked ready line, benches, and distance boards. The grenade bay has its own approach and downrange earth bank.
 
 Guided training starts at Movement & cover. A gold circle marks the current ground checkpoint, and a label points out the target, equipment or obstacle. The top-left panel shows the station, its progress and the direction and distance to the marker. The lower-center prompt names the current action and uses the player's bindings. The tactical map highlights the appropriate fire-support mode and target sector. The weapon range issues each kit when its drill comes up.
 
 When a station is complete, press the interact key to deploy directly to the next. Escape opens station selection, service rifle/marksman/support kits, faction equipment, Free practice, resupply and replay. Free practice lets players bring a chosen kit and use any numbered board to move between stations. Replay clears the selected station's progress and restores the authored terrain and structures. Course progress lasts for the current page session. Restarting a partially finished Gas drill begins with a fresh strike.
+
+The capture exercise gives credit once the defenders are clear, your team owns flag C, and you have entered its zone during the exercise. If allies took the flag first, enter the secured zone to finish. Guided mode then opens a debrief with options to choose a battlefield, replay the capture exercise, or enter Free Practice.
 
 Flame kits sit beside the supply tables and use the ordinary interact/pickup mechanic. Resupply restores primary and pistol ammunition, grenades, smoke, health and the player's artillery charge. Training does not alter weapon damage, handling, projectile speed or explosive power. Guided fire support and demolition recharge once the barrage ends. Guided grenade and smoke practice restocks exhausted throws once they land.
 

@@ -138,15 +138,30 @@ export class ControlsPanel {
     return guide;
   }
 
+  private drawMouse() {
+    const mouse = document.createElement("section"); mouse.className = "controls-mouse";
+    mouse.innerHTML = `
+      <h3>Mouse</h3>
+      <div class="mouse-diagram" aria-hidden="true"><span>L</span><span>R</span></div>
+      <dl>
+        <div><dt>Left click</dt><dd>Fire</dd></div>
+        <div><dt>Right click</dt><dd>Hold to aim</dd></div>
+        <div><dt>Move mouse</dt><dd>Look around</dd></div>
+      </dl>`;
+    return mouse;
+  }
+
   private draw() {
     this.panel.replaceChildren();
     const title = document.createElement("h2"); title.textContent = "Controls";
     this.panel.append(title);
     const hint = document.createElement("p"); hint.className = "controls-keyboard-hint";
-    hint.textContent = "Select a highlighted key to rebind it. Mouse: left click fires, right click aims, and moving the mouse looks around.";
+    hint.textContent = "Select a highlighted key to rebind it.";
     this.status = document.createElement("p"); this.status.className = "controls-binding-status";
     this.status.setAttribute("role", "status");
-    this.panel.append(hint, this.drawKeyboard(), this.status, this.drawMechanics());
+    const inputLayout = document.createElement("div"); inputLayout.className = "controls-input-layout";
+    inputLayout.append(this.drawKeyboard(), this.drawMouse());
+    this.panel.append(hint, inputLayout, this.status, this.drawMechanics());
     const sprint = document.createElement("label");
     const toggle = document.createElement("input"); toggle.type = "checkbox"; toggle.checked = this.settings.toggleSprint;
     toggle.onchange = () => { this.settings.toggleSprint = toggle.checked; this.changed(); };
