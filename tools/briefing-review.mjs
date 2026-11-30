@@ -12,7 +12,7 @@ export function checkBriefing(map, maps, newer = false) {
   const select = document.getElementById(map === 'training' ? 'training-loadout' : 'loadout');
   if (!select || select.disabled) throw Error(`${map} loadout selector is missing or disabled`);
   const choices = [...select.options];
-  const expected = ['rifleman', 'marksman', 'support', 'emplacement'];
+  const expected = ['rifleman', 'marksman', map === 'gallipoli' ? 'periscope' : 'support', 'emplacement'];
   for (const value of expected) {
     const option = choices.find(choice => choice.value === value);
     if (!option || option.disabled || !option.textContent.trim()) throw Error(`${map} briefing is missing ${value}`);
