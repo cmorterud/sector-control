@@ -91,9 +91,10 @@ export const trainingMap:MapDefinition={
 };
 for(const [i,s] of trainingStations.entries()){
   const downrange=trainingForwardZ(s);
-  const sign=add("board-"+s.id,s.x-7,s.z+downrange,5,.22,1.7,"wood",.8);
+  const boardZ=s.z+(s.id==="tank"?4:downrange);
+  const sign=add("board-"+s.id,s.x-7,boardZ,5,.22,1.7,"wood",.8);
   sign.architecture={building:"range-board",part:"wall",level:0,tint:"#6d755c",signBothSides:true,sign:`${i+1}. ${s.name.toUpperCase()}`};
-  add("post-"+s.id,s.x-7,s.z+downrange,.16,.3,2.5);
+  add("post-"+s.id,s.x-7,boardZ,.16,.3,2.5);
   const table=add("supply-"+s.id,s.x+6,s.z+(s.id==="tank"?-4:0),2.2,1,.85);table.farmProp="worktable";
   if(i<4 && s.id!=="weapons")for(const side of [-1,1])for(let n=0;n<5;n++)add(`lane-${i}-${side}-${n}`,s.x+side*15,s.z+downrange*(5+n*6),.35,5.4,.9);
 }
