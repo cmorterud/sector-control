@@ -10,13 +10,13 @@ import {CombatFeedback} from "./combat-feedback";
 import {scoreboardTable} from "./scoreboard";
 import type {Entity} from "playcanvas";
 import {TrainingSession,type TrainingArrival} from "./training";
-import {trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
+import {bindTrainingMenu,trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
 import {TrainingMarker} from "./training-markers";
 import {trainingStations} from "./training-map";
 import { prepareNavigation } from "./simulation";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
-import { equipLoadout, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot, type FactionId } from "./loadouts";
+import { equipLoadout, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
 import { battlefieldCard } from "./battlefield-info";
 import { loadControls, saveControls, keyLabel, SprintInput, type ControlAction } from "./controls";
 import { ControlsPanel } from "./controls-panel";
@@ -343,14 +343,14 @@ function menu(
   el("menu").innerHTML =
     `<section class="panel"><div class="eyebrow">LOCAL OPERATIONS / ${map.name.toUpperCase()}</div><h1>${title}</h1><p>${subtitle}</p><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a>${extra}${training?trainingMenu(training,started):""}<button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>${renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`}<div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div></section>`;
   if(training){
-    (el("training-station") as HTMLSelectElement).onchange=e=>{training.select(Number((e.target as HTMLSelectElement).value));trainingReset=true;};
-    (el("training-loadout") as HTMLSelectElement).onchange=e=>{training.loadout=(e.target as HTMLSelectElement).value as Loadout;trainingReset=true;};
-    (el("training-faction") as HTMLSelectElement).onchange=e=>{training.faction=(e.target as HTMLSelectElement).value as FactionId;trainingReset=true;};
-    (el("training-free") as HTMLInputElement).onchange=e=>{training.free=(e.target as HTMLInputElement).checked;trainingReset=true;};
-    if(started){
-      el("training-refill").onclick=()=>{if(trainingReset||game.players[0].hp<=0)start();else{training.resupply(game);resume();}};
-      el("training-replay").onclick=()=>{training.select(training.lesson,true);start();};
-    }
+    bindTrainingMenu(el("menu"), training, {
+      changed: () => { trainingReset = true; },
+      refill: () => {
+        if (trainingReset || game.players[0].hp <= 0) start();
+        else { training.resupply(game); resume(); }
+      },
+      restart: () => start(),
+    });
   } else {
   const faction = factions[factionFor(map,"blue")];
   const loadouts = document.createElement("div"); loadouts.className = "loadout-choice";

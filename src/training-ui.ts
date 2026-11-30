@@ -190,6 +190,26 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
   return `<small>STEP ${step} / ${session.goals.length}</small><span>${controlsIn(instruction,settings)}</span>`;
 }
 
+export function bindTrainingMenu(root: HTMLElement, session: TrainingSession, actions: {
+  changed(): void;
+  refill(): void;
+  restart(): void;
+}) {
+  const station = root.querySelector<HTMLSelectElement>("#training-station")!;
+  const loadout = root.querySelector<HTMLSelectElement>("#training-loadout")!;
+  const faction = root.querySelector<HTMLSelectElement>("#training-faction")!;
+  const free = root.querySelector<HTMLInputElement>("#training-free")!;
+  station.onchange = () => { session.select(Number(station.value)); actions.changed(); };
+  loadout.onchange = () => { session.loadout = loadout.value as TrainingSession["loadout"]; actions.changed(); };
+  faction.onchange = () => { session.faction = faction.value as TrainingSession["faction"]; actions.changed(); };
+  free.onchange = () => { session.free = free.checked; actions.changed(); };
+  root.querySelector("#training-refill")?.addEventListener("click", actions.refill);
+  root.querySelector("#training-replay")?.addEventListener("click", () => {
+    session.select(session.lesson, true);
+    actions.restart();
+  });
+}
+
 export function trainingMenu(session:TrainingSession,started:boolean){
   return `<details class="training-settings" ${started?"open":""}><summary>Training menu · exercises & armory</summary><fieldset class="training-menu"><legend>Training setup</legend>
     <label><input id="training-free" type="checkbox" ${session.free?"checked":""}> Free practice</label>
