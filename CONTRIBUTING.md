@@ -30,3 +30,15 @@ The intended merge requirements are `pr-ready`, `preview-ready`, resolved conver
 Keep deployment tokens out of PR builds, do not introduce `pull_request_target` jobs that run contributor code, and keep preview publishing restricted to reviewed same-repository branches. Never commit credentials, private playtest data or generated browser profiles.
 
 For contributed models, textures, audio and other assets, record their source, author, license and any attribution requirements beside the assets. Confirm the owner is comfortable distributing them under this project's licensing before merging. Avoid unexplained binary replacements or large assets without a clear gameplay or visual benefit.
+
+### Spring Offensive desktop baseline
+
+On the same named desktop or laptop, use a hardware-accelerated browser at 1280×720 viewport, 100% zoom, and device pixel ratio 1. Record CPU, GPU, OS, browser version, display refresh rate and build SHA. Run plugged in, keep the tab in front, and use the same machine and settings for comparisons.
+
+Open the production build with `?map=spring-offensive&teamSize=64&quality=medium&view=first&autoplay&playtest&video=0&clip=120`. Click **Begin operation** once ready. Autoplay gives the camera soldier the same bot controller on each run. Save **perf.json** at the end. Do one warm-up, then three measured runs. Compare the middle of the three values for each metric:
+
+- `performance.startToFirstTickMs` measures deployment until the frame callback first observes a running simulation tick. It excludes downloading and briefing preparation.
+- `performance.opening` summarizes frame intervals over the first 300 simulation ticks. Record median and p95 milliseconds.
+- `performance.barrage` summarizes the first artillery impact frame and the next five simulation seconds. Record the first impact tick, sample count, median and p95. A null barrage means the run did not exercise the scenario. Repeat incomplete runs.
+
+Keep the JSON alongside the machine details. Headless software renders exercise the workflow; use physical hardware for the comparison.

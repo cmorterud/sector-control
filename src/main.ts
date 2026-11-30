@@ -460,6 +460,7 @@ function resume(fromEscape = false) {
   else captureMouse();
 }
 function start(arrival?: TrainingArrival) {
+  const operationStart = battlePerformance.begin();
   // Walking input stays held as the next exercise is set up at the entrance.
   const walkingKeys = arrival ? [settings.bindings.forward, settings.bindings.backward,
     settings.bindings.left, settings.bindings.right, settings.bindings.sprint].filter(key => keys.has(key)) : [];
@@ -505,7 +506,7 @@ function start(arrival?: TrainingArrival) {
     );
   yaw = game.players[0].yaw;
   pitch = game.players[0].pitch;
-  battlePerformance.reset();
+  battlePerformance.reset(operationStart);
   started = true;
   hitUntil = damageUntil = 0;
   artilleryNotice = "";

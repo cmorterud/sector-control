@@ -17,7 +17,7 @@ class Timing {
       }
       return 0;
     };
-    return { count: this.count, totalMs: this.totalMs, averageMs: this.totalMs / Math.max(1,this.count), maxMs: this.maxMs, p95Ms: percentile(.95), p99Ms: percentile(.99) };
+    return { count: this.count, totalMs: this.totalMs, averageMs: this.totalMs / Math.max(1,this.count), maxMs: this.maxMs, medianMs: percentile(.5), p95Ms: percentile(.95), p99Ms: percentile(.99) };
   }
 }
 export class BattlePerformance {
@@ -25,6 +25,11 @@ export class BattlePerformance {
   private stages = new Map<string, Timing>();
   private gauges = new Map<string, Timing>();
   private frames = new Timing();
+  private opening = new Timing();
+  private barrage = new Timing();
+  private firstImpactTick?: number;
+  private operationStart?: number;
+  private firstTickMs?: number;
   private pending: Record<string, number> = {};
   private counts: Record<string, number> = {};
   private totals: Record<string, number> = {};
@@ -32,7 +37,13 @@ export class BattlePerformance {
   private lastTick = 0;
   private slow: { tick: number; frameMs: number; phases: Record<string,number>; counts: Record<string,number> }[] = [];
   constructor(private clock: () => number = () => performance.now()) {}
-  reset() { this.stages.clear(); this.gauges.clear(); this.frames = new Timing(); this.pending = {}; this.counts = {}; this.totals = {}; this.slow = []; this.last = undefined; }
+  reset(operationStart?: number) {
+    this.opening = new Timing();
+    this.barrage = new Timing();
+    this.firstImpactTick = undefined;
+    this.operationStart = operationStart;
+    this.firstTickMs = undefined;
+    this.stages.clear(); this.gauges.clear(); this.frames = new Timing(); this.pending = {}; this.counts = {}; this.totals = {}; this.slow = []; this.last = undefined; }
   begin() { return this.enabled ? this.clock() : undefined; }
   end(name: string, start: number | undefined) {
     if (start === undefined || !this.enabled) return;
@@ -53,10 +64,15 @@ export class BattlePerformance {
   // PlayCanvas's separate render callback. Pause/resume discards that interval.
   frame(now: number, tick: number, paused: boolean) {
     if (!this.enabled) return;
+    if (!paused && tick > 0 && this.firstTickMs === undefined && this.operationStart !== undefined)
+      this.firstTickMs = this.clock() - this.operationStart;
+    if (this.firstImpactTick === undefined && this.counts.artilleryImpact) this.firstImpactTick = tick;
     if (!paused && this.last !== undefined) {
       const ms = now - this.last;
       if (Number.isFinite(ms) && ms > 0) {
         this.frames.add(ms);
+        if (this.lastTick < 300) this.opening.add(ms);
+        if (this.firstImpactTick !== undefined && tick < this.firstImpactTick + 150) this.barrage.add(ms);
         if (ms > 1000/30) {
           this.slow.push({tick:this.lastTick,frameMs:ms,phases:this.pending,counts:this.counts});
           this.slow.sort((a,b)=>b.frameMs-a.frameMs);
@@ -67,7 +83,9 @@ export class BattlePerformance {
     this.pending = {}; this.counts = {}; this.last = paused ? undefined : now; this.lastTick = tick;
   }
   summary() {
-    return { version:1, note:"CPU phases are nested/inclusive; renderSubmit is CPU submission, not GPU timing. Percentiles use 1ms buckets. Slow frames refer to the preceding callback interval.", frames:this.frames.summary(), gauges:Object.fromEntries([...this.gauges].map(([name,stats])=>{const {count,averageMs,maxMs}=stats.summary();return [name,{samples:count,average:averageMs,max:maxMs}];})), counters:{...this.totals}, stages:Object.fromEntries([...this.stages].map(([name,stats])=>[name,stats.summary()])), slowFrames:structuredClone(this.slow) };
+    return { version:1, note:"CPU phases are nested/inclusive; renderSubmit is CPU submission, not GPU timing. Percentiles use 1ms buckets. Slow frames refer to the preceding callback interval.", frames:this.frames.summary(), opening:this.opening.summary(),
+      barrage:this.firstImpactTick === undefined ? null : { firstImpactTick:this.firstImpactTick, ...this.barrage.summary() },
+      startToFirstTickMs:this.firstTickMs, gauges:Object.fromEntries([...this.gauges].map(([name,stats])=>{const {count,averageMs,maxMs}=stats.summary();return [name,{samples:count,average:averageMs,max:maxMs}];})), counters:{...this.totals}, stages:Object.fromEntries([...this.stages].map(([name,stats])=>[name,stats.summary()])), slowFrames:structuredClone(this.slow) };
   }
 }
 export const battlePerformance = new BattlePerformance();
