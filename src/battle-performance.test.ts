@@ -26,3 +26,23 @@ test("summarises sampled gauges and ignores them while disabled", () => {
   p.reset();
   expect(p.summary().gauges).toEqual({});
 });
+
+test("reports deployment latency and separates the opening and first barrage intervals", () => {
+  const p = new BattlePerformance(() => 128);
+  p.enabled = true;
+  p.reset(100);
+  p.frame(110, 0, false);
+  p.frame(125, 1, false);
+  p.frame(145, 300, false);
+  expect(p.summary().barrage).toBeNull();
+  p.count("artilleryImpact");
+  p.frame(170, 320, false);
+  p.frame(180, 321, false);
+  p.frame(200, 470, false);
+  expect(p.summary().startToFirstTickMs).toBe(28);
+  expect(p.summary().opening.count).toBe(2);
+  expect(p.summary().barrage).toMatchObject({ firstImpactTick: 320, count: 2, medianMs: 11, p95Ms: 25 });
+  p.reset();
+  expect(p.summary().barrage).toBeNull();
+  expect(p.summary().startToFirstTickMs).toBeUndefined();
+});
