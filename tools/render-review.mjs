@@ -367,7 +367,7 @@ try {
    press('KeyC');b.advance(1);check(!b.state().player.crouched,'C did not stand');
    const view=b.state().player.firstPerson;press('KeyT');b.advance(1);check(b.state().player.firstPerson!==view,'T did not change view');
    const stations=[];
-   for(let i=0;i<9;i++){
+   for(let i=0;i<10;i++){
     press('Escape');check(b.state().paused,'Escape did not pause');
     select('training-station',i);select('training-loadout',i===1?'marksman':'rifleman');select('training-faction',i===1?'french':'british');
     const free=document.getElementById('training-free');free.checked=true;free.dispatchEvent(new Event('change',{bubbles:true}));
@@ -396,7 +396,7 @@ try {
      check(map.classList.contains('hidden'),'RMB did not cancel the tactical map');
     }
    }
-   check(new Set(stations).size===9,'An exercise is missing');
+   check(new Set(stations).size===10,'An exercise is missing');
    press('Escape');check(document.getElementById('training-refill'),'Training resupply is missing');
    return {walk:true,crouchToggle:true,viewSwitch:true,aimAndFire:true,reload:true,tacticalMap:true,armory:true,factions:true,freePractice:true,stations};
   })()`);
@@ -422,37 +422,57 @@ try {
    const prompt=document.getElementById('training-action');
    b.advance(1);if(!prompt.textContent.includes('put on your gas mask'))throw Error('Gas call did not advance to the mask');
    press('KeyM');b.advance(32);if(!prompt.textContent.includes('watch the marked sector'))throw Error('Mask seal did not advance to watching the cloud');
-   b.advance(100);if(!prompt.textContent.includes('Station complete'))throw Error('The actual gas strike did not complete the drill');
-   if(!prompt.textContent.includes('Follow the marked route to Squad exercise'))throw Error('Gas drill did not direct the player to the squad exercise');
-   const marker=document.getElementById('training-marker');
-   if(marker.hidden||!marker.textContent.includes('Camp road'))throw Error('Missing camp road marker between exercises');
-   press('KeyE');b.advance(2);if(b.state().training.id!=='gas')throw Error('Interact bypassed the on-foot route');
-   return {called:true,maskSealed:true,landed:true,roadMarker:true};
+   b.advance(100);if(!prompt.textContent.includes('Walk into the marked cloud'))throw Error('The gas strike did not start the crossing');
+   return {called:true,maskSealed:true,landed:true};
   })()`);
-  await screenshot('training-guided-road');
-  await key('KeyW');
-  await key('ShiftLeft');
-  for(let segment=0;segment<60;segment++){
-   const arrived=await client.evaluate(`(()=>{
-    const b=window.sectorRenderReview,state=b.state();
-    if(state.training.id==='squad')return true;
-    const {point,yaw}=b.trainingRoute();
-    if(!point)throw Error('Missing next waypoint before the squad exercise');
-    const angle=Math.atan2(point.x-state.player.x,state.player.z-point.z)-yaw;
-    const movementX=Math.round(Math.atan2(Math.sin(angle),Math.cos(angle))/.002);
-    window.dispatchEvent(new MouseEvent('mousemove',{movementX,bubbles:true}));
-    b.advance(8);
-    return b.state().training.id==='squad';
-   })()`);
-   if(arrived){report.trainingGas.walkedToNextStation=true;break;}
-  }
-  await key('ShiftLeft','keyup');
-  await key('KeyW','keyup');
-  if(!report.trainingGas.walkedToNextStation)throw Error('Walking the camp road did not start the squad exercise');
+  const followTrainingCue = async stop => {
+   await key('KeyW');
+   await key('ShiftLeft');
+   for(let segment=0;segment<80;segment++){
+    const arrived=await client.evaluate(`(()=>{
+     const b=window.sectorRenderReview;
+     const check=()=>(${stop})(b.state(),document.getElementById('training-action').textContent);
+     if(check())return true;
+     const state=b.state(),{point,yaw}=b.trainingRoute();
+     if(!point)throw Error('Missing training marker before reaching the objective');
+     const angle=Math.atan2(point.x-state.player.x,state.player.z-point.z)-yaw;
+     const movementX=Math.round(Math.atan2(Math.sin(angle),Math.cos(angle))/.002);
+     window.dispatchEvent(new MouseEvent('mousemove',{movementX,bubbles:true}));
+     b.advance(8);
+     return check();
+    })()`);
+    if(arrived){
+     await key('ShiftLeft','keyup');
+     await key('KeyW','keyup');
+     return;
+    }
+   }
+   throw Error('Walking to the training marker did not reach the objective');
+  };
+  await followTrainingCue("(_,prompt)=>prompt.includes('Leave the cloud')");
+  if((await client.evaluate('window.sectorRenderReview.state().player.hp'))>=100)throw Error('The gas crossing caused no injury');
+  await followTrainingCue("(_,prompt)=>prompt.includes('to use the health pack')");
+  await screenshot('training-aid-post');
+  await key('KeyE');await client.evaluate('window.sectorRenderReview.advance(1)');await key('KeyE','keyup');
+  await client.evaluate(`(()=>{
+   const state=window.sectorRenderReview.state(),marker=document.getElementById('training-marker');
+   if(state.player.hp!==100 || state.training.id!=='gas')throw Error('The aid post did not heal on interaction');
+   if(marker.hidden || !marker.textContent.includes('Camp road'))throw Error('Missing camp road marker');
+  })()`);
+  await followTrainingCue("state=>state.training.id==='tank'");
+  await screenshot('training-tank-yard');
+  await followTrainingCue("()=>document.getElementById('capture').textContent.includes('TAKE COMMAND')");
+  await key('KeyE');await client.evaluate('window.sectorRenderReview.advance(1)');await key('KeyE','keyup');
+  if(!(await client.evaluate("document.getElementById('training-action').textContent.includes('steer through the marked gate')")))
+   throw Error('Taking command of the tank did not open the steering lesson');
+  report.trainingGas.aidAndNextStation=true;
   await client.evaluate(`(()=>{
    const b=window.sectorRenderReview,press=code=>{window.dispatchEvent(new KeyboardEvent('keydown',{code,bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));};
    b.training(4);b.advance(2);press('KeyQ');
    if(document.querySelector('#tactical-map .exercise-mode'))press('KeyF');
+   const map=document.getElementById('tactical-map');
+   if(!/Find grid [A-Z]+[0-9]+/.test(map.textContent) || map.querySelector('.exercise-sector'))
+    throw Error('Fire support should ask the player to find a grid coordinate');
   })()`);
   await screenshot('training-artillery-map');
   await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:600,deviceScaleFactor:1,mobile:false});
