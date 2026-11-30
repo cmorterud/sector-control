@@ -138,6 +138,9 @@ try {
   if(map==='training')await client.evaluate(`(()=>{const s=document.createElement('style');s.textContent='.playtest{left:auto!important;right:20px!important}';document.head.append(s);})()`);
   const graphics=await client.evaluate(`(()=>{const c=document.querySelector('#game'),g=c.getContext('webgl2');if(!g)throw Error('No WebGL 2 context');const e=g.getExtension('WEBGL_debug_renderer_info');return {width:c.width,height:c.height,renderer:e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER)};})()`);
   await until(()=>client.evaluate(`window.sectorRenderReview?.state().frames>=2`));
+  if (!visualOnly && map === 'gallipoli' && mode === 'ground') {
+   await until(() => client.evaluate(`[...document.querySelectorAll('.flag-sector.open')].map(flag => flag.title.split(' · ')[0]).join(',') === 'A,B'`));
+  }
   if(mode==='ground'){
    if(map==='training')await client.evaluate(`window.sectorRenderReview.training(1)`);
    const before=await client.evaluate(`window.sectorRenderReview.survey(true).frames`);

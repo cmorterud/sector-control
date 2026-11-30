@@ -1,0 +1,11 @@
+{
+  "include": [
+    {"group": "verdun", "maps": "verdun", "timeout": 13},
+    {"group": "spring-offensive", "maps": "spring-offensive", "timeout": 13},
+    {"group": "gallipoli", "maps": "gallipoli", "timeout": 13},
+    {"group": "village-industrial", "maps": "village industrial", "timeout": 22},
+    {"group": "zeppelin-fort-vaux", "maps": "zeppelin fort-vaux", "timeout": 22},
+    {"group": "trenches-training", "maps": "trenches training", "timeout": 22},
+    {"group": "night-raid-headland", "maps": "night-raid headland", "timeout": 18}
+  ]
+}
