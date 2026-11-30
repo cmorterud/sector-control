@@ -38,7 +38,7 @@ export class ArtilleryMap {
   constructor(
     private game: () => Game,
     private call: (target: Vec & { area: true }, kind: MapCall) => void,
-    private exerciseTarget?: () => { at: Vec; mode?: "shell" | "gas" } | undefined,
+    private exerciseTarget?: () => { at: Vec; mode?: "shell" | "gas"; gridExercise?: boolean } | undefined,
     private deathLocation?: () => Vec | undefined,
   ) {
     this.panel.id = "tactical-map";
@@ -165,7 +165,7 @@ export class ArtilleryMap {
     if (artillery) this.grid.append(this.marker);
     this.grid.append(this.death);
     const exercise = this.exerciseTarget?.();
-    const focus = exercise?.mode ? exercise.at : { x: p.x + Math.sin(p.yaw) * 45, z: p.z - Math.cos(p.yaw) * 45 };
+    const focus = exercise?.mode && !exercise.gridExercise ? exercise.at : { x: p.x + Math.sin(p.yaw) * 45, z: p.z - Math.cos(p.yaw) * 45 };
     const area = playArea(g.map);
     const normalized = (v: number, span: number) => Math.max(0, Math.min(0.999, v / span + 0.5));
     this.cursor = { x: normalized(focus.x, area.width), z: normalized(focus.z, area.depth) };
@@ -231,13 +231,15 @@ export class ArtilleryMap {
       const exerciseMode = !!exercise && exercise.mode === this.mode;
       if(this.exerciseMarker){
         const area=playArea(g.map);
-        this.exerciseMarker.style.display=exercise?"":"none";
+        this.exerciseMarker.style.display=exercise&&!exercise.gridExercise?"":"none";
         if(exercise) this.exerciseMarker.setAttribute("transform",`translate(${exercise.at.x+area.width/2} ${exercise.at.z+area.depth/2})`);
       }
       this.modeButton.classList.toggle("exercise-mode", !!exercise?.mode && !exerciseMode);
       if (exercise?.mode) {
         const shells = exercise.mode === "gas" ? "Gas Shells" : "Artillery";
-        const intro = exerciseMode ? `Click highlighted sector ${exerciseSector} to fire.` : `Switch to ${shells} with F or the button below.`;
+        const intro = !exerciseMode ? `Switch to ${shells} with F or the button below.` :
+          exercise.gridExercise ? `Find grid ${exerciseSector}. The letter is the column and the number is the row.` :
+            `Click highlighted sector ${exerciseSector} to fire.`;
         if (this.intro.textContent !== intro) this.intro.textContent = intro;
         this.exerciseIntro = true;
       } else if(this.exerciseIntro) this.describe();
@@ -248,7 +250,7 @@ export class ArtilleryMap {
         b.setAttribute("aria-disabled", String(!!reason));
         b.title = reason ?? (this.mode === "flare" ? "Send a flare over this sector" : this.mode === "gas" ? "Fire gas shells into this sector" : "Request broad sector");
         b.classList.toggle("selected", sectors[i].name === selected.name);
-        b.classList.toggle("exercise-sector", exerciseMode && sectors[i].name === exerciseSector);
+        b.classList.toggle("exercise-sector", exerciseMode && !exercise?.gridExercise && sectors[i].name === exerciseSector);
       });
       const flare = this.mode === "flare", gas = this.mode === "gas", reason = this.reason({ ...selected, area: true });
       const ready = Math.max(

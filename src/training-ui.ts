@@ -1,9 +1,11 @@
 import {type TrainingSession} from "./training";
-import {demolitionMarks,movementMarks,trainingForwardZ,trainingStations} from "./training-map";
+import {demolitionMarks,movementMarks,trainingAid,trainingFinale,trainingForwardZ,trainingStations,trainingTank} from "./training-map";
 import {keyLabel,type ControlSettings,type ControlAction} from "./controls";
 import {dist,type Vec} from "./map";
 import {canDropEmptyFlame,flameRules} from "./flamethrower";
-import {masked} from "./gas";
+import {cloudPosition,masked} from "./gas";
+import {artillerySector} from "./artillery-sectors";
+import {activeTank,crewTank} from "./tanks";
 import {weaponProfile} from "./weapons";
 import {dominationRules,flagOccupant} from "./domination";
 import type {Game} from "./simulation";
@@ -59,6 +61,20 @@ export function trainingCue(session:TrainingSession,g:Game):TrainingCue|undefine
     case "tree": return {at:demolitionMarks.tree,label:"Marked pine",height:7.8};
     case "crater": return {at:demolitionMarks.crater,label:"Crater practice area",radius:2.5};
     case "gasCall": case "gasLand": return {at:s.target,label:"Gas target sector",radius:3.5};
+    case "gasExposure": {
+      const cloud=session.gasCloud(g);
+      return cloud && {at:cloudPosition(cloud,g.tick),label:"Gas crossing",radius:4};
+    }
+    case "firstAid": return {at:trainingAid,label:"Aid post",radius:1.8};
+    case "tankBoard": case "tankSteer": case "tankDrive": case "tankFire": case "tankExit": {
+      const tank=activeTank(g,p.team);
+      if(p.tank===undefined) return tank && {at:tank,label:tank.name,height:3};
+      if(goal==="tankSteer") return {at:trainingTank.steeringGate,label:"Steering gate",radius:3};
+      if(goal==="tankDrive") return {at:trainingTank.firingBay,label:"Firing bay",radius:3};
+      if(goal==="tankFire") return {at:s.target,label:"Cannon target",height:3.1,radius:3};
+      return;
+    }
+    case "prepareAssault": case "advanceAssault": return {at:trainingFinale.approach,label:"Squad approach",radius:2.4};
     case "capture": return {at:g.sectors[0],label:g.sectors[0].owner===p.team?"Secured flag C":"Capture flag C",height:3,radius:dominationRules.radius};
   }
   const target=g.players.filter(q=>q.team==="red" && q.hp>0 && session.active.has(q.id))
@@ -132,7 +148,7 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
       "Wait for the smoke to bloom." : "Press {smoke} to throw smoke into the lane.";break;
     case "thrust": instruction=distance>2?"Close in on the highlighted target.":"Press {melee} to thrust with your bayonet.";break;
     case "charge": instruction=distance<4?"Use {backward} to back up and leave room for a run-up.":"Sprint toward the target. Press {melee} when the charge prompt appears. In battle, {whistle} calls nearby riflemen to charge with you.";break;
-    case "call": instruction="Press {tactical} and select the highlighted sector to call artillery.";break;
+    case "call": instruction=`Press {tactical}. Find grid ${artillerySector(g.map,session.station.target).name} to call artillery on the target house.`;break;
     case "impact": instruction="Stay back and watch for the shells to land.";break;
     case "breach": instruction="Press {tactical} and shell the highlighted house to breach a wall.";break;
     case "tree": instruction="Press {tactical} and shell the marked pine.";break;
@@ -141,6 +157,22 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
     case "gasMask": instruction=masked(p,g.tick)?"Press {mask} to remove the mask, then put it back on.":
       p.gasMask?.worn?"Wait for the mask to seal.":"Press {mask} to put on your gas mask.";break;
     case "gasLand": instruction="Stay here and watch the marked sector for the gas cloud.";break;
+    case "gasExposure": instruction=masked(p,g.tick) ? "Walk into the marked cloud. The mask reduces gas damage." :
+      "Put on your mask with {mask} and wait for it to seal before entering.";break;
+    case "firstAid": instruction=distance>1.8 ? "Leave the cloud and go to the marked aid post." :
+      "Press {interact} to use the health pack. Health does not regenerate on its own.";break;
+    case "tankBoard": case "tankSteer": case "tankDrive": case "tankFire": case "tankExit": {
+      const tank=crewTank(g,p);
+      if(!tank) instruction=activeTank(g,p.team) ? "Approach the marked tank and press {interact} to take command." :
+        "Open the Training menu with Escape and reset the exercise to replace the tank.";
+      else if(goal==="tankSteer") instruction="Use {forward}/{backward} to drive and {left}/{right} to steer through the marked gate.";
+      else if(goal==="tankDrive") instruction="Follow the marked track to the firing bay. Stay on level ground to avoid ditching.";
+      else if(goal==="tankFire") instruction="Aim to the side at the marked target and hold RMB to fire the Mark IV’s main gun.";
+      else instruction="Stop and press {interact} to climb out.";
+      break;
+    }
+    case "prepareAssault": instruction="Screen the marked approach with {smoke}, or use {tactical} to call artillery on flag C.";break;
+    case "advanceAssault": instruction="Move to the marked approach to advance with your squad.";break;
     case "reaction": instruction="Fire close to an enemy to make them take cover.";break;
     case "defeat": instruction=`Help your squad defeat two opponents (${Math.min(2,p.kills)}/2).`;break;
     case "clear": instruction="Clear the remaining defenders near flag C.";break;

@@ -1,13 +1,14 @@
 import {describe,it,expect} from "vitest";
 import {Game,TestCollision,idle,type Command} from "./simulation";
-import {trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks,trainingRoutes,trainingTrenchExit,trainingInstructor} from "./training-map";
+import {trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks,trainingRoutes,trainingTrenchExit,trainingInstructor,trainingAid,trainingTank,trainingFinale} from "./training-map";
 import {TrainingSession,trainingLessons} from "./training";
 import {blocked,dist,mantleLanding,groundHeight} from "./map";
 import {artilleryExplosionProfile} from "./destruction";
 import {trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
 import {freshControls} from "./controls";
 import {trainingMarkerPosition} from "./training-markers";
-import {gasStrikeRules,gasRules} from "./gas";
+import {cloudPosition,gasStrikeRules,gasRules} from "./gas";
+import {crewTank,nearbyTank} from "./tanks";
 import {artillerySector} from "./artillery-sectors";
 import {placementFor} from "./emplacements";
 import {architecturePieces} from "./architecture-geometry";
@@ -19,7 +20,7 @@ function freePractice(){
 }
 function exercise(index=0,session=freePractice()){
   session.select(index);
-  const g=new Game(new TestCollision(trainingMap),true,1,12345,undefined,{map:trainingMap,teamSize:4,ambientArtillery:false});
+  const g=new Game(new TestCollision(trainingMap),true,1,12345,undefined,{map:trainingMap,teamSize:4,ambientArtillery:false,tanks:session.id==="tank"});
   session.begin(g);
   const step=(input:Partial<Command>={},ticks=1)=>{for(let n=0;n<ticks;n++){const c={...idle(),firstPerson:true,...input};g.step(c);session.observe(g,c);}};
   const fireAt=(id=4)=>{
@@ -50,8 +51,8 @@ function followRoute({g,p,session,step}:ReturnType<typeof exercise>){
 }
 
 describe("training grounds",()=>{
-  it("has nine safe checkpoints, usable numbered boards and a real low wall to mantle",()=>{
-    expect(new Set(trainingStations.map(s=>s.id)).size).toBe(9);
+  it("has ten safe checkpoints, usable numbered boards and a real low wall to mantle",()=>{
+    expect(new Set(trainingStations.map(s=>s.id)).size).toBe(10);
     expect(trainingRoutes).toHaveLength(trainingStations.length-1);
     expect(trainingMap.boxes.length).toBeLessThan(1500);
     for(const s of trainingStations){
@@ -230,18 +231,19 @@ describe("training grounds",()=>{
     expect(trainingMap.boxes.some(b=>b.id===wall.id)).toBe(true);expect(p.hp).toBeGreaterThan(0);
   });
   it("activates real friendly and enemy AI only for combat exercises",()=>{
-    const {g,step}=exercise(7);let shots=0,reactions=0;
+    const {g,step}=exercise(8);let shots=0,reactions=0;
     for(let n=0;n<240&&(!shots||!reactions);n++){step();shots+=g.events.filter(e=>e.type==="fire"&&e.actor!==0).length;reactions+=g.events.filter(e=>e.type==="combatReaction"||e.type==="reactionCover").length;}
     expect(g.players.filter(p=>p.team==="blue"&&p.id!==0&&p.hp>0).length).toBeGreaterThan(0);
     expect(shots).toBeGreaterThan(0);expect(reactions).toBeGreaterThan(0);
   });
   it.each(["stays inside", "steps out before capture", "enters after capture"])(
     "finishes on the tick both flag requirements are met when the player %s", (route) => {
-    const {g,p,step,done,session}=exercise(8,new TrainingSession());
+    const {g,p,step,done,session}=exercise(9,new TrainingSession());
     const flag=g.sectors[0], spawn={x:p.x,y:p.y,z:p.z};
     const inZone={x:flag.x,z:flag.z,y:groundHeight(flag.x,flag.z,g.map)};
     g.commandOverride=()=>idle();
     const settings=freshControls();
+    done.add("prepareAssault");done.add("advanceAssault");
     expect(trainingPrompt(session,g,settings)).toContain("Clear the remaining defenders");
     for(const q of g.players.slice(4))if(q.hp>0)g.explode({x:q.x,y:q.y+.5,z:q.z},0,"blue",{...artilleryExplosionProfile,radius:2,damage:1000,partialCover:false,structuralRadius:0,craterRadius:0,terrainReach:0});
     step();
@@ -273,13 +275,14 @@ describe("training grounds",()=>{
   });
 
   it("clears the player's prior flag entry when the capture exercise is replayed",()=>{
-    const {g,p,session,step}=exercise(8,new TrainingSession());
+    const {g,p,session,step}=exercise(9,new TrainingSession());
     const flag=g.sectors[0];
     Object.assign(p,{x:flag.x,z:flag.z,y:groundHeight(flag.x,flag.z,g.map)});
     step();
 
-    session.select(8,true);
-    const replay=exercise(8,session);
+    session.select(9,true);
+    const replay=exercise(9,session);
+    replay.done.add("prepareAssault");replay.done.add("advanceAssault");
     for(const defender of replay.g.players.slice(4)) defender.hp=0;
     Object.assign(replay.g.sectors[0],{owner:"blue",control:1});
     replay.step();
@@ -293,7 +296,7 @@ describe("training grounds",()=>{
     p.inventory!.primary.ammo=0;p.inventory!.sidearm.ammo=0;step({equip:"sidearm"});session.resupply(g);
     expect(p.inventory!.primary.ammo).toBe(10);expect(p.inventory!.sidearm.ammo).toBe(6);
     Object.assign(p,{x:41,z:24});expect(session.interaction(g)).toBe(3);
-    expect(()=>session.select(-1)).toThrow();expect(()=>session.select(9)).toThrow();
+    expect(()=>session.select(-1)).toThrow();expect(()=>session.select(10)).toThrow();
   });
   it("guides movement through real checkpoints, then opens the next station from the finish",()=>{
     const exerciseState=exercise(0,new TrainingSession());
@@ -372,7 +375,7 @@ describe("training grounds",()=>{
     expect(kit.carrier).toBeNull();
   });
   it("requires a gas call on the marked sector, then a properly sealed mask and that strike landing",()=>{
-    const {g,session,step,done}=exercise(6,new TrainingSession());
+    const {g,p,session,step,done}=exercise(6,new TrainingSession());
     const target=artillerySector(g.map,session.station.target);
     const gasStrike={...target,area:true as const};
     step({gasMask:true});step({},gasRules.donTicks+1);
@@ -386,14 +389,27 @@ describe("training grounds",()=>{
     expect(done.has("gasMask")).toBe(false);
     step();expect(session.nextGoal).toBe("gasLand");
     step({},gasStrikeRules.flightTicks);
+    expect(session.nextGoal).toBe("gasExposure");
+    expect(p.hp).toBe(100);
+    Object.assign(p,cloudPosition(session.gasCloud(g)!,g.tick));
+    step({},gasStrikeRules.grow);
+    expect(p.hp).toBeLessThan(100);
+    expect(session.nextGoal).toBe("firstAid");
+    step({interact:true});
+    expect(session.passed).toBe(false);
+    Object.assign(p,trainingAid);
+    step({interact:true});
+    expect(p.hp).toBe(100);
     expect(session.passed).toBe(true);
     expect(session.interaction(g)).toBeNull();
     expect(session.advanceRoute(g)).toBeNull();
-    expect(trainingPrompt(session,g,freshControls())).toContain("Follow the marked route to Squad exercise");
+    expect(trainingPrompt(session,g,freshControls())).toContain("Follow the marked route to Tank handling");
   });
   it.each(trainingRoutes.slice(1).map((_,i)=>i+1))("walks the prepared route from station %i into the next exercise", index=>{
     const state=exercise(index,new TrainingSession());
     const {session,g,p}=state;
+    if(session.id==="gas") Object.assign(p,trainingAid);
+    if(session.id==="tank") Object.assign(p,{x:trainingTank.firingBay.x+3,z:trainingTank.firingBay.z});
     if(session.id==="bayonet" || session.id==="squad"){
       const at=session.station.target;
       Object.assign(p,{...at,y:groundHeight(at.x,at.z,g.map)});
@@ -406,8 +422,10 @@ describe("training grounds",()=>{
 
     const arrival={x:p.x,z:p.z,yaw:p.yaw,pitch:-.16};
     session.select(index+1);
-    session.begin(g,arrival);
-    expect(p).toMatchObject(arrival);
+    const arrivalGame=new Game(new TestCollision(trainingMap),true,1,12345,undefined,
+      {map:trainingMap,teamSize:4,ambientArtillery:false,tanks:session.id==="tank"});
+    session.begin(arrivalGame,arrival);
+    expect(arrivalGame.players[0]).toMatchObject(arrival);
     expect(session.routePoint).toBeUndefined();
     expect(session.nextGoal).toBe(trainingLessons[index+1][0]);
   });
@@ -426,6 +444,85 @@ describe("training grounds",()=>{
     expect(session.advanceRoute(g)).toBeNull();
     Object.assign(p,{x:entry.x-7,z:entry.z});
     expect(session.interaction(g)).toBe(2);
+  });
+
+  it("boards the Mark IV, drives both waypoints, hits the marked target and dismounts",()=>{
+    const {g,p,session,step}=exercise(7,new TrainingSession());
+    const tank=g.tanks.list[0];
+    expect(g.tanks.list).toHaveLength(1);
+    Object.assign(p,{x:tank.x+2.8,z:tank.z});
+    expect(nearbyTank(g,p)).toBe(tank);
+    step({interact:true});
+    expect(crewTank(g,p)).toBe(tank);
+
+    for(const at of [trainingTank.steeringGate,trainingTank.firingBay]){
+      for(let tick=0;tick<450 && dist(tank,at)>=2.8;tick++){
+        const yaw=Math.atan2(at.x-tank.x,tank.z-at.z);
+        const off=Math.atan2(Math.sin(yaw-tank.yaw),Math.cos(yaw-tank.yaw));
+        step({drive:{throttle:Math.abs(off)>.5?0:1,turn:Math.max(-1,Math.min(1,off*2.5))},yaw});
+      }
+      expect(dist(tank,at),JSON.stringify({at,x:tank.x,z:tank.z,yaw:tank.yaw,state:tank.state})).toBeLessThan(2.8);
+    }
+    expect(session.nextGoal).toBe("tankFire");
+    const target=session.station.target;
+    const yaw=Math.atan2(target.x-tank.x,tank.z-target.z);
+    const pitch=Math.atan2(1.4-tank.y-4.4,dist(tank,target));
+    const impacts=[];
+    for(let n=0;n<90&&session.nextGoal==="tankFire";n++){
+      step({aim:true,yaw,pitch});
+      impacts.push(...g.events.filter(event=>event.type==="grenadeExplosion"));
+    }
+    expect(session.nextGoal,JSON.stringify({yaw,pitch,tankYaw:tank.yaw,clear:tank.cannon.clear,ammo:tank.cannon.ammo,impacts})).toBe("tankExit");
+    step({interact:true});
+    expect(crewTank(g,p)).toBeUndefined();
+    expect(session.passed).toBe(true);
+  });
+
+  it("holds both squads until real smoke screens the marked approach and the player reaches it",()=>{
+    const {g,p,session,step}=exercise(9,new TrainingSession());
+    step({},80);
+    expect(session.nextGoal).toBe("prepareAssault");
+    expect(g.players[1].x).toBe(session.station.x-4);
+    Object.assign(p,{...trainingFinale.approach,z:trainingFinale.approach.z+6});
+    step({smoke:true,pitch:-.15});
+    step({},110);
+    expect(session.nextGoal).toBe("advanceAssault");
+    Object.assign(p,trainingFinale.approach);
+    step();
+    expect(session.nextGoal).toBe("clear");
+  });
+
+  it("credits only the requested tactical-map grid on the fire-support lesson",()=>{
+    const wrong=exercise(4,new TrainingSession());
+    const correct=exercise(4,new TrainingSession());
+    const target=correct.session.station.target;
+    const grid=artillerySector(correct.g.map,target);
+    expect(trainingPrompt(correct.session,correct.g,freshControls())).toContain(grid.name);
+    wrong.step({artillery:{x:grid.x-15,z:grid.z,area:true}});
+    expect(wrong.g.events.some(event=>event.type==="artilleryCall")).toBe(true);
+    expect(wrong.session.nextGoal).toBe("call");
+    correct.step({artillery:{...grid,area:true}});
+    expect(correct.session.nextGoal).toBe("impact");
+    correct.step({},300);
+    expect(correct.session.passed).toBe(true);
+  });
+
+  it("allows another gas strike when the cloud fades before exposure",()=>{
+    const {g,session,step}=exercise(6,new TrainingSession());
+    const gasStrike={...artillerySector(g.map,session.station.target),area:true as const};
+    step({gasStrike,gasMask:true});
+    step({},gasStrikeRules.flightTicks+gasStrikeRules.lifetime);
+    expect(session.nextGoal).toBe("gasCall");
+    step({gasStrike});
+    expect(session.nextGoal).toBe("gasMask");
+  });
+
+  it("lets fire support prepare the final assault after actual impact",()=>{
+    const {g,session,step}=exercise(9,new TrainingSession());
+    step({artillery:{...artillerySector(g.map,session.station.target),area:true}});
+    expect(session.nextGoal).toBe("prepareAssault");
+    step({},220);
+    expect(session.nextGoal).toBe("advanceAssault");
   });
 
   it("adds quiet wind and birds to the camp without battlefield ambience",()=>{

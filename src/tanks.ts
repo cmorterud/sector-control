@@ -212,7 +212,7 @@ export const machineGunMounts: Record<TankModel, GunMount[]> = {
 
 export function createTanks(g: Game, enabled: boolean, hurt: Hurt, destroy: TankState["destroy"]): TankState {
   const state: TankState = {
-    enabled: enabled && supportsTanks(g.map),
+    enabled: enabled && (supportsTanks(g.map) || g.map.id === "training"),
     list: [],
     shells: [],
     sequence: 0,
@@ -370,26 +370,30 @@ function spawnTank(g: Game, team: Team) {
     const pose = tankPose(g.map, c.x, c.z, yaw);
     if (Math.abs(pose.pitch) > 0.15 || Math.abs(pose.roll) > 0.15 || pose.gap > 0.6) continue;
     if (obstacle(g, undefined, c.x, c.z, yaw, pose.y)) continue;
-    const { model, name } = tankModelFor(g.map, team);
-    const weaponId = weaponStats.find(w => w.role === "emplaced" && w.faction === factionFor(g.map, team))?.name ?? "Vickers";
-    const tank: Tank = {
-      id: ++g.tanks.sequence, team, model, name,
-      x: c.x, y: pose.y, z: c.z, yaw, pitch: pose.pitch, roll: pose.roll,
-      previous: { x: c.x, y: pose.y, z: c.z, yaw, pitch: pose.pitch, roll: pose.roll },
-      speed: 0, travel: 0, hp: tankRules.hp, state: "mobile", until: 0, gap: 0, splash: 0,
-      aimYaw: yaw, aimPitch: 0, aim: { ...toWorld({ x: c.x, z: c.z, yaw }, 30, 0), y: pose.y + 1.3 },
-      mg: { ammo: tankRules.mgBelt, reserve: tankRules.mgReserve, nextShot: 0, reloadAt: 0, weaponId, mount: -1 },
-      cannon: { ammo: tankRules.cannonAmmo, nextShot: 0, held: false, refused: -1, firedAt: -1, muzzle: { x: c.x, y: pose.y, z: c.z }, clear: true },
-      bot: { nextPlan: 0, target: -1, nextScan: 0, check: { x: c.x, z: c.z, tick: g.tick }, reverseUntil: 0, turn: 1, nextSteer: 0 },
-    };
-    g.tanks.list.push(tank);
-    g.tanks.fillAt[team] = g.tick;
-    g.emit({ type: "tank", tank: tank.id, team, phase: "spawn", at: { x: tank.x, y: tank.y, z: tank.z } });
-    // Clear soldiers standing where it arrived.
-    for (const p of g.players) if (p.hp > 0 && p.tank === undefined) pushOut(g, tank, p, false);
-    return tank;
+    return deployTank(g, team, c, yaw, pose);
   }
   return undefined;
+}
+
+export function deployTank(g: Game, team: Team, c: Vec, yaw: number, pose = tankPose(g.map, c.x, c.z, yaw)) {
+  const { model, name } = tankModelFor(g.map, team);
+  const weaponId = weaponStats.find(w => w.role === "emplaced" && w.faction === factionFor(g.map, team))?.name ?? "Vickers";
+  const tank: Tank = {
+    id: ++g.tanks.sequence, team, model, name,
+    x: c.x, y: pose.y, z: c.z, yaw, pitch: pose.pitch, roll: pose.roll,
+    previous: { x: c.x, y: pose.y, z: c.z, yaw, pitch: pose.pitch, roll: pose.roll },
+    speed: 0, travel: 0, hp: tankRules.hp, state: "mobile", until: 0, gap: 0, splash: 0,
+    aimYaw: yaw, aimPitch: 0, aim: { ...toWorld({ x: c.x, z: c.z, yaw }, 30, 0), y: pose.y + 1.3 },
+    mg: { ammo: tankRules.mgBelt, reserve: tankRules.mgReserve, nextShot: 0, reloadAt: 0, weaponId, mount: -1 },
+    cannon: { ammo: tankRules.cannonAmmo, nextShot: 0, held: false, refused: -1, firedAt: -1, muzzle: { x: c.x, y: pose.y, z: c.z }, clear: true },
+    bot: { nextPlan: 0, target: -1, nextScan: 0, check: { x: c.x, z: c.z, tick: g.tick }, reverseUntil: 0, turn: 1, nextSteer: 0 },
+  };
+  g.tanks.list.push(tank);
+  g.tanks.fillAt[team] = g.tick;
+  g.emit({ type: "tank", tank: tank.id, team, phase: "spawn", at: { x: tank.x, y: tank.y, z: tank.z } });
+  // Clear soldiers standing where it arrived.
+  for (const p of g.players) if (p.hp > 0 && p.tank === undefined) pushOut(g, tank, p, false);
+  return tank;
 }
 
 export const crewTank = (g: Game, p: Soldier) =>
@@ -1011,7 +1015,7 @@ export function advanceTanks(g: Game) {
   const state = g.tanks;
   if (!state?.enabled) return;
   for (const team of ["blue", "red"] as const)
-    if (!activeTank(g, team) && g.tick >= state.nextSpawn[team]) {
+    if (g.map.id !== "training" && !activeTank(g, team) && g.tick >= state.nextSpawn[team]) {
       state.nextSpawn[team] = g.tick + 150;
       spawnTank(g, team);
     }

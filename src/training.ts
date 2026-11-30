@@ -1,4 +1,6 @@
-import { masked } from "./gas";
+import {cloudExposure, masked} from "./gas";
+import {artillerySector} from "./artillery-sectors";
+import {crewTank, deployTank, tankRules} from "./tanks";
 import { dropFlame, flameRules } from "./flamethrower";
 import { resupplyEmplacement } from "./emplacements";
 import {Game, idle, botCommand, type Soldier, type Command, type Event} from "./simulation";
@@ -9,7 +11,7 @@ import {soldierHealth} from "./weapon-stats";
 import {flagOccupant} from "./domination";
 import {smokeRules} from "./smoke";
 import {trainingStations, trainingForwardZ, trainingYaw, movementMarks, demolitionMarks,
-  trainingInstructor, trainingRoutes, trainingTrenchExit, type TrainingStationId} from "./training-map";
+  trainingAid, trainingFinale, trainingInstructor, trainingRoutes, trainingTank, trainingTrenchExit, type TrainingStationId} from "./training-map";
 
 export type TrainingArrival = Pick<Soldier,"x"|"z"|"yaw"|"pitch">;
 
@@ -17,7 +19,9 @@ export const trainingLessons = [
   ["walk","sprint","crouch","hop","mantle","view","step"],
   ["rifle","reload","scope","machineGun","pistol","flame","semi","deployGun","fireGun","reloadGun","packGun"],
   ["grenade","smoke"], ["thrust","charge"], ["call","impact"],
-  ["breach","tree","crater"], ["gasCall","gasMask","gasLand"], ["reaction","defeat"], ["clear","capture"],
+  ["breach","tree","crater"], ["gasCall","gasMask","gasLand","gasExposure","firstAid"],
+  ["tankBoard","tankSteer","tankDrive","tankFire","tankExit"], ["reaction","defeat"],
+  ["prepareAssault","advanceAssault","clear","capture"],
 ] as const;
 export type TrainingGoal = typeof trainingLessons[number][number];
 const drillKits: Partial<Record<TrainingGoal, Loadout>> = {
@@ -40,6 +44,7 @@ export class TrainingSession {
   private crouchedForDrill=false;
   private reloadingRifle=false;
   private enteredCaptureZone=false;
+  private assaultMission?:number;
   private route?: {points:readonly Vec[]; index:number};
   get routePoint(){
     const at=this.route?.points[this.route.index];
@@ -91,10 +96,14 @@ export class TrainingSession {
   artilleryTarget(){
     if(this.free) return this.station.target;
     if(this.route) return undefined;
-    if(this.id==="artillery" || this.id==="gas") return this.station.target;
+    if(this.id==="artillery" || (this.id==="gas" && this.nextGoal==="gasCall") ||
+      (this.id==="finale" && this.nextGoal==="prepareAssault")) return this.station.target;
     const goal=this.nextGoal;
     if(this.id==="destruction" && (goal==="breach" || goal==="tree" || goal==="crater")) return demolitionMarks[goal];
     return undefined;
+  }
+  gasCloud(g:Game){
+    return g.gas.clouds.find(cloud=>cloud.id===this.gasDrill?.id);
   }
   private place(g:Game,p:Soldier,at:Vec,yaw=0){
     let safe={x:at.x,z:at.z};
@@ -106,9 +115,9 @@ export class TrainingSession {
   }
   begin(g:Game,arrival?:TrainingArrival){
     this.active.clear();this.shots.clear();this.previous=undefined;this.gasDrill=undefined;
-    this.enteredCaptureZone=false;this.route=undefined;this.resetDrill();
+    this.enteredCaptureZone=false;this.assaultMission=undefined;this.route=undefined;this.resetDrill();
     const s=this.station,p=g.players[0];
-    if(this.id==="gas" && !this.passed){
+    if((this.id==="gas" || this.id==="tank") && !this.passed){
       this.progress[this.lesson].clear();
     }
     this.equip(p);this.place(g,p,arrival??s,arrival?.yaw??trainingYaw(s));
@@ -126,7 +135,8 @@ export class TrainingSession {
       equipLoadout(instructor,"rifleman","service");
       instructor.protectedUntil=Infinity;
     }
-    for(let n=0;n<(this.id==="movement"||this.id==="artillery"||this.id==="destruction"||this.id==="gas"?0:3);n++){
+    if(this.id==="tank") deployTank(g,"blue",trainingTank.spawn,0);
+    for(let n=0;n<(combat||this.id==="weapons"||this.id==="grenades"||this.id==="bayonet"?3:0);n++){
       const q=g.players[4+n];
       const at=this.lesson===3?{x:s.x+(n===2?5:0),z:s.z-[4,16,23][n]}:
         {x:s.target.x+(n-1)*5,z:this.lesson===1&&n===2?s.z-40:s.target.z-(n===1?forward*4:0)};
@@ -151,7 +161,10 @@ export class TrainingSession {
   }
   command(g:Game,p:Soldier):Command {
     if(!this.active.has(p.id))return {...idle(),yaw:p.yaw};
-    if(this.combat)return this.route ? {...idle(),yaw:p.yaw} : botCommand(g,p);
+    if(this.combat){
+      const holdAssault=this.id==="finale" && !this.free && !this.progress[this.lesson].has("advanceAssault");
+      return this.route || holdAssault ? {...idle(),yaw:p.yaw} : botCommand(g,p);
+    }
     const moving=this.lesson===1&&p.id===6;
     const home=this.active.get(p.id)!;
     return {...idle(),yaw:trainingYaw(this.station)+Math.PI,...(moving?{x:Math.cos(g.tick/100)*.65,z:(home.z-p.z)*.4}: {})};
@@ -187,7 +200,7 @@ export class TrainingSession {
       const inTrench=this.id==="movement" && p.y<-.25 && dist(p,movementMarks.trench)<7;
       this.route={points:inTrench?[...trainingTrenchExit,...road]:road,index:0};
     }
-    if(p.hop || p.fall || p.mantle || p.mountedGun!==undefined) return null;
+    if(p.hop || p.fall || p.mantle || p.mountedGun!==undefined || p.tank!==undefined) return null;
     if(dist(p,trainingStations[next])<=1.8) return next;
     const point=this.routePoint;
     if(point && dist(p,point.at)<=point.radius) this.route.index++;
@@ -197,7 +210,7 @@ export class TrainingSession {
     const p=g.players[0],done=this.progress[this.lesson],goal=this.nextGoal;
     // Targets and terrain can change irreversibly within one explosion. Preserve
     // combined credit there while walking and weapon handling teach one input at a time.
-    const ordered=!this.free && this.lesson<=4;
+    const ordered=!this.free && (this.lesson<=4 || this.id==="tank");
     const credit=(action:TrainingGoal)=>{
       if((!ordered || action===goal) && this.goals.includes(action)) done.add(action);
     };
@@ -246,17 +259,40 @@ export class TrainingSession {
       if(e.type==="impact"&&e.actor===0){if(e.hit&&e.target!==null&&g.players[e.target]?.team==="red"){const shot=this.shots.get(e.projectile);if(shot)credit(shot);}this.shots.delete(e.projectile);}
       if(e.type==="damage"&&e.kind==="flame"&&e.source===0&&g.players[e.actor]?.team==="red") credit("flame");
       if(e.type==="grenadeExplosion"&&e.actor===0&&dist(e.at,this.station.target)<9) credit("grenade");
-      if(e.type==="smokeBloom"&&e.actor===0) credit("smoke");
+      if(e.type==="smokeBloom"&&e.actor===0){
+        credit("smoke");
+        if(dist(e.at,trainingFinale.approach)<9) credit("prepareAssault");
+      }
       if(e.type==="melee"&&e.actor===0&&e.phase==="strike"&&e.damage&&e.target!==null&&e.kind!=="butt") credit(e.kind==="charge"?"charge":"thrust");
-      if(e.type==="artilleryCall"&&e.actor===0&&dist(e.target,this.station.target)<14) credit("call");
-      if(e.type==="artilleryImpact"&&e.actor===0&&dist(e.at,this.station.target)<22) credit("impact");
+      if(e.type==="artilleryCall" && e.actor===0 &&
+        artillerySector(g.map,e.target).name===artillerySector(g.map,this.station.target).name) {
+        credit("call");
+        if(this.id==="finale") this.assaultMission=e.mission;
+      }
+      if(e.type==="artilleryImpact"&&e.actor===0){
+        if(dist(e.at,this.station.target)<22) credit("impact");
+        if(this.assaultMission!==undefined && e.mission===this.assaultMission) credit("prepareAssault");
+      }
+      if(e.type==="tank" && e.actor===0){
+        if(e.phase==="board") credit("tankBoard");
+        if(e.phase==="exit") credit("tankExit");
+      }
+      if(e.type==="grenadeExplosion" && e.actor===0 && e.grenade<0 &&
+        dist(e.at,this.station.target)<5) credit("tankFire");
       if(e.type==="gasStrike" && e.actor===0 && this.id==="gas"){
         if(e.phase==="call" && !done.has("gasCall") && dist(e.at,this.station.target)<8){
           this.gasDrill={id:e.cloud,calledAt:g.tick};
           credit("gasCall");
         }
         if(e.phase==="land" && e.cloud===this.gasDrill?.id) credit("gasLand");
+        if(e.phase==="end" && e.cloud===this.gasDrill?.id && !done.has("gasExposure")){
+          done.clear();
+          this.gasDrill=undefined;
+        }
       }
+      if(e.type==="damage" && e.actor===0 && e.kind==="gas" && this.id==="gas" &&
+        this.gasDrill && done.has("gasLand") && masked(p,g.tick) &&
+        cloudExposure(g,p)?.cloud.id===this.gasDrill.id) credit("gasExposure");
       if(e.type==="destruction"&&e.actor===0){
         if(e.change.objects.some(o=>o.stage===2&&o.id.startsWith("village-demolition-house-"))) credit("breach");
         if(e.change.objects.some(o=>o.stage===2&&o.id==="training-demo-tree")) credit("tree");
@@ -269,8 +305,24 @@ export class TrainingSession {
       p.weapon==="serviceRifle" && p.ammo===weaponProfile(p).magazine) credit("reload");
     if(p.kills>=2) credit("defeat");
     if(this.id==="gas" && p.hp>0 && this.gasDrill && (p.gasMask?.since??-1)>=this.gasDrill.calledAt && masked(p,g.tick)) credit("gasMask");
+    if(this.id==="gas" && done.has("gasExposure") && goal==="firstAid" && p.hp>0 &&
+      input.interact && dist(p,trainingAid)<1.8){
+      p.hp=soldierHealth;
+      p.recentDamage=[];
+      credit("firstAid");
+    }
+    if(this.id==="tank"){
+      const tank=crewTank(g,p);
+      if(tank && dist(tank,trainingTank.steeringGate)<3) credit("tankSteer");
+      if(tank && dist(tank,trainingTank.firingBay)<3) credit("tankDrive");
+      if(tank && goal==="tankFire" && !tank.cannon.ammo) tank.cannon.ammo=tankRules.cannonAmmo;
+      if(goal==="tankBoard" && tank) credit("tankBoard");
+    }
     if(this.id==="finale"){
-      if([...this.active.keys()].every(id=>g.players[id].team!=="red" || g.players[id].hp<=0)) credit("clear");
+      if(done.has("prepareAssault") && p.hp>0 && !p.hop && !p.fall && !p.mantle &&
+        dist(p,trainingFinale.approach)<2.4) credit("advanceAssault");
+      if(this.free){credit("prepareAssault");credit("advanceAssault");}
+      if((this.free || done.has("advanceAssault")) && [...this.active.keys()].every(id=>g.players[id].team!=="red" || g.players[id].hp<=0)) credit("clear");
       const flag=g.sectors[0];
       if(!this.enteredCaptureZone && flagOccupant(g,p,flag)) this.enteredCaptureZone=true;
       if(done.has("clear") && this.enteredCaptureZone && flag.owner===p.team) credit("capture");
@@ -284,12 +336,14 @@ export class TrainingSession {
       }
     }
     if(!this.free && p.hp>0 && !this.passed){
+      if(this.id==="finale" && !done.has("prepareAssault") && !p.smokes && !p.throwAction &&
+        !g.grenades.some(q=>q.actor===0 && q.kind==="smoke")) p.smokes=smokeRules.perSpawn;
       // Refill exhausted drill supplies after their last throw or barrage has resolved.
       if(this.lesson===2 && !p.throwAction && !g.grenades.some(q=>q.actor===0)){
         if(this.nextGoal==="grenade" && !p.grenades) p.grenades=3;
         if(this.nextGoal==="smoke" && !p.smokes) p.smokes=smokeRules.perSpawn;
       }
-      if((this.id==="artillery" || this.id==="destruction" || (this.id==="gas" && !done.has("gasCall"))) &&
+      if((this.id==="artillery" || this.id==="destruction" || (this.id==="gas" && !done.has("gasCall")) || (this.id==="finale" && !done.has("prepareAssault"))) &&
          !g.artillery.missions.some(m=>m.team==="blue") && !g.gas.clouds.length) g.artillery.readyAt.blue=g.tick;
       if(this.nextGoal==="flame"){
         const kit=g.flames.kits[0];
