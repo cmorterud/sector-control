@@ -30,3 +30,17 @@ Range opponents stay passive; one target moves using ordinary movement. The last
 `TrainingSession` owns scenario setup and completion recognition outside the normal match rules. A scenario command callback supplies passive/moving targets or delegates to the real `botCommand`; ordinary matches have no override. Completion consumes real simulation events and state, including projectile impacts, reloads, stance changes, smoke, melee hits, artillery and structural changes. Idle time does not pass a lesson.
 
 The CI render matrix includes the camp. Overview views show its layout, and the ground views start the weapon exercise with real targets. Regression tests exercise all ten stations with actual simulation commands, explosions and AI, including negative cases for missed shots, firing flame into empty space and being absent from the captured flag. The hosted browser also sends normal keyboard/mouse events to check movement, crouch, view switching, aim/fire/reload, the tactical map, gas exposure and first aid, the transition to the tank yard, grid targeting, faction equipment and station selection. Software-rendered screenshots are visual evidence, not a hardware performance benchmark.
+
+## First-player playtest
+
+Use three people who have never played Sector Control. Start each on the same revision of the game's home page with a desktop keyboard and mouse. Give one instruction: **“Finish training, enter a live battle, and take an objective.”** Let the player choose their route and battlefield. Record which mode they enter: some modes have an elimination objective.
+
+For each session, record the build SHA, first station where the player stalls, what they tried, and whether they recovered unaided. Record whether they reached the debrief, entered a live battle, could explain its first objective in their own words, and contributed to it. If they stop early, record the last action and elapsed time. Ask what they expected to happen before offering help; mark subsequent progress as assisted.
+
+| Session | First stall and elapsed time | Recovery or hint | Debrief reached | Live map and mode | Player's description of objective | Outcome |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | | | | | | |
+| 2 | | | | | | |
+| 3 | | | | | | |
+
+Fix the earliest obstacle shared by two players, then repeat that section with a fresh player. Keep identifying details out of shared notes.
