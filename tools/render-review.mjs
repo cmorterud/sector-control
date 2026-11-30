@@ -16,6 +16,10 @@ const pickerMaps=maps.filter(id=>id!=='industrial');
 if(!maps.includes(map))throw Error('Unknown map');
 const dist=resolve(process.argv[3]??'dist'),out=resolve(process.argv[4]??`playtest-artifacts/render-${map}`);
 const visualOnly=process.env.REVIEW_VISUAL_ONLY==='1';
+// Gallipoli is a graybox. Its PR smoke check deploys at the beach and
+// exercises the first second of the opening phase in ground view.
+const gallipoliSmoke = map === 'gallipoli' && !visualOnly;
+const scenarioTicks = gallipoliSmoke ? 30 : 900;
 const armoryStats=process.env.REVIEW_ARMORY_STATS;
 const sitePath=process.env.PAGES_BASE_PATH??`/${process.env.GITHUB_REPOSITORY?.split('/')[1]??'sector-control'}/`;
 if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base path');
@@ -38,7 +42,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const base=process.env.REVIEW_BASE_URL??`http://127.0.0.1:${server.address().port}${sitePath}`;
 if(!base.endsWith('/')||!['https:','http:'].includes(new URL(base).protocol))throw Error('Invalid review URL');
 let browser,client,chromeLog='',armoryURL,published;
-const report={map,source:process.env.REVIEW_SOURCE_SHA??process.env.GITHUB_SHA??'local',scenarios:[],errors:[],note:visualOnly?'Fixed viewpoints at the start of the seeded match.':'Controlled snapshots advance 900 real simulation/presentation steps; software GPU displays checkpoints. Not a real-time FPS benchmark.'};
+const report={map,source:process.env.REVIEW_SOURCE_SHA??process.env.GITHUB_SHA??'local',scenarios:[],errors:[],note:visualOnly?'Fixed viewpoints at the start of the seeded match.':'Controlled snapshots advance real simulation/presentation steps; software GPU displays checkpoints. Not a real-time FPS benchmark.'};
 // Inspect the clean overview itself, so a black/flat canvas cannot pass merely
 // because the HUD and simulation continue running. Chrome emits 8-bit RGB(A).
 function overviewColors(png){
@@ -97,7 +101,7 @@ try {
  client.on('Network.loadingFailed',p=>{if(!p.canceled)report.errors.push(p.errorText);});
  await client.send('Runtime.enable');await client.send('Page.enable');await client.send('Network.enable');
  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
- for(const mode of ['overview','ground']) {
+ for(const mode of (gallipoliSmoke ? ['ground'] : ['overview','ground'])) {
   const query=new URLSearchParams({map,view:'first',autoplay:'',playtest:'',renderReview:'',video:'0',clip:'600',duration:'120',quality:process.env.REVIEW_QUALITY??'high'});if(mode==='overview')query.set('overview','');
   if(map==='fort-vaux'&&mode==='overview'&&!visualOnly&&!process.env.REVIEW_BASE_URL)query.delete('map');
   // Pages caches a page for up to ten minutes. Like the manifest request, ask
@@ -122,7 +126,7 @@ try {
    console.log(JSON.stringify({map,mode,stage:'waiting for Pages CDN',attempt,foreign}));
    await delay(5000);
   }
-  if(!visualOnly&&!process.env.REVIEW_BASE_URL&&mode==='overview') {
+  if(!visualOnly&&!process.env.REVIEW_BASE_URL&&(mode==='overview'||gallipoliSmoke)) {
    report.briefing=await client.evaluate(`(${checkBriefing})(${JSON.stringify(map)},${JSON.stringify(pickerMaps)},${!!published})`);
    if(map==='fort-vaux')await client.evaluate(`(()=>{
     const card=document.querySelector('[data-battlefield="fort-vaux"]');
@@ -138,6 +142,9 @@ try {
   if(map==='training')await client.evaluate(`(()=>{const s=document.createElement('style');s.textContent='.playtest{left:auto!important;right:20px!important}';document.head.append(s);})()`);
   const graphics=await client.evaluate(`(()=>{const c=document.querySelector('#game'),g=c.getContext('webgl2');if(!g)throw Error('No WebGL 2 context');const e=g.getExtension('WEBGL_debug_renderer_info');return {width:c.width,height:c.height,renderer:e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER)};})()`);
   await until(()=>client.evaluate(`window.sectorRenderReview?.state().frames>=2`));
+  if (!visualOnly && map === 'gallipoli' && mode === 'ground') {
+   await until(() => client.evaluate(`[...document.querySelectorAll('.flag-sector.open')].map(flag => flag.title.split(' · ')[0]).join(',') === 'A,B'`));
+  }
   if(mode==='ground'){
    if(map==='training')await client.evaluate(`window.sectorRenderReview.training(1)`);
    const before=await client.evaluate(`window.sectorRenderReview.survey(true).frames`);
@@ -181,7 +188,7 @@ try {
   }
   console.log(JSON.stringify({map,mode,stage:'intact-rendered'}));
   if(visualOnly)continue;
-  const advanced=await client.evaluate(`window.sectorRenderReview.advance(900)`);
+  const advanced=await client.evaluate(`window.sectorRenderReview.advance(${scenarioTicks})`);
   console.log(JSON.stringify({map,mode,stage:'battle-advanced',...advanced}));
   // Each flag's cloth must wear its state's dye: one dye per state, and no two states alike.
   // Builds from before the cloth flags have no such report and are skipped.
@@ -199,7 +206,7 @@ try {
   const log=await until(()=>client.evaluate(`(async()=>{const a=[...document.querySelectorAll('.playtest a')].find(a=>a.download.endsWith('.json')&&!a.download.endsWith('.perf.json'));if(!a)return null;const l=await(await fetch(a.href)).json();return {startedAt:l.startedAt,summary:l.summary,performance:l.performance,presentation:l.presentation,lastSample:l.samples.at(-1),events:l.events.filter(e=>['artilleryImpact','destruction','capture','death'].includes(e.type))};})()`),75000);
   await screenshot(mode==='overview'?'overview-battle':'third-person');
   await writeFile(join(out,mode+'-playtest.json'),JSON.stringify(log,null,2));
-  if(log.summary.ticks<900||log.summary.frames<2)throw Error('Game did not progress through rendered frames');
+  if(log.summary.ticks<scenarioTicks||log.summary.frames<2)throw Error('Game did not progress through rendered frames');
   if(map==='fort-vaux'&&(log.summary.artilleryImpacts||log.events.some(event=>event.type==='artilleryImpact')))
    throw Error('Fort Vaux had an artillery impact');
   if(map==='zeppelin'&&(log.summary.artilleryImpacts||log.events.some(event=>event.type==='artilleryImpact')))
