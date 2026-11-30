@@ -69,6 +69,7 @@ class CDP {
  close(){for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Error('Browser closed'));}this.pending.clear();this.ws.close();}
 }
 async function until(fn,ms=45000){const end=Date.now()+ms;while(Date.now()<end){try{const value=await fn();if(value)return value;}catch(e){if(!/context was destroyed|Cannot find context|Cannot find default execution context/.test(String(e)))throw e;}if(browser?.exitCode!==null)throw Error('Chrome exited before review: '+chromeLog.slice(-4000));await delay(250);}throw Error('Timed out waiting for browser/game');}
+const key=(code,type='keydown')=>client.evaluate(`window.dispatchEvent(new KeyboardEvent(${JSON.stringify(type)},{code:${JSON.stringify(code)},bubbles:true}))`);
 async function screenshot(name,clean=false){
  if(clean)await client.evaluate(`(()=>{const s=document.createElement('style');s.id='render-review-clean';s.textContent='#ui,.playtest{visibility:hidden!important}';document.head.append(s);})()`);
  try{const png=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,fromSurface:true}),bytes=Buffer.from(png.data,'base64');await writeFile(join(out,name+'.png'),bytes);if(clean){const image=overviewColors(bytes);report.overviewImage=image;if(image.quantizedColors<8)throw Error('Blank or flat rendered overview');}}
@@ -286,7 +287,6 @@ try {
  if(!visualOnly&&map==='industrial'){
   await client.evaluate(`(()=>{const s=document.createElement('style');s.textContent='.playtest{visibility:hidden!important}';document.head.append(s);})()`);
   const stage=async(name)=>{await client.evaluate(`window.sectorRenderReview.combat(${JSON.stringify(name)})`);const before=await client.evaluate(`window.sectorRenderReview.state().frames`);await until(()=>client.evaluate(`window.sectorRenderReview.state().frames>=${before+2}`));};
-  const key=async(code,type='keydown')=>client.evaluate(`window.dispatchEvent(new KeyboardEvent(${JSON.stringify(type)},{code:${JSON.stringify(code)},bubbles:true}))`);
   await stage('hit');
   await client.evaluate(`(()=>{if(window.sectorRenderReview.state().player.hp!==75||!document.querySelector('.damage-bearing'))throw Error('A real hit did not show a directional indicator');})()`);
   await screenshot('combat-hit-direction');
@@ -343,7 +343,10 @@ try {
   console.log(JSON.stringify({map,combatChecks:report.combatChecks}));
  }
  if(!visualOnly&&map==='training'){
-  await client.evaluate(`(()=>{const b=window.sectorRenderReview;b.manual();b.training(0);b.advance(2);})()`);
+  await client.evaluate(`(()=>{
+   const b=window.sectorRenderReview;b.manual();b.training(0);b.advance(2);
+   if(b.state().training.collapses!==0)throw Error('Inactive soldiers appeared as casualties in the muster yard');
+  })()`);
   await screenshot('training-guided-movement');
   report.trainingControls=await client.evaluate(`(()=>{
    const b=window.sectorRenderReview,check=(ok,text)=>{if(!ok)throw Error(text);};
@@ -420,9 +423,32 @@ try {
    b.advance(1);if(!prompt.textContent.includes('put on your gas mask'))throw Error('Gas call did not advance to the mask');
    press('KeyM');b.advance(32);if(!prompt.textContent.includes('watch the marked sector'))throw Error('Mask seal did not advance to watching the cloud');
    b.advance(100);if(!prompt.textContent.includes('Station complete'))throw Error('The actual gas strike did not complete the drill');
-   press('KeyE');b.advance(2);if(b.state().training.id!=='squad')throw Error('Interact did not deploy to the next station');
-   return {called:true,maskSealed:true,landed:true,nextStation:true};
+   if(!prompt.textContent.includes('Follow the marked route to Squad exercise'))throw Error('Gas drill did not direct the player to the squad exercise');
+   const marker=document.getElementById('training-marker');
+   if(marker.hidden||!marker.textContent.includes('Camp road'))throw Error('Missing camp road marker between exercises');
+   press('KeyE');b.advance(2);if(b.state().training.id!=='gas')throw Error('Interact bypassed the on-foot route');
+   return {called:true,maskSealed:true,landed:true,roadMarker:true};
   })()`);
+  await screenshot('training-guided-road');
+  await key('KeyW');
+  await key('ShiftLeft');
+  for(let segment=0;segment<60;segment++){
+   const arrived=await client.evaluate(`(()=>{
+    const b=window.sectorRenderReview,state=b.state();
+    if(state.training.id==='squad')return true;
+    const {point,yaw}=b.trainingRoute();
+    if(!point)throw Error('Missing next waypoint before the squad exercise');
+    const angle=Math.atan2(point.x-state.player.x,state.player.z-point.z)-yaw;
+    const movementX=Math.round(Math.atan2(Math.sin(angle),Math.cos(angle))/.002);
+    window.dispatchEvent(new MouseEvent('mousemove',{movementX,bubbles:true}));
+    b.advance(8);
+    return b.state().training.id==='squad';
+   })()`);
+   if(arrived){report.trainingGas.walkedToNextStation=true;break;}
+  }
+  await key('ShiftLeft','keyup');
+  await key('KeyW','keyup');
+  if(!report.trainingGas.walkedToNextStation)throw Error('Walking the camp road did not start the squad exercise');
   await client.evaluate(`(()=>{
    const b=window.sectorRenderReview,press=code=>{window.dispatchEvent(new KeyboardEvent('keydown',{code,bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));};
    b.training(4);b.advance(2);press('KeyQ');

@@ -8,7 +8,10 @@ import {weaponProfile} from "./weapons";
 import {soldierHealth} from "./weapon-stats";
 import {flagOccupant} from "./domination";
 import {smokeRules} from "./smoke";
-import {trainingStations, trainingForwardZ, trainingYaw, movementMarks, demolitionMarks, type TrainingStationId} from "./training-map";
+import {trainingStations, trainingForwardZ, trainingYaw, movementMarks, demolitionMarks,
+  trainingInstructor, trainingRoutes, trainingTrenchExit, type TrainingStationId} from "./training-map";
+
+export type TrainingArrival = Pick<Soldier,"x"|"z"|"yaw"|"pitch">;
 
 export const trainingLessons = [
   ["walk","sprint","crouch","hop","mantle","view","step"],
@@ -37,6 +40,14 @@ export class TrainingSession {
   private crouchedForDrill=false;
   private reloadingRifle=false;
   private enteredCaptureZone=false;
+  private route?: {points:readonly Vec[]; index:number};
+  get routePoint(){
+    const at=this.route?.points[this.route.index];
+    if(at) {
+      const trench=trainingTrenchExit.includes(at);
+      return {at,trench,radius:trench ? .8 : 1.8};
+    }
+  }
   private gasDrill?: {id:number; calledAt:number};
   get station(){return trainingStations[this.lesson];}
   get goals():readonly TrainingGoal[]{return trainingLessons[this.lesson];}
@@ -79,6 +90,7 @@ export class TrainingSession {
   }
   artilleryTarget(){
     if(this.free) return this.station.target;
+    if(this.route) return undefined;
     if(this.id==="artillery" || this.id==="gas") return this.station.target;
     const goal=this.nextGoal;
     if(this.id==="destruction" && (goal==="breach" || goal==="tree" || goal==="crater")) return demolitionMarks[goal];
@@ -92,18 +104,28 @@ export class TrainingSession {
     Object.assign(p,{...safe,y:groundHeight(safe.x,safe.z,g.map),yaw,pitch:0,vx:0,vz:0,path:[],target:-1,
       hop:null,mantle:null,fall:null,melee:null,reloadAt:0,throwAction:null,throwUntil:0,protectedUntil:g.tick+60,command:idle()});
   }
-  begin(g:Game){
+  begin(g:Game,arrival?:TrainingArrival){
     this.active.clear();this.shots.clear();this.previous=undefined;this.gasDrill=undefined;
-    this.enteredCaptureZone=false;this.resetDrill();
+    this.enteredCaptureZone=false;this.route=undefined;this.resetDrill();
     const s=this.station,p=g.players[0];
     if(this.id==="gas" && !this.passed){
       this.progress[this.lesson].clear();
     }
-    this.equip(p);this.place(g,p,s,trainingYaw(s));
+    this.equip(p);this.place(g,p,arrival??s,arrival?.yaw??trainingYaw(s));
+    p.pitch=arrival?.pitch??0;
     const combat=this.combat;
     const forward=trainingForwardZ(s);
     const kitAt={x:s.x+6,z:s.z+forward*4};
-    for(const q of g.players.slice(1)){q.hp=0;q.respawnAt=Infinity;}
+    for(const q of g.players.slice(1)){q.hp=0;q.respawnAt=Infinity;delete q.unarmed;}
+    if(this.id==="movement"){
+      const instructor=g.players[3];
+      instructor.hp=soldierHealth;
+      this.place(g,instructor,trainingInstructor,Math.atan2(s.x-trainingInstructor.x,trainingInstructor.z-s.z));
+      instructor.faction="british";
+      instructor.unarmed=true;
+      equipLoadout(instructor,"rifleman","service");
+      instructor.protectedUntil=Infinity;
+    }
     for(let n=0;n<(this.id==="movement"||this.id==="artillery"||this.id==="destruction"||this.id==="gas"?0:3);n++){
       const q=g.players[4+n];
       const at=this.lesson===3?{x:s.x+(n===2?5:0),z:s.z-[4,16,23][n]}:
@@ -128,8 +150,8 @@ export class TrainingSession {
     g.commandOverride=(game,soldier)=>this.command(game,soldier);
   }
   command(g:Game,p:Soldier):Command {
-    if(!this.active.has(p.id))return idle();
-    if(this.combat)return botCommand(g,p);
+    if(!this.active.has(p.id))return {...idle(),yaw:p.yaw};
+    if(this.combat)return this.route ? {...idle(),yaw:p.yaw} : botCommand(g,p);
     const moving=this.lesson===1&&p.id===6;
     const home=this.active.get(p.id)!;
     return {...idle(),yaw:trainingYaw(this.station)+Math.PI,...(moving?{x:Math.cos(g.tick/100)*.65,z:(home.z-p.z)*.4}: {})};
@@ -153,8 +175,22 @@ export class TrainingSession {
   }
   interaction(g:Game):number|null {
     const p=g.players[0];if(p.hp<=0)return null;
-    if(!this.free) return this.passed ? this.nextStation : null;
+    if(!this.free) return null;
     for(const [i,s] of trainingStations.entries())if(i!==this.lesson&&dist(p,{x:s.x-7,z:s.z})<5)return i;
+    return null;
+  }
+  advanceRoute(g:Game):number|null {
+    const next=this.nextStation,p=g.players[0];
+    if(this.free || !this.passed || next===null || p.hp<=0) return null;
+    if(!this.route){
+      const road=trainingRoutes[this.lesson];
+      const inTrench=this.id==="movement" && p.y<-.25 && dist(p,movementMarks.trench)<7;
+      this.route={points:inTrench?[...trainingTrenchExit,...road]:road,index:0};
+    }
+    if(p.hop || p.fall || p.mantle || p.mountedGun!==undefined) return null;
+    if(dist(p,trainingStations[next])<=1.8) return next;
+    const point=this.routePoint;
+    if(point && dist(p,point.at)<=point.radius) this.route.index++;
     return null;
   }
   observe(g:Game,input:Command,events:readonly Event[]=g.events){
@@ -179,7 +215,7 @@ export class TrainingSession {
     this.previous={x:p.x,z:p.z};
     for(const e of events){
       if(e.type==="respawn"&&this.active.has(e.actor)){const q=g.players[e.actor];this.place(g,q,this.active.get(e.actor)!,trainingYaw(this.station)+(q.team==="red"?Math.PI:0));q.protectedUntil=0;}
-      if(e.type==="respawn"&&e.actor===0){this.resetDrill();this.equip(p);this.place(g,p,this.station,trainingYaw(this.station));}
+      if(e.type==="respawn"&&e.actor===0){this.route=undefined;this.resetDrill();this.equip(p);this.place(g,p,this.station,trainingYaw(this.station));}
       if(e.type==="stance"&&e.actor===0){
         if(this.free && e.crouched) credit("crouch");
         if(goal==="crouch"){

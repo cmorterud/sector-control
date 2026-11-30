@@ -389,6 +389,8 @@ export function mantlePosition(m: Mantle, tick: number): V3 {
   return { ...m.to };
 }
 export interface Soldier extends Vec {
+  // Unarmed model for the scripted Training Grounds instructor.
+  unarmed?: boolean;
   melee: MeleeAttack | null;
   nextMelee: number;
   meleeHeld: boolean;

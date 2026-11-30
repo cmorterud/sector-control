@@ -8,7 +8,7 @@ export const trainingStations = [
   {id:"bayonet", name:"Bayonet lane", x:48, z:22, target:{x:48,z:7}},
   {id:"artillery", name:"Fire support", x:0, z:22, target:{x:0,z:-8}},
   {id:"destruction", name:"Demolition yard", x:-48, z:22, target:{x:-48,z:-8}},
-  {id:"gas", name:"Gas drill", x:67, z:9, target:{x:67,z:-23}},
+  {id:"gas", name:"Gas drill", x:-19, z:-16, target:{x:-18,z:-44}},
   {id:"squad", name:"Squad exercise", x:-40, z:-40, target:{x:-40,z:-65}},
   {id:"finale", name:"Capture exercise", x:40, z:-40, target:{x:40,z:-65}},
 ] as const;
@@ -27,6 +27,22 @@ const musterRoad = [
   {x:42,z:57}, {x:54,z:57}, {x:62,z:49}, {x:64,z:37},
   {x:59,z:29}, {x:48,z:28}, {x:31,z:30}, {x:28,z:21},
 ];
+// Each leg runs from the completed exercise to the next station's entrance.
+export const trainingRoutes: readonly (readonly Vec[])[] = [
+  [{x:-36,z:74}, ...musterRoad.slice(2,5), trainingStations[1]],
+  [...musterRoad.slice(4,9), trainingStations[2]],
+  [...musterRoad.slice(8,14), trainingStations[3]],
+  [...musterRoad.slice(13), {x:21,z:20}, {x:10,z:20}, {x:3.5,z:20}, trainingStations[4]],
+  [{x:-12,z:22}, {x:-29,z:24}, {x:-42,z:25}, trainingStations[5]],
+  [{x:-35,z:23}, {x:-27,z:13}, {x:-28,z:2}, {x:-27,z:-10}, trainingStations[6]],
+  [{x:-27,z:-22}, {x:-33,z:-29}, trainingStations[7]],
+  [trainingStations[7], {x:-30,z:-35}, {x:-12,z:-31}, {x:9,z:-33},
+    {x:26,z:-34}, {x:36,z:-37}, trainingStations[8]],
+];
+export const trainingTrenchExit: readonly Vec[] = [
+  {x:-43.6,z:48}, {x:-36,z:48}, {x:-36,z:65},
+];
+export const trainingInstructor = {x:-44.5,z:67.5};
 // Checkpoints sit on the playable side of each obstacle.
 export const movementMarks = {
   walk: {x:-48, z:64},
@@ -54,6 +70,12 @@ export const trainingMap:MapDefinition={
     {width:3,points:[{x:-50,z:80},{x:-48,z:72}]},
     {width:3,points:[{x:-5,z:78},{x:0,z:72}]},
     {width:3,points:[{x:42,z:57},{x:48,z:64}]},
+    {width:2.6,points:[...trainingTrenchExit.slice(1),...trainingRoutes[0].slice(0,2)]},
+    {width:3,points:[musterRoad[13],trainingStations[3]]},
+    {width:3,points:trainingRoutes[3].slice(2)},
+    {width:3,points:[trainingStations[4], ...trainingRoutes[4]]},
+    {width:3,points:[trainingStations[5], ...trainingRoutes[5], ...trainingRoutes[6]]},
+    {width:3,points:[...trainingRoutes[7]]},
   ],
   terrain:{bankHeight:0,cellSize:1,columns:width,rows:depth,heights:new Float32Array(width*depth),rectangles:[],ramps:[],lining:[],craters:[]},
 };
@@ -68,14 +90,27 @@ for(const [i,s] of trainingStations.entries()){
 // The camp side of the ready line stays occupied by ordinary range furniture.
 for(const [id,x,z,label] of [
   ["muster",-57,76,"MUSTER YARD"],
+  ["depot",-54,68,"BRITISH RECRUIT DEPOT"],
   ["range-turn",-9,75,"RIFLE RANGE"],
   ["grenade-turn",40,61,"GRENADE BAY"],
+  ["bayonet-turn",53,26,"BAYONET LANE"],
+  ["support-turn",20,17,"FIRE SUPPORT"],
+  ["demolition-turn",-29,27,"DEMOLITION YARD"],
+  ["gas-turn",-31,10,"GAS DRILL"],
+  ["squad-turn",-34,-22,"SQUAD EXERCISE"],
+  ["capture-turn",19,-37,"CAPTURE EXERCISE"],
 ] as const){
   const board=add(id+"-board",x,z,4,.18,1.4,"wood",.8);
   board.architecture={building:"range-board",part:"wall",level:0,tint:"#6d755c",signBothSides:true,sign:label};
 }
 add("muster-rations",-58,82,1.4,1,.9);
-add("muster-crates",-59.5,81,1,1,.65);
+add("muster-crates",-59.5,81,1,1,.65).farmProp="crate";
+add("depot-desk",-54,70,2.4,1,.85).farmProp="worktable";
+add("depot-bench",-57,70,2.6,.55,.55).farmProp="bench";
+add("depot-water",-56,67,1.2,1,.9).farmProp="barrels";
+add("squad-ready-bench",-47,-37,2.6,.55,.55).farmProp="bench";
+add("squad-stores",-45,-37,1,1,.65).farmProp="crate";
+add("capture-stores",44,-36,1.4,.9,.75).farmProp="crate";
 for(const x of [-9,0,9])
   add(`ready-bench-${x}`,x,76,3,.65,.55).farmProp="worktable";
 // Leave the center position clear for the machine-gun tripod and its crew.

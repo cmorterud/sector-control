@@ -20,7 +20,14 @@ export interface TrainingCue {
 }
 
 export function trainingCue(session:TrainingSession,g:Game):TrainingCue|undefined {
-  if(session.free || session.passed) return;
+  if(session.free) return;
+  const route=session.routePoint;
+  if(route && session.nextStation!==null){
+    const entry=trainingStations[session.nextStation];
+    const label=route.trench ? "Trench exit" : route.at===entry ? entry.name : "Camp road";
+    return {...route,label};
+  }
+  if(session.passed) return;
   const p=g.players[0],goal=session.nextGoal,s=session.station;
   switch(goal){
     case "walk": return {at:movementMarks.walk,label:"Walk here",radius:1.4};
@@ -75,15 +82,17 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
   if(!goal){
     const next=session.nextStation;
     const action=next===null ? "Press Escape to replay an exercise or choose a battlefield." :
-      canDropEmptyFlame(g,p) ? "Press {interact} to drop the empty kit first." :
-        `Press {interact} to deploy to ${trainingStations[next].name}.`;
+      session.routePoint?.trench ? `Take the marked ramp out of the trench, then follow the road to ${trainingStations[next].name}.` :
+        `Follow the marked route to ${trainingStations[next].name}. The exercise starts when you arrive.`;
     const title=session.completed===trainingStations.length ? "Training course complete" : "Station complete";
     return `<strong class="training-passed">✓ ${title}</strong><span>${controlsIn(action,settings)}</span>`;
   }
   const cue=trainingCue(session,g),distance=cue?dist(p,cue.at):Infinity;
   let instruction:string;
   switch(goal){
-    case "walk": instruction="Hold {forward} to walk into the highlighted circle.";break;
+    case "walk": return `<strong class="training-instructor">Training sergeant</strong>
+      <span>Welcome to the depot. I’ll guide you through the field exercises.</span>
+      <span>${controlsIn("Hold {forward} to walk into the highlighted circle.",settings)}</span>`;
     case "sprint": instruction=`${settings.toggleSprint?"Tap":"Hold"} {sprint} while moving into the next circle.`;break;
     case "crouch": instruction=session.standingAfterCrouch && p.crouched ? "Press {crouch} again to stand." : p.crouched ? "Stand with {crouch}, then press it to crouch again." : "Press {crouch} to crouch.";break;
     case "hop": instruction=distance>1.8?"Move to the highlighted jump lane.":"Press {mantle} to jump inside the lane.";break;
@@ -155,7 +164,7 @@ export function trainingMenu(session:TrainingSession,started:boolean){
     <label>Exercise <select id="training-station">${trainingStations.map((s,i)=>`<option value="${i}" ${i===session.lesson?"selected":""}>${i+1}. ${escape(s.name)}</option>`).join("")}</select></label>
     <label>Armory <select id="training-loadout">${[["rifleman","Rifleman · standard rifle"],["marksman","Marksman · 4× scope"],["support","Support · carried machine gun"],["emplacement","Support · Emplacement kit"]].map(([id,name])=>`<option value="${id}" ${session.loadout===id?"selected":""}>${name}</option>`).join("")}</select></label>
     <label>Faction equipment <select id="training-faction">${[["british","Britain"],["french","France"],["german","Imperial Germany"],["trainingBlue","Industrial training kit"]].map(([id,name])=>`<option value="${id}" ${session.faction===id?"selected":""}>${name}</option>`).join("")}</select></label>
-    <small>Guided drills issue the required kit. Choose Free practice to use your own kit throughout and switch exercises at any numbered board.</small>
+    <small>Guided drills issue the required kit. Select an exercise here to deploy directly. In Free Practice, numbered boards also let you switch exercises.</small>
     ${started?'<div class="training-actions"><button class="secondary" id="training-refill">Resupply & recharge artillery</button><button class="secondary" id="training-replay">Reset this exercise</button></div>':""}
   </fieldset></details>`;
 }

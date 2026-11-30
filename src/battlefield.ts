@@ -451,6 +451,7 @@ export class BattlefieldFeedback {
       this.backdropRumble(g);
       this.trenchAmbience(g);
     }
+    if (g.map.id === "training" && g.phase === "playing" && listener.hp > 0) this.campAmbience(g);
     // Pushing through wire snags and rattles it.
     if (g.phase === "playing" && listener.hp > 0 && g.tick >= this.nextSnag && Math.hypot(listener.vx, listener.vz) > 0.4 &&
         inWire(listener.x, listener.z, g.map, listener.team)) {
@@ -544,6 +545,17 @@ export class BattlefieldFeedback {
       const a = n * Math.PI * 2, r = 45 + n * 40;
       this.cue(g, "crow", { x: p.x + Math.cos(a) * r, y: p.y + 12, z: p.z + Math.sin(a) * r }, 0.05, false, false, g.tick);
       this.stats.trenchSounds++;
+    }
+  }
+  private campAmbience(g: Game) {
+    const p = g.players[0], n = Math.abs(Math.sin(g.tick * 1.731));
+    if (g.tick >= this.nextWind) {
+      this.nextWind = g.tick + 165 + Math.floor(n * 120);
+      this.cue(g, "forestWind", {x:p.x,y:p.y+2,z:p.z}, .022, true, false, g.tick);
+    }
+    if (g.tick >= this.nextCrow) {
+      this.nextCrow = g.tick + 750 + Math.floor(n * 540);
+      this.cue(g, "crow", {x:p.x+(n-.5)*65,y:p.y+10,z:p.z-32}, .045, false, false, g.tick);
     }
   }
   private forestAmbience(g: Game) {

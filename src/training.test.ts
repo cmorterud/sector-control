@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {Game,TestCollision,idle,type Command} from "./simulation";
-import {trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks} from "./training-map";
+import {trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks,trainingRoutes,trainingTrenchExit,trainingInstructor} from "./training-map";
 import {TrainingSession,trainingLessons} from "./training";
 import {blocked,dist,mantleLanding,groundHeight} from "./map";
 import {artilleryExplosionProfile} from "./destruction";
@@ -12,6 +12,7 @@ import {artillerySector} from "./artillery-sectors";
 import {placementFor} from "./emplacements";
 import {architecturePieces} from "./architecture-geometry";
 import {dominationRules} from "./domination";
+import {BattlefieldFeedback,type SoundCue} from "./battlefield";
 
 function freePractice(){
   const session=new TrainingSession();session.free=true;return session;
@@ -29,9 +30,29 @@ function exercise(index=0,session=freePractice()){
   return {g,session,step,fireAt,p:g.players[0],done:session.progress[index]};
 }
 
+function followRoute({g,p,session,step}:ReturnType<typeof exercise>){
+  let next=session.advanceRoute(g);
+  const visited=[];
+  while(next===null){
+    const point=session.routePoint!;
+    expect(point).toBeDefined();
+    visited.push(point.at);
+    for(let tick=0;tick<400 && session.routePoint?.at===point.at && next===null;tick++){
+      const distance=dist(p,point.at);
+      const yaw=Math.atan2(point.at.x-p.x,p.z-point.at.z);
+      step({x:(point.at.x-p.x)/distance,z:(point.at.z-p.z)/distance,yaw});
+      next=session.advanceRoute(g);
+    }
+    expect(next!==null||session.routePoint?.at!==point.at,
+      `Stuck walking to ${JSON.stringify(point.at)} at ${p.x}, ${p.y}, ${p.z}`).toBe(true);
+  }
+  return {next,visited};
+}
+
 describe("training grounds",()=>{
   it("has nine safe checkpoints, usable numbered boards and a real low wall to mantle",()=>{
     expect(new Set(trainingStations.map(s=>s.id)).size).toBe(9);
+    expect(trainingRoutes).toHaveLength(trainingStations.length-1);
     expect(trainingMap.boxes.length).toBeLessThan(1500);
     for(const s of trainingStations){
       expect(blocked(s.x,s.z,.6,trainingMap),s.id).toBe(false);
@@ -275,7 +296,8 @@ describe("training grounds",()=>{
     expect(()=>session.select(-1)).toThrow();expect(()=>session.select(9)).toThrow();
   });
   it("guides movement through real checkpoints, then opens the next station from the finish",()=>{
-    const {g,p,session,step,done}=exercise(0,new TrainingSession());
+    const exerciseState=exercise(0,new TrainingSession());
+    const {g,p,session,step,done}=exerciseState;
     const moveTo=({x,z}:{x:number;z:number},sprint=false)=>{
       for(let i=0;i<180 && Math.hypot(x-p.x,z-p.z)>.25;i++){
         const d=Math.hypot(x-p.x,z-p.z);
@@ -283,6 +305,8 @@ describe("training grounds",()=>{
       }
       step({},10);
     };
+    expect(g.players[3]).toMatchObject({...trainingInstructor,hp:100,faction:"british",unarmed:true});
+    expect(trainingPrompt(session,g,freshControls())).toContain("Training sergeant");
     expect(trainingCue(session,g)?.at).toEqual(movementMarks.walk);
     const marker=trainingCue(session,g)!;
     expect(trainingMarkerPosition(marker,g,()=>({x:640,y:380,z:8}),1280,720))
@@ -315,7 +339,9 @@ describe("training grounds",()=>{
     expect(p.y).toBeCloseTo(-.5,1);
     step({aim:true,fire:true});
     expect(session.passed).toBe(true);
-    expect(session.interaction(g)).toBe(1);
+    expect(session.interaction(g)).toBeNull();
+    const route=followRoute(exerciseState);
+    expect(route).toEqual({next:1,visited:[...trainingTrenchExit,...trainingRoutes[0]]});
   });
   it("issues the range kits as the guided drill advances",()=>{
     const {g,p,session,step,fireAt}=exercise(1,new TrainingSession());
@@ -361,8 +387,57 @@ describe("training grounds",()=>{
     step();expect(session.nextGoal).toBe("gasLand");
     step({},gasStrikeRules.flightTicks);
     expect(session.passed).toBe(true);
-    expect(session.interaction(g)).toBe(7);
+    expect(session.interaction(g)).toBeNull();
+    expect(session.advanceRoute(g)).toBeNull();
+    expect(trainingPrompt(session,g,freshControls())).toContain("Follow the marked route to Squad exercise");
   });
+  it.each(trainingRoutes.slice(1).map((_,i)=>i+1))("walks the prepared route from station %i into the next exercise", index=>{
+    const state=exercise(index,new TrainingSession());
+    const {session,g,p}=state;
+    if(session.id==="bayonet" || session.id==="squad"){
+      const at=session.station.target;
+      Object.assign(p,{...at,y:groundHeight(at.x,at.z,g.map)});
+    }
+    for(const goal of session.goals) state.done.add(goal);
+    expect(session.advanceRoute(g)).toBeNull();
+    expect(session.interaction(g)).toBeNull();
+    expect(trainingRoutes[index]).toContain(trainingCue(session,g)?.at);
+    expect(followRoute(state).next).toBe(index+1);
+
+    const arrival={x:p.x,z:p.z,yaw:p.yaw,pitch:-.16};
+    session.select(index+1);
+    session.begin(g,arrival);
+    expect(p).toMatchObject(arrival);
+    expect(session.routePoint).toBeUndefined();
+    expect(session.nextGoal).toBe(trainingLessons[index+1][0]);
+  });
+
+  it("starts the next exercise on arrival after passing, and leaves Free Practice with board interactions",()=>{
+    const {g,session,p,done}=exercise(1,new TrainingSession());
+    const entry=trainingStations[2];
+    Object.assign(p,{x:entry.x,z:entry.z,y:groundHeight(entry.x,entry.z,g.map)});
+    expect(session.advanceRoute(g)).toBeNull();
+    for(const goal of session.goals) done.add(goal);
+    p.hp=0;
+    expect(session.advanceRoute(g)).toBeNull();
+    p.hp=100;
+    expect(session.advanceRoute(g)).toBe(2);
+    session.free=true;
+    expect(session.advanceRoute(g)).toBeNull();
+    Object.assign(p,{x:entry.x-7,z:entry.z});
+    expect(session.interaction(g)).toBe(2);
+  });
+
+  it("adds quiet wind and birds to the camp without battlefield ambience",()=>{
+    const {g}=exercise(0,new TrainingSession());
+    const cues:SoundCue[]=[];
+    const feedback=new BattlefieldFeedback(cue=>cues.push(cue));
+    feedback.reset(g);
+    g.tick=600;
+    feedback.step(g);
+    expect(cues.map(cue=>cue.kind)).toEqual(["forestWind","crow"]);
+  });
+
   it("prints remapped controls, an honest free-practice view and every station/armory choice",()=>{
     const {g,session}=exercise(0,new TrainingSession());const controls=freshControls();controls.bindings.sprint="KeyP";
     session.progress[0].add("walk");
