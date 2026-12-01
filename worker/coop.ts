@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
 import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern,
-  type Join, type RoomMessage, type Seat } from "../src/coop/protocol";
+  type Join, type Presence, type Rematch, type RoomMessage, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 
 interface Env {
@@ -18,6 +18,7 @@ type PlayerSession = { claim: Claim; rate: InputRate; socket?: WebSocket; return
 const attached = (socket: WebSocket): Connection | null => socket.deserializeAttachment();
 const joinTimeoutMs = 5_000;
 const lobbyTimeoutMs = 15 * 60 * 1000;
+const rematchTimeoutMs = 60_000;
 const maxPending = 2;
 const maxQueuedBytes = 512 * 1024;
 
@@ -45,6 +46,10 @@ export class FortVauxRoom extends DurableObject<Env> {
   private room?: CoopRoom;
   private sessions?: [PlayerSession, PlayerSession];
   private timer?: ReturnType<typeof setInterval>;
+  private rematchTimer?: ReturnType<typeof setTimeout>;
+  private rematchUntil = 0;
+  private nextKits: [Loadout | null, Loadout | null] = [null, null];
+  private round = 0;
   private startedAt = 0;
 
   async fetch() {
@@ -88,9 +93,12 @@ export class FortVauxRoom extends DurableObject<Env> {
         return;
       }
       const input = readClientMessage(data);
-      if (input?.type === "input") room.input(current.seat, input, now);
-      else if (input?.type === "leave") this.stop("Your teammate left the test match.");
-      else this.reject(socket, "Invalid input for a live match.");
+      if (input?.type === "input") {
+        if (room.game.phase === "playing" && input.round === this.round) room.input(current.seat, input, now);
+      } else if (input?.type === "rematch") {
+        if (room.game.phase === "ended" && input.round === this.round) this.readyForRematch(current.seat, input, now);
+      } else if (input?.type === "leave") this.stop("Your teammate left the test room.");
+      else this.reject(socket, "Invalid input for the test room.");
       return;
     }
     if (now >= current.lobbyUntil || now >= current.joinBy) {
@@ -167,12 +175,63 @@ export class FortVauxRoom extends DurableObject<Env> {
     socket.serializeAttachment(session.claim);
     if (previous?.readyState === WebSocket.OPEN) this.reject(previous, "You rejoined this seat in another connection.");
     this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
+    if (room.game.phase === "ended") {
+      this.send(socket, { type: "state", round: this.round, state: room.snapshot(),
+        ack: room.ack(seat), connected: this.connected(), events: [] });
+      this.readyForRematch(seat, { type: "rematch", round: this.round, kit: this.nextKits[seat] }, now);
+    }
   }
 
   private drop(session: PlayerSession) {
     session.socket = undefined;
     session.returnBy = Date.now() + reconnectMs;
     this.room?.clearInput(session.claim.seat);
+    if (this.room?.game.phase === "ended" && this.rematchUntil) {
+      this.publishRematch();
+      this.scheduleRematchExpiry();
+    }
+  }
+
+  private connected(): Presence {
+    const [host, guest] = this.sessions!;
+    return [host.socket?.readyState === WebSocket.OPEN, guest.socket?.readyState === WebSocket.OPEN];
+  }
+
+  private publishRematch() {
+    const connected = this.connected();
+    const ready: Presence = [this.nextKits[0] !== null, this.nextKits[1] !== null];
+    for (const player of this.sessions!) if (player.socket) {
+      this.send(player.socket, { type: "rematch", round: this.round, connected, ready,
+        kit: this.nextKits[player.claim.seat] });
+    }
+  }
+
+  private readyForRematch(seat: Seat, { kit }: Rematch, now: number) {
+    if (now >= this.rematchUntil || this.sessions!.some(player => player.returnBy !== undefined && now >= player.returnBy)) {
+      this.stop("The rematch lobby closed. Open the invite again to start a new round.");
+      return;
+    }
+    this.nextKits[seat] = kit;
+    const [first, second] = this.nextKits;
+    if (first && second && this.connected().every(Boolean)) {
+      try { this.start([first, second]); }
+      catch (error) {
+        console.error("Fort Vaux rematch failed to start", error);
+        this.stop("The rematch could not start.");
+      }
+    } else {
+      this.publishRematch();
+      this.scheduleRematchExpiry();
+    }
+  }
+
+  private scheduleRematchExpiry() {
+    clearTimeout(this.rematchTimer);
+    const deadline = Math.min(this.rematchUntil, ...this.sessions!.map(player => player.returnBy ?? Infinity));
+    // The private room keeps the final score and seat tokens in memory for this
+    // bounded intermission. No simulation steps or periodic snapshots run here.
+    this.rematchTimer = setTimeout(() => this.stop("The rematch lobby closed. Open the invite again to start a new round."),
+      Math.max(0, deadline - Date.now()));
   }
 
   private lobbySockets(now: number) {
@@ -202,6 +261,10 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   private start(kits: [Loadout, Loadout]) {
+    clearTimeout(this.rematchTimer);
+    this.rematchUntil = 0;
+    this.nextKits = [null, null];
+    this.round++;
     const seconds = Number(this.env.COOP_TEST_SECONDS);
     const shortLocalRound = !this.env.COOP_ORIGIN && Number.isInteger(seconds) && seconds >= 10 && seconds <= 480;
     this.room = new CoopRoom(kits, shortLocalRound ? seconds : undefined);
@@ -220,7 +283,11 @@ export class FortVauxRoom extends DurableObject<Env> {
           room.step(now);
           if (room.updateDue()) this.publish(room);
           if (room.game.phase === "ended") {
-            this.stop();
+            clearInterval(this.timer);
+            this.timer = undefined;
+            this.rematchUntil = Date.now() + rematchTimeoutMs;
+            this.publishRematch();
+            this.scheduleRematchExpiry();
             break;
           }
         }
@@ -242,9 +309,9 @@ export class FortVauxRoom extends DurableObject<Env> {
     }
     const state = room.snapshot();
     const events = room.takeEvents();
-    const connected = sessions.map(player => player.socket?.readyState === WebSocket.OPEN);
+    const connected = this.connected();
     // Encode the shared snapshot once. Only the per-seat acknowledgement differs.
-    const body = JSON.stringify({ type: "state", state, events, connected }).slice(0, -1);
+    const body = JSON.stringify({ type: "state", round: this.round, state, events, connected }).slice(0, -1);
     for (const { claim: { seat }, socket } of sessions) {
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(body + ',"ack":' + room.ack(seat) + '}');
@@ -264,6 +331,9 @@ export class FortVauxRoom extends DurableObject<Env> {
   private stop(message?: string) {
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
+    clearTimeout(this.rematchTimer);
+    this.rematchUntil = 0;
+    this.round = 0;
     this.room = undefined;
     this.sessions = undefined;
     for (const socket of this.ctx.getWebSockets()) {
