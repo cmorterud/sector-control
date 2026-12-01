@@ -13,7 +13,7 @@ const worker = "http://127.0.0.1:8787";
 const base = process.env.PAGES_BASE_PATH ?? "/";
 const room = `review-${randomUUID()}`;
 const match = new URL(base, frontend);
-match.search = new URLSearchParams({ coop: room, coopReview: "1", quality: "low" });
+match.search = new URLSearchParams({ coop: room, coopReview: "smoke", quality: "low" });
 const processes = [];
 const clients = [];
 const browserErrors = [];
@@ -74,6 +74,14 @@ async function openBrowser(port, player) {
       constructor(url, protocols) {
         super(url, protocols);
         if (new URL(url).pathname.startsWith("/coop/")) window.reviewSocket = this;
+      }
+      send(data) {
+        if (this === window.reviewSocket) {
+          const packet = JSON.parse(data);
+          if (packet.type === "input") window.lastReviewInput = { sequence: packet.sequence,
+            x: packet.command.x, z: packet.command.z };
+        }
+        super.send(data);
       }
     };
   ` });
@@ -147,7 +155,11 @@ try {
       assert.ok(views.every(view => moved(before.players[other], view.players[other]) < .45),
         `player ${other + 1} moved without an input`);
     } catch (error) {
-      console.error("Movement state", JSON.stringify([before, await state(first), await state(second)]));
+      const reports = await Promise.all([first, second].map(async client => ({
+        match: await client.evaluate("(() => { const view = window.sectorCoopReview(); return { ...view, players: view.players.slice(0, 2) }; })()"),
+        input: await client.evaluate("window.lastReviewInput"),
+      })));
+      console.error("Movement state", JSON.stringify(reports));
       throw error;
     } finally {
       await key(browser, "KeyW", "keyup");

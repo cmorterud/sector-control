@@ -240,6 +240,7 @@ const coopMode = coopRoom !== null;
 const coopHud = coopMode ? new CoopHud(el("hud")) : undefined;
 const loopback = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 const coopReview = coopMode && loopback && params.has("coopReview");
+const coopSmoke = coopReview && params.get("coopReview") === "smoke";
 const bots = coopMode || params.get("bots") !== "0";
 const autoplay = !coopMode && params.has("autoplay");
 const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
@@ -1758,6 +1759,9 @@ try {
   // (A hidden tab gets no animation frames, so it goes ahead after a second.)
   await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 1000); });
   renderer = new Renderer(document.querySelector("#game")!, map, activeQuality());
+  // The co-op smoke check runs two clients on a software GPU. Keep the normal
+  // input, network and HUD frame loop, with GPU submission covered by render review.
+  if (coopSmoke) renderer.app.autoRender = false;
   // ?standIns=0 draws every soldier in full; ?standIns=<metres> moves the switch.
   if (params.has("standIns")) renderer.standInDistance = Number(params.get("standIns")) > 0 ? Number(params.get("standIns")) : Infinity;
   let renderStart: number | undefined;
@@ -1788,7 +1792,7 @@ try {
     whenIdle(warmUp, 1000);
   };
   const warmUp = () => {
-    if (started || renderReview || leavingForMap) return;
+    if (started || renderReview || coopSmoke || leavingForMap) return;
     try {
       const standIn = new Game(new TestCollision(map), true, 30, 12345, undefined,
         { map, teamSize: training ? 4 : teamSize, humanPlayerIds: [0], ambientArtillery: false });
