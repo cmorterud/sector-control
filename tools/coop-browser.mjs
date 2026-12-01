@@ -53,7 +53,9 @@ async function status(url, code) {
 }
 
 async function openBrowser(port, player) {
-  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const target = targets.find(entry => entry.type === "page");
+  assert.ok(target, `${player}'s Chrome instance has no page`);
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.addEventListener("open", resolve, { once: true });
@@ -98,21 +100,25 @@ try {
     "node_modules/wrangler/bin/wrangler.js", "dev", "--local", "--config", "worker/wrangler.jsonc",
     "--ip", "127.0.0.1", "--port", "8787", "--persist-to", join(profile, "worker"), "--var", "COOP_TEST_SECONDS:35",
   ]);
-  launch("Chromium", process.env.CHROME_PATH ?? "/usr/bin/google-chrome", [
-    "--headless=new", `--user-data-dir=${join(profile, "chrome")}`, "--remote-debugging-port=0",
-    "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-    "--no-first-run", "--mute-audio", "--window-size=960,640", "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader", "about:blank",
-  ]);
-  const [port] = await Promise.all([
-    waitFor("Chrome's debugging port", async () => {
-      try { return (await readFile(join(profile, "chrome", "DevToolsActivePort"), "utf8")).split("\n")[0]; }
+  const players = ["Host", "Guest"];
+  const ports = players.map(player => {
+    const userData = join(profile, player);
+    launch(`${player} Chrome`, process.env.CHROME_PATH ?? "/usr/bin/google-chrome", [
+      "--headless=new", `--user-data-dir=${userData}`, "--remote-debugging-port=0",
+      "--no-first-run", "--mute-audio", "--window-size=960,640", "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader", "about:blank",
+    ]);
+    return waitFor(`${player}'s Chrome debugging port`, async () => {
+      try { return (await readFile(join(userData, "DevToolsActivePort"), "utf8")).split("\n")[0]; }
       catch { return false; }
-    }),
+    });
+  });
+  const [hostPort, guestPort] = await Promise.all([
+    ...ports,
     waitFor("the production preview", () => status(match, 200)),
     waitFor("the local Worker", () => status(worker + "/coop/" + room, 426)),
   ]);
-  const [first, second] = await Promise.all([openBrowser(port, "Host"), openBrowser(port, "Guest")]);
+  const [first, second] = await Promise.all([openBrowser(hostPort, "Host"), openBrowser(guestPort, "Guest")]);
   await second.evaluate(`(() => {
     const kit = document.querySelector("#loadout");
     kit.value = "marksman";
@@ -129,12 +135,25 @@ try {
   });
   assert.equal(starting[0].players[1].loadout, "marksman");
   assert.equal(starting[1].players[1].loadout, "marksman");
-  await Promise.all([key(first, "KeyW"), key(second, "KeyD")]);
-  await waitFor("independent movement replicated to both players", async () => {
-    const [host, guest] = await Promise.all([state(first), state(second)]);
-    return [host, guest].every(view => [0, 1].every(seat => moved(starting[0].players[seat], view.players[seat]) > .8));
-  });
-  await Promise.all([key(first, "KeyW", "keyup"), key(second, "KeyD", "keyup")]);
+  for (const [seat, browser] of [first, second].entries()) {
+    const other = 1 - seat;
+    const before = await state(browser);
+    await key(browser, "KeyW");
+    try {
+      const views = await waitFor(`player ${seat + 1}'s movement on both screens`, async () => {
+        const result = await Promise.all([state(first), state(second)]);
+        return result.every(view => moved(before.players[seat], view.players[seat]) > .8) && result;
+      }, 8_000);
+      assert.ok(views.every(view => moved(before.players[other], view.players[other]) < .45),
+        `player ${other + 1} moved without an input`);
+    } catch (error) {
+      console.error("Movement state", JSON.stringify([before, await state(first), await state(second)]));
+      throw error;
+    } finally {
+      await key(browser, "KeyW", "keyup");
+    }
+    await delay(400);
+  }
   await press(first, "KeyH");
   await waitFor("the guest to receive the salute", async () =>
     (await text(second, "#coop-salute")) === "Teammate · Hold the line!", 3_000);

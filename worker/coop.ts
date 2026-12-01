@@ -141,10 +141,7 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   webSocketClose(socket: WebSocket) {
     const session = this.sessions?.find(player => player.socket === socket);
-    if (!session || !this.room) return;
-    session.socket = undefined;
-    session.returnBy = Date.now() + reconnectMs;
-    this.room.clearInput(session.claim.seat);
+    if (session) this.drop(session);
   }
 
   webSocketError(socket: WebSocket) {
@@ -170,6 +167,12 @@ export class FortVauxRoom extends DurableObject<Env> {
     socket.serializeAttachment(session.claim);
     if (previous?.readyState === WebSocket.OPEN) this.reject(previous, "You rejoined this seat in another connection.");
     this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
+  }
+
+  private drop(session: PlayerSession) {
+    session.socket = undefined;
+    session.returnBy = Date.now() + reconnectMs;
+    this.room?.clearInput(session.claim.seat);
   }
 
   private lobbySockets(now: number) {
@@ -230,6 +233,13 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   private publish(room: CoopRoom) {
     const sessions = this.sessions!;
+    for (const session of sessions) {
+      const socket = session.socket;
+      if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount > maxQueuedBytes) {
+        this.drop(session);
+        socket.close(1013, "Connection fell behind");
+      }
+    }
     const state = room.snapshot();
     const events = room.takeEvents();
     const connected = sessions.map(player => player.socket?.readyState === WebSocket.OPEN);
@@ -237,10 +247,6 @@ export class FortVauxRoom extends DurableObject<Env> {
     const body = JSON.stringify({ type: "state", state, events, connected }).slice(0, -1);
     for (const { claim: { seat }, socket } of sessions) {
       if (socket?.readyState === WebSocket.OPEN) {
-        if (socket.bufferedAmount > maxQueuedBytes) {
-          this.stop("A browser fell behind the live match.");
-          return;
-        }
         socket.send(body + ',"ack":' + room.ack(seat) + '}');
       }
     }
