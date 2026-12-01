@@ -3990,7 +3990,7 @@ export class Renderer implements CollisionWorld {
     };
     root.enabled = false;
   }
-  private drawFirstPerson(p: Soldier, tick: number, dt: number, salute?: SalutePose) {
+  private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60, salute?: SalutePose) {
     const rig = this.firstPersonRig;
     if (!rig) return;
     rig.root.enabled = firstPersonView(p, true) && !p.mantle;

@@ -1,5 +1,6 @@
 import type { Soldier } from "../simulation";
 import { switchPose } from "../weapon-handling";
+import { weaponProfile } from "../weapons";
 
 export const saluteDurationTicks = 21;
 
@@ -8,8 +9,9 @@ export function saluteActive(start: number | undefined, tick: number) {
 }
 
 export function saluteHandsFree(p: Soldier, tick: number) {
+  const cycling = p.weapon === "serviceRifle" && tick - p.lastShotAt < weaponProfile(p).shotTicks;
   return p.hp > 0 && !p.unarmed && !p.reloadAt && !p.mantle && !p.melee && p.throwUntil <= tick &&
-    p.mountedGun === undefined && p.tank === undefined && !switchPose(p, tick).active;
+    p.mountedGun === undefined && p.tank === undefined && !cycling && !switchPose(p, tick).active;
 }
 
 const ease = (value: number) => {

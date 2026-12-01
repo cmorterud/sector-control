@@ -109,9 +109,12 @@ it("lowers the saluting player's weapon while movement and the teammate's fire c
   expect(host.ammo).toBe(hostAmmo - 1);
 });
 
-it("keeps the weapon action when a player tries to salute during a reload", () => {
+it.each([
+  ["a reload", { reloadAt: 30 }],
+  ["a bolt cycle", { lastShotAt: -1 }],
+] as const)("keeps the weapon action when a player tries to salute during %s", (_, action) => {
   const room = testRoom();
-  room.game.players[0].reloadAt = 30;
+  Object.assign(room.game.players[0], action);
   room.input(0, { type: "input", sequence: 1, command: idle(), salute: true }, 0);
   room.step(0);
   expect(room.snapshot().salutes[0]).toBeLessThan(0);
