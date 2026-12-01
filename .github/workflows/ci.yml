@@ -51,6 +51,7 @@ jobs:
           # The corner version label: the PR's own head commit, not the merge commit.
           BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BUILD_PR: ${{ github.event.pull_request.number }}
+          VITE_COOP_URL: ${{ github.event_name != 'pull_request' && vars.VITE_COOP_URL || '' }}
         run: npm run build -- --base "$PAGES_BASE_PATH"
 
       - name: Record tested revision and asset hashes

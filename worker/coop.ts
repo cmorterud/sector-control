@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
 import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessage, roomPattern,
   type RoomMessage, type Seat } from "../src/coop/protocol";
@@ -10,8 +11,17 @@ interface Env {
   COOP_TEST_ROOM?: string;
   COOP_TEST_SECONDS?: string;
 }
-type Claim = { seat: Seat; kit: Loadout };
-const claim = (socket: WebSocket): Claim | null => socket.deserializeAttachment();
+type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number };
+type Pending = { joinBy: number; lobbyUntil: number };
+type Connection = Claim | Pending;
+const attached = (socket: WebSocket): Connection | null => socket.deserializeAttachment();
+const claim = (socket: WebSocket) => {
+  const state = attached(socket);
+  return state && "seat" in state ? state : null;
+};
+const joinTimeoutMs = 5_000;
+const lobbyTimeoutMs = 15 * 60 * 1000;
+const maxPending = 2;
 const maxQueuedBytes = 512 * 1024;
 
 export default {
@@ -38,57 +48,88 @@ export class FortVauxRoom extends DurableObject<Env> {
   private room?: CoopRoom;
   private timer?: ReturnType<typeof setInterval>;
   private startedAt = 0;
+  private readonly inputRates = new WeakMap<WebSocket, InputRate>();
 
   async fetch() {
     const [client, server] = Object.values(new WebSocketPair());
-    const count = this.ctx.getWebSockets().length;
-    if (count >= 2) {
+    const now = Date.now();
+    const lobby = this.room ? [] : this.lobbySockets(now);
+    const pending = lobby.filter(({ state }) => "joinBy" in state).length;
+    const full = this.room || lobby.length - pending >= coopSeats.length;
+    if (full || pending >= maxPending) {
       server.accept();
-      this.send(server, { type: "error", message: "This test room is full." });
-      server.close(1000, "Room full");
+      this.reject(server, full ? "This test room is full." : "The room is handling other joins. Try again shortly.");
     } else {
       this.ctx.acceptWebSocket(server);
-      if (!count) await this.ctx.storage.setAlarm(Date.now() + 15 * 60 * 1000);
+      const lobbyUntil = lobby[0]?.state.lobbyUntil ?? now + lobbyTimeoutMs;
+      server.serializeAttachment({ joinBy: now + joinTimeoutMs, lobbyUntil } satisfies Pending);
+      await this.scheduleLobbyAlarm(now);
     }
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
+  async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    const current = attached(socket);
+    if (!current || !Number.isFinite(current.lobbyUntil)) {
+      this.reject(socket, "This test room was restarted. Open the test link again.");
+      return;
+    }
+    if ("seat" in current) {
+      const room = this.room;
+      if (!room) {
+        this.reject(socket, "Wait for both players before sending input.");
+        return;
+      }
+      let rate = this.inputRates.get(socket);
+      if (!rate) this.inputRates.set(socket, rate = new InputRate(now));
+      if (!rate.take(now)) {
+        this.reject(socket, "This connection exceeded the test room's input limit.");
+        this.stop("A player exceeded the test room's input limit.");
+        return;
+      }
+      const input = readClientMessage(data);
+      if (input?.type === "input") room.input(current.seat, input, now);
+      else this.reject(socket, "Invalid input for a live match.");
+      return;
+    }
+    if (now >= current.lobbyUntil || now >= current.joinBy) {
+      this.reject(socket, "The join timed out. Open the test link again.");
+      return;
+    }
     const message = readClientMessage(data);
-    const current = claim(socket);
-    if (!message) {
-      socket.close(1008, "Invalid message");
+    if (message?.type !== "join") {
+      this.reject(socket, "A valid join is required before entering the test room.");
       return;
     }
-    if (message.type === "input") {
-      if (current) this.room?.input(current.seat, message, Date.now());
-      return;
-    }
-    if (current) return;
     if (message.version !== coopProtocol || message.mapRevision !== coopMapRevision) {
-      this.send(socket, { type: "error", message: "This client has a different game version. Refresh both tabs." });
-      socket.close(1008, "Version mismatch");
+      this.reject(socket, "This client has a different game version. Refresh both tabs.");
       return;
     }
-    const sockets = this.ctx.getWebSockets();
-    const taken = sockets.map(other => claim(other)?.seat);
-    const seat = coopSeats.find(id => !taken.includes(id));
+    const lobby = this.lobbySockets(now);
+    const players = lobby.flatMap(({ state }) => "seat" in state ? [state] : []);
+    const seat = coopSeats.find(id => !players.some(player => player.seat === id));
     if (seat === undefined || this.room) {
-      socket.close(1008, "Room full");
+      this.reject(socket, "This test room is full.");
       return;
     }
-    socket.serializeAttachment({ seat, kit: message.kit } satisfies Claim);
+    const player = { seat, kit: message.kit, lobbyUntil: current.lobbyUntil } satisfies Claim;
+    socket.serializeAttachment(player);
     this.send(socket, { type: "waiting", seat });
-    const claims = sockets.map(claim);
-    const first = claims.find(c => c?.seat === 0);
-    const second = claims.find(c => c?.seat === 1);
+    players.push(player);
+    const first = players.find(c => c.seat === 0);
+    const second = players.find(c => c.seat === 1);
     if (first && second) {
+      for (const other of lobby)
+        if (other.socket !== socket && "joinBy" in other.state) this.reject(other.socket, "This test room is full.");
       try { this.start([first.kit, second.kit]); }
       catch (error) {
         console.error("Fort Vaux room failed to start", error);
         this.stop("The test room could not start.");
       }
     }
+    await this.scheduleLobbyAlarm(now);
   }
 
   webSocketClose(socket: WebSocket) {
@@ -99,8 +140,32 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.webSocketClose(socket);
   }
 
-  alarm() {
-    if (!this.room) this.stop("The waiting room expired. Open the test link again.");
+  async alarm() {
+    if (!this.room) await this.scheduleLobbyAlarm(Date.now());
+  }
+
+  private lobbySockets(now: number) {
+    return this.ctx.getWebSockets().flatMap(socket => {
+      if (socket.readyState !== WebSocket.OPEN) return [];
+      const state = attached(socket);
+      if (!state || !Number.isFinite(state.lobbyUntil)) {
+        this.reject(socket, "This test room was restarted. Open the test link again.");
+      } else if (now >= state.lobbyUntil) {
+        this.reject(socket, "The waiting room expired. Open the test link again.");
+      } else if ("joinBy" in state && now >= state.joinBy) {
+        this.reject(socket, "The join timed out. Open the test link again.");
+      } else {
+        return [{ socket, state }];
+      }
+      return [];
+    });
+  }
+
+  private async scheduleLobbyAlarm(now: number) {
+    const next = this.room ? Infinity : Math.min(...this.lobbySockets(now).map(({ state }) =>
+      "joinBy" in state ? Math.min(state.joinBy, state.lobbyUntil) : state.lobbyUntil));
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next);
+    else await this.ctx.storage.deleteAlarm();
   }
 
   private start(kits: [Loadout, Loadout]) {
@@ -148,6 +213,11 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   private send(socket: WebSocket, message: RoomMessage) {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  }
+
+  private reject(socket: WebSocket, message: string) {
+    this.send(socket, { type: "error", message });
+    socket.close(1008, "Room policy");
   }
 
   private stop(message?: string) {
