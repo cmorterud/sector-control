@@ -31,7 +31,7 @@ export class CombatFeedback {
   private clearView=false;
   reset(){this.arcs=[];this.notices=[];this.deaths=[];this.lastKill=undefined;this.deathMarker=undefined;this.viewReport=undefined;}
   event(g:Game,e:Event) {
-    if(e.type==="damage"&&e.actor===0&&e.from&&e.at&&(e.amount??0)>0&&e.kind!=="redeploy") {
+    if(e.type==="damage"&&e.actor === g.localPlayerId&&e.from&&e.at&&(e.amount??0)>0&&e.kind!=="redeploy") {
       const dx=e.from.x-e.at.x,dz=e.from.z-e.at.z;
       if(Number.isFinite(dx+dz)&&Math.hypot(dx,dz)>.2) {
         const bearing=Math.atan2(dx,-dz),strength=Math.min(1,.35+(e.amount??0)/35);
@@ -42,7 +42,7 @@ export class CombatFeedback {
         this.arcs=this.arcs.slice(-8);
       }
     }
-    if(e.type==="death"&&e.actor===0) {
+    if(e.type==="death"&&e.actor === g.localPlayerId) {
       this.arcs=[];this.viewReport=undefined;
       if(e.report)this.deathMarker={at:{...e.report.at},expires:Infinity};
     }
@@ -56,17 +56,17 @@ export class CombatFeedback {
           cause: e.report?.weapon,
         });
         this.deaths = this.deaths.slice(-4);
-        if (killer?.id === 0) {
+        if (killer?.id === g.localPlayerId) {
           const count = this.lastKill?.tick === e.tick ? this.lastKill.count + 1 : 1;
           this.lastKill = { tick: e.tick, name, count };
         }
       }
     }
-    if(e.type==="respawn"&&e.actor===0) {
+    if(e.type==="respawn"&&e.actor === g.localPlayerId) {
       this.arcs=[];this.viewReport=undefined;
       if(this.deathMarker)this.deathMarker.expires=g.tick+combatRules.deathMarkerTicks;
     }
-    if(e.type==="assist"&&e.actor===0) {
+    if(e.type==="assist"&&e.actor === g.localPlayerId) {
       const victim=g.players.find(p=>p.id===e.target);
       this.notices.push({tick:e.tick,text:`ASSIST · ${damageText(e.damage)} DAMAGE${victim?` · ${soldierName(victim,g.map)}`:""}`});
       this.notices=this.notices.slice(-3);
@@ -89,7 +89,7 @@ export class CombatFeedback {
     }).join("");
   }
   camera(g:Game,tick:number,base:{yaw:number;pitch:number}):DeathView|null {
-    const p=g.players[0],r=p.lastDeath,age=r?tick-r.tick:Infinity;
+    const p=g.localPlayer,r=p.lastDeath,age=r?tick-r.tick:Infinity;
     if(p.hp>0||!r||r.life!==p.deaths||!r.from||r.kind==="redeploy"||age>=combatRules.killerViewTicks)return null;
     const dx=r.from.x-r.at.x,dz=r.from.z-r.at.z,d=Math.hypot(dx,dz);
     if(d<.6||!Number.isFinite(d))return null;
@@ -105,7 +105,7 @@ export class CombatFeedback {
   // extra: trusted markup added to the foot of the death card (the deploy choice);
   // head: trusted markup at its top (the casualty note).
   html(g:Game,yaw:number,extra="",head="") {
-    const p=g.players[0];
+    const p=g.localPlayer;
     const arcs=p.hp>0?this.arcs.filter(a=>g.tick-a.tick<combatRules.indicatorTicks).map(a=>
       `<svg class="damage-bearing" aria-label="Incoming damage direction" viewBox="0 0 200 200" style="transform:rotate(${angleDelta(yaw,a.bearing)}rad);opacity:${a.strength*(1-(g.tick-a.tick)/combatRules.indicatorTicks)}"><path d="M76 20 Q100 8 124 20"/></svg>`).join(""):"";
     const card=p.hp<=0&&p.lastDeath?deathCard(p.lastDeath,(p.respawnAt-g.tick)/30,reinforcementCountdown(g,p,(p.respawnAt-g.tick)/30),extra,head):"";

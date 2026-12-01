@@ -652,6 +652,14 @@ export function deformExplosion(
   };
 }
 
+export function setCoverDamage(map: MapDefinition, object: Destructible, change: DestructionChange["objects"][number]) {
+  object.hp = change.hp;
+  object.stage = change.stage as 0 | 1 | 2;
+  const box = map.boxes.find(b => b.id === object.id);
+  if (box && object.stage === 1 && !box.architecture) box.h = object.original.h * 0.6;
+  if (object.stage === 2) map.boxes = map.boxes.filter(b => b.id !== object.id);
+}
+
 function applyCoverChanges(
   map: MapDefinition,
   changes: DestructionChange["objects"],
@@ -663,12 +671,7 @@ function applyCoverChanges(
   const apply = (change: DestructionChange["objects"][number]) => {
     const object = state.objects[change.id];
     const was = object.stage;
-    object.hp = change.hp;
-    object.stage = change.stage as 0 | 1 | 2;
-    const box = map.boxes.find((b) => b.id === object.id);
-    if (box && object.stage === 1 && !box.architecture) box.h = object.original.h * 0.6;
-    if (object.stage === 2)
-      map.boxes = map.boxes.filter((b) => b.id !== object.id);
+    setCoverDamage(map, object, change);
     if (object.original.architecture && was !== 2 && object.stage===2) collapses.push(object.id);
     if (!object.original.architecture && isStructure(object.original) && was !== 2 && object.stage === 2) {
       collapses.push(object.id);

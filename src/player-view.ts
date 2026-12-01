@@ -10,8 +10,8 @@ export const scopeFov = 2 * Math.atan(Math.tan(70 * Math.PI / 360) / 4) * 180 / 
 export const sightHeight = 0.1125;
 export const firstPersonView = (p: Soldier, playerControlled = p.id === 0) =>
   playerControlled && p.hp > 0 && !!(p.command.firstPerson || p.command.aim);
-export const sighted = (p: Soldier, tick: number) =>
-  firstPersonView(p) && p.command.aim && !switchPose(p,tick).active && !p.reloadAt &&
+export const sighted = (p: Soldier, tick: number, playerControlled = p.id === 0) =>
+  firstPersonView(p, playerControlled) && p.command.aim && !switchPose(p,tick).active && !p.reloadAt &&
   !p.mantle && !p.melee && p.throwUntil <= tick && aimBlend(p,tick)>=.99999 && (!scoped(p) || tick - (p.aimSince ?? tick) >= 15);
 
 export function viewDirection(yaw: number, pitch: number): V3 {

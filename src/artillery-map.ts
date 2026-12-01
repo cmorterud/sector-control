@@ -97,7 +97,7 @@ export class ArtilleryMap {
       return;
     }
     const g = this.game(),
-      p = g.players[0];
+      p = g.localPlayer;
     if (p.hp <= 0) return;
     const artillery = this.targeting = g.map.artillery !== false;
     this.panel.setAttribute("aria-label", artillery ? "Artillery tactical map" : "Fort floor plan");
@@ -201,8 +201,8 @@ export class ArtilleryMap {
   }
   private reason(target: Vec & { area: true }) {
     const g = this.game();
-    return this.mode === "flare" ? flareTargetReason(g, g.players[0], target)
-      : this.mode === "gas" ? gasStrikeReason(g, g.players[0], target) : artilleryTargetReason(g, g.players[0], target);
+    return this.mode === "flare" ? flareTargetReason(g, g.localPlayer, target)
+      : this.mode === "gas" ? gasStrikeReason(g, g.localPlayer, target) : artilleryTargetReason(g, g.localPlayer, target);
   }
   private selected() {
     const g = this.game();
@@ -214,7 +214,7 @@ export class ArtilleryMap {
   update() {
     if (!this.open) return;
     const g = this.game(),
-      p = g.players[0];
+      p = g.localPlayer;
     if (p.hp <= 0 || g.phase !== "playing") {
       this.close();
       return;

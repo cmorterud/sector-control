@@ -837,7 +837,7 @@ export class TestCollision implements CollisionWorld {
   }
   move(p: Vec, d: Vec): Vec {
     // Decks stacked in the air need the support-aware walk the renderer uses.
-    if (this.map.terrain || this.map.sky) return moveOnMap(p, d, this.map);
+    if (this.map.terrain || this.map.sky || this.map.fort) return moveOnMap(p, d, this.map);
     let x = p.x,
       z = p.z;
     if (!blocked(x + d.x, z, 0.5, this.map)) x += d.x;
@@ -994,6 +994,19 @@ export function capture(
   if (previous === s.control) return null;
   return null;
 }
+// Shared by the authoritative step and the client replay of grounded input.
+export function advanceSoldierStride(g: Pick<Game, "tick" | "map" | "collision" | "rain" | "rainSince">, p: Soldier, c: Command, meleeSpeed?: number) {
+  const len = Math.max(1, Math.hypot(c.x, c.z));
+  const stride = g.tick < p.staggerUntil ? 1.2 : meleeSpeed ?? (p.crouched ? crouchRules.speed : c.sprint && !c.aim ? 7 : 4.5);
+  const muddy = g.rain ? stride * rainPace(p, g.map, floodAt(g.tick - g.rainSince)) : stride;
+  const speed = inWire(p.x, p.z, g.map, p.team) ? Math.min(muddy, boundaryRules.wireSpeed) : muddy;
+  p.vx += ((c.x / len) * speed - p.vx) * 0.24;
+  p.vz += ((c.z / len) * speed - p.vz) * 0.24;
+  const pos = g.collision.move(p, { x: p.vx / 30, z: p.vz / 30 });
+  p.x = pos.x;
+  p.z = pos.z;
+  if (pos.y !== undefined && !p.hop && !p.fall) p.y = pos.y;
+}
 export class Game {
   // Optional scenario director; ordinary matches always use the same bot AI.
   commandOverride?: (game: Game, soldier: Soldier) => Command;
@@ -1017,6 +1030,9 @@ export class Game {
   winner: Team | "draw" = "draw";
   scores: Record<Team, number> = { blue: 0, red: 0 };
   players: Soldier[] = [];
+  // Client presentation only. Authoritative soldier IDs never change between peers.
+  localPlayerId = 0;
+  get localPlayer() { return this.players[this.localPlayerId]; }
   projectiles: Projectile[] = [];
   grenades: Grenade[] = [];
   artillery = createArtilleryState();
@@ -1558,24 +1574,7 @@ export class Game {
           });
         }
       } else {
-        const len = Math.max(1, Math.hypot(c.x, c.z)),
-          stride =
-            this.tick < p.staggerUntil
-              ? 1.2
-              : (meleeSpeed ??
-                (p.crouched
-                  ? crouchRules.speed
-                  : c.sprint && !c.aim
-                    ? 7
-                    : 4.5)),
-          muddy = this.rain ? stride * rainPace(p, this.map, floodAt(this.tick - this.rainSince)) : stride,
-          speed = inWire(p.x, p.z, this.map, p.team) ? Math.min(muddy, boundaryRules.wireSpeed) : muddy;
-        p.vx += ((c.x / len) * speed - p.vx) * 0.24;
-        p.vz += ((c.z / len) * speed - p.vz) * 0.24;
-        const pos = this.collision.move(p, { x: p.vx / 30, z: p.vz / 30 });
-        p.x = pos.x;
-        p.z = pos.z;
-        if (pos.y !== undefined && !p.hop && !p.fall) p.y = pos.y;
+        advanceSoldierStride(this, p, c, meleeSpeed);
         keepClearOfTanks(this, p);
         const ground = supportHeight(p.x, p.z, this.map, p.y + 0.23, .45);
         if (p.hop) this.advanceHop(p);

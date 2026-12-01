@@ -41,7 +41,7 @@ export function reinforcementCountdown(g: Game, p: Soldier, seconds: number): st
 // else (or when asked for the next) the next living teammate by roster order.
 // The usual five-second death report and killer view come first.
 export function spectateTarget(g: Game, current: number | null, next = false): number | null {
-  const p = g.players[0];
+  const p = g.localPlayer;
   if (!outOfReinforcements(g, p) || g.tick < p.respawnAt) return null;
   const mates = g.players.filter((q) => q.team === p.team && q.id !== p.id && q.hp > 0);
   if (!next && mates.some((q) => q.id === current)) return current;
@@ -63,7 +63,7 @@ export class ReinforcementNotices {
   reset() { this.notice = { text: "", until: 0, urgent: false }; }
   event(g: Game, e: Event, now: number, names: Names) {
     if (e.type !== "reinforcements" || !g.reinforcements.enabled) return;
-    const mine = g.players[0].team;
+    const mine = g.localPlayer.team;
     const show = (text: string, urgent = false) => { this.notice = { text, until: now + noticeMs, urgent }; };
     if (e.phase === "final") {
       const pools = `${e.pool[mine]} REINFORCEMENTS ${e.pool.blue === e.pool.red ? "EACH" : "FOR YOUR SIDE"}`;

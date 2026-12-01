@@ -1,0 +1,10 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "sector-control-coop",
+  "main": "./coop.ts",
+  "compatibility_date": "2026-11-30",
+  "durable_objects": {
+    "bindings": [{ "name": "COOP_ROOMS", "class_name": "FortVauxRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FortVauxRoom"] }]
+}

@@ -89,7 +89,7 @@ export class Minimap {
         marker.dataset.state = f.state;
       }
     });
-    const p = g.players[0];
+    const p = g.localPlayer;
     this.player.hidden = p.hp <= 0;
     if (p.hp > 0) {
       position(this.player, p);

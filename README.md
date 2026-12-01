@@ -69,7 +69,7 @@ Free, no install, no sign-in.</p>
 - **Armory.** A weapon reference at [`/armory/`](https://codymorterud.com/sector-control/armory/), linked as **Armory** above the map picker: damage by body part (head, chest, stomach, arms, legs), hits and time to kill, rate of fire, muzzle velocity and reloads for each faction's rifle, scoped rifle, pistol and machine gun. The game and reference use the same faction weapon stats in `src/weapon-stats.ts`.
 - **Readable combat feedback.** Kill confirmations, a team-colored kill feed, directional hit indicators, a brief view toward the last attack, death reports and damage-based assists. The HUD minimap shows your position, heading and flag ownership.
 - **Period factions.** Britain, France and Imperial Germany, with stylized procedural soldier and weapon models.
-- **No accounts or backend.** Soldiers, weapons, terrain and most audio are generated in code; a few landmark buildings are contributed models. There is no networking.
+- **Solo runs locally.** Soldiers, weapons, terrain and most audio are generated in code; a few landmark buildings are contributed models.
 
 </details>
 
@@ -138,6 +138,8 @@ npm run preview  # serve the production build
 ```
 
 The briefing opens on Fort Vaux. Use `?map=zeppelin`, `trenches`, `night-raid`, `verdun`, `village`, `spring-offensive`, `gallipoli`, `headland` or `training` to open another map directly. `mode=ctf` plays capture the flag on Ypres, Ypres at night or Verdun sector (domination is the default), `mode=domination` plays Gallipoli or Spring Offensive as domination instead of attack and defend, `view=first` or `third` sets the camera, `bots=0` disables bots, `difficulty=recruit` (or `regular`, `veteran`) sets bot difficulty, `quality=low` (or `medium`, `high`, `auto`) sets graphics quality and `duration=30` shortens the match to thirty seconds. `factions=anzac,ottoman` (or `factions=gallipoli`) puts other armies on any map, blue first then red, to try their kit on familiar ground.
+
+The private Fort Vaux co-op prototype has a separate local test setup. See [COOP_TEST.md](docs/COOP_TEST.md).
 
 ## Continuous integration and publishing
 
