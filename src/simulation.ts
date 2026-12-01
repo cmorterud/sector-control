@@ -192,6 +192,7 @@ export const idle = (): Command => ({
   mantle: false,
   grenade: false,
 });
+const localPlayerIds = [0] as const;
 export const grenadeFuseTicks = 90;
 export const grenadeBlastRadius = grenadeExplosionProfile.radius;
 export const grenadeRadius = 0.12;
@@ -1377,12 +1378,25 @@ export class Game {
     return true;
   }
   step(human: Command) {
+    // The browser and bot demos have always driven soldier zero through this entry point.
+    this.advance(localPlayerIds, (id) => id === 0 ? human : undefined);
+  }
+  stepPlayers(commands: ReadonlyMap<number, Command>) {
+    this.advance(this.humanPlayerIds, (id) => {
+      const command = commands.get(id);
+      // Weapon, stance and objective rules can change the command for this tick.
+      return command && { ...command };
+    });
+  }
+  private advance(playerIds: readonly number[], commandFor: (id: number) => Command | undefined) {
     observeTactics(this, this.events);
     observeCharges(this, this.events);
     this.events = [];
     if (this.phase !== "playing") return;
     this.tick++;
-    if(human.redeploy)this.redeploy(0);
+    for (const id of playerIds) {
+      if (commandFor(id)?.redeploy) this.redeploy(id);
+    }
     const failure = advanceStructuralFailures(this.map, this.tick);
     if (failure) this.structuralFailure(failure);
     advanceEmplacements(this);
@@ -1399,21 +1413,23 @@ export class Game {
     advanceTactics(this);
     advanceCharges(this);
     for (const p of this.players) {
+      const playerControlled = playerIds.includes(p.id);
+      const input = playerControlled ? commandFor(p.id) : undefined;
       if (p.hp <= 0) {
         if (this.tick >= p.respawnAt && takeReinforcement(this, p)) {
           const held = p.triggerHeld;
           const meleeHeld = p.meleeHeld;
           this.respawn(p);
           crewOnRespawn(this, p);
-          if (p.id === 0) {
+          if (playerControlled) {
             p.triggerHeld = held;
             p.meleeHeld = meleeHeld;
           }
         } else {
-          p.triggerHeld = p.id === 0 && human.fire;
+          p.triggerHeld = !!input?.fire;
           p.throwAction = null;
           p.triggerPressed = false;
-          p.meleeHeld = p.id === 0 && !!human.melee;
+          p.meleeHeld = !!input?.melee;
           continue;
         }
       }
@@ -1422,15 +1438,18 @@ export class Game {
         p.suppression - suppressionRules.recoveryPerTick,
       );
       const crewed = crewTank(this, p);
-      p.command = crewed && !this.humanPlayerIds.includes(p.id) ? tankBotCommand(this, p, crewed) :
-        p.id === 0 ? human : (this.commandOverride?.(this, p) ?? botCommand(this, p));
+      if (crewed && !this.humanPlayerIds.includes(p.id)) p.command = tankBotCommand(this, p, crewed);
+      else if (playerControlled) {
+        // A missing update leaves the seat idle and preserves its last view and stance.
+        p.command = input ?? { ...idle(), yaw: p.yaw, pitch: p.pitch, crouch: p.crouched, firstPerson: p.command.firstPerson };
+      } else p.command = this.commandOverride?.(this, p) ?? botCommand(this, p);
       const c = p.command;
       // No sights to the eye through a gas mask's eyepieces. A tank's main
       // gun is laid from inside the hull and fired by the right button, so a
       // masked commander can still fire it.
       if (maskBlocksAim(p) && p.tank === undefined) c.aim = false;
       ctfCommand(this, p, c);
-      if (p.id !== 0) evadeFlame(this,p);
+      if (!playerControlled) evadeFlame(this,p);
       const interactPressed = !!c.interact && !p.commandInteractHeld;
       p.commandInteractHeld = !!c.interact;
       // Dropping the empty kit consumes this press, even beside another interactable.
@@ -1457,7 +1476,7 @@ export class Game {
       if(p.weaponChange && this.tick===p.weaponChange.tick+switchRules.lowerTicks)
         this.emit({type:"weaponAction",actor:p.id,action:"draw",weaponId:p.weaponId});
       updateAimMotion(p,this.tick);
-      p.triggerPressed = !droppedFlame && !switched && c.fire && (!p.triggerHeld || (p.weapon === "machineGun" && p.id === 0) || p.weapon === "flamethrower");
+      p.triggerPressed = !droppedFlame && !switched && c.fire && (!p.triggerHeld || (p.weapon === "machineGun" && playerControlled) || p.weapon === "flamethrower");
       p.triggerHeld = c.fire;
       recoverRecoil(p);
       if (p.melee) c.crouch = p.crouched;
@@ -1615,12 +1634,12 @@ export class Game {
         this.tick >= p.nextShot &&
         (!canOverheat(p.weapon) || barrelReady(p.barrel))
       )
-        this.fire(p);
+        this.fire(p, undefined, playerIds.includes(p.id));
     for (const gun of this.emplacements.values()) {
       if (gun.operator === undefined || gun.mortar) continue;
       const p = this.players[gun.operator];
       if (p.hp > 0 && p.command.fire && gun.ammo > 0 && !gun.reloadAt &&
-          this.tick >= gun.nextShot && this.tick >= p.staggerUntil && barrelReady(gun.barrel)) this.fire(p, gun);
+          this.tick >= gun.nextShot && this.tick >= p.staggerUntil && barrelReady(gun.barrel)) this.fire(p, gun, playerIds.includes(p.id));
     }
     advanceFlames(this,(p,n,source,team)=>this.damage(p,n,source,team,{kind:"burn",weapon:"Flamethrower burn",from:p.burnFrom}));
     this.advanceProjectiles();
@@ -1847,7 +1866,7 @@ export class Game {
     });
     return true;
   }
-  fire(p: Soldier, gun?: Emplacement) {
+  fire(p: Soldier, gun?: Emplacement, playerControlled = p.id === 0 || this.humanPlayerIds.includes(p.id)) {
     if (!gun && p.weapon === "flamethrower") { fireFlame(this,p,(q,n,source,team)=>this.damage(q,n,source,team,{kind:"flame",weapon:p.weaponId??"Flamethrower",from:this.attackOrigin(source)}),c=>this.applyDestruction(p.id,c)); return; }
     const weapon = gun ? "machineGun" : p.weapon;
     const weaponId = gun?.weaponId ?? p.weaponId;
@@ -1888,8 +1907,9 @@ export class Game {
       z: p.z - dir.z * distance + Math.sin(yaw) * 0.65,
     };
     const f = this.collision.ray(pivot, desired) * 0.95;
+    const firstPerson = firstPersonView(p, playerControlled);
     const camera = pose?.eye ?? (
-      p.id === 0 && !firstPersonView(p)
+      playerControlled && !firstPerson
         ? {
             x: pivot.x + (desired.x - pivot.x) * f,
             y: pivot.y + (desired.y - pivot.y) * f,
@@ -1921,7 +1941,7 @@ export class Game {
     };
     const muzzle = profile.muzzle;
     // A raised periscope rifle's sights and muzzle are on the mirror's line.
-    const from = pose?.muzzle ?? (periscopeRaised(p) ? { x: pivot.x + dir.x * 0.6, y: pivot.y + dir.y * 0.6, z: pivot.z + dir.z * 0.6 } : firstPersonView(p) ? viewMuzzle(p, this.tick) : {
+    const from = pose?.muzzle ?? (periscopeRaised(p) ? { x: pivot.x + dir.x * 0.6, y: pivot.y + dir.y * 0.6, z: pivot.z + dir.z * 0.6 } : firstPerson ? viewMuzzle(p, this.tick) : {
       x: p.x + Math.cos(yaw) * weaponMount.x + dir.x * muzzle,
       y: p.y + rifleHeight(this.map, p) + periscopeLift(p),
       z: p.z + Math.sin(yaw) * weaponMount.x + dir.z * muzzle,
