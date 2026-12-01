@@ -203,7 +203,7 @@ export class BattlefieldFeedback {
     this.shock = { tick: -1000, strength: 0 };
     this.nextCrack = 0;
     this.nextMechanism = 0;
-    this.lastLife = g.players[0].deaths;
+    this.lastLife = g.localPlayer.deaths;
     this.nextWind = 60;
     this.nextCreak = 210;
     this.nextDistant = 400;
@@ -231,7 +231,7 @@ export class BattlefieldFeedback {
     line?: VoiceLine,
     weapon?: {weaponId?:string;action?:string;delay?:number;shell?:ShellSound;path?:PathPoint[]},
   ) {
-    const p = g.players[0];
+    const p = g.localPlayer;
     const ear = { x: p.x, y: p.y + eyeHeightOf(p), z: p.z };
     const distance = Math.hypot(at.x - ear.x, at.y - ear.y, at.z - ear.z);
     const occluded =
@@ -258,8 +258,8 @@ export class BattlefieldFeedback {
     });
   }
   event(g: Game, e: Event) {
-    const p = g.players[0];
-    if (e.type === "respawn" && e.actor === 0) {
+    const p = g.localPlayer;
+    if (e.type === "respawn" && e.actor === g.localPlayerId) {
       this.shock = { tick: -1000, strength: 0 };
       this.nextCrack = 0;
     }
@@ -295,7 +295,7 @@ export class BattlefieldFeedback {
       }
     }
     if (e.type === "overheat" && Math.hypot(p.x - e.at.x, p.z - e.at.z) < 40)
-      this.cue(g, "steam", e.at, e.actor === 0 ? 0.3 : 0.2, e.actor === 0, true, e.id);
+      this.cue(g, "steam", e.at, e.actor === g.localPlayerId ? 0.3 : 0.2, e.actor === g.localPlayerId, true, e.id);
     if (e.type === "fire" && Math.hypot(p.x - e.from.x, p.z - e.from.z) < 125) {
       this.cue(
         g,
@@ -305,15 +305,15 @@ export class BattlefieldFeedback {
             ? "serviceRifle"
             : "rifle",
         e.from,
-        e.actor === 0 ? (e.emplacement !== undefined ? 0.55 : e.weapon === "serviceRifle" ? 0.5 : 0.4) : e.emplacement !== undefined ? 0.38 : 0.3,
-        e.actor === 0,
+        e.actor === g.localPlayerId ? (e.emplacement !== undefined ? 0.55 : e.weapon === "serviceRifle" ? 0.5 : 0.4) : e.emplacement !== undefined ? 0.38 : 0.3,
+        e.actor === g.localPlayerId,
         true,
         e.id,undefined,{weaponId:e.weaponId},
       );
       this.stats.rifles++;
       // The player's spent case lands a moment later; a machine gun's every third.
       const round = e.projectile ?? 0;
-      if (e.actor === 0 && e.weapon !== "flamethrower" && e.weaponId !== "Webley Mk VI" && (e.weapon !== "machineGun" || round % 3 === 0))
+      if (e.actor === g.localPlayerId && e.weapon !== "flamethrower" && e.weaponId !== "Webley Mk VI" && (e.weapon !== "machineGun" || round % 3 === 0))
         this.cue(g, "brass", { x: p.x, y: p.y + 0.1, z: p.z }, e.weapon === "machineGun" ? 0.07 : 0.09, true, false, e.id + 0.5, undefined,
           { delay: 0.32 + (round % 5) * 0.045 + (e.weapon === "pistol" ? -0.08 : 0) });
       if (Math.hypot(p.x - e.from.x, p.z - e.from.z) > 35)
@@ -334,33 +334,33 @@ export class BattlefieldFeedback {
           e.phase === "start" ? "meleeSwing" : "meleeHit",
           at,
           e.phase === "start" ? 0.16 : 0.32,
-          e.actor === 0 || e.target === 0,
+          e.actor === g.localPlayerId || e.target === g.localPlayerId,
           true,
           e.id,
         );
     }
-    if (e.type === "flame") this.cue(g,"flame",e.from,.17,e.actor===0,false,e.id);
+    if (e.type === "flame") this.cue(g,"flame",e.from,.17,e.actor === g.localPlayerId,false,e.id);
     if (e.type === "weaponAction") {
       const actor = g.players.find((q) => q.id === e.actor);
       if (
         actor &&
         actor.hp > 0 &&
         Math.hypot(actor.x - p.x, actor.z - p.z) <= 10 &&
-        (actor.id === 0 || g.tick >= this.nextMechanism)
+        (actor.id === g.localPlayerId || g.tick >= this.nextMechanism)
       ) {
         this.cue(
           g,
           ["holster","draw"].includes(e.action) ? "equip" : ["magazineOut","magazineIn"].includes(e.action) ? "magazine" : ["clip","cartridges"].includes(e.action) ? "clip" : "bolt",
           { x: actor.x, y: actor.y + 1.3, z: actor.z },
-          actor.id === 0 ? 0.17 : 0.08,
-          actor.id === 0,
+          actor.id === g.localPlayerId ? 0.17 : 0.08,
+          actor.id === g.localPlayerId,
           true,
           e.id,undefined,{weaponId:e.weaponId??actor.weaponId,action:e.action},
         );
         this.nextMechanism = g.tick + 4;
       }
     }
-    if (e.type === "nearMiss" && e.actor === 0 && g.tick >= this.nextCrack) {
+    if (e.type === "nearMiss" && e.actor === g.localPlayerId && g.tick >= this.nextCrack) {
       this.cue(
         g,
         "crack",
@@ -437,11 +437,11 @@ export class BattlefieldFeedback {
     }
   }
   step(g: Game) {
-    if (g.players[0].deaths !== this.lastLife || g.players[0].hp <= 0) {
+    if (g.localPlayer.deaths !== this.lastLife || g.localPlayer.hp <= 0) {
       this.shock = { tick: -1000, strength: 0 };
-      this.lastLife = g.players[0].deaths;
+      this.lastLife = g.localPlayer.deaths;
     }
-    const listener = g.players[0];
+    const listener = g.localPlayer;
     if (this.planned(g)) {
       this.batteryReports(g);
       if (listener.hp > 0) this.overhead(g);
@@ -492,9 +492,9 @@ export class BattlefieldFeedback {
             surface,
             { x: p.x, y: p.y + 0.1, z: p.z },
             (p.crouched ? 0.045 : p.command.sprint ? 0.16 : 0.11) *
-              (p.id === 0 ? 1 : 0.65),
-            p.id === 0,
-            p.id !== 0,
+              (p.id === g.localPlayerId ? 1 : 0.65),
+            p.id === g.localPlayerId,
+            p.id !== g.localPlayerId,
             g.tick + p.id,
           );
           this.stats.footsteps++;
@@ -516,7 +516,7 @@ export class BattlefieldFeedback {
   }
   // Each distant burst on the horizon is heard when its sound would arrive.
   private backdropRumble(g: Game) {
-    const p = g.players[0];
+    const p = g.localPlayer;
     for (const flash of distantFlashes(g.map, g.tick - 36, g.tick + 1)) {
       const delay = Math.round((Math.hypot(flash.x - p.x, flash.z - p.z) / 343) * 30);
       if (flash.tick + delay === g.tick)
@@ -526,7 +526,7 @@ export class BattlefieldFeedback {
   // Wind keening through the boundary wire (louder near it), a machine gun
   // far up or down the line, and the occasional crow.
   private trenchAmbience(g: Game) {
-    const p = g.players[0], n = Math.abs(Math.sin(g.tick * 2.113 + 0.7)), bank = g.map.terrain?.bankHeight ?? 0;
+    const p = g.localPlayer, n = Math.abs(Math.sin(g.tick * 2.113 + 0.7)), bank = g.map.terrain?.bankHeight ?? 0;
     if (g.tick >= this.nextWireWind) {
       this.nextWireWind = g.tick + 210 + Math.floor(n * 210);
       const area = playArea(g.map), toX = area.width / 2 - Math.abs(p.x), toZ = area.depth / 2 - Math.abs(p.z);
@@ -548,7 +548,7 @@ export class BattlefieldFeedback {
     }
   }
   private campAmbience(g: Game) {
-    const p = g.players[0], n = Math.abs(Math.sin(g.tick * 1.731));
+    const p = g.localPlayer, n = Math.abs(Math.sin(g.tick * 1.731));
     if (g.tick >= this.nextWind) {
       this.nextWind = g.tick + 165 + Math.floor(n * 120);
       this.cue(g, "forestWind", {x:p.x,y:p.y+2,z:p.z}, .022, true, false, g.tick);
@@ -559,7 +559,7 @@ export class BattlefieldFeedback {
     }
   }
   private forestAmbience(g: Game) {
-    const p=g.players[0], n=Math.abs(Math.sin(g.tick*1.731+g.map.width));
+    const p=g.localPlayer, n=Math.abs(Math.sin(g.tick*1.731+g.map.width));
     if(g.tick>=this.nextWind) {
       this.nextWind=g.tick+165+Math.floor(n*120);
       let canopy=0;
@@ -585,7 +585,7 @@ export class BattlefieldFeedback {
     }
   }
   private batteryReports(g: Game) {
-    const p = g.players[0], ear = { x: p.x, y: p.y + eyeHeightOf(p), z: p.z }, guns = batteryGuns(g.map);
+    const p = g.localPlayer, ear = { x: p.x, y: p.y + eyeHeightOf(p), z: p.z }, guns = batteryGuns(g.map);
     const shots = this.battery.update(g);
     for (const shot of shots) {
       this.shellOnItsWay(g, shot);
@@ -622,7 +622,7 @@ export class BattlefieldFeedback {
     if (g.tick < this.nextOverhead) return;
     const n = Math.abs(Math.sin(g.tick * 1.913 + g.map.width * 0.37)) % 1;
     this.nextOverhead = g.tick + 750 + Math.floor(n * 900);
-    const p = g.players[0], path = overheadPass({ x: p.x, y: p.y, z: p.z }, n);
+    const p = g.localPlayer, path = overheadPass({ x: p.x, y: p.y, z: p.z }, n);
     this.incoming(g, "overhead", path, g.tick, 1.4);
     const far = path.at(-1)!.at;
     this.cue(g, "artillery", { x: far.x * 1.4, y: 3, z: far.z }, 0.25, false, false, g.tick + 1, undefined, { delay: shellVoices.overhead.lead + 1.1 });
@@ -637,7 +637,7 @@ export class BattlefieldFeedback {
   }
   // A shell or bomb on its way in, heard if its path comes close enough.
   private incoming(g: Game, shell: ShellSound, path: PathPoint[], seed: number, volume = 1) {
-    const p = g.players[0], ear = { x: p.x, y: p.y + eyeHeightOf(p), z: p.z };
+    const p = g.localPlayer, ear = { x: p.x, y: p.y + eyeHeightOf(p), z: p.z };
     const voice = shellVoices[shell];
     if (path.length < 2 || closestApproach(path, ear) > voice.reach) return;
     // In the air there is nothing between, so no cover muffling; the voice

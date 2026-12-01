@@ -1,0 +1,65 @@
+import { expect, it } from "vitest";
+import { grenadeExplosionProfile } from "../destruction";
+import { fortVauxMap } from "../fort-vaux-map";
+import { Game, TestCollision, idle } from "../simulation";
+import { applyCoopSnapshot } from "./client";
+import { coopSeats, readClientMessage } from "./protocol";
+import { CoopRoom } from "./room";
+
+function testRoom() {
+  const room = new CoopRoom(["rifleman", "marksman"]);
+  room.game.commandOverride = () => idle();
+  return room;
+}
+
+it("acknowledges independent seat inputs and clears stale movement without ejecting a player", () => {
+  const room = testRoom();
+  const [first, second] = room.game.players;
+  const firstStart = first.x, secondStart = second.x;
+  room.input(0, { type: "input", sequence: 1, command: { ...idle(), x: -1 } }, 0);
+  room.input(1, { type: "input", sequence: 3, command: { ...idle(), x: 1, yaw: 1, fire: true } }, 0);
+  room.input(1, { type: "input", sequence: 2, command: idle() }, 0);
+  room.step(33);
+  expect(first.x).toBeLessThan(firstStart);
+  expect(second.x).toBeGreaterThan(secondStart);
+  expect(second.loadout).toBe("marksman");
+  expect([room.ack(0), room.ack(1)]).toEqual([1, 3]);
+  expect(room.takeEvents().some(e => e.type === "fire" && e.actor === 1)).toBe(true);
+  room.step(533);
+  expect(second.command).toMatchObject({ x: 0, fire: false, yaw: 1 });
+  room.input(1, { type: "input", sequence: 4, command: { ...idle(), x: -1 } }, 540);
+  room.step(566);
+  expect(room.ack(1)).toBe(4);
+  expect(second.command.x).toBe(-1);
+});
+
+it("replicates destructible cover and its collision after skipped snapshots", () => {
+  const room = testRoom();
+  const client = new Game(new TestCollision(fortVauxMap), true, 14400, 12345, undefined,
+    { map: fortVauxMap, humanPlayerIds: coopSeats });
+  client.localPlayerId = 1;
+  const coverId = "fort-cistern-barricade";
+  const box = room.game.map.boxes.find(b => b.id === coverId)!;
+  const from = { x: box.x, y: .5, z: box.z - .6 };
+  const to = { x: box.x, y: .5, z: box.z + .6 };
+  expect(client.collision.ray(from, to)).toBeLessThan(1);
+  for (let i = 0; i < 3; i++) room.game.explode({ ...from, y: 1 }, 0, "blue", grenadeExplosionProfile);
+  const snapshot = JSON.parse(JSON.stringify(room.snapshot()));
+  applyCoopSnapshot(client, snapshot);
+  expect(client.localPlayer.id).toBe(1);
+  expect(client.map.destruction!.revision).toBeGreaterThan(0);
+  expect(client.map.destruction!.objects[coverId].stage).toBe(2);
+  expect(client.map.boxes.map(b => [b.id, b.h])).toEqual(room.game.map.boxes.map(b => [b.id, b.h]));
+  expect(client.collision.ray(from, to)).toBe(1);
+});
+
+it("rejects malformed moves and keeps actor IDs and bot actions out of the wire input", () => {
+  const command = { ...idle(), x: 1, throwSpeed: 100, artillery: { x: 0, z: 0 } };
+  const valid = { type: "input", sequence: 2, seat: 1, command };
+  expect(readClientMessage(JSON.stringify(valid))).toEqual({
+    type: "input", sequence: 2, command: { ...idle(), x: 1 },
+  });
+  expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, x: 100 } }))).toBeUndefined();
+  expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, fire: 1 } }))).toBeUndefined();
+  expect(readClientMessage(JSON.stringify({ ...valid, sequence: 0.1 }))).toBeUndefined();
+});

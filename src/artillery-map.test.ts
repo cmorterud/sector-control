@@ -30,7 +30,7 @@ it.each([headlandMap, villageMap])("draws $id streets as unfilled strokes over t
     createElementNS: (namespace: string, tag: string) => new Element(tag, namespace),
     getElementById: () => ui,
   });
-  const game = { map, players: [{ hp: 100, x: 0, z: 0, yaw: 0 }], sectors: [], scoring: "domination" } as unknown as Game;
+  const game = new Game(new TestCollision(map), false, 6000, 1, undefined, { map });
   const overlay = new ArtilleryMap(() => game, vi.fn());
   vi.spyOn(overlay, "update").mockImplementation(() => {});
   overlay.toggle();

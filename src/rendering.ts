@@ -274,6 +274,7 @@ export class Renderer implements CollisionWorld {
     rig: SoldierRig;
     blasts: { at: pc.Vec3; radius: number; power: number }[];
   }>();
+  private get localPlayerId() { return this.activeGame?.localPlayerId ?? 0; }
   private activeGame?: Game;
   private deathHits = new Map<number, pc.Vec3>();
   rings: pc.Entity[] = [];
@@ -3036,7 +3037,7 @@ export class Renderer implements CollisionWorld {
   }
   private applyModelDetail(p:Soldier,rig:SoldierRig) {
     const distance=this.people[p.id].getPosition().distance(this.camera.getPosition());
-    const far=p.id!==0 && distance>(rig.farDetail?32:42);
+    const far=p.id !== this.localPlayerId && distance>(rig.farDetail?32:42);
     if(rig.farDetail===far)return;
     rig.farDetail=far;
     // This single torso/head/equipment mesh is deliberately outside actor
@@ -3697,7 +3698,7 @@ export class Renderer implements CollisionWorld {
     });
     // The human's own soldier keeps its separate parts: they are the pattern
     // the first-person rifle is cloned from.
-    if (p.id !== 0) {
+    if (p.id !== this.localPlayerId) {
       const legJoints = legs.flatMap((leg) => [leg.hip, leg.knee, leg.ankle]), armJoints = arms.flatMap((arm) => [arm.shoulder, arm.elbow]);
       this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints]));
     }
@@ -3902,7 +3903,7 @@ export class Renderer implements CollisionWorld {
   }
   private createFirstPersonRig(faction?: FactionId) {
     this.firstPersonRig?.root.destroy();
-    const source = this.soldiers[0];
+    const source = this.soldiers[this.localPlayerId];
     const root = this.joint("first-person weapon and arms", this.camera);
     const rifle = source.rifle.clone();
     root.addChild(rifle);
@@ -3936,7 +3937,7 @@ export class Renderer implements CollisionWorld {
     grenade.enabled = false;
     // Your own sleeves fill the bottom of the screen: faction cuffs and a
     // wrist, which the world model is too small to need.
-    const player = this.activeGame?.players[0];
+    const player = this.activeGame?.localPlayer;
     if (isKitFaction(player?.faction))
       for (const arm of arms) for (const cuff of viewCuffParts(player.faction, factions[player.faction].shirt, looksFor(player.faction)[source.look ?? 0].skin)) {
         const e = this.organic(cuff.name, cuff.at[0], -armLengths.forearm + cuff.at[1], cuff.at[2], ...cuff.size, cuff.tint, arm.elbow, cuff.shape, modelSurfaceFor(cuff.name));
@@ -3986,10 +3987,10 @@ export class Renderer implements CollisionWorld {
   private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60) {
     const rig = this.firstPersonRig;
     if (!rig) return;
-    rig.root.enabled = firstPersonView(p) && !p.mantle;
+    rig.root.enabled = firstPersonView(p, true) && !p.mantle;
     if (!rig.root.enabled) { rig.pullback = 0; rig.grenade.enabled = false; return; }
-    const source = this.soldiers[0];
-    const ads = sighted(p, tick);
+    const source = this.soldiers[this.localPlayerId];
+    const ads = sighted(p, tick, true);
     rig.ads=aimBlend(p,tick);
     const change=switchPose(p,tick);
     const charge = chargePresentation(p, tick, source.phase, source.motion);
@@ -4084,7 +4085,7 @@ export class Renderer implements CollisionWorld {
   }
   private plantFeet(p:Soldier,rig:SoldierRig,dt:number,tick:number,teleported:boolean) {
     const root=this.people[p.id],distance=root.getPosition().distance(this.camera.getPosition());
-    const active=p.id===0||distance<(rig.feetActive?footRules.far:footRules.near);
+    const active=p.id === this.localPlayerId||distance<(rig.feetActive?footRules.far:footRules.near);
     if(!active||p.hp<=0||p.mantle||p.hop||p.fall||teleported||Math.abs(supportHeight(root.getPosition().x,root.getPosition().z,this.map,root.getPosition().y+.23)-root.getPosition().y)>.34){
       rig.feetActive=false;rig.feet=undefined;return;
     }
@@ -4894,7 +4895,8 @@ export class Renderer implements CollisionWorld {
     const kept = new Map<number, { root: pc.Entity; rig: SoldierRig }>();
     if (standIns) {
       for (const p of g.players)
-        if (standIns.kits[p.id] === standInKit(p) && this.people[p.id] && this.soldiers[p.id])
+        if ((p.id === standIns.game.localPlayerId) === (p.id === g.localPlayerId) &&
+            standIns.kits[p.id] === standInKit(p) && this.people[p.id] && this.soldiers[p.id])
           kept.set(p.id, { root: this.people[p.id], rig: this.soldiers[p.id] });
       for (const instance of standIns.hidden) instance.visible = true;
     } else {
@@ -4963,7 +4965,7 @@ export class Renderer implements CollisionWorld {
     // Stand-ins left over or rebuilt change the batch; otherwise it is current.
     if (built || kept.size < standInCount || !standIns) this.app.batcher!.generate([this.actorBatch]);
     this.boundSoldiers();
-    this.createFirstPersonRig(g.players[0]?.faction);
+    this.createFirstPersonRig(g.localPlayer?.faction);
     for (const rig of this.soldiers) rig.reloadMagazine.setLocalScale(0, 0, 0);
     this.soldiers.forEach((rig, i) => {
       if (!rig.standIn) return;
@@ -5415,7 +5417,7 @@ export class Renderer implements CollisionWorld {
     return material;
   }
   private drawMortarRing(g: Game) {
-    const p = g.players[0], gun = mountedGun(g, p);
+    const p = g.localPlayer, gun = mountedGun(g, p);
     if (!gun?.mortar || p.hp <= 0) {
       if (this.mortarRing) this.mortarRing.root.enabled = false;
       return;
@@ -5464,7 +5466,7 @@ export class Renderer implements CollisionWorld {
   private flameScorches = new Map<string,{entity:pc.Entity;life:number}>();
   private flamePickups = new Map<number,pc.Entity>();
   private actorKits = new Map<number,string>();
-  draw(g: Game, alpha: number, dt: number, overview = false) {
+  draw(g: Game, alpha: number, dt: number, overview = false, predicted?: Soldier) {
     // Spread terrain rebuilds and presentation work over frames instead of
     // doing every shell's work in the frame it lands.
     // One heavy job a frame. The frame a shell lands already carries the
@@ -5502,9 +5504,11 @@ export class Renderer implements CollisionWorld {
     this.scheduleShadowCascades();
     const eye = this.camera.getPosition(), look = this.camera.forward, zoomed = this.camera.camera!.fov < 45;
     this.distantSoldiers?.begin();
-    for (const p of g.players) {
+    for (const soldier of g.players) {
+      const p = soldier.id === g.localPlayerId ? predicted ?? soldier : soldier;
+      const blend = p === predicted ? 1 : alpha;
       // Training reserves inactive actors for other stations.
-      if (g.map.id === "training" && p.id !== 0 && p.hp <= 0 && p.deaths === 0) {
+      if (g.map.id === "training" && p.id !== this.localPlayerId && p.hp <= 0 && p.deaths === 0) {
         this.people[p.id].setLocalScale(pc.Vec3.ZERO);
         continue;
       }
@@ -5520,7 +5524,7 @@ export class Renderer implements CollisionWorld {
         old.destroy(); this.batchGroup = -1;
         this.app.batcher!.generate([this.actorBatch]);
         this.boundSoldiers();
-        if (p.id === 0) this.createFirstPersonRig(p.faction);
+        if (p.id === this.localPlayerId) this.createFirstPersonRig(p.faction);
       }
       // Dead actors keep the kit actually rendered at death while setup waits.
       if (p.hp > 0) this.actorKits.set(p.id, kit);
@@ -5532,9 +5536,9 @@ export class Renderer implements CollisionWorld {
       const e = this.people[p.id],
         previous = this.previous[p.id] ?? p,
         teleported = Math.hypot(previous.x - p.x, previous.z - p.z) > 2;
-      const x = teleported ? p.x : previous.x + (p.x - previous.x) * alpha,
-        y = teleported ? p.y : previous.y + (p.y - previous.y) * alpha,
-        z = teleported ? p.z : previous.z + (p.z - previous.z) * alpha,
+      const x = teleported ? p.x : previous.x + (p.x - previous.x) * blend,
+        y = teleported ? p.y : previous.y + (p.y - previous.y) * blend,
+        z = teleported ? p.z : previous.z + (p.z - previous.z) * blend,
         yaw = (-p.yaw * 180) / Math.PI;
       const rig = this.soldiers[p.id],
         tick = g.tick - 1 + alpha;
@@ -5542,7 +5546,7 @@ export class Renderer implements CollisionWorld {
       // Far enough away, a living soldier is drawn as a stand-in and its
       // jointed model is hidden and left alone (src/soldier-standins.ts).
       const standKey = `${p.team}|${kit}`;
-      if (this.distantSoldiers && p.id !== 0 && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined
+      if (this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined
         && standInDue(Math.hypot(x - eye.x, y + 1 - eye.y, z - eye.z), !!rig.standIn, zoomed, this.standInDistance)) {
         if (!this.distantSoldiers.has(standKey)) this.bakeStandIn(p, standKey);
         if (!rig.standIn) {
@@ -5568,7 +5572,7 @@ export class Renderer implements CollisionWorld {
       // the largest per-frame cost of a big battle. Soldiers the camera cannot
       // see are posed one frame in four, and distant ones every other frame;
       // the time skipped is owed to the next pose, so nothing runs slow.
-      const { every, inView } = soldierCadence(p.id === 0 || p.hp <= 0 || !rig.alive, x - eye.x, y + 1 - eye.y, z - eye.z, look, zoomed);
+      const { every, inView } = soldierCadence(p.id === this.localPlayerId || p.hp <= 0 || !rig.alive, x - eye.x, y + 1 - eye.y, z - eye.z, look, zoomed);
       rig.owedSeconds = (rig.owedSeconds ?? 0) + dt;
       const pose = woke || every === 1 || (this.drawCount + p.id) % every === 0;
       // A soldier in view moves every frame, so a runner never judders. One
@@ -5661,11 +5665,11 @@ export class Renderer implements CollisionWorld {
     }
     this.objectiveTerrainRevision = objectiveRevision;
     this.ctfMarkers.draw(g, overview);
-    const p = g.players[0],
+    const p = predicted ?? g.localPlayer,
       watched = p.hp<=0&&!overview&&this.spectating!==null&&g.players[this.spectating]?.hp>0?g.players[this.spectating]:undefined,
       gun = mountedGun(g, p),
       crewed = p.hp > 0 && !overview ? crewTank(g, p) : undefined,
-      firstPerson = (firstPersonView(p) || !!gun) && !overview && !watched && !crewed,
+      firstPerson = (firstPersonView(p, true) || !!gun) && !overview && !watched && !crewed,
       deathView = p.hp<=0&&!overview&&!watched?this.deathView:null,
       baseView = deathView ?? gun ?? weaponAim(watched ?? p),
       view = {
@@ -5678,8 +5682,8 @@ export class Renderer implements CollisionWorld {
         y: Math.sin(view.pitch),
         z: -Math.cos(view.yaw) * Math.cos(view.pitch),
       };
-    const visual = this.people[watched?.id ?? 0].getPosition();
-    const cameraDrop = crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? 0].crouch);
+    const visual = this.people[watched?.id ?? g.localPlayerId].getPosition();
+    const cameraDrop = crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? g.localPlayerId].crouch);
     // A tank commander looks on from behind and above the hull.
     const tankEye = crewed ? tankCamera({
       x: crewed.previous.x + (crewed.x - crewed.previous.x) * alpha,
@@ -5741,9 +5745,9 @@ export class Renderer implements CollisionWorld {
       this.app.scene.fog.type = "none";
     }
     this.drawFirstPerson(visualWeapon(p,g.tick-1+alpha), g.tick - 1 + alpha, dt);
-    if (this.firstPersonRig && ((scoped(p) && sighted(p,g.tick)) || periscopeRaised(p))) this.firstPersonRig.root.enabled = false;
+    if (this.firstPersonRig && ((scoped(p) && sighted(p,g.tick,true)) || periscopeRaised(p))) this.firstPersonRig.root.enabled = false;
     if (this.firstPersonRig && (overview || gun || crewed)) this.firstPersonRig.root.enabled = false;
-    if (firstPerson) this.people[0].setLocalScale(pc.Vec3.ZERO);
+    if (firstPerson) this.people[this.localPlayerId].setLocalScale(pc.Vec3.ZERO);
     this.drawProjectiles(g, alpha);
     this.drawGrenades(g, alpha);
     this.drawArtillery(g, alpha);
@@ -5780,7 +5784,7 @@ export class Renderer implements CollisionWorld {
     if (!this.weaponFx) return;
     const eye = this.camera.getPosition();
     for (const q of g.players) {
-      if (q.hp <= 0 || q.mountedGun !== undefined || q.weapon === "pistol" || q.barrel.heat < 0.3 || (q.id === 0 && firstPersonView(q))) continue;
+      if (q.hp <= 0 || q.mountedGun !== undefined || q.weapon === "pistol" || q.barrel.heat < 0.3 || (q.id === this.localPlayerId && firstPersonView(q, true))) continue;
       const rig = this.soldiers[q.id];
       if (!rig || rig.standIn || Math.hypot(q.x - eye.x, q.z - eye.z) > 60) continue;
       const m = rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, 0.025, barrelEnd(q.weapon, q.weaponId))), f = rig.rifle.forward;
@@ -6138,7 +6142,7 @@ export class Renderer implements CollisionWorld {
   effect(e: Event) {
     if(e.type === "flame") {
       const shooter = this.activeGame?.players[e.actor];
-      this.fx().flame(e, !!shooter && firstPersonView(shooter));
+      this.fx().flame(e, !!shooter && firstPersonView(shooter, e.actor === this.localPlayerId));
       const key=`${Math.round(e.to.x)},${Math.round(e.to.z)}`;
       if(e.impact && this.flameScorches.size<24 && !this.flameScorches.has(key) && Math.abs(e.to.y-groundHeight(e.to.x,e.to.z,this.map))<.5){
         const mark=this.joint("charred soil",this.app.root);
@@ -6263,7 +6267,7 @@ export class Renderer implements CollisionWorld {
       const g = this.activeGame, gun = e.emplacement === undefined ? undefined : g?.emplacements.get(e.emplacement);
       const shooter = g?.players[e.actor];
       const dir = gun ? viewDirection(gun.yaw, gun.pitch) : shooter ? viewDirection(weaponAim(shooter).yaw, weaponAim(shooter).pitch) : { x: 0, y: 0, z: -1 };
-      this.fx().overheat({ at: e.at, dir, length: gun ? 0.75 : 0.5, water: this.waterCooled(gun?.weaponId ?? shooter?.weaponId, !!gun), near: e.actor === 0 });
+      this.fx().overheat({ at: e.at, dir, length: gun ? 0.75 : 0.5, water: this.waterCooled(gun?.weaponId ?? shooter?.weaponId, !!gun), near: e.actor === this.localPlayerId });
       return;
     }
     if (e.type !== "impact") return;
@@ -6301,7 +6305,7 @@ export class Renderer implements CollisionWorld {
     const crewed = shooter?.tank !== undefined;
     const mounted = e.emplacement !== undefined || crewed;
     let at = e.from, dir = { x: e.to.x - e.from.x, y: e.to.y - e.from.y, z: e.to.z - e.from.z };
-    const near = e.actor === 0 && !!shooter && !crewed && (mounted || firstPersonView(shooter));
+    const near = e.actor === this.localPlayerId && !!shooter && !crewed && (mounted || firstPersonView(shooter, true));
     // In first person the flash belongs on the weapon the player can see.
     if (near && !mounted && this.fpMuzzle) ({ at, dir } = this.fpMuzzle);
     const n = Math.hypot(dir.x, dir.y, dir.z) || 1;

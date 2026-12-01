@@ -17,8 +17,8 @@ export function coneRadius(halfAngle: number, fovDegrees: number, viewHeight: nu
 }
 
 // The ring's radius in pixels, or 0 when it should not show.
-export function spreadRingRadius(p: Soldier, tick: number, fovDegrees: number, viewHeight: number) {
-  if (!firstPersonView(p) || sighted(p, tick) || maskBlocksAim(p) || maskProgress(p, tick) > 0) return 0;
+export function spreadRingRadius(p: Soldier, tick: number, fovDegrees: number, viewHeight: number, playerControlled = p.id === 0) {
+  if (!firstPersonView(p, playerControlled) || sighted(p, tick, playerControlled) || maskBlocksAim(p) || maskProgress(p, tick) > 0) return 0;
   const radius = coneRadius(hipSpread(p, tick), fovDegrees, viewHeight);
   return radius >= ringMinRadius ? radius : 0;
 }

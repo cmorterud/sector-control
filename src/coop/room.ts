@@ -1,0 +1,77 @@
+import { fortVauxMap } from "../fort-vaux-map";
+import type { Loadout } from "../loadouts";
+import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
+import { coopSeats, coopTickRate, snapshotTicks, type Input, type Seat, type Snapshot } from "./protocol";
+
+const inputExpiresMs = 500;
+const maxPendingInputs = 8;
+const inputState = () => ({
+  pending: [] as Input[], received: 0, applied: 0, lastReceivedAt: -Infinity, last: idle(),
+});
+
+export class CoopRoom {
+  readonly game: Game;
+  private readonly inputs = [inputState(), inputState()];
+  private events: Event[] = [];
+
+  constructor(kits: readonly [Loadout, Loadout], seconds = 480) {
+    this.game = new Game(new TestCollision(fortVauxMap), true, seconds * coopTickRate, 12345,
+      { difficulty: "regular" }, { map: fortVauxMap, humanPlayerIds: coopSeats });
+    for (const seat of coopSeats) this.game.selectLoadout(this.game.players[seat], kits[seat]);
+  }
+
+  input(seat: Seat, input: Input, now: number) {
+    const state = this.inputs[seat];
+    if (input.sequence <= state.received) return;
+    state.received = input.sequence;
+    state.lastReceivedAt = now;
+    state.pending.push(input);
+    if (state.pending.length > maxPendingInputs) state.pending.shift();
+  }
+
+  step(now: number) {
+    if (this.game.phase !== "playing") return;
+    const commands = new Map<Seat, Command>();
+    for (const seat of coopSeats) {
+      const state = this.inputs[seat];
+      if (now - state.lastReceivedAt >= inputExpiresMs) {
+        state.pending.length = 0;
+        state.applied = state.received;
+        state.last = idle();
+        continue;
+      }
+      const entry = state.pending.shift();
+      if (entry) {
+        state.applied = entry.sequence;
+        state.last = entry.command;
+        commands.set(seat, entry.command);
+      } else {
+        const { x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact } = state.last;
+        commands.set(seat, { ...idle(), x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact });
+      }
+    }
+    this.game.stepPlayers(commands);
+    this.events.push(...this.game.events);
+  }
+
+  updateDue() { return this.game.tick % snapshotTicks === 0 || this.game.phase === "ended"; }
+  ack(seat: Seat) { return this.inputs[seat].applied; }
+  takeEvents() { return this.events.splice(0); }
+
+  snapshot(): Snapshot {
+    const g = this.game;
+    const world = g.map.destruction!;
+    return {
+      tick: g.tick, duration: g.duration, phase: g.phase, winner: g.winner, scores: g.scores,
+      players: g.players.map(p => ({ ...p, path: [], recentDamage: undefined })),
+      sectors: g.sectors, projectiles: g.projectiles, grenades: g.grenades,
+      smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, gas: g.gas,
+      mortars: g.mortars, reinforcements: g.reinforcements, emplacements: [...g.emplacements],
+      cover: {
+        revision: world.revision,
+        objects: Object.values(world.objects).filter(o => o.hp !== o.maxHp || o.stage !== 0)
+          .map(({ id, hp, stage }) => ({ id, hp, stage })),
+      },
+    };
+  }
+}

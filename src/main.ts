@@ -1,4 +1,6 @@
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
+import { applyCoopSnapshot, CoopClient } from "./coop/client";
+import { coopSeats, roomPattern } from "./coop/protocol";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
 import { heatRules, ventSeconds, type BarrelHeat } from "./weapon-heat";
@@ -230,13 +232,18 @@ let cameraReactions = true;
 let recording: PlaytestRecorder | undefined;
 let rawFrameMs = 0;
 tacticalMap.decorate = (grid) => tacticalGas.update(game, grid);
-const params = new URLSearchParams(location.search),
-  bots = params.get("bots") !== "0",
-  autoplay = params.has("autoplay"),
-  demo = params.has("demo") || autoplay;
+const params = new URLSearchParams(location.search);
+const coopRoom = params.get("coop");
+const coopMode = coopRoom !== null;
+const loopback = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+const coopReview = coopMode && loopback && params.has("coopReview");
+const bots = coopMode || params.get("bots") !== "0";
+const autoplay = !coopMode && params.has("autoplay");
+const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
+let coopClient: CoopClient | undefined;
 battlePerformance.enabled = params.has("perf") || params.has("playtest");
 // ?factions=anzac,ottoman (or =gallipoli) dresses both sides of any map in other armies.
-Object.assign(factionOverride, parseFactionOverride(params.get("factions")));
+if (!coopMode) Object.assign(factionOverride, parseFactionOverride(params.get("factions")));
 const renderReview = autoplay && params.has("playtest") && params.has("renderReview");
 // The player's soldiers on paper (src/soldier-record.ts): a fresh draw each
 // page load, the same one for every screenshot of a render review.
@@ -261,13 +268,13 @@ let reviewFrames = 0;
 let reviewManual = false;
 const duration = Number(params.get("duration") ?? 480);
 const requestedMap = params.get("map");
-const chosenMap = [...battlefields, industrialMap].find(battlefield => battlefield.id === requestedMap) ?? fortVauxMap;
+const chosenMap = coopMode ? fortVauxMap : [...battlefields, industrialMap].find(battlefield => battlefield.id === requestedMap) ?? fortVauxMap;
 // ?mode=ctf plays capture the flag on a map that lays it out, and
 // ?mode=domination plain domination on a map that plans an attack
 // (src/offensive.ts). Otherwise the map's own mode: attack and defend where it
 // plans one, else domination.
 const ctfMode = params.get("mode") === "ctf" && supportsCtf(chosenMap);
-const map = ctfMode ? ctfMap(chosenMap) : params.get("mode") === "domination" ? dominationMap(chosenMap) : chosenMap;
+const map = ctfMode ? ctfMap(chosenMap) : !coopMode && params.get("mode") === "domination" ? dominationMap(chosenMap) : chosenMap;
 const gameMode: GameMode = ctfMode ? "ctf" : map.offensive ? "offensive" : "domination";
 const training=map.id==="training"?new TrainingSession():undefined;
 root.classList.toggle("training-active",!!training);
@@ -283,7 +290,7 @@ let tanksOn = params.has("tanks") ? params.get("tanks") !== "0" : params.get("ta
 // Rain on the maps that have weather: ?rain=1 or 0 wins, then the briefing's
 // last choice; it rains by default.
 let rainOn = params.has("rain") ? params.get("rain") !== "0" : (() => { try { return localStorage.getItem(rainStorageKey) !== "0"; } catch { return true; } })();
-const requestedTeamSize = params.has("teamSize")
+const requestedTeamSize = !coopMode && params.has("teamSize")
   ? Number(params.get("teamSize"))
   : undefined;
 let preferredFirstPerson = params.has("view") ? params.get("view") === "first" : settings.firstPerson;
@@ -341,17 +348,17 @@ function menu(
 ) {
   el("menu").classList.remove("hidden");
   el("menu").innerHTML =
-    `<section class="panel"><div class="eyebrow">LOCAL OPERATIONS / ${map.name.toUpperCase()}</div><h1>${title}</h1><p>${subtitle}</p><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a>${extra}${training?trainingMenu(training,started):""}<button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>${renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`}<div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div></section>`;
+    `<section class="panel"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1><p>${subtitle}</p><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a>${extra}${training?trainingMenu(training,started):""}<button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>${renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`}<div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div></section>`;
   if(training){
     bindTrainingMenu(el("menu"), training, {
       changed: () => { trainingReset = true; },
       refill: () => {
-        if (trainingReset || game.players[0].hp <= 0) start();
+        if (trainingReset || game.localPlayer.hp <= 0) start();
         else { training.resupply(game); resume(); }
       },
       restart: () => start(),
     });
-  } else {
+  } else if (!coopMode || !started) {
   const faction = factions[factionFor(map,"blue")];
   const loadouts = document.createElement("div"); loadouts.className = "loadout-choice";
   loadouts.innerHTML = `<label>Deployment loadout <select id="loadout"><option value="rifleman">Rifleman · ${riflemanWeapon(factionFor(map,"blue"),kitFor(map))}</option><option value="marksman">Marksman · ${faction.scoped} · 4×</option>${faction.periscope ? `<option value="periscope">Marksman · ${faction.periscope} · fires over the parapet</option>` : ""}${faction.support ? `<option value="support">Support · ${faction.support}</option>` : ""}<option value="emplacement">Support · Emplacement kit</option>${mortarMap(map) ? `<option value="mortar">Support · Trench mortar · ${mortarFor(factionFor(map,"blue")).name}</option>` : ""}${supportsTanks(map) && faction.antiTank ? `<option value="antiTank" ${tanksOn ? "" : "disabled"}>Support · Anti-tank · ${faction.antiTank}${tanksOn ? "" : " (tanks on only)"}</option>` : ""}</select></label><small>${faction.pistol} sidearm · ${started ? "Changes apply on your next spawn" : "Choose before deployment"}</small>`;
@@ -384,8 +391,8 @@ function menu(
       try { localStorage.setItem(rainStorageKey, rainOn ? "1" : "0"); } catch { /* per-viewer convenience only */ }
     };
   }
-  select.onchange = () => { chosenLoadout = select.value as Loadout; if (game) game.selectLoadout(game.players[0], chosenLoadout); };
-  if (bots) {
+  select.onchange = () => { chosenLoadout = select.value as Loadout; if (game) game.selectLoadout(game.localPlayer, chosenLoadout); };
+  if (bots && !coopMode) {
     const skill = document.createElement("div"); skill.className = "loadout-choice";
     skill.innerHTML = `<label>Bot difficulty <select id="difficulty"><option value="recruit">Recruit · slower, looser, fewer grenades</option><option value="regular">Regular</option><option value="veteran">Veteran · quicker, sharper, more grenades</option></select></label><small>Both teams' soldiers: reaction, aim, grenades and squad coordination</small>`;
     el("controls-settings").before(skill);
@@ -460,6 +467,7 @@ function resume(fromEscape = false) {
   else captureMouse();
 }
 function start(arrival?: TrainingArrival) {
+  if (coopMode) { joinCoop(); return; }
   const operationStart = battlePerformance.begin();
   // Walking input stays held as the next exercise is set up at the entrance.
   const walkingKeys = arrival ? [settings.bindings.forward, settings.bindings.backward,
@@ -478,11 +486,14 @@ function start(arrival?: TrainingArrival) {
     training ? undefined : { difficulty },
     { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn },
   );
-  game.selectLoadout(game.players[0], chosenLoadout);
+  game.selectLoadout(game.localPlayer, chosenLoadout);
   training?.begin(game,arrival);
-  lives = training ? [] : [soldierIdentity(map, game.players[0].team, recordSeed + matchSerial++, 0)];
+  presentMatch(operationStart, walkingKeys);
+}
+function presentMatch(operationStart: number | undefined, walkingKeys: readonly string[]) {
+  lives = training ? [] : [soldierIdentity(map, game.localPlayer.team, recordSeed + matchSerial++, 0)];
   identityNoticeUntil = game.tick + 150;
-  if (bots||training) prepareNavigation(game.map);
+  if (!coopMode && (bots || training)) prepareNavigation(game.map);
   renderer.reset(game);
   battlefield.reset(game);
   combatFeedback.reset();tankHits.reset();tankHit=undefined;
@@ -495,7 +506,7 @@ function start(arrival?: TrainingArrival) {
   audio.reset();
   audio.volume(audioVolume);
   audio.rain(game.rain, rainIntensity(0));
-  if (params.has("playtest"))
+  if (!coopMode && params.has("playtest"))
     recording = new PlaytestRecorder(
       renderer.canvas,
       // The render review ends its own recording with finish(). A wall-clock limit
@@ -504,8 +515,8 @@ function start(arrival?: TrainingArrival) {
       params.get("video") !== "0",
       audio.capture.stream,
     );
-  yaw = game.players[0].yaw;
-  pitch = game.players[0].pitch;
+  yaw = game.localPlayer.yaw;
+  pitch = game.localPlayer.pitch;
   battlePerformance.reset(operationStart);
   started = true;
   hitUntil = damageUntil = 0;
@@ -516,8 +527,71 @@ function start(arrival?: TrainingArrival) {
   crouchInput.reset();
   clear();
   for (const key of walkingKeys) keys.add(key);
-  resume();
+  resume(coopMode);
   sound(500, 0.3);
+}
+function joinCoop() {
+  if (coopClient) return;
+  const status = el("coop-status");
+  const primary = el("primary") as HTMLButtonElement;
+  const kit = el("loadout") as HTMLSelectElement;
+  const endpoint = import.meta.env.VITE_COOP_URL ?? (loopback ? `http://${location.hostname}:8787` : undefined);
+  if (!endpoint || !coopRoom || !roomPattern.test(coopRoom)) {
+    status.textContent = "Open a configured Fort Vaux test room.";
+    return;
+  }
+  primary.disabled = true;
+  kit.disabled = true;
+  status.textContent = "Connecting to the test room…";
+  audio ??= new BattleAudio();
+  audio.resume();
+  let url: URL;
+  try { url = new URL(`/coop/${coopRoom}`, endpoint); }
+  catch {
+    primary.disabled = false;
+    kit.disabled = false;
+    status.textContent = "The test server address is invalid.";
+    return;
+  }
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const client = new CoopClient(url, chosenLoadout, {
+    waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
+    state: (snapshot, events) => {
+      if (!started) {
+        game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: coopSeats });
+        game.localPlayerId = client.seat!;
+        applyCoopSnapshot(game, snapshot);
+        presentMatch(battlePerformance.begin(), []);
+      } else {
+        renderer.remember(game);
+        applyCoopSnapshot(game, snapshot);
+      }
+      const p = game.localPlayer;
+      if (p.melee || p.mountedGun !== undefined) yaw = p.yaw;
+      if (p.mountedGun !== undefined) pitch = p.pitch;
+      if (p.hp <= 0) placingGun = false;
+      game.events = events;
+      for (const event of events) handle(event);
+      battlefield.step(game);
+    },
+    error: message => {
+      coopClient = undefined;
+      if (!started) {
+        primary.disabled = false;
+        kit.disabled = false;
+        status.textContent = message;
+        return;
+      }
+      paused = true;
+      game.phase = "ended";
+      clear();
+      document.exitPointerLock();
+      audio?.pause();
+      menu("Test room closed", "Reload the test link to join a new round.", "Return to briefing", () => location.reload());
+      el("menu").querySelector("p")!.textContent = message;
+    },
+  });
+  coopClient = client;
 }
 function showTrainingDebrief(session: TrainingSession) {
   trainingDebriefOpen = paused = true;
@@ -551,13 +625,20 @@ function pause() {
   clear();
   accumulator = 0;
   if (!started || game.phase !== "playing") return;
+  if (coopMode) {
+    coopClient?.input({ ...idle(), yaw, pitch, crouch: game.localPlayer.crouched, firstPerson: preferredFirstPerson });
+    menu("Operation menu", "The online match is still running.", "Resume operation", () => resume(),
+      '<button class="secondary" id="leave-room">Leave test room</button>');
+    el("leave-room").onclick = () => { coopClient?.close(); location.reload(); };
+    return;
+  }
   menu(
     "Operation paused",
-    training?"Resume your exercise, change gear, resupply or choose another station below.":reinforcementsLeft(game,game.players[0].team)?"Press Escape or click Resume to continue. Redeploy ends this life and respawns you in five seconds.":"Press Escape or click Resume to continue. Your side has no reinforcements left, so there is no redeploy.",
+    training?"Resume your exercise, change gear, resupply or choose another station below.":reinforcementsLeft(game,game.localPlayer.team)?"Press Escape or click Resume to continue. Redeploy ends this life and respawns you in five seconds.":"Press Escape or click Resume to continue. Your side has no reinforcements left, so there is no redeploy.",
     "Resume operation",
     () => resume(),
     `<div class="pause-actions">
-      <button class="secondary" id="redeploy" ${game.players[0].hp<=0 || !reinforcementsLeft(game,game.players[0].team) ? "disabled" : ""} title="Die now and redeploy at your team spawn in five seconds">Redeploy</button>
+      <button class="secondary" id="redeploy" ${game.localPlayer.hp<=0 || !reinforcementsLeft(game,game.localPlayer.team) ? "disabled" : ""} title="Die now and redeploy at your team spawn in five seconds">Redeploy</button>
       <button class="secondary" id="restart">Restart match</button>
       <button class="secondary" id="select-map" aria-expanded="false" aria-controls="pause-map-picker">Select map</button>
     </div>
@@ -608,64 +689,64 @@ function handle(e: Event) {
   reinforcementNotices.event(game, e, performance.now(), teamName);
   offensiveNotices.event(game, e, performance.now());
   if (e.type === "periscope" && e.owner === 0) { periscopeNoticeUntil = performance.now() + 3500; sound(2400, 0.18, 0.05); sound(3400, 0.3, 0.02); }
-  if (e.type === "offensive" && e.phase === "taken" && e.next !== null) sound(game.players[0].team === game.offensive?.attacker ? 660 : 300, 0.7, 0.05);
+  if (e.type === "offensive" && e.phase === "taken" && e.next !== null) sound(game.localPlayer.team === game.offensive?.attacker ? 660 : 300, 0.7, 0.05);
   if (["death","artilleryImpact","grenadeExplosion","destruction"].includes(e.type)) battlePerformance.count(e.type);
-  if (e.type === "melee" && e.phase === "strike" && e.actor === 0 && e.damage)
+  if (e.type === "melee" && e.phase === "strike" && e.actor === game.localPlayerId && e.damage)
     hitUntil = performance.now() + 150;
-  if (e.type === "death" && e.actor === 0 && lives.length) {
-    const p = game.players[0];
+  if (e.type === "death" && e.actor === game.localPlayerId && lives.length) {
+    const p = game.localPlayer;
     lives.at(-1)!.fate = { kind: e.report?.kind === "redeploy" ? "redeployed" : "killed", place: placeOfDeath(game, p) };
   }
-  if (e.type === "respawn" && e.actor === 0 && lives.length) {
-    lives.push(soldierIdentity(map, game.players[0].team, recordSeed + matchSerial - 1, lives.length));
+  if (e.type === "respawn" && e.actor === game.localPlayerId && lives.length) {
+    lives.push(soldierIdentity(map, game.localPlayer.team, recordSeed + matchSerial - 1, lives.length));
     identityNoticeUntil = game.tick + 150;
   }
-  if ((e.type === "death" || e.type === "respawn") && e.actor === 0) {
+  if ((e.type === "death" || e.type === "respawn") && e.actor === game.localPlayerId) {
     crouchInput.reset();
     sprintInput.reset();
   }
   renderer.effect(e);
   battlefield.event(game, e);
-  if (e.type === "smokeThrow" && e.actor === 0) sound(300, 0.12, 0.035);
-  if (e.type === "smokeBloom" && dist(game.players[0], e.at) < 45)
+  if (e.type === "smokeThrow" && e.actor === game.localPlayerId) sound(300, 0.12, 0.035);
+  if (e.type === "smokeBloom" && dist(game.localPlayer, e.at) < 45)
     sound(200, 0.9, 0.025);
   // The pop of the burst and the hiss of it burning, heard across the field.
-  if (e.type === "flare" && e.phase === "burst" && dist(game.players[0], e.at) < 130) {
-    const near = Math.max(0.25, 1 - dist(game.players[0], e.at) / 130);
+  if (e.type === "flare" && e.phase === "burst" && dist(game.localPlayer, e.at) < 130) {
+    const near = Math.max(0.25, 1 - dist(game.localPlayer, e.at) / 130);
     sound(1500, 0.1, 0.05 * near);
     sound(2700, 2.4, 0.012 * near);
   }
-  if (e.type === "flare" && e.phase === "call" && e.actor === 0) {
+  if (e.type === "flare" && e.phase === "call" && e.actor === game.localPlayerId) {
     artilleryNotice = "FLARE AWAY · LIGHT IN 3s";
     artilleryNoticeUntil = performance.now() + 3000;
     sound(880, 0.2, 0.05);
   }
-  if (e.type === "artilleryCall" && e.actor === 0) {
+  if (e.type === "artilleryCall" && e.actor === game.localPlayerId) {
     artilleryNotice = "FIRE MISSION CONFIRMED · FIRST IMPACT IN 4s";
     artilleryNoticeUntil = performance.now() + 3500;
     sound(620, 0.3, 0.07);
   }
   if (e.type === "artilleryImpact") {
-    if (e.actor === 0 && e.hits.some((hit) => hit.target !== 0))
+    if (e.actor === game.localPlayerId && e.hits.some((hit) => hit.target !== game.localPlayerId))
       hitUntil = performance.now() + 200;
   }
-  if (e.type === "grenadeThrow" && e.actor === 0) sound(320, 0.12, 0.035);
+  if (e.type === "grenadeThrow" && e.actor === game.localPlayerId) sound(320, 0.12, 0.035);
   // The mortarman reads each splash against the aim point and brackets onto it.
   if (e.type === "mortar" && e.owner === 0 && e.phase === "impact" && e.aim && e.from) {
     artilleryNotice = `${splashReport(e.from, e.aim, e.at)}${e.hits?.some(h => h.target !== 0) ? " · HIT" : ""}`;
     artilleryNoticeUntil = performance.now() + 2200;
   }
-  if (e.type === "mortar" && e.actor === 0 && e.phase === "refused") {
+  if (e.type === "mortar" && e.actor === game.localPlayerId && e.phase === "refused") {
     artilleryNotice = "TOO CLOSE TO A DEPLOYMENT LINE · LAY THE TUBE ELSEWHERE";
     artilleryNoticeUntil = performance.now() + 2000;
   }
   // The hollow cough of a bomb leaving a tube.
-  if (e.type === "mortar" && e.phase === "launch" && dist(game.players[0], e.at) < 70) {
-    const near = Math.max(0.2, 1 - dist(game.players[0], e.at) / 70);
+  if (e.type === "mortar" && e.phase === "launch" && dist(game.localPlayer, e.at) < 70) {
+    const near = Math.max(0.2, 1 - dist(game.localPlayer, e.at) / 70);
     sound(95, 0.18, 0.07 * near);
     sound(210, 0.06, 0.03 * near);
   }
-  const listener = game.players[0];
+  const listener = game.localPlayer;
   const armour = tankNotice(game, e, listener);
   if (armour) {
     callout = armour;
@@ -677,16 +758,16 @@ function handle(e: Event) {
     calloutUntil = performance.now() + 2600;
   }
   if (e.type === "whistle" && audio && dist(listener, e.at) < 120) {
-    playWhistle(audio, e.actor === 0 ? null : e.at);
+    playWhistle(audio, e.actor === game.localPlayerId ? null : e.at);
     const men = e.recruits.map((id) => game.players.find((q) => q.id === id)!).filter((q) => q && q.hp > 0);
-    const voices = men.length + Number(e.actor !== 0);
+    const voices = men.length + Number(e.actor !== game.localPlayerId);
     if (voices) {
-      const at = [...men, ...(e.actor !== 0 ? [game.players.find((q) => q.id === e.actor)!] : [])]
+      const at = [...men, ...(e.actor !== game.localPlayerId ? [game.players.find((q) => q.id === e.actor)!] : [])]
         .reduce((a, q) => ({ x: a.x + q.x / voices, y: a.y + (q.y + 1.6) / voices, z: a.z + q.z / voices }), { x: 0, y: 0, z: 0 });
       playChargeYell(audio, at, voices);
     }
   }
-  if (e.type === "callout" && listener.hp > 0 && e.actor !== 0) {
+  if (e.type === "callout" && listener.hp > 0 && e.actor !== game.localPlayerId) {
     const speaker = game.players.find((q) => q.id === e.actor);
     if (speaker?.team === listener.team && dist(listener, e.at) < 30) {
       callout = calloutText[e.line].toUpperCase();
@@ -694,17 +775,17 @@ function handle(e: Event) {
     }
   }
   // Every bot frag is called out: the thrower shouts within earshot.
-  if (e.type === "grenadeThrow" && e.actor !== 0 && listener.hp > 0) {
+  if (e.type === "grenadeThrow" && e.actor !== game.localPlayerId && listener.hp > 0) {
     const thrower = game.players.find((q) => q.id === e.actor);
     if (thrower && thrower.team !== listener.team && dist(listener, e.from) < 30) {
       callout = "GRENADE!";
       calloutUntil = performance.now() + 2500;
     }
   }
-  if (e.type === "grenadeBounce" && dist(game.players[0], e.at) < 25)
+  if (e.type === "grenadeBounce" && dist(game.localPlayer, e.at) < 25)
     sound(180, 0.04, 0.025);
   if (e.type === "grenadeExplosion") {
-    if (e.actor === 0 && e.hits.some((hit) => hit.target !== 0))
+    if (e.actor === game.localPlayerId && e.hits.some((hit) => hit.target !== game.localPlayerId))
       hitUntil = performance.now() + 200;
   }
   // A round on an enemy tank: through the plate, or rung off it.
@@ -715,35 +796,35 @@ function handle(e: Event) {
     if (plate.kind === "ricochet") sound(2300, 0.05, 0.012);
     else { sound(190, 0.12, 0.06); sound(900, 0.06, 0.03); }
   }
-  if (e.type === "impact" && e.hit && e.actor === 0) {
+  if (e.type === "impact" && e.hit && e.actor === game.localPlayerId) {
     hitUntil = performance.now() + 150;
     sound(700, 0.035, 0.02);
   }
-  if (e.type === "damage" && e.actor === 0) {
+  if (e.type === "damage" && e.actor === game.localPlayerId) {
     damageUntil = performance.now() + 250;
     // Gas burns every half second; a thud each time would drown everything.
     if (e.kind !== "gas") sound(60, 0.2, 0.12);
   }
-  if (e.type === "gasMask" && e.actor === 0) gasAudio.seal();
-  if (e.type === "gasStrike" && e.phase === "call" && e.actor === 0) {
+  if (e.type === "gasMask" && e.actor === game.localPlayerId) gasAudio.seal();
+  if (e.type === "gasStrike" && e.phase === "call" && e.actor === game.localPlayerId) {
     artilleryNotice = `${gasAgent(game.map).shells} AWAY · CLOUD IN 3s`;
     artilleryNoticeUntil = performance.now() + 3000;
     sound(520, 0.25, 0.06);
   }
   // The shells pop in battle audio; close by, someone shouts it.
-  if (e.type === "gasStrike" && e.phase === "land" && game.players[0].hp > 0 && dist(game.players[0], e.at) < 40) {
-    if (dist(game.players[0], e.at) < 25) { callout = "GAS! GAS!"; calloutUntil = performance.now() + 2500; gasAudio.gong(0.5); }
+  if (e.type === "gasStrike" && e.phase === "land" && game.localPlayer.hp > 0 && dist(game.localPlayer, e.at) < 40) {
+    if (dist(game.localPlayer, e.at) < 25) { callout = "GAS! GAS!"; calloutUntil = performance.now() + 2500; gasAudio.gong(0.5); }
   }
   if (
     e.type === "reload" &&
-    e.actor === 0 &&
-    game.players[0].weapon !== "serviceRifle"
+    e.actor === game.localPlayerId &&
+    game.localPlayer.weapon !== "serviceRifle"
   )
     sound(240, 0.15);
   if (e.type === "capture") sound(740, 0.35);
   if (e.type === "flag") {
     ctfAnnouncer.event(game, e);
-    const ours = e.team === game.players[0].team;
+    const ours = e.team === game.localPlayer.team;
     // A rising call for good news, a low one for bad.
     if (e.action === "capture") { sound(ours ? 330 : 880, 0.5, 0.05); sound(ours ? 247 : 1175, 0.6, 0.03); }
     else if (e.action === "take" || e.action === "pickup") sound(ours ? 280 : 660, 0.3, 0.04);
@@ -761,9 +842,9 @@ function handle(e: Event) {
       result,
       game.offensive ? `Operation complete · ${reason ? reason + " · " : ""}${offensiveSummary(game.offensive)}` :
       `Operation complete · ${reason ? reason + " · " : ""}${game.scoring === "ctf" ? "Capture the flag · " : game.scoring === "domination" ? "Domination · " : game.scoring === "eliminations" ? "Eliminations · " : ""}${factions[factionFor(map,"blue")].name} ${game.scores.blue} / ${factions[factionFor(map,"red")].name} ${game.scores.red}`,
-      "Deploy again",
-      start,
-      battlefieldChoices() + (lives.length ? casualtyReturn(game, lives) : "") + table(),
+      coopMode ? "Return to briefing" : "Deploy again",
+      coopMode ? () => location.reload() : start,
+      (coopMode ? "" : battlefieldChoices()) + (lives.length ? casualtyReturn(game, lives) : "") + table(),
     );
   }
 }
@@ -780,9 +861,9 @@ function hud(now: number) {
   // Build this tick's HUD markup first and touch the DOM only where it changed:
   // rewriting unchanged innerHTML every 50 ms reparses and relayouts it.
   const staged: Partial<Record<keyof typeof hudTargets, string>> = {};
-  const p = game.players[0];
+  const p = game.localPlayer;
   const playing = !paused && !held("scoreboard");
-  const aimingScope = p.hp > 0 && !paused && !tacticalMap.open && scoped(p) && sighted(p,game.tick);
+  const aimingScope = p.hp > 0 && !paused && !tacticalMap.open && scoped(p) && sighted(p,game.tick,true);
   const periscopeView = p.hp > 0 && !paused && !tacticalMap.open && periscopeRaised(p);
   const mirrorText = !paused && now < periscopeNoticeUntil ? "MIRROR SHOT AWAY · AIM FROM THE SHOULDER UNTIL YOU REDEPLOY" : "";
   if (periscopeNotice.textContent !== mirrorText) periscopeNotice.textContent = mirrorText;
@@ -831,9 +912,9 @@ function hud(now: number) {
   const watched = renderer.spectating === null ? undefined : game.players[renderer.spectating];
   const watching = watched && !paused ? `WATCHING ${soldierName(watched, game.map)} · LMB NEXT` : "";
   if (spectateLabel.textContent !== watching) spectateLabel.textContent = watching;
-  el("reticle").classList.toggle("hidden", sighted(p, game.tick) && !scoped(p) && !periscopeView);
+  el("reticle").classList.toggle("hidden", sighted(p, game.tick, true) && !scoped(p) && !periscopeView);
   const ring = el("spread-ring"), ringRadius = paused || tacticalMap.open || renderer.deathView ? 0 :
-    Math.round(spreadRingRadius(p, game.tick, renderer.camera.camera!.fov, innerHeight));
+    Math.round(spreadRingRadius(p, game.tick, renderer.camera.camera!.fov, innerHeight, true));
   ring.classList.toggle("hidden", !ringRadius);
   if (ringRadius && ring.style.getPropertyValue("--r") !== `${ringRadius}px`) ring.style.setProperty("--r", `${ringRadius}px`);
   el("blue").textContent = String(game.scores.blue);
@@ -1031,7 +1112,7 @@ function command(): Command {
   c.pitch = pitch;
   c.crouch = crouchInput.active;
   c.sprint = settings.toggleSprint ? sprintInput.active : held("sprint");
-  c.fire = !placingGun && (fire || (triggerDown && (game.players[0].mountedGun !== undefined || game.players[0].tank !== undefined || game.players[0].weapon === "machineGun" || game.players[0].weapon === "flamethrower"))) && !tacticalMap.open;
+  c.fire = !placingGun && (fire || (triggerDown && (game.localPlayer.mountedGun !== undefined || game.localPlayer.tank !== undefined || game.localPlayer.weapon === "machineGun" || game.localPlayer.weapon === "flamethrower"))) && !tacticalMap.open;
   c.interact = !tacticalMap.open && (pendingInteract || held("interact"));
   pendingInteract = false;
   c.deployGun = kitCommand === "deploy";
@@ -1092,15 +1173,15 @@ window.addEventListener("keydown", (e) => {
     e.preventDefault();
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if(training?.free&&isKey("interact",e.code)&&!e.repeat&&!tacticalMap.open &&
-     !canDropEmptyFlame(game, game.players[0]) &&
-     !mountedGun(game, game.players[0]) && !nearbyGun(game, game.players[0])){
+     !canDropEmptyFlame(game, game.localPlayer) &&
+     !mountedGun(game, game.localPlayer) && !nearbyGun(game, game.localPlayer)){
     const index=training.interaction(game);
     if(index!==null){training.select(index);start();return;}
   }
   // While down on a map with forward deployment, number keys pick where to deploy.
-  if (game.players[0].hp <= 0 && map.deployments && /^Digit[1-5]$/.test(e.code)) {
+  if (game.localPlayer.hp <= 0 && map.deployments && /^Digit[1-5]$/.test(e.code)) {
     if (!e.repeat) {
-      const p = game.players[0], n = Number(e.code.slice(5)) - 1;
+      const p = game.localPlayer, n = Number(e.code.slice(5)) - 1;
       p.deployAt = n === 0 ? undefined : deploymentPoints(game, p.team)[n - 1]?.sector ?? p.deployAt;
     }
     return;
@@ -1108,16 +1189,16 @@ window.addEventListener("keydown", (e) => {
   if (mouseCaptureNeeded && !e.repeat && Object.values(settings.bindings).includes(e.code)) captureMouse();
   keys.add(e.code);
   if (isKey("sprint", e.code)) sprintInput.press(e.repeat, settings.toggleSprint);
-  if (isKey("crouch", e.code) && game.players[0].hp > 0) crouchInput.press(e.repeat);
-  if (isKey("tactical", e.code) && !e.repeat && game.players[0].mountedGun === undefined) {
+  if (isKey("crouch", e.code) && game.localPlayer.hp > 0) crouchInput.press(e.repeat);
+  if (isKey("tactical", e.code) && !e.repeat && game.localPlayer.mountedGun === undefined) {
     fire = aim = grenade = smoke = mantle = melee = placingGun = false;
     tacticalMap.toggle();
   }
   if (tacticalMap.open && e.code === mapCallKey && !e.repeat) tacticalMap.toggleMode();
   // The mask works with the map open too: gas does not wait.
-  if (isKey("mask", e.code) && !e.repeat && game.players[0].hp > 0) pendingMask = true;
+  if (isKey("mask", e.code) && !e.repeat && game.localPlayer.hp > 0) pendingMask = true;
   if (tacticalMap.open && !isKey("reload", e.code)) return;
-  const player = game.players[0];
+  const player = game.localPlayer;
   if (isKey("interact", e.code) && !e.repeat) pendingInteract = true;
   if (isKey("emplace", e.code) && !e.repeat && player.hp > 0 && setsUpKit(player) &&
       player.mountedGun === undefined && !player.emplacementLost) {
@@ -1148,7 +1229,7 @@ window.addEventListener("mousemove", (e) => {
     tacticalMap.move(e, document.pointerLockElement === renderer.canvas);
     return;
   }
-  const sensitivity = aim ? scoped(game.players[0]) ? 0.0005 : 0.0013 : 0.002;
+  const sensitivity = aim ? scoped(game.localPlayer) ? 0.0005 : 0.0013 : 0.002;
   yaw += e.movementX * sensitivity;
   pitch = Math.max(-1.1, Math.min(1.1, pitch - e.movementY * sensitivity));
 });
@@ -1168,12 +1249,12 @@ window.addEventListener("mousedown", (e) => {
     return;
   }
   // Out of reinforcements, the trigger cycles which teammate you watch.
-  if (outOfReinforcements(game, game.players[0])) {
+  if (outOfReinforcements(game, game.localPlayer)) {
     if (e.button === 0) spectateNext = true;
     return;
   }
   if (placingGun) {
-    if (e.button === 0 && placementFor(game, game.players[0], yaw).valid) {
+    if (e.button === 0 && placementFor(game, game.localPlayer, yaw).valid) {
       kitCommand = "deploy";
       placingGun = false;
       fire = triggerDown = false;
@@ -1215,22 +1296,26 @@ window.addEventListener("blur", () => {
   }
 });
 function stepSimulation() {
-  renderer.remember(game);
   const input =
-    autoplay && !reviewManual && game.players[0].hp > 0
-      ? botCommand(game, game.players[0])
+    autoplay && !reviewManual && game.localPlayer.hp > 0
+      ? botCommand(game, game.localPlayer)
       : command();
   input.firstPerson = preferredFirstPerson;
   input.redeploy = pendingRedeploy; pendingRedeploy = false;
+  if (coopMode) {
+    coopClient?.input(input);
+    return;
+  }
+  renderer.remember(game);
   const simStart = battlePerformance.begin();
   game.step(input);
   // ?tank=1: begin in command of your side's tank.
-  if (game.tick === 1 && params.get("tank") === "1" && !autoplay) takeCommand(game, game.players[0]);
+  if (game.tick === 1 && params.get("tank") === "1" && !autoplay) takeCommand(game, game.localPlayer);
   const finaleWasPassed = training?.finalePassed;
   training?.observe(game,input);
   battlePerformance.end("simulation",simStart);
-  const player = game.players[0];
-  if(training && game.events.some(e=>e.type==="respawn" && e.actor===0)){
+  const player = game.localPlayer;
+  if(training && game.events.some(e=>e.type==="respawn" && e.actor === game.localPlayerId)){
     yaw=player.yaw;pitch=player.pitch;crouchInput.reset();
   }
   if (player.melee || player.mountedGun !== undefined) yaw = player.yaw;
@@ -1263,7 +1348,7 @@ function advanceReview(ticks:number) {
   if(!renderReview||!started||paused||!Number.isInteger(ticks)||ticks<0||ticks>900)throw Error("Invalid review advance");
   for(let i=0;i<ticks&&!paused&&game.phase==="playing";i++) {
     stepSimulation();
-    renderer.deathView=combatFeedback.camera(game,game.tick,weaponAim(game.players[0]));
+    renderer.deathView=combatFeedback.camera(game,game.tick,weaponAim(game.localPlayer));
     renderer.draw(game,1,1/30,params.has("overview"));
   }
   accumulator=0;hud(performance.now());updateTrainingMarker();return {tick:game.tick,frames:reviewFrames};
@@ -1273,9 +1358,9 @@ function combatReview(stage:string) {
   reviewManual=true;keys.clear();triggerDown=fire=aim=reload=mantle=grenade=smoke=melee=false;
   pendingEquip=pendingArtillery=undefined;pendingRedeploy=false;preferredFirstPerson=true;chosenLoadout="rifleman";
   start();game.commandOverride=()=>idle();
-  const player=game.players[0],ally=game.players[1],enemy=game.players[game.teamSize];
+  const player=game.localPlayer,ally=game.players[1],enemy=game.players[game.teamSize];
   for(const [p,x,z] of [[player,0,6],[ally,-6,6],[enemy,0,-6]] as const) {
-    game.selectLoadout(p,"rifleman");Object.assign(p,{x,y:0,z,vx:0,vz:0,protectedUntil:0,command:{...idle(),firstPerson:p.id===0}});
+    game.selectLoadout(p,"rifleman");Object.assign(p,{x,y:0,z,vx:0,vz:0,protectedUntil:0,command:{...idle(),firstPerson:p.id === game.localPlayerId}});
   }
   if(stage==="death"){game.selectLoadout(player,"marksman");aim=true;}
   yaw=player.yaw=0;pitch=player.pitch=0;renderer.remember(game);
@@ -1304,9 +1389,9 @@ const maxCatchUpTicks = 2, navigationFrameMs = 3;
 
 function updateTrainingMarker(){
   if(!training)return;
-  const p=game.players[0];
+  const p=game.localPlayer;
   const cue=!paused && !held("scoreboard") && !tacticalMap.open && p.hp>0 &&
-    !params.has("overview") && !(scoped(p) && sighted(p,game.tick)) && !periscopeRaised(p)
+    !params.has("overview") && !(scoped(p) && sighted(p,game.tick,true)) && !periscopeRaised(p)
       ? trainingCue(training,game) : undefined;
   trainingMarker?.update(renderer,game,cue);
 }
@@ -1323,7 +1408,7 @@ function frame(now: number) {
   last = Math.max(last,now);
   if (started) {
     if (!paused && !renderReview) {
-      const p = game.players[0],
+      const p = game.localPlayer,
         view = weaponAim(p);
       audio?.listener(
         { x: p.x, y: p.y + eyeHeightOf(p), z: p.z },
@@ -1333,17 +1418,17 @@ function frame(now: number) {
       audio?.muffle(battlefield.state(game.tick).muffle);
       if (game.rain && game.tick % 15 === 0) audio?.rain(true, rainIntensity(game.tick / 30));
       gasAudio.volume(audioVolume);
-      gasAudio.update(game.players[0].hp > 0 && masked(game.players[0], game.tick));
+      gasAudio.update(game.localPlayer.hp > 0 && masked(game.localPlayer, game.tick));
       accumulator += dt;
       let steps = 0;
       // All of this frame's ticks share one navigation rebuild budget.
-      game.navigationDeadline = performance.now() + navigationFrameMs;
+      if (!coopMode) game.navigationDeadline = performance.now() + navigationFrameMs;
       while (accumulator >= 1 / 30 && steps++ < maxCatchUpTicks) {
         accumulator -= 1 / 30;
         stepSimulation();
         if (paused) break;
       }
-      game.navigationDeadline = Infinity;
+      if (!coopMode) game.navigationDeadline = Infinity;
       // After a long frame, catch up over the next frames instead of
       // running a burst of ticks that makes the next frame long too. A
       // machine that can't keep up runs slower rather than spiralling.
@@ -1351,20 +1436,21 @@ function frame(now: number) {
     }
     renderer.artilleryPreview = null;
     renderer.machineGunPreview = placingGun && !paused && !tacticalMap.open
-      ? placementFor(game, game.players[0], yaw) : undefined;
+      ? placementFor(game, game.localPlayer, yaw) : undefined;
     // Ticks still owed are drawn at the latest state rather than extrapolated.
-    const alpha = Math.min(1, accumulator * 30);
+    const alpha = coopClient?.alpha(now) ?? Math.min(1, accumulator * 30);
     renderer.cameraReaction = battlefield.state(
       game.tick - 1 + alpha,
       cameraReactions && !paused,
     );
     const drawStart = battlePerformance.begin();
-    renderer.deathView=combatFeedback.camera(game,game.tick-1+alpha,weaponAim(game.players[0]));
+    renderer.deathView=combatFeedback.camera(game,game.tick-1+alpha,weaponAim(game.localPlayer));
     renderer.draw(
       game,
       alpha,
       paused ? 0 : dt,
-      params.has("overview"),
+      !coopMode && params.has("overview"),
+      !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson) : undefined,
     );
     updateTrainingMarker();
     battlePerformance.end("presentation",drawStart);
@@ -1382,12 +1468,12 @@ try {
   // without waiting for a software GPU to display every intermediate frame.
   // Normal play never installs this bridge or changes its frame loop.
   if(renderReview)Object.assign(window,{sectorRenderReview:{
-    state:()=>({frames:reviewFrames,tick:started?game.tick:0,paused,...(started?{teamSize:game.teamSize,player:{x:game.players[0].x,z:game.players[0].z,crouched:game.players[0].crouched,firstPerson:preferredFirstPerson,ammo:game.players[0].ammo,hp:game.players[0].hp,assists:game.players[0].assists},combat:{marker:combatFeedback.marker(game),view:renderer.deathView,report:game.players[0].lastDeath,fov:renderer.camera.camera!.fov}}:{}),...(training&&started?{training:{id:training.id,loadout:game.players[0].loadout,faction:game.players[0].faction,free:training.free,collapses:renderer.soldierStats.collapses}}:{})}),
+    state:()=>({frames:reviewFrames,tick:started?game.tick:0,paused,...(started?{teamSize:game.teamSize,player:{x:game.localPlayer.x,z:game.localPlayer.z,crouched:game.localPlayer.crouched,firstPerson:preferredFirstPerson,ammo:game.localPlayer.ammo,hp:game.localPlayer.hp,assists:game.localPlayer.assists},combat:{marker:combatFeedback.marker(game),view:renderer.deathView,report:game.localPlayer.lastDeath,fov:renderer.camera.camera!.fov}}:{}),...(training&&started?{training:{id:training.id,loadout:game.localPlayer.loadout,faction:game.localPlayer.faction,free:training.free,collapses:renderer.soldierStats.collapses}}:{})}),
     emplacement: () => ({
       count: game.emplacements.size,
       preview: renderer.machineGunPreview?.valid,
       gun: game.emplacements.get(0),
-      mounted: game.players[0].mountedGun !== undefined,
+      mounted: game.localPlayer.mountedGun !== undefined,
       goals: training ? [...training.progress[training.lesson]] : [],
     }),
     manual:()=>{reviewManual=true;},
@@ -1397,7 +1483,7 @@ try {
     lineup:(team:"blue"|"red"="red",count=5,distance=4,loadouts:Loadout[]=["rifleman","marksman","emplacement"])=>{
       reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;
       game.commandOverride=(_,q)=>({...idle(),yaw:q.yaw});
-      const p=game.players[0],heading=p.yaw;
+      const p=game.localPlayer,heading=p.yaw;
       const row=game.players.filter(q=>q.team===team&&q.id!==0).slice(0,Math.max(1,Math.min(12,count)));
       row.forEach((q,i)=>{
         equipLoadout(q,loadouts[i%loadouts.length],kitFor(map));
@@ -1423,7 +1509,7 @@ try {
     // Lone Pine bay with the frame raised, looking through the mirror.
     // "third": three ANZAC soldiers a few metres off, frames raised, facing the player.
     periscope:(view:"first"|"third"="first")=>{
-      reviewManual=true;keys.clear();const p=game.players[0];
+      reviewManual=true;keys.clear();const p=game.localPlayer;
       if(view==="first"){
         game.commandOverride=()=>idle();
         p.faction=factionFor(map,"blue");equipLoadout(p,"periscope");
@@ -1446,7 +1532,7 @@ try {
       return row.map(q=>({id:q.id,lift:q.periscope?.lift,weapon:q.weaponId}));
     },
     antiTank:(stage:"aim"|"fire"|"status",side:"german"|"british"="german",range=22)=>{
-      const p=game.players[0];reviewManual=true;keys.clear();preferredFirstPerson=true;
+      const p=game.localPlayer;reviewManual=true;keys.clear();preferredFirstPerson=true;
       if(stage==="aim"){p.team=side==="german"?"red":"blue";p.faction=side;equipLoadout(p,"antiTank");}
       const t=game.tanks.list.find(t=>t.team!==p.team&&(stage==="status"||t.state!=="wreck"));if(!t)throw Error("No enemy tank in the field");
       if(stage==="status")return {weapon:p.weaponId,tank:t.name,hull:t.hp,state:t.state};
@@ -1463,7 +1549,7 @@ try {
     // The trench mortar: set up behind Blue's line, laid on a few Red soldiers
     // in the next line ahead, then fire and watch the bomb in flight and land.
     mortar:(stage:"aim"|"fire"|"status"|"look"|"turn",range=60)=>{
-      const p=game.players[0];reviewManual=true;keys.clear();preferredFirstPerson=true;
+      const p=game.localPlayer;reviewManual=true;keys.clear();preferredFirstPerson=true;
       if(stage==="aim"){
         game.commandOverride=()=>idle();
         p.faction=factionFor(map,"blue");equipLoadout(p,"mortar");
@@ -1502,7 +1588,7 @@ try {
     ctf:(stage:"pickup"|"carry")=>{
       const ctf=game.ctf;if(!ctf)throw Error("Not a capture-the-flag operation");
       reviewManual=true;keys.clear();preferredFirstPerson=false;
-      const p=game.players[0],f=ctf.flags.find(f=>f.id===(stage==="pickup"?"D":"E"))!;
+      const p=game.localPlayer,f=ctf.flags.find(f=>f.id===(stage==="pickup"?"D":"E"))!;
       const [x,z,tx,tz]=stage==="pickup"?[f.home.x+0.6,f.home.z+5,f.home.x,f.home.z]:[-20.5,-12,-20.5,-30];
       if(stage==="carry")Object.assign(f,{state:"carried",carrier:0,at:null});
       Object.assign(p,{x,z,y:groundHeight(x,z,game.map),vx:0,vz:0,yaw:Math.atan2(tx-x,-(tz-z)),pitch:-.12,protectedUntil:Infinity});
@@ -1546,7 +1632,7 @@ try {
       const gallipoliDetails:Record<string,[number,number,number,number]>={beach:[-84,-24,-20,-30],"north-lane":[-70,-50,10,-40],"south-lane":[-70,40,10,42],monash:[-21,30,-21,-20],nek:[-12,-42,30,-42],"lone-pine":[-14,42,30,42],summit:[70,-38,-60,10],"pine-roofs":[13,53,15,22],pier:[-82,16,-120,-4]};
       const view = detail ? (map.fort ? fortDetails[detail] : map.sky ? zeppelinDetails[detail] : map.id === "village" ? villageDetails[detail] : map.id === "verdun" ? verdunDetails[detail] : map.id === "gallipoli" ? gallipoliDetails[detail] : trenchGround(map) ? trenchDetails[detail] : undefined) : map.sky ? zeppelinDetails.keel : poses[map.id];
       if (!view) throw Error("Unknown review viewpoint");
-      const [x,z,tx,tz]=view,p=game.players[0],deck=map.sky?view[4]:undefined;
+      const [x,z,tx,tz]=view,p=game.localPlayer,deck=map.sky?view[4]:undefined;
       const floor=(x:number,z:number)=>deck===undefined?groundHeight(x,z,game.map):supportHeight(x,z,game.map,deck+.23,.45);
       const unclear=(x:number,z:number)=>deck===undefined?blocked(x,z,.7,game.map):Math.abs(floor(x,z)-deck)>.3||bodyBlocked(x,z,floor(x,z),.6,game.map);
       let at={x,z};
@@ -1565,7 +1651,7 @@ try {
     // another, masked or not, optionally beside a gas shell cloud.
     // With cloud.shells, the cloud is still a second out and arrives by shell.
     gas:(tick:number,x:number,z:number,tx:number,tz:number,mask:boolean,firstPerson=true,cloud?:{x:number;z:number;shells?:boolean})=>{
-      reviewManual=true;game.tick=Math.max(game.tick,Math.round(tick));const p=game.players[0];
+      reviewManual=true;game.tick=Math.max(game.tick,Math.round(tick));const p=game.localPlayer;
       game.respawn(p);Object.assign(p,{x,z,y:groundHeight(x,z,game.map),yaw:Math.atan2(tx-x,-(tz-z)),pitch:-.04,protectedUntil:Infinity,vx:0,vz:0});
       p.gasMask=mask?{worn:true,since:game.tick-60,from:1}:null;
       if(cloud)game.gas.clouds.push({id:++game.gas.sequence,team:"red",actor:game.teamSize,x:cloud.x,z:cloud.z,heading:Math.PI/2,...(cloud.shells?{landAt:game.tick+30,endsAt:game.tick+780,launched:0,bursts:[]}:{landAt:game.tick-120,endsAt:game.tick+630})});
@@ -1579,7 +1665,7 @@ try {
     // (Blue's, or Red's with target.red); then stand the player at (x, z)
     // looking at (tx, ty, tz) and run on.
     battery:(x:number,z:number,tx:number,ty:number,tz:number,ticks:number,target?:{x:number;z:number;red?:boolean},firstPerson=true)=>{
-      reviewManual=true;const p=game.players[0];
+      reviewManual=true;const p=game.localPlayer;
       if(target){
         const team=target.red?"red":"blue",caller=target.red?game.players.find(q=>q.team==="red")!:p,side=target.red?1:-1;
         game.respawn(caller);game.artillery.readyAt[team]=0;game.artillery.missions=game.artillery.missions.filter(m=>m.team!==team);
@@ -1600,9 +1686,16 @@ try {
     },
     finish:()=>recording?.stop(),
   }});
+  if (coopReview) Object.assign(window, {
+    sectorCoopReview: () => !started ? null : {
+      seat: game.localPlayerId, tick: game.tick, phase: game.phase,
+      players: game.players.map(({ id, x, z, yaw, hp, ammo, loadout }) => ({ id, x, z, yaw, hp, ammo, loadout })),
+      scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
+    },
+  });
   menu(
-    map.id !== "industrial" ? map.name : "Sector Control",
-    training
+    coopMode ? "Fort Vaux co-op test" : map.id !== "industrial" ? map.name : "Sector Control",
+    coopMode ? "Join the same room in two desktop browsers to fight on the French side." : training
       ? "Meet the training sergeant and follow the gold markers through ten field exercises. Walk the camp road between stations. Choose Free practice in the Training menu to explore the camp with your own kit."
       : ctfMode
       ? `Capture the flag across the trench lines. Raid any of the enemy's three flags, carry it back to your support trench and defend your own. ${teamSize} soldiers per team · first to ${ctfRules.captureLimit} captures or eight minutes.${map.night ? " After dark you see about fifteen meters." : ""}`
@@ -1625,9 +1718,9 @@ try {
       : map.id === "trenches"
         ? `Frezenberg, east of Ypres, 16 August 1917. British battalions go over the top across the flooded Hanebeek toward the German pillboxes at Beck House and Borry Farm. Capture flags A–D in the front trenches and hold them to score. Use smoke and advancing squads to take enemy flags. Step down when pinned. ${teamSize} soldiers per team · domination · first to 300 or eight minutes.`
         : "Capture. Hold. Prevail. Lead Blue Team through an eight-minute fight for three industrial sectors.",
-    "Begin operation",
+    coopMode ? "Join test match" : "Begin operation",
     start,
-    training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry" href="?map=training">Start training <span aria-hidden="true">→</span></a>${battlefieldChoices()}${modeChoice(chosenMap, gameMode, params)}<div class="brief">${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>Move with WASD. Press T to switch first/third person. Hold right mouse to aim through the iron sights; release to return to your chosen view. Click left mouse once per shot.${map.id !== "industrial" ? " Your five-round service rifle cycles its bolt between shots; R loads a clip. V thrusts with the bayonet; sprint forward before pressing V to charge. Charges turn slowly and leave a longer recovery. Press Z to blow your whistle: riflemen near you fix bayonets and go over the top with you, toward where you aim. Charges into alert rifles and machine guns die in the open; cover them with smoke, fire or shells. Machine gunners provide covering bursts." : ""} Press G for a brief overhand grenade throw: three per spawn, three-second fuse after release. Press C to crouch and move slowly behind cover; press C again to stand. Space stands you up to hop or mantle when there is room. Press F for a smoke grenade: ${smokeRules.perSpawn} per spawn, about 20 seconds of concealing smoke. Bots lose sight through it. Throws follow your look direction in a shallow arc; aim higher for more range. Throwing keeps your chosen view.${map.terrain ? ` Press Space to hop or climb out of a trench; walk over an edge to drop in.${map.id === "trenches" ? " Use raised firing steps to shoot and throw over the trench lip." : " Use ruined walls and sunken approaches for cover."}` : " Press Space for a small hop."}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map, then click a broad sector. Press Q or right-click to cancel. You can call from cover; blind calls drift farther, and shells scatter. The battle continues while choosing. First charge at 10 seconds, then a shared 30-second cooldown. Listen for falling shells and use earth cover; direct hits remain deadly."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} Reload with R; trying to fire an empty weapon reloads it if you have reserve ammo. You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
+    coopMode ? '<p id="coop-status" role="status">Choose your kit before joining.</p>' : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry" href="?map=training">Start training <span aria-hidden="true">→</span></a>${battlefieldChoices()}${modeChoice(chosenMap, gameMode, params)}<div class="brief">${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>Move with WASD. Press T to switch first/third person. Hold right mouse to aim through the iron sights; release to return to your chosen view. Click left mouse once per shot.${map.id !== "industrial" ? " Your five-round service rifle cycles its bolt between shots; R loads a clip. V thrusts with the bayonet; sprint forward before pressing V to charge. Charges turn slowly and leave a longer recovery. Press Z to blow your whistle: riflemen near you fix bayonets and go over the top with you, toward where you aim. Charges into alert rifles and machine guns die in the open; cover them with smoke, fire or shells. Machine gunners provide covering bursts." : ""} Press G for a brief overhand grenade throw: three per spawn, three-second fuse after release. Press C to crouch and move slowly behind cover; press C again to stand. Space stands you up to hop or mantle when there is room. Press F for a smoke grenade: ${smokeRules.perSpawn} per spawn, about 20 seconds of concealing smoke. Bots lose sight through it. Throws follow your look direction in a shallow arc; aim higher for more range. Throwing keeps your chosen view.${map.terrain ? ` Press Space to hop or climb out of a trench; walk over an edge to drop in.${map.id === "trenches" ? " Use raised firing steps to shoot and throw over the trench lip." : " Use ruined walls and sunken approaches for cover."}` : " Press Space for a small hop."}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map, then click a broad sector. Press Q or right-click to cancel. You can call from cover; blind calls drift farther, and shells scatter. The battle continues while choosing. First charge at 10 seconds, then a shared 30-second cooldown. Listen for falling shells and use earth cover; direct hits remain deadly."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} Reload with R; trying to fire an empty weapon reloads it if you have reserve ammo. You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
   );
   // The briefing is painted before the battlefield is built: building the
   // renderer takes seconds on big maps, and picking another map reloads the
@@ -1662,7 +1755,7 @@ try {
     "requestIdleCallback" in window ? requestIdleCallback(work, { timeout: wait }) : setTimeout(work, wait / 4);
   const prepare = () => {
     if (leavingForMap) return;
-    if (bots || training) prepareNavigation(map);
+    if (!coopMode && (bots || training)) prepareNavigation(map);
     whenIdle(warmUp, 1000);
   };
   const warmUp = () => {
