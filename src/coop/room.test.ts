@@ -5,6 +5,7 @@ import { Game, TestCollision, idle } from "../simulation";
 import { applyCoopSnapshot } from "./client";
 import { coopSeats, readClientMessage, saluteCooldownTicks } from "./protocol";
 import { CoopRoom } from "./room";
+import { saluteDurationTicks } from "./salute";
 
 function testRoom() {
   const room = new CoopRoom(["rifleman", "marksman"]);
@@ -84,6 +85,39 @@ it("lets either seat answer a salute and enforces cooldown per seat", () => {
   while (room.game.tick < saluteCooldownTicks) room.step(0);
   signal(0, 3);
   expect(room.snapshot().salutes).toEqual([saluteCooldownTicks, 1]);
+});
+
+it("lowers the saluting player's weapon while movement and the teammate's fire continue", () => {
+  const room = testRoom();
+  const [host, guest] = room.game.players;
+  const startX = host.x, hostAmmo = host.ammo, guestAmmo = guest.ammo;
+  const fire = { ...idle(), x: -1, aim: true, fire: true };
+  room.input(1, { type: "input", sequence: 1, command: { ...idle(), fire: true } }, 0);
+  for (let tick = 0; tick < saluteDurationTicks; tick++) {
+    room.input(0, { type: "input", sequence: tick + 1, command: fire, salute: tick === 0 ? true : undefined }, tick * 33);
+    room.step(tick * 33);
+    expect(host.command).toMatchObject({ fire: false, aim: false });
+  }
+  expect(host.x).toBeLessThan(startX);
+  expect(host.ammo).toBe(hostAmmo);
+  expect(guest.ammo).toBe(guestAmmo - 1);
+
+  room.step(saluteDurationTicks * 33);
+  expect(host.ammo).toBe(hostAmmo);
+  room.input(0, { type: "input", sequence: saluteDurationTicks + 1, command: fire }, (saluteDurationTicks + 1) * 33);
+  room.step((saluteDurationTicks + 1) * 33);
+  expect(host.ammo).toBe(hostAmmo - 1);
+});
+
+it.each([
+  ["a reload", { reloadAt: 30 }],
+  ["a bolt cycle", { lastShotAt: -1 }],
+] as const)("keeps the weapon action when a player tries to salute during %s", (_, action) => {
+  const room = testRoom();
+  Object.assign(room.game.players[0], action);
+  room.input(0, { type: "input", sequence: 1, command: idle(), salute: true }, 0);
+  room.step(0);
+  expect(room.snapshot().salutes[0]).toBeLessThan(0);
 });
 
 it("rejects malformed moves and keeps actor IDs and bot actions out of the wire input", () => {

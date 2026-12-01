@@ -1472,6 +1472,7 @@ function frame(now: number) {
       paused ? 0 : dt,
       !coopMode && params.has("overview"),
       !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson) : undefined,
+      coopMode ? coopSalutes : undefined,
     );
     updateTrainingMarker();
     if (coopHud) {
@@ -1480,7 +1481,7 @@ function frame(now: number) {
       const playing = !paused && !held("scoreboard") && !tacticalMap.open && player.hp > 0;
       const showMarker = playing && coopConnected[other] &&
         !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
-      coopHud.draw(renderer, player, showMarker ? game.players[other] : undefined);
+      coopHud.draw(renderer, player, showMarker ? game.players[other] : undefined, game.tick - 1 + alpha, coopSalutes[other]);
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
     }
     battlePerformance.end("presentation",drawStart);
@@ -1721,6 +1722,7 @@ try {
       seat: game.localPlayerId, tick: game.tick, phase: game.phase,
       players: game.players.map(({ id, x, z, yaw, hp, ammo, loadout }) => ({ id, x, z, yaw, hp, ammo, loadout })),
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
+      saluteHands: renderer.reviewSaluteHands(),
     },
   });
   menu(

@@ -1,6 +1,7 @@
 import type { Renderer } from "../rendering";
 import type { Soldier } from "../simulation";
 import { saluteVisibleTicks, type Snapshot } from "./protocol";
+import { saluteActive } from "./salute";
 
 export class CoopHud {
   private marker = document.createElement("div");
@@ -39,8 +40,9 @@ export class CoopHud {
       : latest === mine ? "You · Hold the line!" : "Teammate · Hold the line!");
   }
 
-  draw(renderer: Renderer, player: Soldier, teammate?: Soldier) {
+  draw(renderer: Renderer, player: Soldier, teammate: Soldier | undefined, tick: number, saluteAt: number) {
     this.marker.hidden = !teammate || teammate.hp <= 0;
+    this.marker.toggleAttribute("data-saluting", !this.marker.hidden && saluteActive(saluteAt, tick));
     if (this.marker.hidden || !teammate) return;
     const { x, y, z } = renderer.projectSoldier(teammate);
     const insetX = Math.min(90, innerWidth * .2), insetY = Math.min(80, innerHeight * .2);
