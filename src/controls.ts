@@ -6,6 +6,7 @@ export const defaultBindings = {
   view: "KeyT", scoreboard: "Tab", primary: "Digit1", sidearm: "Digit2", interact: "KeyE", emplace: "KeyB",
   whistle: "KeyZ",
   mask: "KeyM",
+  salute: "KeyH",
 };
 export type ControlAction = keyof typeof defaultBindings;
 export interface ControlSettings {
@@ -24,6 +25,7 @@ export const controlLabels: Record<ControlAction, string> = {
   view: "Change view", scoreboard: "Scoreboard", primary: "Primary weapon", sidearm: "Sidearm", interact: "Interact with equipment", emplace: "Set up / pack machine gun",
   whistle: "Whistle: squad bayonet charge",
   mask: "Gas mask on / off",
+  salute: "Co-op salute",
 };
 export function freshControls(): ControlSettings {
   return { bindings: { ...defaultBindings }, toggleSprint: false, firstPerson: true, hud: "standard" };
@@ -39,7 +41,8 @@ export function loadControls(storage?: Pick<Storage, "getItem">): ControlSetting
     const bindings = saved.bindings ? { ...saved.bindings } : undefined;
     // Actions added since a layout was saved take their default key, or the
     // first free one, so an older custom layout survives.
-    const added: [ControlAction, string[]][] = [["emplace", ["KeyB", "KeyN", "KeyJ"]], ["mask", ["KeyM", "KeyX", "KeyZ"]], ["whistle", ["KeyZ", "KeyX", "KeyH"]]];
+    const added: [ControlAction, string[]][] = [["emplace", ["KeyB", "KeyN", "KeyJ"]], ["mask", ["KeyM", "KeyX", "KeyZ"]],
+      ["whistle", ["KeyZ", "KeyX", "KeyH"]], ["salute", ["KeyH", "KeyJ", "KeyK"]]];
     for (const [action, preferred] of added) if (bindings && bindings[action] === undefined) {
       const used = new Set(Object.values(bindings));
       bindings[action] = [...preferred, ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c => "Key" + c)]

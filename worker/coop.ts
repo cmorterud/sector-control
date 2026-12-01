@@ -1,8 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
-import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessage, roomPattern,
-  type RoomMessage, type Seat } from "../src/coop/protocol";
+import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern,
+  type Join, type RoomMessage, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 
 interface Env {
@@ -11,14 +11,11 @@ interface Env {
   COOP_TEST_ROOM?: string;
   COOP_TEST_SECONDS?: string;
 }
-type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number };
+type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string };
 type Pending = { joinBy: number; lobbyUntil: number };
 type Connection = Claim | Pending;
+type PlayerSession = { claim: Claim; rate: InputRate; socket?: WebSocket; returnBy?: number };
 const attached = (socket: WebSocket): Connection | null => socket.deserializeAttachment();
-const claim = (socket: WebSocket) => {
-  const state = attached(socket);
-  return state && "seat" in state ? state : null;
-};
 const joinTimeoutMs = 5_000;
 const lobbyTimeoutMs = 15 * 60 * 1000;
 const maxPending = 2;
@@ -46,16 +43,16 @@ export default {
 
 export class FortVauxRoom extends DurableObject<Env> {
   private room?: CoopRoom;
+  private sessions?: [PlayerSession, PlayerSession];
   private timer?: ReturnType<typeof setInterval>;
   private startedAt = 0;
-  private readonly inputRates = new WeakMap<WebSocket, InputRate>();
 
   async fetch() {
     const [client, server] = Object.values(new WebSocketPair());
     const now = Date.now();
-    const lobby = this.room ? [] : this.lobbySockets(now);
+    const lobby = this.lobbySockets(now);
     const pending = lobby.filter(({ state }) => "joinBy" in state).length;
-    const full = this.room || lobby.length - pending >= coopSeats.length;
+    const full = !this.room && lobby.length - pending >= coopSeats.length;
     if (full || pending >= maxPending) {
       server.accept();
       this.reject(server, full ? "This test room is full." : "The room is handling other joins. Try again shortly.");
@@ -79,18 +76,20 @@ export class FortVauxRoom extends DurableObject<Env> {
     if ("seat" in current) {
       const room = this.room;
       if (!room) {
-        this.reject(socket, "Wait for both players before sending input.");
+        if (readClientMessage(data)?.type === "leave") socket.close(1000, "Left room");
+        else this.reject(socket, "Wait for both players before sending input.");
         return;
       }
-      let rate = this.inputRates.get(socket);
-      if (!rate) this.inputRates.set(socket, rate = new InputRate(now));
-      if (!rate.take(now)) {
+      const session = this.sessions?.[current.seat];
+      if (session?.socket !== socket) return;
+      if (!session.rate.take(now)) {
         this.reject(socket, "This connection exceeded the test room's input limit.");
         this.stop("A player exceeded the test room's input limit.");
         return;
       }
       const input = readClientMessage(data);
       if (input?.type === "input") room.input(current.seat, input, now);
+      else if (input?.type === "leave") this.stop("Your teammate left the test match.");
       else this.reject(socket, "Invalid input for a live match.");
       return;
     }
@@ -107,23 +106,31 @@ export class FortVauxRoom extends DurableObject<Env> {
       this.reject(socket, "This client has a different game version. Refresh both tabs.");
       return;
     }
+    if (message.resume !== undefined || this.room) {
+      this.rejoin(socket, message, now);
+      await this.scheduleLobbyAlarm(now);
+      return;
+    }
     const lobby = this.lobbySockets(now);
-    const players = lobby.flatMap(({ state }) => "seat" in state ? [state] : []);
-    const seat = coopSeats.find(id => !players.some(player => player.seat === id));
-    if (seat === undefined || this.room) {
+    const players = lobby.flatMap(({ socket, state }) => "seat" in state ? [{ socket, claim: state }] : []);
+    const seat = coopSeats.find(id => !players.some(player => player.claim.seat === id));
+    if (seat === undefined) {
       this.reject(socket, "This test room is full.");
       return;
     }
-    const player = { seat, kit: message.kit, lobbyUntil: current.lobbyUntil } satisfies Claim;
+    const player = { seat, kit: message.kit, lobbyUntil: current.lobbyUntil, token: crypto.randomUUID() } satisfies Claim;
     socket.serializeAttachment(player);
-    this.send(socket, { type: "waiting", seat });
-    players.push(player);
-    const first = players.find(c => c.seat === 0);
-    const second = players.find(c => c.seat === 1);
+    this.send(socket, { type: "waiting", seat, token: player.token, ack: 0 });
+    players.push({ socket, claim: player });
+    const first = players.find(p => p.claim.seat === 0);
+    const second = players.find(p => p.claim.seat === 1);
     if (first && second) {
       for (const other of lobby)
         if (other.socket !== socket && "joinBy" in other.state) this.reject(other.socket, "This test room is full.");
-      try { this.start([first.kit, second.kit]); }
+      try {
+        this.sessions = [{ ...first, rate: new InputRate(now) }, { ...second, rate: new InputRate(now) }];
+        this.start([first.claim.kit, second.claim.kit]);
+      }
       catch (error) {
         console.error("Fort Vaux room failed to start", error);
         this.stop("The test room could not start.");
@@ -133,7 +140,11 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   webSocketClose(socket: WebSocket) {
-    if (claim(socket) && this.room) this.stop("A player left the test match.");
+    const session = this.sessions?.find(player => player.socket === socket);
+    if (!session || !this.room) return;
+    session.socket = undefined;
+    session.returnBy = Date.now() + reconnectMs;
+    this.room.clearInput(session.claim.seat);
   }
 
   webSocketError(socket: WebSocket) {
@@ -141,15 +152,34 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   async alarm() {
-    if (!this.room) await this.scheduleLobbyAlarm(Date.now());
+    await this.scheduleLobbyAlarm(Date.now());
+  }
+
+  private rejoin(socket: WebSocket, message: Join, now: number) {
+    const room = this.room;
+    const session = this.sessions?.find(player => player.claim.token === message.resume);
+    if (!room || !session || (session.returnBy !== undefined && now >= session.returnBy)) {
+      this.reject(socket, message.resume ? "Your previous match is no longer available." : "This test room is already playing.");
+      return;
+    }
+    const previous = session.socket;
+    session.socket = socket;
+    session.returnBy = undefined;
+    const { seat, token } = session.claim;
+    room.clearInput(seat);
+    socket.serializeAttachment(session.claim);
+    if (previous?.readyState === WebSocket.OPEN) this.reject(previous, "You rejoined this seat in another connection.");
+    this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
   }
 
   private lobbySockets(now: number) {
     return this.ctx.getWebSockets().flatMap(socket => {
       if (socket.readyState !== WebSocket.OPEN) return [];
       const state = attached(socket);
-      if (!state || !Number.isFinite(state.lobbyUntil)) {
+      if (!state || !Number.isFinite(state.lobbyUntil) || ("seat" in state && !state.token)) {
         this.reject(socket, "This test room was restarted. Open the test link again.");
+      } else if ("seat" in state && this.room) {
+        return [];
       } else if (now >= state.lobbyUntil) {
         this.reject(socket, "The waiting room expired. Open the test link again.");
       } else if ("joinBy" in state && now >= state.joinBy) {
@@ -162,7 +192,7 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   private async scheduleLobbyAlarm(now: number) {
-    const next = this.room ? Infinity : Math.min(...this.lobbySockets(now).map(({ state }) =>
+    const next = Math.min(...this.lobbySockets(now).map(({ state }) =>
       "joinBy" in state ? Math.min(state.joinBy, state.lobbyUntil) : state.lobbyUntil));
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next);
     else await this.ctx.storage.deleteAlarm();
@@ -178,6 +208,10 @@ export class FortVauxRoom extends DurableObject<Env> {
       try {
         const room = this.room!;
         const now = Date.now();
+        if (this.sessions?.some(p => p.returnBy !== undefined && now >= p.returnBy)) {
+          this.stop("A player did not reconnect within 30 seconds.");
+          return;
+        }
         const due = Math.floor((now - this.startedAt) * coopTickRate / 1000) - room.game.tick;
         for (let i = 0; i < Math.min(4, due); i++) {
           room.step(now);
@@ -195,13 +229,14 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   private publish(room: CoopRoom) {
+    const sessions = this.sessions!;
     const state = room.snapshot();
     const events = room.takeEvents();
+    const connected = sessions.map(player => player.socket?.readyState === WebSocket.OPEN);
     // Encode the shared snapshot once. Only the per-seat acknowledgement differs.
-    const body = JSON.stringify({ type: "state", state, events }).slice(0, -1);
-    for (const socket of this.ctx.getWebSockets()) {
-      const seat = claim(socket)?.seat;
-      if (seat !== undefined && socket.readyState === WebSocket.OPEN) {
+    const body = JSON.stringify({ type: "state", state, events, connected }).slice(0, -1);
+    for (const { claim: { seat }, socket } of sessions) {
+      if (socket?.readyState === WebSocket.OPEN) {
         if (socket.bufferedAmount > maxQueuedBytes) {
           this.stop("A browser fell behind the live match.");
           return;
@@ -224,6 +259,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
     this.room = undefined;
+    this.sessions = undefined;
     for (const socket of this.ctx.getWebSockets()) {
       if (socket.readyState !== WebSocket.OPEN) continue;
       if (message) this.send(socket, { type: "error", message });

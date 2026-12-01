@@ -54,6 +54,10 @@ jobs:
           VITE_COOP_URL: ${{ github.event_name != 'pull_request' && vars.VITE_COOP_URL || '' }}
         run: npm run build -- --base "$PAGES_BASE_PATH"
 
+      - name: Play a local co-op round in two browsers
+        if: github.event_name == 'pull_request'
+        run: npm run test:coop-browser
+
       - name: Record tested revision and asset hashes
         run: node tools/pages-preview.mjs stamp
 

@@ -4,9 +4,12 @@ import { fortVauxMap } from "../fort-vaux-map";
 import { loadoutIds, type Loadout } from "../loadouts";
 import { idle, type Command, type Event, type Game } from "../simulation";
 
-export const coopProtocol = 1;
+export const coopProtocol = 2;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
+export const reconnectMs = 30_000;
+export const saluteCooldownTicks = 4 * coopTickRate;
+export const saluteVisibleTicks = 3 * coopTickRate;
 export const coopSeats = [0, 1] as const;
 export type Seat = typeof coopSeats[number];
 export const roomPattern = /^[A-Za-z0-9_-]{1,64}$/;
@@ -17,8 +20,9 @@ const authoredMap = JSON.stringify(fortVauxMap);
 for (let i = 0; i < authoredMap.length; i++) hash = Math.imul(hash ^ authoredMap.charCodeAt(i), 16777619);
 export const coopMapRevision = (hash >>> 0).toString(16);
 
-export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout };
-export type Input = { type: "input"; sequence: number; command: Command };
+export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string };
+export type Input = { type: "input"; sequence: number; command: Command; salute?: true };
+export type Presence = readonly [boolean, boolean];
 export type Cover = { revision: number; objects: DestructionChange["objects"] };
 export type Snapshot = Pick<Game,
   "tick" | "duration" | "phase" | "winner" | "players" | "sectors" | "scores" |
@@ -26,10 +30,11 @@ export type Snapshot = Pick<Game,
   "mortars" | "reinforcements"> & {
   emplacements: [number, Emplacement][];
   cover: Cover;
+  salutes: readonly [number, number];
 };
 export type RoomMessage =
-  | { type: "waiting"; seat: Seat }
-  | { type: "state"; state: Snapshot; ack: number; events: Event[] }
+  | { type: "waiting"; seat: Seat; token: string; ack: number }
+  | { type: "state"; state: Snapshot; ack: number; events: Event[]; connected: Presence }
   | { type: "error"; message: string };
 
 const booleanKeys = [
@@ -42,14 +47,18 @@ function record(value: unknown): value is Record<string, unknown> {
 function numberWithin(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
-export function readClientMessage(data: unknown): Join | Input | undefined {
+export function readClientMessage(data: unknown): Join | Input | { type: "leave" } | undefined {
   if (typeof data !== "string" || data.length > 2048) return;
   let value: unknown;
   try { value = JSON.parse(data); } catch { return; }
   if (!record(value)) return;
+  if (value.type === "leave") return { type: "leave" };
   if (value.type === "join" && typeof value.version === "number" && typeof value.mapRevision === "string" &&
       typeof value.kit === "string" && loadoutIds.includes(value.kit as Loadout)) {
-    return { type: "join", version: value.version, mapRevision: value.mapRevision, kit: value.kit as Loadout };
+    if (value.resume !== undefined &&
+        (typeof value.resume !== "string" || !/^[0-9a-f-]{36}$/.test(value.resume))) return;
+    return { type: "join", version: value.version, mapRevision: value.mapRevision,
+      kit: value.kit as Loadout, resume: value.resume };
   }
   if (value.type !== "input" || typeof value.sequence !== "number" || !Number.isSafeInteger(value.sequence) ||
       value.sequence <= 0 || !record(value.command)) return;
@@ -62,5 +71,7 @@ export function readClientMessage(data: unknown): Join | Input | undefined {
     if (typeof source[key] === "boolean") command[key] = source[key];
   }
   if (source.equip === "primary" || source.equip === "sidearm") command.equip = source.equip;
-  return { type: "input", sequence: value.sequence, command };
+  const input: Input = { type: "input", sequence: value.sequence, command };
+  if (value.salute === true) input.salute = true;
+  return input;
 }

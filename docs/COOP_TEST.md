@@ -7,7 +7,9 @@ npm run dev -- --strictPort
 npm run dev:coop
 ```
 
-Open [the local Fort Vaux room](http://127.0.0.1:5173/?coop=fort-test) in two desktop browsers or browser profiles. Pick a kit in each and click **Join test match**. The first client waits at the briefing. Once both select Join, the Worker starts a 6v6 match with two human allies. Click the battlefield to capture the mouse. Escape opens a local menu while the match continues. Closing one browser ends the prototype round for both players.
+Open [the local Fort Vaux room](http://127.0.0.1:5173/?coop=fort-test) in two desktop browsers or browser profiles. Pick a kit in each and click **Join test match**. The first client waits at the briefing. Once both select Join, the Worker starts a 6v6 match with two human allies. Click the battlefield to capture the mouse. The teammate marker shows direction and distance to your partner. Press **H** to call “Hold the line!” and have your partner press **H** to answer. You can rebind the salute in Controls.
+
+Escape opens a local menu while the match continues. A connection drop clears that player's input immediately. The seat stays reserved for 30 seconds while the match continues, and the browser automatically tries to rejoin. You can also reload the same tab and click **Join test match** within that window. **Leave test room** ends the round immediately. After 30 seconds without a return the round also ends.
 
 For a short playback test, start the Worker with `npm run dev:coop -- --var COOP_TEST_SECONDS:75`. Normal rounds last eight minutes. On loopback, append `&coopReview=1` for browser automation that needs to exercise keyboard and mouse input without pointer lock. This also exposes the read-only `window.sectorCoopReview()` state in the two browsers.
 
@@ -20,3 +22,5 @@ A future live test needs a Cloudflare account. Use a dedicated Worker endpoint w
 For GitHub Pages, set `VITE_COOP_URL` as a repository Actions variable with the deployed Worker's HTTPS URL, then run the production Pages build. The build reads this public URL from the variable, and PR previews leave it unset.
 
 Run `npm run check:coop` to type-check the Worker, and `npm test -- src/coop src/coop-simulation.test.ts` for room and simulation tests.
+
+Run `npm run build` followed by `npm run test:coop-browser` to run the automated playtest against a local Worker and the production build. Set `CHROME_PATH` if Chrome is installed somewhere other than `/usr/bin/google-chrome`. The playtest starts its own servers on ports 4173 and 8787 and also runs on pull requests.

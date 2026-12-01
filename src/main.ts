@@ -1,6 +1,7 @@
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
-import { coopSeats, roomPattern } from "./coop/protocol";
+import { CoopHud } from "./coop/hud";
+import { coopSeats, roomPattern, type Presence, type Snapshot } from "./coop/protocol";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
 import { heatRules, ventSeconds, type BarrelHeat } from "./weapon-heat";
@@ -201,6 +202,7 @@ let pendingEquip: WeaponSlot | undefined;
 let placingGun = false, kitCommand: "deploy" | "pack" | undefined;
 let pendingInteract = false;
 let pendingRedeploy = false;
+let pendingSalute = false;
 let chosenLoadout: Loadout = "rifleman";
 const storedDifficulty = (() => { try { return localStorage.getItem("sector-control-difficulty"); } catch { return null; } })();
 let difficulty: Difficulty = (difficulties as string[]).includes(new URLSearchParams(location.search).get("difficulty") ?? "")
@@ -235,12 +237,15 @@ tacticalMap.decorate = (grid) => tacticalGas.update(game, grid);
 const params = new URLSearchParams(location.search);
 const coopRoom = params.get("coop");
 const coopMode = coopRoom !== null;
+const coopHud = coopMode ? new CoopHud(el("hud")) : undefined;
 const loopback = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 const coopReview = coopMode && loopback && params.has("coopReview");
 const bots = coopMode || params.get("bots") !== "0";
 const autoplay = !coopMode && params.has("autoplay");
 const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
 let coopClient: CoopClient | undefined;
+let coopConnected: Presence = [false, false];
+let coopSalutes: Snapshot["salutes"] = [-1, -1];
 battlePerformance.enabled = params.has("perf") || params.has("playtest");
 // ?factions=anzac,ottoman (or =gallipoli) dresses both sides of any map in other armies.
 if (!coopMode) Object.assign(factionOverride, parseFactionOverride(params.get("factions")));
@@ -337,6 +342,7 @@ function clear() {
   kitCommand = undefined;
   placingGun = pendingInteract = false;
   pendingRedeploy = false;
+  pendingSalute = false;
   if (renderer) renderer.artilleryPreview = null;
 }
 function menu(
@@ -556,7 +562,11 @@ function joinCoop() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
-    state: (snapshot, events) => {
+    state: (snapshot, events, connected) => {
+      coopConnected = connected;
+      coopSalutes = snapshot.salutes;
+      coopHud?.status(snapshot.phase === "playing" && !connected[1 - client.seat!]
+        ? "Teammate disconnected · Waiting for them to rejoin" : "");
       if (!started) {
         game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: coopSeats });
         game.localPlayerId = client.seat!;
@@ -574,8 +584,16 @@ function joinCoop() {
       for (const event of events) handle(event);
       battlefield.step(game);
     },
+    reconnecting: () => {
+      clear();
+      accumulator = 0;
+      coopConnected = [false, false];
+      if (started) coopHud?.status("Connection lost · Rejoining your seat…");
+      else status.textContent = "Rejoining your seat…";
+    },
     error: message => {
       coopClient = undefined;
+      coopHud?.status("");
       if (!started) {
         primary.disabled = false;
         kit.disabled = false;
@@ -629,7 +647,7 @@ function pause() {
     coopClient?.input({ ...idle(), yaw, pitch, crouch: game.localPlayer.crouched, firstPerson: preferredFirstPerson });
     menu("Operation menu", "The online match is still running.", "Resume operation", () => resume(),
       '<button class="secondary" id="leave-room">Leave test room</button>');
-    el("leave-room").onclick = () => { coopClient?.close(); location.reload(); };
+    el("leave-room").onclick = () => { coopClient?.leave(); location.reload(); };
     return;
   }
   menu(
@@ -1218,6 +1236,7 @@ window.addEventListener("keydown", (e) => {
   if (isKey("smoke", e.code) && !e.repeat) smoke = true;
   if (isKey("melee", e.code) && !e.repeat) melee = true;
   if (isKey("whistle", e.code) && !e.repeat) whistle = true;
+  if (coopMode && isKey("salute", e.code) && !e.repeat) pendingSalute = true;
 });
 window.addEventListener("keyup", (e) => {
   keys.delete(e.code);
@@ -1303,7 +1322,8 @@ function stepSimulation() {
   input.firstPerson = preferredFirstPerson;
   input.redeploy = pendingRedeploy; pendingRedeploy = false;
   if (coopMode) {
-    coopClient?.input(input);
+    coopClient?.input(input, pendingSalute);
+    pendingSalute = false;
     return;
   }
   renderer.remember(game);
@@ -1453,6 +1473,15 @@ function frame(now: number) {
       !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson) : undefined,
     );
     updateTrainingMarker();
+    if (coopHud) {
+      const player = game.localPlayer;
+      const other = 1 - player.id;
+      const playing = !paused && !held("scoreboard") && !tacticalMap.open && player.hp > 0;
+      const showMarker = playing && coopConnected[other] &&
+        !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
+      coopHud.draw(renderer, player, showMarker ? game.players[other] : undefined);
+      coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
+    }
     battlePerformance.end("presentation",drawStart);
     if (now - uiTime > 50) {
       const hudStart = battlePerformance.begin();
@@ -1695,7 +1724,7 @@ try {
   });
   menu(
     coopMode ? "Fort Vaux co-op test" : map.id !== "industrial" ? map.name : "Sector Control",
-    coopMode ? "Join the same room in two desktop browsers to fight on the French side." : training
+    coopMode ? "Join the same room in two desktop browsers to fight on the French side. See Controls for the co-op salute." : training
       ? "Meet the training sergeant and follow the gold markers through ten field exercises. Walk the camp road between stations. Choose Free practice in the Training menu to explore the camp with your own kit."
       : ctfMode
       ? `Capture the flag across the trench lines. Raid any of the enemy's three flags, carry it back to your support trench and defend your own. ${teamSize} soldiers per team · first to ${ctfRules.captureLimit} captures or eight minutes.${map.night ? " After dark you see about fifteen meters." : ""}`

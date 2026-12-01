@@ -1,7 +1,7 @@
 import { fortVauxMap } from "../fort-vaux-map";
 import type { Loadout } from "../loadouts";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
-import { coopSeats, coopTickRate, snapshotTicks, type Input, type Seat, type Snapshot } from "./protocol";
+import { coopSeats, coopTickRate, saluteCooldownTicks, snapshotTicks, type Input, type Seat, type Snapshot } from "./protocol";
 
 const inputExpiresMs = 500;
 const maxPendingInputs = 8;
@@ -12,6 +12,7 @@ const inputState = () => ({
 export class CoopRoom {
   readonly game: Game;
   private readonly inputs = [inputState(), inputState()];
+  private readonly salutes: [number, number] = [-saluteCooldownTicks, -saluteCooldownTicks];
   private events: Event[] = [];
 
   constructor(kits: readonly [Loadout, Loadout], seconds = 480) {
@@ -29,21 +30,29 @@ export class CoopRoom {
     if (state.pending.length > maxPendingInputs) state.pending.shift();
   }
 
+  clearInput(seat: Seat) {
+    const state = this.inputs[seat];
+    state.pending.length = 0;
+    state.applied = state.received;
+    state.lastReceivedAt = -Infinity;
+    state.last = idle();
+  }
+
   step(now: number) {
     if (this.game.phase !== "playing") return;
     const commands = new Map<Seat, Command>();
     for (const seat of coopSeats) {
       const state = this.inputs[seat];
       if (now - state.lastReceivedAt >= inputExpiresMs) {
-        state.pending.length = 0;
-        state.applied = state.received;
-        state.last = idle();
+        this.clearInput(seat);
         continue;
       }
       const entry = state.pending.shift();
       if (entry) {
         state.applied = entry.sequence;
         state.last = entry.command;
+        if (entry.salute && this.game.players[seat].hp > 0 &&
+            this.game.tick - this.salutes[seat] >= saluteCooldownTicks) this.salutes[seat] = this.game.tick;
         commands.set(seat, entry.command);
       } else {
         const { x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact } = state.last;
@@ -67,6 +76,7 @@ export class CoopRoom {
       sectors: g.sectors, projectiles: g.projectiles, grenades: g.grenades,
       smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, gas: g.gas,
       mortars: g.mortars, reinforcements: g.reinforcements, emplacements: [...g.emplacements],
+      salutes: [...this.salutes],
       cover: {
         revision: world.revision,
         objects: Object.values(world.objects).filter(o => o.hp !== o.maxHp || o.stage !== 0)

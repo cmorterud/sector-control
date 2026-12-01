@@ -2,11 +2,11 @@ import { setCoverDamage } from "../destruction";
 import type { Loadout } from "../loadouts";
 import { supportHeight } from "../map";
 import { advanceSoldierStride, type Command, type Event, type Game, type Soldier } from "../simulation";
-import { coopMapRevision, coopProtocol, coopTickRate, snapshotTicks, type Input, type RoomMessage,
+import { coopMapRevision, coopProtocol, coopTickRate, reconnectMs, snapshotTicks, type Input, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
 
 export function applyCoopSnapshot(game: Game, snapshot: Snapshot) {
-  const { emplacements, cover, ...state } = snapshot;
+  const { emplacements, cover, salutes, ...state } = snapshot;
   Object.assign(game, state);
   game.emplacements = new Map(emplacements);
   const world = game.map.destruction!;
@@ -28,14 +28,22 @@ export function applyCoopSnapshot(game: Game, snapshot: Snapshot) {
 
 type Callbacks = {
   waiting(seat: Seat): void;
-  state(snapshot: Snapshot, events: Event[]): void;
+  state(snapshot: Snapshot, events: Event[], connected: Presence): void;
+  reconnecting(): void;
   error(message: string): void;
 };
 const maxHistory = 16;
+const retryIntervalMs = 1_000;
+const handshakeMs = 5_000;
 
 export class CoopClient {
   seat?: Seat;
-  private readonly socket: WebSocket;
+  private socket?: WebSocket;
+  private token?: string;
+  private retryUntil?: number;
+  private retryTimer?: ReturnType<typeof setTimeout>;
+  private handshakeTimer?: ReturnType<typeof setTimeout>;
+  private ready = false;
   private sequence = 0;
   private pending: Input[] = [];
   private receivedAt = 0;
@@ -43,49 +51,107 @@ export class CoopClient {
   private lastEventId = 0;
   private ended = false;
 
-  constructor(endpoint: URL, kit: Loadout, callbacks: Callbacks) {
-    this.socket = new WebSocket(endpoint);
-    const failure = (message: string) => {
-      if (this.ended) return;
-      this.ended = true;
-      this.socket.close();
-      callbacks.error(message);
-    };
-    this.socket.addEventListener("open", () => {
-      this.socket.send(JSON.stringify({ type: "join", version: coopProtocol, mapRevision: coopMapRevision, kit }));
+  constructor(private endpoint: URL, private kit: Loadout, private callbacks: Callbacks) {
+    try { this.token = sessionStorage.getItem(this.sessionKey) ?? undefined; } catch { /* In-memory reconnect remains available. */ }
+    this.connect();
+  }
+
+  private get sessionKey() { return `sector-control.coop:${this.endpoint.href}`; }
+
+  private saveToken(token?: string) {
+    try {
+      if (token) sessionStorage.setItem(this.sessionKey, token);
+      else sessionStorage.removeItem(this.sessionKey);
+    } catch { /* In-memory reconnect remains available. */ }
+  }
+
+  private connect() {
+    const socket = this.socket = new WebSocket(this.endpoint);
+    const resume = this.token;
+    const remaining = this.retryUntil === undefined ? handshakeMs : this.retryUntil - Date.now();
+    this.handshakeTimer = setTimeout(() => this.lost(socket), Math.max(0, Math.min(handshakeMs, remaining)));
+    socket.addEventListener("open", () => {
+      if (socket !== this.socket || this.ended) return;
+      socket.send(JSON.stringify({ type: "join", version: coopProtocol, mapRevision: coopMapRevision, kit: this.kit, resume }));
     });
-    this.socket.addEventListener("message", ({ data }) => {
+    socket.addEventListener("message", ({ data }) => {
+      if (socket !== this.socket || this.ended) return;
       let packet: RoomMessage;
       try { packet = JSON.parse(data); }
-      catch { failure("The test server sent an unreadable message."); return; }
+      catch { this.fail("The test server sent an unreadable message."); return; }
       if (!packet || typeof packet !== "object") return;
       if (packet.type === "error") {
-        failure(packet.message);
+        this.fail(packet.message);
       } else if (packet.type === "waiting") {
+        if (!resume) clearTimeout(this.handshakeTimer);
+        this.token = packet.token;
         this.seat = packet.seat;
-        callbacks.waiting(packet.seat);
+        this.sequence = packet.ack;
+        if (!resume) this.callbacks.waiting(packet.seat);
       } else if (packet.type === "state" && this.seat !== undefined && packet.state.tick > this.newestTick) {
+        clearTimeout(this.handshakeTimer);
+        if (!this.ready) this.saveToken(this.token);
+        this.ready = true;
+        this.retryUntil = undefined;
         this.newestTick = packet.state.tick;
         this.receivedAt = performance.now();
         this.pending = this.pending.filter(input => input.sequence > packet.ack);
         this.ended = packet.state.phase === "ended";
+        if (this.ended) this.saveToken();
         const events = packet.events.filter(event => event.id > this.lastEventId);
         for (const event of events) this.lastEventId = Math.max(this.lastEventId, event.id);
-        callbacks.state(packet.state, events);
+        this.callbacks.state(packet.state, events, packet.connected);
       }
     });
-    this.socket.addEventListener("close", () => failure("The connection to the test room closed."));
+    socket.addEventListener("close", () => this.lost(socket));
   }
 
-  close() {
+  private lost(socket: WebSocket) {
+    if (socket !== this.socket || this.ended) return;
+    clearTimeout(this.handshakeTimer);
+    this.socket = undefined;
+    this.pending.length = 0;
+    this.ready = false;
+    socket.close();
+    if (!this.token) {
+      this.fail("The connection to the test room closed.");
+      return;
+    }
+    if (this.retryUntil === undefined) {
+      this.retryUntil = Date.now() + reconnectMs;
+      this.callbacks.reconnecting();
+    }
+    const remaining = this.retryUntil - Date.now();
+    if (remaining <= 0) {
+      this.fail("Could not reconnect within 30 seconds.");
+      return;
+    }
+    this.retryTimer = setTimeout(() => this.connect(), Math.min(retryIntervalMs, remaining));
+  }
+
+  private disconnect() {
     this.ended = true;
-    this.socket.close();
+    this.saveToken();
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.handshakeTimer);
+    this.socket?.close();
   }
 
-  input(command: Command) {
-    if (this.socket.readyState !== WebSocket.OPEN || this.ended || this.socket.bufferedAmount > 8192) return;
+  private fail(message: string) {
+    this.disconnect();
+    this.callbacks.error(message);
+  }
+
+  leave() {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "leave" }));
+    this.disconnect();
+  }
+
+  input(command: Command, salute = false) {
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.ended || this.socket.bufferedAmount > 8192) return;
     const yaw = Math.atan2(Math.sin(command.yaw), Math.cos(command.yaw));
     const message: Input = { type: "input", sequence: ++this.sequence, command: { ...command, yaw } };
+    if (salute) message.salute = true;
     this.socket.send(JSON.stringify(message));
     this.pending.push(message);
     if (this.pending.length > maxHistory) this.pending.shift();
