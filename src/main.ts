@@ -535,7 +535,7 @@ function joinCoop() {
   const status = el("coop-status");
   const primary = el("primary") as HTMLButtonElement;
   const kit = el("loadout") as HTMLSelectElement;
-  const endpoint = import.meta.env.VITE_COOP_URL ?? (loopback ? `http://${location.hostname}:8787` : undefined);
+  const endpoint = import.meta.env.VITE_COOP_URL || (loopback ? `http://${location.hostname}:8787` : undefined);
   if (!endpoint || !coopRoom || !roomPattern.test(coopRoom)) {
     status.textContent = "Open a configured Fort Vaux test room.";
     return;
