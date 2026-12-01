@@ -639,10 +639,10 @@ function showCoopDebrief() {
   paused = true;
   clear();
   document.exitPointerLock();
-  audio?.pause();
   const result = game.winner === "draw" ? "Draw" : game.winner === "blue" ? "Victory" : "Defeat";
-  menu(result, `Operation complete · France ${game.scores.blue} / Germany ${game.scores.red}`,
-    "Ready for rematch", () => {}, table() +
+  const score = `${factions[factionFor(map,"blue")].name} ${game.scores.blue} / ${factions[factionFor(map,"red")].name} ${game.scores.red}`;
+  menu(result, `Operation complete · ${score}`, "Ready for rematch", () => {},
+    (lives.length ? casualtyReturn(game, lives) : "") + table() +
     '<p id="coop-rematch-status" role="status">Waiting for the rematch lobby…</p>' +
     '<button class="secondary" id="leave-room">Leave test room</button>');
   addLoadoutChoice(game.localPlayer.loadout ?? "rifleman", "Choose your kit for the next round");
@@ -905,10 +905,10 @@ function handle(e: Event) {
     else if (e.action === "overtime") sound(500, 0.8, 0.05);
   }
   if (e.type === "end") {
+    sound(440, 0.6);
     if (coopMode) { showCoopDebrief(); return; }
     paused = true;
     document.exitPointerLock();
-    sound(440, 0.6);
     const result =
       e.winner === "draw" ? "Draw" : e.winner === "blue" ? "Victory" : "Defeat";
     const reason = offensiveEndReason(game) || reinforcementEndReason(game, teamName);
