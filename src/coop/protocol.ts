@@ -4,7 +4,7 @@ import { fortVauxMap } from "../fort-vaux-map";
 import { loadoutIds, type Loadout } from "../loadouts";
 import { idle, type Command, type Event, type Game } from "../simulation";
 
-export const coopProtocol = 2;
+export const coopProtocol = 3;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;

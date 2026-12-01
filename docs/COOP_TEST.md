@@ -7,7 +7,7 @@ npm run dev -- --strictPort
 npm run dev:coop
 ```
 
-Open [the local Fort Vaux room](http://127.0.0.1:5173/?coop=fort-test) in two desktop browsers or browser profiles. Pick a kit in each and click **Join test match**. The first client waits at the briefing. Once both select Join, the Worker starts a 6v6 match with two human allies. Click the battlefield to capture the mouse. The teammate marker shows direction and distance to your partner. Press **H** to call “Hold the line!” and have your partner press **H** to answer. You can rebind the salute in Controls.
+Open [the local Fort Vaux room](http://127.0.0.1:5173/?coop=fort-test) in two desktop browsers or browser profiles. Pick a kit in each and click **Join test match**. The first client waits at the briefing. Once both select Join, the Worker starts a 6v6 match with two human allies. Click the battlefield to capture the mouse. The teammate marker shows direction and distance to your partner. Press **H** to lower your weapon and raise a fist for “Hold the line!” Your teammate sees the gesture and a pulse on their marker for you. Moving stays available during the 0.7-second salute. Your partner can press **H** to answer. You can rebind the salute in Controls.
 
 Escape opens a local menu while the match continues. A connection drop clears that player's input immediately. The seat stays reserved for 30 seconds while the match continues, and the browser automatically tries to rejoin. You can also reload the same tab and click **Join test match** within that window. **Leave test room** ends the round immediately. After 30 seconds without a return the round also ends.
 

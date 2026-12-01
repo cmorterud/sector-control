@@ -47,6 +47,18 @@
   background:#14262ef2;border:1px solid #74bdd6;color:#c4efff;padding:4px 8px;
 }
 #coop-teammate b {display:block;line-height:1.2;text-shadow:0 1px 4px #000;}
+#coop-teammate[data-saluting] span {
+  background:#25382f;border-color:#ffe292;color:#fff0bc;
+  animation:coop-salute-pulse .7s ease-out;
+}
+#coop-teammate[data-saluting] b {color:#ffe292;}
+@keyframes coop-salute-pulse {
+  0% {box-shadow:0 0 0 1px #ffe292d0;}
+  75%,100% {box-shadow:0 0 0 14px #ffe29200;}
+}
+@media (prefers-reduced-motion:reduce) {
+  #coop-teammate[data-saluting] span {animation:none;}
+}
 .coop-notice {
   position:absolute;z-index:5;left:50%;transform:translateX(-50%);width:max-content;
   max-width:85vw;text-align:center;font-size:13px;font-weight:700;pointer-events:none;

@@ -166,9 +166,16 @@ try {
     }
     await delay(400);
   }
+  const [beforeSalute, watchingSalute] = await Promise.all([state(first), state(second)]);
   await press(first, "KeyH");
-  await waitFor("the guest to receive the salute", async () =>
-    (await text(second, "#coop-salute")) === "Teammate · Hold the line!", 3_000);
+  await waitFor("the raised fist in first person and on the teammate, with a pulsing marker", async () => {
+    const [host, guest, marker] = await Promise.all([
+      state(first), state(second), text(second, "#coop-teammate[data-saluting]"),
+    ]);
+    return marker && host.saluteHands.firstPerson - beforeSalute.saluteHands.firstPerson > .22 &&
+      guest.saluteHands.teammate - watchingSalute.saluteHands.teammate > .25;
+  }, 3_000);
+  assert.equal(await text(second, "#coop-salute"), "Teammate · Hold the line!");
   await press(second, "KeyH");
   await waitFor("the salute answer on both screens", async () =>
     (await text(first, "#coop-salute")) === "Together · Hold the line!" &&
@@ -197,7 +204,7 @@ try {
   assert.equal(results[0].tick, results[1].tick);
   assert.deepEqual(results[0].scores, results[1].scores);
   assert.deepEqual(browserErrors, []);
-  console.log("Co-op browser test passed: both joins, teammate markers, movement, salute and answer, reconnect, and shared round result.");
+  console.log("Co-op browser test passed: joins, movement, raised fist and teammate marker pulse, salute answer, reconnect, and shared round result.");
 } catch (error) {
   for (const { name, log } of processes) console.error(`${name}:\n${log}`);
   if (browserErrors.length) console.error(browserErrors.join("\n"));

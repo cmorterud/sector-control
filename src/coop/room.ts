@@ -2,6 +2,7 @@ import { fortVauxMap } from "../fort-vaux-map";
 import type { Loadout } from "../loadouts";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
 import { coopSeats, coopTickRate, saluteCooldownTicks, snapshotTicks, type Input, type Seat, type Snapshot } from "./protocol";
+import { saluteActive, saluteHandsFree } from "./salute";
 
 const inputExpiresMs = 500;
 const maxPendingInputs = 8;
@@ -48,16 +49,22 @@ export class CoopRoom {
         continue;
       }
       const entry = state.pending.shift();
+      const tick = this.game.tick;
+      let command: Command;
       if (entry) {
         state.applied = entry.sequence;
-        state.last = entry.command;
-        if (entry.salute && this.game.players[seat].hp > 0 &&
-            this.game.tick - this.salutes[seat] >= saluteCooldownTicks) this.salutes[seat] = this.game.tick;
-        commands.set(seat, entry.command);
+        command = entry.command;
+        if (entry.salute && tick - this.salutes[seat] >= saluteCooldownTicks &&
+            saluteHandsFree(this.game.players[seat], tick) &&
+            !(command.reload || command.melee || command.mantle || command.grenade || command.smoke ||
+              command.equip || command.interact || command.redeploy)) this.salutes[seat] = tick;
       } else {
         const { x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact } = state.last;
-        commands.set(seat, { ...idle(), x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact });
+        command = { ...idle(), x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact };
       }
+      if (saluteActive(this.salutes[seat], tick)) command = { ...command, aim: false, fire: false };
+      if (entry) state.last = command;
+      commands.set(seat, command);
     }
     this.game.stepPlayers(commands);
     this.events.push(...this.game.events);
