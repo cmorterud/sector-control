@@ -3,7 +3,7 @@ import { grenadeExplosionProfile } from "../destruction";
 import { fortVauxMap } from "../fort-vaux-map";
 import { Game, TestCollision, idle } from "../simulation";
 import { applyCoopSnapshot } from "./client";
-import { coopSeats, readClientMessage } from "./protocol";
+import { coopSeats, readClientMessage, saluteCooldownTicks } from "./protocol";
 import { CoopRoom } from "./room";
 
 function testRoom() {
@@ -51,6 +51,39 @@ it("replicates destructible cover and its collision after skipped snapshots", ()
   expect(client.map.destruction!.objects[coverId].stage).toBe(2);
   expect(client.map.boxes.map(b => [b.id, b.h])).toEqual(room.game.map.boxes.map(b => [b.id, b.h]));
   expect(client.collision.ray(from, to)).toBe(1);
+});
+
+it("clears a disconnected seat's queued inputs and preserves its acknowledgement on return", () => {
+  const room = testRoom();
+  const guest = room.game.players[1];
+  const move = { ...idle(), x: 1, fire: true };
+  room.input(1, { type: "input", sequence: 1, command: move }, 0);
+  room.input(1, { type: "input", sequence: 2, command: move }, 0);
+  room.step(33);
+  room.clearInput(1);
+  room.step(66);
+  expect(guest.command).toMatchObject({ x: 0, fire: false });
+  expect(room.ack(1)).toBe(2);
+  room.input(1, { type: "input", sequence: 3, command: move }, 99);
+  room.step(99);
+  expect(guest.command.x).toBe(1);
+  expect(room.ack(1)).toBe(3);
+});
+
+it("lets either seat answer a salute and enforces cooldown per seat", () => {
+  const room = testRoom();
+  const signal = (seat: 0 | 1, sequence: number) => {
+    room.input(seat, { type: "input", sequence, command: idle(), salute: true }, 0);
+    room.step(0);
+  };
+  signal(0, 1);
+  signal(1, 1);
+  signal(0, 2);
+  expect(room.snapshot().salutes).toEqual([0, 1]);
+  expect(room.takeEvents().some(event => event.type === "whistle")).toBe(false);
+  while (room.game.tick < saluteCooldownTicks) room.step(0);
+  signal(0, 3);
+  expect(room.snapshot().salutes).toEqual([saluteCooldownTicks, 1]);
 });
 
 it("rejects malformed moves and keeps actor IDs and bot actions out of the wire input", () => {

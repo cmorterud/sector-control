@@ -1,0 +1,214 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { CDP } from "./cdp.mjs";
+
+const profile = await mkdtemp(join(tmpdir(), "sector-control-coop-"));
+const frontend = "http://127.0.0.1:4173";
+const worker = "http://127.0.0.1:8787";
+const base = process.env.PAGES_BASE_PATH ?? "/";
+const room = `review-${randomUUID()}`;
+const match = new URL(base, frontend);
+match.search = new URLSearchParams({ coop: room, coopReview: "smoke", quality: "low" });
+const processes = [];
+const clients = [];
+const browserErrors = [];
+
+function launch(name, command, args) {
+  const child = spawn(command, args, {
+    detached: true, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+  });
+  const entry = { name, child, log: "" };
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on("data", chunk => { entry.log = (entry.log + chunk).slice(-6000); });
+  }
+  child.on("error", error => { entry.log += String(error); });
+  processes.push(entry);
+}
+
+async function waitFor(label, check, timeout = 20_000) {
+  const until = Date.now() + timeout;
+  while (Date.now() < until) {
+    const stopped = processes.find(({ child }) => child.exitCode !== null || child.signalCode || !child.pid);
+    if (stopped) throw Error(`${stopped.name} exited while waiting for ${label}`);
+    try {
+      const result = await check();
+      if (result) return result;
+    } catch (error) {
+      if (!/context was destroyed|Cannot find context|Cannot find default execution context/.test(String(error))) throw error;
+    }
+    await delay(100);
+  }
+  throw Error("Timed out waiting for " + label);
+}
+
+async function status(url, code) {
+  try { return (await fetch(url, { signal: AbortSignal.timeout(800) })).status === code; }
+  catch { return false; }
+}
+
+async function openBrowser(port, player) {
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const target = targets.find(entry => entry.type === "page");
+  assert.ok(target, `${player}'s Chrome instance has no page`);
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", reject, { once: true });
+  });
+  const client = new CDP(socket);
+  clients.push(client);
+  client.on("Runtime.exceptionThrown", ({ exceptionDetails }) =>
+    browserErrors.push(`${player}: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`));
+  await client.send("Runtime.enable");
+  await client.send("Page.enable");
+  await client.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  // Record the real game socket so the test can sever its transport once.
+  await client.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.WebSocket = class extends WebSocket {
+      constructor(url, protocols) {
+        super(url, protocols);
+        if (new URL(url).pathname.startsWith("/coop/")) window.reviewSocket = this;
+      }
+      send(data) {
+        if (this === window.reviewSocket) {
+          const packet = JSON.parse(data);
+          if (packet.type === "input") window.lastReviewInput = { sequence: packet.sequence,
+            x: packet.command.x, z: packet.command.z };
+        }
+        super.send(data);
+      }
+    };
+  ` });
+  await client.send("Page.navigate", { url: match.href });
+  await waitFor(`${player}'s briefing`, () =>
+    client.evaluate("Boolean(document.querySelector('#primary:not(:disabled)') && window.sectorCoopReview)"), 45_000);
+  return client;
+}
+
+const state = browser => browser.evaluate("window.sectorCoopReview()");
+const text = (browser, selector) => browser.evaluate(
+  `document.querySelector(${JSON.stringify(selector + ":not([hidden])")})?.textContent`);
+const key = (browser, code, type = "keydown") => browser.evaluate(
+  `dispatchEvent(new KeyboardEvent(${JSON.stringify(type)}, { code: ${JSON.stringify(code)}, bubbles: true }))`);
+const press = async (browser, code) => { await key(browser, code); await key(browser, code, "keyup"); };
+const joinRound = browser => browser.evaluate("document.querySelector('#primary').click()");
+const moved = (from, to) => Math.hypot(from.x - to.x, from.z - to.z);
+
+try {
+  launch("Vite preview", process.execPath, [
+    "node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", "4173", "--strictPort", "--base", base,
+  ]);
+  launch("Wrangler", process.execPath, [
+    "node_modules/wrangler/bin/wrangler.js", "dev", "--local", "--config", "worker/wrangler.jsonc",
+    "--ip", "127.0.0.1", "--port", "8787", "--persist-to", join(profile, "worker"), "--var", "COOP_TEST_SECONDS:35",
+  ]);
+  const players = ["Host", "Guest"];
+  const ports = players.map(player => {
+    const userData = join(profile, player);
+    launch(`${player} Chrome`, process.env.CHROME_PATH ?? "/usr/bin/google-chrome", [
+      "--headless=new", `--user-data-dir=${userData}`, "--remote-debugging-port=0",
+      "--no-first-run", "--mute-audio", "--window-size=960,640", "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader", "about:blank",
+    ]);
+    return waitFor(`${player}'s Chrome debugging port`, async () => {
+      try { return (await readFile(join(userData, "DevToolsActivePort"), "utf8")).split("\n")[0]; }
+      catch { return false; }
+    });
+  });
+  const [hostPort, guestPort] = await Promise.all([
+    ...ports,
+    waitFor("the production preview", () => status(match, 200)),
+    waitFor("the local Worker", () => status(worker + "/coop/" + room, 426)),
+  ]);
+  const [first, second] = await Promise.all([openBrowser(hostPort, "Host"), openBrowser(guestPort, "Guest")]);
+  await second.evaluate(`(() => {
+    const kit = document.querySelector("#loadout");
+    kit.value = "marksman";
+    kit.dispatchEvent(new Event("change"));
+  })()`);
+  await joinRound(first);
+  await waitFor("a waiting host", async () => (await text(first, "#coop-status"))?.includes("Waiting"));
+  await joinRound(second);
+  const starting = await waitFor("two players and teammate markers", async () => {
+    const [host, guest] = await Promise.all([state(first), state(second)]);
+    return host?.seat === 0 && guest?.seat === 1 &&
+      (await text(first, "#coop-teammate"))?.includes("Teammate") &&
+      (await text(second, "#coop-teammate"))?.includes("Teammate") && [host, guest];
+  });
+  assert.equal(starting[0].players[1].loadout, "marksman");
+  assert.equal(starting[1].players[1].loadout, "marksman");
+  for (const [seat, browser] of [first, second].entries()) {
+    const other = 1 - seat;
+    const before = await state(browser);
+    await key(browser, "KeyW");
+    try {
+      const views = await waitFor(`player ${seat + 1}'s movement on both screens`, async () => {
+        const result = await Promise.all([state(first), state(second)]);
+        return result.every(view => moved(before.players[seat], view.players[seat]) > .8) && result;
+      }, 8_000);
+      assert.ok(views.every(view => moved(before.players[other], view.players[other]) < .45),
+        `player ${other + 1} moved without an input`);
+    } catch (error) {
+      const reports = await Promise.all([first, second].map(async client => ({
+        match: await client.evaluate("(() => { const view = window.sectorCoopReview(); return { ...view, players: view.players.slice(0, 2) }; })()"),
+        input: await client.evaluate("window.lastReviewInput"),
+      })));
+      console.error("Movement state", JSON.stringify(reports));
+      throw error;
+    } finally {
+      await key(browser, "KeyW", "keyup");
+    }
+    await delay(400);
+  }
+  await press(first, "KeyH");
+  await waitFor("the guest to receive the salute", async () =>
+    (await text(second, "#coop-salute")) === "Teammate · Hold the line!", 3_000);
+  await press(second, "KeyH");
+  await waitFor("the salute answer on both screens", async () =>
+    (await text(first, "#coop-salute")) === "Together · Hold the line!" &&
+    (await text(second, "#coop-salute")) === "Together · Hold the line!", 3_000);
+
+  const beforeDrop = await state(second);
+  await second.evaluate('window.reviewSocket.close(4000, "Playtest interruption")');
+  await waitFor("a disconnected teammate notice", async () =>
+    (await text(first, "#coop-connection"))?.includes("Teammate disconnected"), 5_000);
+  const resumed = await waitFor("the guest to rejoin the same running round", async () => {
+    const guest = await state(second);
+    return guest.seat === beforeDrop.seat && guest.tick > beforeDrop.tick + 20 &&
+      (await text(second, "#coop-connection")) === undefined &&
+      (await text(first, "#coop-connection")) === undefined && guest;
+  }, 8_000);
+  assert.equal(resumed.players[1].loadout, "marksman");
+  await key(second, "KeyW");
+  await waitFor("the host to see the resumed player's new movement", async () =>
+    moved(resumed.players[1], (await state(first)).players[1]) > .65, 6_000);
+  await key(second, "KeyW", "keyup");
+
+  const results = await waitFor("both players to finish the round", async () => {
+    const views = await Promise.all([state(first), state(second)]);
+    return views.every(view => view?.phase === "ended") && views;
+  }, 45_000);
+  assert.equal(results[0].tick, results[1].tick);
+  assert.deepEqual(results[0].scores, results[1].scores);
+  assert.deepEqual(browserErrors, []);
+  console.log("Co-op browser test passed: both joins, teammate markers, movement, salute and answer, reconnect, and shared round result.");
+} catch (error) {
+  for (const { name, log } of processes) console.error(`${name}:\n${log}`);
+  if (browserErrors.length) console.error(browserErrors.join("\n"));
+  throw error;
+} finally {
+  for (const client of clients) client.close();
+  await Promise.all(processes.map(({ child }) => {
+    if (!child.pid || child.exitCode !== null || child.signalCode) return;
+    const exited = new Promise(resolve => child.once("exit", resolve));
+    try { process.kill(-child.pid, "SIGTERM"); } catch { return; }
+    return Promise.race([exited, delay(3_000, undefined, { ref: false })]);
+  }));
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}

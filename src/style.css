@@ -39,6 +39,21 @@
 #training-marker span {display:block;background:#192525f2;border:1px solid #e8c776;padding:3px 7px;white-space:nowrap;}
 #training-marker b {display:block;margin-top:1px;line-height:1;text-shadow:0 1px 4px #000,0 1px 4px #000;}
 #training-lesson[hidden],#training-action[hidden],#training-marker[hidden] {display:none;}
+#coop-teammate {
+  position:absolute;top:0;left:0;z-index:4;pointer-events:none;
+  color:#a9e8ff;text-align:center;font-size:12px;font-weight:750;white-space:nowrap;
+}
+#coop-teammate span,.coop-notice {
+  background:#14262ef2;border:1px solid #74bdd6;color:#c4efff;padding:4px 8px;
+}
+#coop-teammate b {display:block;line-height:1.2;text-shadow:0 1px 4px #000;}
+.coop-notice {
+  position:absolute;z-index:5;left:50%;transform:translateX(-50%);width:max-content;
+  max-width:85vw;text-align:center;font-size:13px;font-weight:700;pointer-events:none;
+}
+#coop-connection {top:108px;}
+#coop-salute {bottom:clamp(106px,18vh,170px);}
+#coop-teammate[hidden],.coop-notice[hidden] {display:none;}
 .training-menu {margin:16px 0;padding:14px;border:1px solid #727b65;text-align:left;}
 .training-menu legend {padding:0 6px;color:#d1c69a;}
 .training-menu label {display:flex;align-items:center;gap:10px;justify-content:space-between;margin:8px 0;font-size:13px;}

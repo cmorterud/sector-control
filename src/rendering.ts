@@ -6346,4 +6346,10 @@ export class Renderer implements CollisionWorld {
   project(p: V3) {
     return this.camera.camera!.worldToScreen(new pc.Vec3(p.x, p.y, p.z));
   }
+  projectSoldier(p: Soldier) {
+    const center = this.soldiers[p.id]?.bounds?.center;
+    return this.project(center
+      ? { x: center.x, y: center.y + (p.crouched ? .5 : .9), z: center.z }
+      : { x: p.x, y: p.y + (p.crouched ? 1.5 : 1.9), z: p.z });
+  }
 }

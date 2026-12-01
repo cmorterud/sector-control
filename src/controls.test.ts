@@ -34,12 +34,13 @@ it("debounces toggle sprint and clears the latch on lifecycle resets", () => {
 
 it("adds the emplacement binding without resetting an older custom layout", () => {
   const original = freshControls();
-  const { emplace: _missing, ...bindings } = original.bindings;
+  const { emplace: _missing, salute: _newerAction, ...bindings } = original.bindings;
   const saved = { ...original, bindings: { ...bindings, forward: "KeyB", interact: "KeyH" } };
   const restored = loadControls({ getItem: () => JSON.stringify(saved) });
   expect(restored.bindings.forward).toBe("KeyB");
   expect(restored.bindings.interact).toBe("KeyH");
   expect(restored.bindings.emplace).not.toBe("KeyB");
+  expect(restored.bindings.salute).toBe("KeyJ");
 });
 
 it("adds the whistle binding to a layout saved before it existed, on Z or the first free letter", () => {

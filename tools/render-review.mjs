@@ -8,6 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {inflateSync} from 'node:zlib';
 import {checkArmory,checkBriefing} from './briefing-review.mjs';
 import {expectedCI,awaitPublishedManifest} from './pages-preview.mjs';
+import {CDP} from './cdp.mjs';
 
 const map=process.argv[2]??'village';
 const maps=['fort-vaux','zeppelin','training','trenches','night-raid','village','verdun','spring-offensive','gallipoli','headland','industrial'];
@@ -60,17 +61,6 @@ function overviewColors(png){
   if(y%4===0)for(let x=0;x<width;x+=4){const i=offset+x*channels;colors.add((rows[i]>>5)*64+(rows[i+1]>>5)*8+(rows[i+2]>>5));}
  }
  return {width,height,quantizedColors:colors.size};
-}
-class CDP {
- constructor(ws){this.ws=ws;this.sequence=0;this.pending=new Map();this.listeners=new Map();ws.addEventListener('message',e=>{
-  const m=JSON.parse(e.data);
-  if(m.id){const p=this.pending.get(m.id);if(!p)return;clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}
-  else for(const f of this.listeners.get(m.method)??[])f(m.params);
- });}
- on(method,callback){const list=this.listeners.get(method)??[];list.push(callback);this.listeners.set(method,list);}
- send(method,params={}){return new Promise((resolve,reject)=>{const id=++this.sequence,timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout: '+method));},60000);this.pending.set(id,{resolve,reject,timer});this.ws.send(JSON.stringify({id,method,params}));});}
- async evaluate(expression){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text+': '+r.exceptionDetails.exception?.description);return r.result.value;}
- close(){for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Error('Browser closed'));}this.pending.clear();this.ws.close();}
 }
 async function until(fn,ms=45000){const end=Date.now()+ms;while(Date.now()<end){try{const value=await fn();if(value)return value;}catch(e){if(!/context was destroyed|Cannot find context|Cannot find default execution context/.test(String(e)))throw e;}if(browser?.exitCode!==null)throw Error('Chrome exited before review: '+chromeLog.slice(-4000));await delay(250);}throw Error('Timed out waiting for browser/game');}
 const key=(code,type='keydown')=>client.evaluate(`window.dispatchEvent(new KeyboardEvent(${JSON.stringify(type)},{code:${JSON.stringify(code)},bubbles:true}))`);
