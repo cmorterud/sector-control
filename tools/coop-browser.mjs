@@ -176,10 +176,13 @@ try {
       guest.saluteHands.teammate - watchingSalute.saluteHands.teammate > .25;
   }, 3_000);
   assert.equal(await text(second, "#coop-salute"), "Teammate · Hold the line!");
+  await waitFor("the callout to play once in both seats", async () =>
+    (await state(first)).saluteVoices === 1 && (await state(second)).saluteVoices === 1, 3_000);
   await press(second, "KeyH");
   await waitFor("the salute answer on both screens", async () =>
     (await text(first, "#coop-salute")) === "Together · Hold the line!" &&
-    (await text(second, "#coop-salute")) === "Together · Hold the line!", 3_000);
+    (await text(second, "#coop-salute")) === "Together · Hold the line!" &&
+    (await state(first)).saluteVoices === 2 && (await state(second)).saluteVoices === 2, 3_000);
 
   const beforeDrop = await state(second);
   await second.evaluate('window.reviewSocket.close(4000, "Playtest interruption")');
@@ -192,6 +195,7 @@ try {
       (await text(first, "#coop-connection")) === undefined && guest;
   }, 8_000);
   assert.equal(resumed.players[1].loadout, "marksman");
+  assert.equal(resumed.saluteVoices, 2);
   await key(second, "KeyW");
   await waitFor("the host to see the resumed player's new movement", async () =>
     moved(resumed.players[1], (await state(first)).players[1]) > .65, 6_000);
@@ -267,7 +271,7 @@ try {
   await waitFor("both browsers see the completed reload", async () =>
     (await state(first)).players[0].ammo === initialAmmo && (await state(second)).players[0].ammo === initialAmmo);
   assert.deepEqual(browserErrors, []);
-  console.log("Co-op browser test passed: joins, movement, salute, reconnect, active and post-round reloads, shared result, ready cancellation, and rematch.");
+  console.log("Co-op browser test passed: joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, and rematch.");
 } catch (error) {
   for (const { name, log } of processes) console.error(`${name}:\n${log}`);
   if (browserErrors.length) console.error(browserErrors.join("\n"));

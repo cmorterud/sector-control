@@ -30,6 +30,26 @@ function scene(trench = true) {
 }
 const event = (e: object) => ({ tick: 0, id: 1, ...e }) as Event;
 describe("battlefield presentation", () => {
+  it("mixes a co-op salute relative to the current seat and respects cover and distance", () => {
+    const g = new Game(new TestCollision(industrialMap), true, 5000, 12345, undefined,
+      { map: industrialMap, humanPlayerIds: [0, 1], teamSize: 2 });
+    const cues: SoundCue[] = [], feedback = new BattlefieldFeedback(cue => cues.push(cue));
+    const [host, guest] = g.players;
+    g.localPlayerId = 1;
+    Object.assign(host, { x: 4, y: 0, z: 7 });
+    Object.assign(guest, { x: 8, y: 0, z: 7 });
+    g.collision.ray = () => .25;
+    feedback.salute(g, 0);
+    feedback.salute(g, 1);
+    expect(cues[0]).toMatchObject({ kind: "voice", line: "hold-line", local: false, occluded: true, seed: 0, at: { x: 4, z: 7 } });
+    expect(cues[1]).toMatchObject({ line: "hold-line", local: true, occluded: false, seed: 1 });
+    host.x = 36;
+    feedback.salute(g, 0);
+    expect(cues[2].volume).toBeLessThan(cues[0].volume);
+    host.x = 42;
+    feedback.salute(g, 0);
+    expect(cues).toHaveLength(3);
+  });
   it("adds leaf steps only on intact forest floor, with irregular ambient cues that do not mutate the simulation",()=>{
     const g=new Game(new TestCollision(verdunMap),false,5000,12345,undefined,{map:verdunMap});
     const cues:SoundCue[]=[],f=new BattlefieldFeedback(c=>cues.push(c));

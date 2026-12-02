@@ -15,3 +15,12 @@ python3 tools/generate-voices.py
 ```
 
 Normal builds and CI use the checked-in WAV files and do not run that script.
+
+The co-op salute uses two separately synthesized “Hold the line!” takes, one
+per player seat. The tracks use the Flite `awb` and `rms` voices and are edited
+for the short fist-raise gesture. Regenerate them with an FFmpeg build that
+includes libflite.
+
+```sh
+python3 tools/generate-voices.py --salute
+```

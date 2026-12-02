@@ -324,6 +324,26 @@ it("drops unavailable speech without disrupting effects or replaying stale calls
   a.play({ ...cue, kind: "voice", line: "smoke" });
   expect(a.stats.byKind.voice).toBe(1);
 });
+it("loads only the salute takes and lets the other player answer during playback", async () => {
+  const fetch = vi.fn(async (_url: string) => ({
+    ok: true,
+    arrayBuffer: async () => new ArrayBuffer(16),
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const { a, c } = setup();
+  await Promise.all([a.prepareSalute(), a.prepareSalute()]);
+  expect(fetch.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual(["hold-line-0.wav", "hold-line-1.wav"]);
+  const spoken = { ...cue, kind: "voice" as const, line: "hold-line" as const };
+  a.play({ ...spoken, seed: 0, local: true });
+  a.play({ ...spoken, seed: 0, local: true });
+  a.play({ ...spoken, seed: 1, occluded: true });
+  expect(a.stats.byKind.voice).toBe(2);
+  expect(a.stats.spatial).toBe(1);
+  expect(a.stats.occluded).toBe(1);
+  expect(c.nodes.filter(node => node.onended)).toHaveLength(2);
+  a.pause();
+  expect(c.nodes.filter(node => node.onended)).toHaveLength(0);
+});
 it("gives mounted guns a deep report with belt clatter, and never drops the player's own burst", () => {
   const { a, c } = setup();
   const before = c.nodes.length;
