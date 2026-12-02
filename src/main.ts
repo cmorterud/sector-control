@@ -570,7 +570,7 @@ function joinCoop() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
-    state: (snapshot, events, connected, newRound) => {
+    state: ({ state: snapshot, local, events, connected }, newRound) => {
       coopConnected = connected;
       coopSalutes = snapshot.salutes;
       coopHud?.status(snapshot.phase === "playing" && !connected[1 - client.seat!]
@@ -578,11 +578,11 @@ function joinCoop() {
       if (newRound) {
         game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: coopSeats });
         game.localPlayerId = client.seat!;
-        applyCoopSnapshot(game, snapshot);
+        applyCoopSnapshot(game, snapshot, local);
         presentMatch(battlePerformance.begin(), []);
       } else {
         renderer.remember(game);
-        applyCoopSnapshot(game, snapshot);
+        applyCoopSnapshot(game, snapshot, local);
       }
       const p = game.localPlayer;
       if (p.melee || p.mountedGun !== undefined) yaw = p.yaw;
@@ -1775,7 +1775,8 @@ try {
   if (coopReview) Object.assign(window, {
     sectorCoopReview: () => !started ? null : {
       seat: game.localPlayerId, round: coopClient?.round, tick: game.tick, phase: game.phase,
-      players: game.players.map(({ id, x, z, yaw, hp, ammo, loadout }) => ({ id, x, z, yaw, hp, ammo, loadout })),
+      players: game.players.map(({ id, x, z, yaw, hp, ammo, loadout, reloadAt }) =>
+        ({ id, x, z, yaw, hp, ammo, loadout, reloadAt })),
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
       saluteHands: renderer.reviewSaluteHands(),
     },

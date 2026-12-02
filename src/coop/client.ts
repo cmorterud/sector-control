@@ -1,13 +1,15 @@
 import { setCoverDamage } from "../destruction";
 import type { Loadout } from "../loadouts";
 import { supportHeight } from "../map";
-import { advanceSoldierStride, type Command, type Event, type Game, type Soldier } from "../simulation";
+import { advanceSoldierStride, type Command, type Game, type Soldier } from "../simulation";
 import { coopMapRevision, coopProtocol, coopTickRate, reconnectMs, snapshotTicks, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
+import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
-export function applyCoopSnapshot(game: Game, snapshot: Snapshot) {
-  const { emplacements, cover, salutes, ...state } = snapshot;
+export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSoldierSnapshot) {
+  const { emplacements, cover, players, salutes, ...state } = snapshot;
   Object.assign(game, state);
+  game.players = players.map(pose => decodeSoldier(pose, pose.id === game.localPlayerId ? local : undefined));
   game.emplacements = new Map(emplacements);
   const world = game.map.destruction!;
   if (world.revision === cover.revision) return;
@@ -28,7 +30,7 @@ export function applyCoopSnapshot(game: Game, snapshot: Snapshot) {
 
 type Callbacks = {
   waiting(seat: Seat): void;
-  state(snapshot: Snapshot, events: Event[], connected: Presence, newRound: boolean): void;
+  state(packet: Extract<RoomMessage, { type: "state" }>, newRound: boolean): void;
   rematch(packet: Extract<RoomMessage, { type: "rematch" }>): void;
   reconnecting(): void;
   error(message: string): void;
@@ -125,7 +127,7 @@ export class CoopClient {
     this.pending = this.pending.filter(input => input.sequence > packet.ack);
     const events = packet.events.filter(event => event.id > this.lastEventId);
     for (const event of events) this.lastEventId = Math.max(this.lastEventId, event.id);
-    this.callbacks.state(packet.state, events, packet.connected, newRound);
+    this.callbacks.state({ ...packet, events }, newRound);
   }
 
   private watchSnapshots(socket: WebSocket) {

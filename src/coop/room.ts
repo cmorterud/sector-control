@@ -3,6 +3,7 @@ import type { Loadout } from "../loadouts";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
 import { coopSeats, coopTickRate, saluteCooldownTicks, snapshotTicks, type Input, type Seat, type Snapshot } from "./protocol";
 import { saluteActive, saluteHandsFree } from "./salute";
+import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
 const inputExpiresMs = 500;
 const maxPendingInputs = 8;
@@ -73,13 +74,14 @@ export class CoopRoom {
   updateDue() { return this.game.tick % snapshotTicks === 0 || this.game.phase === "ended"; }
   ack(seat: Seat) { return this.inputs[seat].applied; }
   takeEvents() { return this.events.splice(0); }
+  localSnapshot(seat: Seat) { return localSoldierSnapshot(this.game.players[seat]); }
 
   snapshot(): Snapshot {
     const g = this.game;
     const world = g.map.destruction!;
     return {
       tick: g.tick, duration: g.duration, phase: g.phase, winner: g.winner, scores: g.scores,
-      players: g.players.map(p => ({ ...p, path: [], recentDamage: undefined })),
+      players: g.players.map(p => soldierSnapshot(p, g.tick)),
       sectors: g.sectors, projectiles: g.projectiles, grenades: g.grenades,
       smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, gas: g.gas,
       mortars: g.mortars, reinforcements: g.reinforcements, emplacements: [...g.emplacements],
