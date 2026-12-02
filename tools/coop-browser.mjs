@@ -255,6 +255,17 @@ try {
   await waitFor("fresh input accepted after the round tick and sequence resets", async () =>
     moved(rematch[0].players[0], (await state(second)).players[0]) > .65);
   await key(first, "KeyW", "keyup");
+  const initialAmmo = rematch[0].players[0].ammo;
+  await first.evaluate(`for (const type of ["mousedown", "mouseup"])
+    dispatchEvent(new MouseEvent(type, { button: 0, bubbles: true }));`);
+  await waitFor("teammate sees the shot", async () => (await state(second)).players[0].ammo < initialAmmo);
+  await press(first, "KeyR");
+  await waitFor("teammate receives the active reload pose", async () => {
+    const view = await state(second);
+    return view.players[0].reloadAt > view.tick;
+  });
+  await waitFor("both browsers see the completed reload", async () =>
+    (await state(first)).players[0].ammo === initialAmmo && (await state(second)).players[0].ammo === initialAmmo);
   assert.deepEqual(browserErrors, []);
   console.log("Co-op browser test passed: joins, movement, salute, reconnect, active and post-round reloads, shared result, ready cancellation, and rematch.");
 } catch (error) {

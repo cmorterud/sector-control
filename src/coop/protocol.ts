@@ -3,8 +3,9 @@ import type { Emplacement } from "../emplacements";
 import { fortVauxMap } from "../fort-vaux-map";
 import { loadoutIds, type Loadout } from "../loadouts";
 import { idle, type Command, type Event, type Game } from "../simulation";
+import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 4;
+export const coopProtocol = 5;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -27,16 +28,17 @@ export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
 export type Presence = readonly [boolean, boolean];
 export type Cover = { revision: number; objects: DestructionChange["objects"] };
 export type Snapshot = Pick<Game,
-  "tick" | "duration" | "phase" | "winner" | "players" | "sectors" | "scores" |
+  "tick" | "duration" | "phase" | "winner" | "sectors" | "scores" |
   "projectiles" | "grenades" | "smokeClouds" | "charges" | "flames" | "gas" |
   "mortars" | "reinforcements"> & {
   emplacements: [number, Emplacement][];
   cover: Cover;
+  players: SoldierSnapshot[];
   salutes: readonly [number, number];
 };
 export type RoomMessage =
   | { type: "waiting"; seat: Seat; token: string; ack: number }
-  | { type: "state"; round: number; state: Snapshot; ack: number; events: Event[]; connected: Presence }
+  | { type: "state"; round: number; state: Snapshot; local: LocalSoldierSnapshot; ack: number; events: Event[]; connected: Presence }
   | { type: "rematch"; round: number; ready: Presence; connected: Presence; kit: Loadout | null }
   | { type: "error"; message: string };
 

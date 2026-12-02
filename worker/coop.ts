@@ -177,7 +177,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
     if (room.game.phase === "ended") {
       this.send(socket, { type: "state", round: this.round, state: room.snapshot(),
-        ack: room.ack(seat), connected: this.connected(), events: [] });
+        local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), events: [] });
       this.readyForRematch(seat, { type: "rematch", round: this.round, kit: this.nextKits[seat] }, now);
     }
   }
@@ -310,11 +310,12 @@ export class FortVauxRoom extends DurableObject<Env> {
     const state = room.snapshot();
     const events = room.takeEvents();
     const connected = this.connected();
-    // Encode the shared snapshot once. Only the per-seat acknowledgement differs.
+    // Serialize the common presentation state once. Only the owner receives
+    // their private movement and HUD details and input acknowledgement.
     const body = JSON.stringify({ type: "state", round: this.round, state, events, connected }).slice(0, -1);
     for (const { claim: { seat }, socket } of sessions) {
       if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(body + ',"ack":' + room.ack(seat) + '}');
+        socket.send(body + ',"local":' + JSON.stringify(room.localSnapshot(seat)) + ',"ack":' + room.ack(seat) + '}');
       }
     }
   }

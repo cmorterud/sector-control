@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import { grenadeExplosionProfile } from "../destruction";
 import { fortVauxMap } from "../fort-vaux-map";
 import { Game, TestCollision, idle } from "../simulation";
+import { reloadMotion, throwBody } from "../soldier-presentation";
+import { weaponAim } from "../recoil";
 import { applyCoopSnapshot } from "./client";
 import { coopSeats, readClientMessage, saluteCooldownTicks } from "./protocol";
 import { CoopRoom } from "./room";
@@ -45,13 +47,68 @@ it("replicates destructible cover and its collision after skipped snapshots", ()
   const to = { x: box.x, y: .5, z: box.z + .6 };
   expect(client.collision.ray(from, to)).toBeLessThan(1);
   for (let i = 0; i < 3; i++) room.game.explode({ ...from, y: 1 }, 0, "blue", grenadeExplosionProfile);
-  const snapshot = JSON.parse(JSON.stringify(room.snapshot()));
-  applyCoopSnapshot(client, snapshot);
+  const { state, local } = JSON.parse(JSON.stringify({ state: room.snapshot(), local: room.localSnapshot(1) }));
+  applyCoopSnapshot(client, state, local);
   expect(client.localPlayer.id).toBe(1);
   expect(client.map.destruction!.revision).toBeGreaterThan(0);
   expect(client.map.destruction!.objects[coverId].stage).toBe(2);
   expect(client.map.boxes.map(b => [b.id, b.h])).toEqual(room.game.map.boxes.map(b => [b.id, b.h]));
   expect(client.collision.ray(from, to)).toBe(1);
+});
+
+it("sends only the owning seat's detail and restores remote poses after skipped snapshots", () => {
+  const room = testRoom();
+  const [host, guest, bot] = room.game.players;
+  expect(host.inventory?.primary.id).not.toBe(guest.inventory?.primary.id);
+  const client = new Game(new TestCollision(fortVauxMap), true, 14400, 12345, undefined,
+    { map: fortVauxMap, humanPlayerIds: coopSeats });
+  client.localPlayerId = 1;
+  room.game.tick = 20;
+  Object.assign(host, { reloadAt: 38, recoilPitch: .01, recoilYaw: .006, kills: 2 });
+  Object.assign(bot, { throwUntil: 30, command: { ...idle(), sprint: true } });
+  Object.assign(guest, { vx: .64624137, staggerUntil: 28, command: { ...idle(), x: .6, firstPerson: true } });
+  const apply = () => {
+    const { state, local } = JSON.parse(JSON.stringify({ state: room.snapshot(), local: room.localSnapshot(1) }));
+    applyCoopSnapshot(client, state, local);
+    return { state, local };
+  };
+  const { state, local } = apply();
+  expect(state.players.every((p: object) => !("inventory" in p) && !("awareness" in p) && !("villagePlan" in p))).toBe(true);
+  expect(local.inventory).toEqual(guest.inventory);
+  expect(client.localPlayer).toMatchObject({ vx: guest.vx, staggerUntil: guest.staggerUntil, command: guest.command });
+  expect(client.players[0].kills).toBe(2);
+  expect(reloadMotion(client.players[0], 20)).toEqual(reloadMotion(host, 20));
+  expect(weaponAim(client.players[0])).toEqual(weaponAim(host));
+  expect(throwBody(client.players[2], 20)).toEqual(throwBody(bot, 20));
+  expect(client.players[2].command.sprint).toBe(true);
+
+  room.game.tick = 40;
+  Object.assign(host, { reloadAt: 0, recoilPitch: 0, recoilYaw: 0 });
+  Object.assign(bot, { throwUntil: 0, command: idle() });
+  apply();
+  expect(reloadMotion(client.players[0], 40)).toBeNull();
+  expect(throwBody(client.players[2], 40)).toBeNull();
+  expect(client.players[2].command.sprint).toBe(false);
+});
+
+it("keeps sampled Fort Vaux packets under a 12.5 KB average per seat", () => {
+  const room = new CoopRoom(["rifleman", "marksman"]);
+  const encoder = new TextEncoder();
+  const bytes: [number, number] = [0, 0];
+  let samples = 0;
+  for (let tick = 1; tick <= 900; tick++) {
+    room.step(tick * 1000 / 30);
+    if (!room.updateDue()) continue;
+    const state = room.snapshot(), events = room.takeEvents();
+    for (const seat of coopSeats) {
+      bytes[seat] += encoder.encode(JSON.stringify({
+        type: "state", round: 1, state, local: room.localSnapshot(seat),
+        events, connected: [true, true], ack: room.ack(seat),
+      })).length;
+    }
+    samples++;
+  }
+  for (const seat of coopSeats) expect(bytes[seat] / samples).toBeLessThan(12_500);
 });
 
 it("clears a disconnected seat's queued inputs and preserves its acknowledgement on return", () => {
