@@ -16,6 +16,11 @@ voice. Your partner's call comes from their position, softens behind cover and
 fades out between 24 and 32 metres. The text and marker still show the salute
 and its answer when you are out of earshot.
 
+Press **J** to call “On me!” Your partner gets a green diamond and distance
+to the spot where you called for eight seconds. It stays there if you move.
+Each player can place a new marker every five seconds. Rebind **On me** in
+Controls.
+
 After a completed round, the scoreboard stays open. Each player can choose a new kit and click **Ready for rematch** or cancel their ready state. Both players have one minute to be ready together. The next round uses the same invite and player seats with a fresh battlefield and score. A reconnect during the rematch lobby restores the previous result and ready selection.
 
 For the Fort Vaux immersion check, start at the Barracks and follow the signs to the Cistern through the Service Passage via the West Stores. Listen for the short passage reflections to blend into longer reflections and water drips at the Cistern. From the Barracks, you can also follow the Sunken Yard signs south and cross to the East Casemate. The Yard has open-air wind and dry reports. Try the routes with audio muted to check that the signs and painted Cistern markers are enough to navigate.

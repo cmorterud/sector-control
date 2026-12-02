@@ -5,7 +5,7 @@ import { Game, TestCollision, idle } from "../simulation";
 import { reloadMotion, throwBody } from "../soldier-presentation";
 import { weaponAim } from "../recoil";
 import { applyCoopSnapshot } from "./client";
-import { coopSeats, readClientMessage, saluteCooldownTicks } from "./protocol";
+import { coopSeats, rallyCooldownTicks, rallyVisibleTicks, readClientMessage, saluteCooldownTicks } from "./protocol";
 import { CoopRoom } from "./room";
 import { saluteDurationTicks } from "./salute";
 
@@ -144,6 +144,37 @@ it("lets either seat answer a salute and enforces cooldown per seat", () => {
   expect(room.snapshot().salutes).toEqual([saluteCooldownTicks, 1]);
 });
 
+it("pins On me to each caller, expires the marker, and preserves movement and fire", () => {
+  const room = testRoom();
+  const [host, guest] = room.game.players;
+  const position = ({ x, y, z }: typeof host) => ({ x, y, z });
+  const start = position(host);
+  const signal = (seat: 0 | 1, sequence: number, command = idle()) => {
+    room.input(seat, { type: "input", sequence, command, rally: true }, 0);
+    room.step(0);
+  };
+  signal(0, 1, { ...idle(), x: -1, fire: true });
+  expect(host.x).toBeLessThan(start.x);
+  expect(room.takeEvents()).toContainEqual(expect.objectContaining({ type: "fire", actor: 0 }));
+  const guestStart = position(guest);
+  signal(1, 1);
+  signal(0, 2);
+  expect(room.snapshot().rallies).toEqual([{ tick: 0, at: start }, { tick: 1, at: guestStart }]);
+
+  while (room.game.tick < rallyCooldownTicks) room.step(600);
+  const newStart = position(host);
+  signal(0, 3);
+  expect(room.snapshot().rallies[0]).toEqual({ tick: rallyCooldownTicks, at: newStart });
+  while (room.game.tick < rallyCooldownTicks + rallyVisibleTicks) room.step(600);
+  expect(room.snapshot().rallies).toEqual([null, null]);
+
+  signal(0, 4, { ...idle(), redeploy: true });
+  expect(room.snapshot().rallies[0]).toBeNull();
+  guest.hp = 0;
+  signal(1, 2);
+  expect(room.snapshot().rallies[1]).toBeNull();
+});
+
 it("lowers the saluting player's weapon while movement and the teammate's fire continue", () => {
   const room = testRoom();
   const [host, guest] = room.game.players;
@@ -182,6 +213,9 @@ it("rejects malformed moves and keeps actor IDs and bot actions out of the wire 
   const valid = { type: "input", round: 1, sequence: 2, seat: 1, command };
   expect(readClientMessage(JSON.stringify(valid))).toEqual({
     type: "input", round: 1, sequence: 2, command: { ...idle(), x: 1 },
+  });
+  expect(readClientMessage(JSON.stringify({ ...valid, rally: true, at: { x: 9, y: 9, z: 9 } }))).toEqual({
+    type: "input", round: 1, sequence: 2, command: { ...idle(), x: 1 }, rally: true,
   });
   expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, x: 100 } }))).toBeUndefined();
   expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, fire: 1 } }))).toBeUndefined();

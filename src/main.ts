@@ -2,7 +2,7 @@ import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, pl
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
 import { coopSeats, roomPattern, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
-import { SaluteVoices } from "./coop/salute";
+import { CoopVoices } from "./coop/salute";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
 import { heatRules, ventSeconds, type BarrelHeat } from "./weapon-heat";
@@ -205,6 +205,7 @@ let placingGun = false, kitCommand: "deploy" | "pack" | undefined;
 let pendingInteract = false;
 let pendingRedeploy = false;
 let pendingSalute = false;
+let pendingRally = false;
 let chosenLoadout: Loadout = "rifleman";
 const storedDifficulty = (() => { try { return localStorage.getItem("sector-control-difficulty"); } catch { return null; } })();
 let difficulty: Difficulty = (difficulties as string[]).includes(new URLSearchParams(location.search).get("difficulty") ?? "")
@@ -249,7 +250,9 @@ const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
 let coopClient: CoopClient | undefined;
 let coopConnected: Presence = [false, false];
 let coopSalutes: Snapshot["salutes"] = [-1, -1];
-const coopSaluteVoices = new SaluteVoices();
+let coopRallies: Snapshot["rallies"] = [null, null];
+let coopRallyTicks: Snapshot["salutes"] = [-1, -1];
+const coopSaluteVoices = new CoopVoices(), coopRallyVoices = new CoopVoices();
 battlePerformance.enabled = params.has("perf") || params.has("playtest");
 // ?factions=anzac,ottoman (or =gallipoli) dresses both sides of any map in other armies.
 if (!coopMode) Object.assign(factionOverride, parseFactionOverride(params.get("factions")));
@@ -347,6 +350,7 @@ function clear() {
   placingGun = pendingInteract = false;
   pendingRedeploy = false;
   pendingSalute = false;
+  pendingRally = false;
   if (renderer) renderer.artilleryPreview = null;
 }
 function addLoadoutChoice(chosen: Loadout, caption: string) {
@@ -561,7 +565,7 @@ function joinCoop() {
   kit.disabled = true;
   status.textContent = "Connecting to the test room…";
   audio ??= new BattleAudio();
-  void audio.prepareSalute();
+  void audio.prepareCoopVoices();
   audio.resume();
   let url: URL;
   try { url = new URL(`/coop/${coopRoom}`, endpoint); }
@@ -575,7 +579,12 @@ function joinCoop() {
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
     state: ({ state: snapshot, local, events, connected }, newRound) => {
-      if (newRound || !coopConnected[client.seat!]) coopSaluteVoices.reset(snapshot.salutes);
+      coopRallies = snapshot.rallies;
+      coopRallyTicks = [coopRallies[0]?.tick ?? -1, coopRallies[1]?.tick ?? -1];
+      if (newRound || !coopConnected[client.seat!]) {
+        coopSaluteVoices.reset(snapshot.salutes);
+        coopRallyVoices.reset(coopRallyTicks);
+      }
       coopConnected = connected;
       coopSalutes = snapshot.salutes;
       coopHud?.status(snapshot.phase === "playing" && !connected[1 - client.seat!]
@@ -1298,6 +1307,7 @@ window.addEventListener("keydown", (e) => {
   if (isKey("melee", e.code) && !e.repeat) melee = true;
   if (isKey("whistle", e.code) && !e.repeat) whistle = true;
   if (coopMode && isKey("salute", e.code) && !e.repeat) pendingSalute = true;
+  if (coopMode && isKey("rally", e.code) && !e.repeat) pendingRally = true;
 });
 window.addEventListener("keyup", (e) => {
   keys.delete(e.code);
@@ -1383,8 +1393,8 @@ function stepSimulation() {
   input.firstPerson = preferredFirstPerson;
   input.redeploy = pendingRedeploy; pendingRedeploy = false;
   if (coopMode) {
-    coopClient?.input(input, pendingSalute);
-    pendingSalute = false;
+    coopClient?.input(input, { salute: pendingSalute, rally: pendingRally });
+    pendingSalute = pendingRally = false;
     return;
   }
   renderer.remember(game);
@@ -1540,12 +1550,16 @@ function frame(now: number) {
       const player = game.localPlayer;
       const other = 1 - player.id;
       const playing = !paused && !held("scoreboard") && !tacticalMap.open && player.hp > 0;
-      const hearSalute = !paused && game.phase === "playing" && coopConnected[player.id];
+      const hearSignal = !paused && game.phase === "playing" && coopConnected[player.id];
+      coopRallyVoices.step(game.tick - 1 + alpha, coopRallyTicks,
+        hearSignal ? seat => battlefield.coopVoice(game, seat, "on-me", coopRallies[seat]?.at) : undefined);
       coopSaluteVoices.step(game.tick - 1 + alpha, coopSalutes,
-        hearSalute ? seat => battlefield.salute(game, seat) : undefined);
-      const showMarker = playing && coopConnected[other] &&
+        hearSignal ? seat => battlefield.coopVoice(game, seat, "hold-line") : undefined);
+      const showMarkers = playing &&
         !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
-      coopHud.draw(renderer, player, showMarker ? game.players[other] : undefined, game.tick - 1 + alpha, coopSalutes[other]);
+      coopHud.draw(renderer, player, showMarkers && coopConnected[other] ? game.players[other] : undefined,
+        game.tick - 1 + alpha, coopSalutes[other]);
+      coopHud.drawRally(renderer, player, showMarkers && hearSignal ? coopRallies[other] : null);
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
     }
     battlePerformance.end("presentation",drawStart);
@@ -1791,12 +1805,13 @@ try {
         ({ id, x, z, yaw, hp, ammo, loadout, reloadAt })),
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
       saluteHands: renderer.reviewSaluteHands(),
-      saluteVoices: audio?.stats.byKind.voice ?? 0,
+      coopVoicesPlayed: audio?.stats.byKind.voice ?? 0,
+      rallies: coopRallies,
     },
   });
   menu(
     coopMode ? "Fort Vaux co-op test" : map.id !== "industrial" ? map.name : "Sector Control",
-    coopMode ? "Join the same room in two desktop browsers to fight on the French side. See Controls for the co-op salute." : training
+    coopMode ? "Join the same room in two desktop browsers to fight on the French side. See Controls for “Hold the line!” and “On me.”" : training
       ? "Meet the training sergeant and follow the gold markers through ten field exercises. Walk the camp road between stations. Choose Free practice in the Training menu to explore the camp with your own kit."
       : ctfMode
       ? `Capture the flag across the trench lines. Raid any of the enemy's three flags, carry it back to your support trench and defend your own. ${teamSize} soldiers per team · first to ${ctfRules.captureLimit} captures or eight minutes.${map.night ? " After dark you see about fifteen meters." : ""}`

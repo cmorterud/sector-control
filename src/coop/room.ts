@@ -1,7 +1,8 @@
 import { fortVauxMap } from "../fort-vaux-map";
 import type { Loadout } from "../loadouts";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
-import { coopSeats, coopTickRate, saluteCooldownTicks, snapshotTicks, type Input, type Seat, type Snapshot } from "./protocol";
+import { coopSeats, coopTickRate, rallyCooldownTicks, rallyVisibleTicks, saluteCooldownTicks, snapshotTicks,
+  type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
 import { saluteActive, saluteHandsFree } from "./salute";
 import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
@@ -15,6 +16,7 @@ export class CoopRoom {
   readonly game: Game;
   private readonly inputs = [inputState(), inputState()];
   private readonly salutes: [number, number] = [-saluteCooldownTicks, -saluteCooldownTicks];
+  private readonly rallies: [RallyPoint | null, RallyPoint | null] = [null, null];
   private events: Event[] = [];
 
   constructor(kits: readonly [Loadout, Loadout], seconds = 480) {
@@ -55,8 +57,14 @@ export class CoopRoom {
       if (entry) {
         state.applied = entry.sequence;
         command = entry.command;
+        const player = this.game.players[seat], lastRally = this.rallies[seat];
+        if (entry.rally && player.hp > 0 && !command.redeploy &&
+            (!lastRally || tick - lastRally.tick >= rallyCooldownTicks)) {
+          const { x, y, z } = player;
+          this.rallies[seat] = { tick, at: { x, y, z } };
+        }
         if (entry.salute && tick - this.salutes[seat] >= saluteCooldownTicks &&
-            saluteHandsFree(this.game.players[seat], tick) &&
+            saluteHandsFree(player, tick) &&
             !(command.reload || command.melee || command.mantle || command.grenade || command.smoke ||
               command.equip || command.interact || command.redeploy)) this.salutes[seat] = tick;
       } else {
@@ -79,6 +87,7 @@ export class CoopRoom {
   snapshot(): Snapshot {
     const g = this.game;
     const world = g.map.destruction!;
+    const visible = (point: RallyPoint | null) => point && g.tick - point.tick < rallyVisibleTicks ? point : null;
     return {
       tick: g.tick, duration: g.duration, phase: g.phase, winner: g.winner, scores: g.scores,
       players: g.players.map(p => soldierSnapshot(p, g.tick)),
@@ -86,6 +95,7 @@ export class CoopRoom {
       smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, gas: g.gas,
       mortars: g.mortars, reinforcements: g.reinforcements, emplacements: [...g.emplacements],
       salutes: [...this.salutes],
+      rallies: [visible(this.rallies[0]), visible(this.rallies[1])],
       cover: {
         revision: world.revision,
         objects: Object.values(world.objects).filter(o => o.hp !== o.maxHp || o.stage !== 0)

@@ -2,15 +2,17 @@ import type { DestructionChange } from "../destruction";
 import type { Emplacement } from "../emplacements";
 import { fortVauxMap } from "../fort-vaux-map";
 import { loadoutIds, type Loadout } from "../loadouts";
-import { idle, type Command, type Event, type Game } from "../simulation";
+import { idle, type Command, type Event, type Game, type V3 } from "../simulation";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 5;
+export const coopProtocol = 6;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
 export const saluteCooldownTicks = 4 * coopTickRate;
 export const saluteVisibleTicks = 3 * coopTickRate;
+export const rallyCooldownTicks = 5 * coopTickRate;
+export const rallyVisibleTicks = 8 * coopTickRate;
 export const coopSeats = [0, 1] as const;
 export type Seat = typeof coopSeats[number];
 export const roomPattern = /^[A-Za-z0-9_-]{1,64}$/;
@@ -22,7 +24,8 @@ for (let i = 0; i < authoredMap.length; i++) hash = Math.imul(hash ^ authoredMap
 export const coopMapRevision = (hash >>> 0).toString(16);
 
 export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string };
-export type Input = { type: "input"; sequence: number; command: Command; salute?: true };
+export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true };
+export type RallyPoint = { tick: number; at: V3 };
 export type RoundInput = Input & { round: number };
 export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
 export type Presence = readonly [boolean, boolean];
@@ -35,6 +38,7 @@ export type Snapshot = Pick<Game,
   cover: Cover;
   players: SoldierSnapshot[];
   salutes: readonly [number, number];
+  rallies: readonly [RallyPoint | null, RallyPoint | null];
 };
 export type RoomMessage =
   | { type: "waiting"; seat: Seat; token: string; ack: number }
@@ -85,5 +89,6 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
   if (source.equip === "primary" || source.equip === "sidearm") command.equip = source.equip;
   const input: RoundInput = { type: "input", round: value.round, sequence: value.sequence, command };
   if (value.salute === true) input.salute = true;
+  if (value.rally === true) input.rally = true;
   return input;
 }

@@ -324,19 +324,21 @@ it("drops unavailable speech without disrupting effects or replaying stale calls
   a.play({ ...cue, kind: "voice", line: "smoke" });
   expect(a.stats.byKind.voice).toBe(1);
 });
-it("loads only the salute takes and lets the other player answer during playback", async () => {
+it("loads the co-op voice takes and lets the other player answer during playback", async () => {
   const fetch = vi.fn(async (_url: string) => ({
     ok: true,
     arrayBuffer: async () => new ArrayBuffer(16),
   }));
   vi.stubGlobal("fetch", fetch);
   const { a, c } = setup();
-  await Promise.all([a.prepareSalute(), a.prepareSalute()]);
-  expect(fetch.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual(["hold-line-0.wav", "hold-line-1.wav"]);
+  await Promise.all([a.prepareCoopVoices(), a.prepareCoopVoices()]);
+  expect(fetch.mock.calls.map(([url]) => url.split("/").at(-1))).toEqual([
+    "hold-line-0.wav", "hold-line-1.wav", "on-me-0.wav", "on-me-1.wav",
+  ]);
   const spoken = { ...cue, kind: "voice" as const, line: "hold-line" as const };
   a.play({ ...spoken, seed: 0, local: true });
   a.play({ ...spoken, seed: 0, local: true });
-  a.play({ ...spoken, seed: 1, occluded: true });
+  a.play({ ...spoken, line: "on-me", seed: 1, occluded: true });
   expect(a.stats.byKind.voice).toBe(2);
   expect(a.stats.spatial).toBe(1);
   expect(a.stats.occluded).toBe(1);

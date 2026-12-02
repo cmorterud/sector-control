@@ -1,5 +1,5 @@
 """Optional asset authoring; runtime serves ordinary local WAV files.
-The original chatter requires macOS say and ffmpeg. --salute uses ffmpeg with libflite.
+The original chatter requires macOS say and ffmpeg. Co-op lines use ffmpeg with libflite.
 """
 from pathlib import Path
 import subprocess
@@ -12,7 +12,9 @@ VOICES = [("Daniel", 205), ("Eddy (English (UK))", 200)]
 OUT = ROOT / "public/audio/voices"
 OUT.mkdir(parents=True, exist_ok=True)
 
-if sys.argv[1:] == ["--salute"]:
+COOP_LINES = {"--salute": ("hold-line", "Hold the line!"), "--on-me": ("on-me", "On me!")}
+if len(sys.argv) == 2 and sys.argv[1] in COOP_LINES:
+    line, text = COOP_LINES[sys.argv[1]]
     processing = ",".join((
         "silenceremove=start_periods=1:start_duration=0.008:start_threshold=-40dB",
         "areverse",
@@ -31,9 +33,9 @@ if sys.argv[1:] == ["--salute"]:
     for seat, voice in enumerate(("awb", "rms")):
         subprocess.run([
             "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-            "-i", f"flite=text=Hold the line!:voice={voice}",
+            "-i", f"flite=text={text}:voice={voice}",
             "-af", processing, "-ar", "22050", "-ac", "1", "-c:a", "pcm_s16le",
-            str(OUT / f"hold-line-{seat}.wav"),
+            str(OUT / f"{line}-{seat}.wav"),
         ], check=True)
     sys.exit(0)
 

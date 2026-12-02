@@ -39,16 +39,18 @@ describe("battlefield presentation", () => {
     Object.assign(host, { x: 4, y: 0, z: 7 });
     Object.assign(guest, { x: 8, y: 0, z: 7 });
     g.collision.ray = () => .25;
-    feedback.salute(g, 0);
-    feedback.salute(g, 1);
+    feedback.coopVoice(g, 0, "hold-line");
+    feedback.coopVoice(g, 1, "hold-line");
     expect(cues[0]).toMatchObject({ kind: "voice", line: "hold-line", local: false, occluded: true, seed: 0, at: { x: 4, z: 7 } });
     expect(cues[1]).toMatchObject({ line: "hold-line", local: true, occluded: false, seed: 1 });
     host.x = 36;
-    feedback.salute(g, 0);
+    feedback.coopVoice(g, 0, "hold-line");
     expect(cues[2].volume).toBeLessThan(cues[0].volume);
     host.x = 42;
-    feedback.salute(g, 0);
+    feedback.coopVoice(g, 0, "hold-line");
     expect(cues).toHaveLength(3);
+    feedback.coopVoice(g, 0, "on-me", { x: 4, y: 0, z: 7 });
+    expect(cues[3]).toMatchObject({ line: "on-me", occluded: true, at: { x: 4, z: 7 } });
   });
   it("adds leaf steps only on intact forest floor, with irregular ambient cues that do not mutate the simulation",()=>{
     const g=new Game(new TestCollision(verdunMap),false,5000,12345,undefined,{map:verdunMap});
