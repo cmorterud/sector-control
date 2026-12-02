@@ -14,6 +14,7 @@ const base = process.env.PAGES_BASE_PATH ?? "/";
 const room = `review-${randomUUID()}`;
 const match = new URL(base, frontend);
 match.search = new URLSearchParams({ coop: room, coopReview: "smoke", quality: "low" });
+match.hash = "briefing";
 const processes = [];
 const clients = [];
 const browserErrors = [];
@@ -52,7 +53,7 @@ async function status(url, code) {
   catch { return false; }
 }
 
-async function openBrowser(port, player) {
+async function openBrowser(port, player, url) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const target = targets.find(entry => entry.type === "page");
   assert.ok(target, `${player}'s Chrome instance has no page`);
@@ -85,7 +86,7 @@ async function openBrowser(port, player) {
       }
     };
   ` });
-  await client.send("Page.navigate", { url: match.href });
+  await client.send("Page.navigate", { url: url.href });
   await waitFor(`${player}'s briefing`, () =>
     client.evaluate("Boolean(document.querySelector('#primary:not(:disabled)') && window.sectorCoopReview)"), 45_000);
   return client;
@@ -126,14 +127,48 @@ try {
     waitFor("the production preview", () => status(match, 200)),
     waitFor("the local Worker", () => status(worker + "/coop/" + room, 426)),
   ]);
-  const [first, second] = await Promise.all([openBrowser(hostPort, "Host"), openBrowser(guestPort, "Guest")]);
+  const first = await openBrowser(hostPort, "Host", match);
+  await joinRound(first);
+  await waitFor("a waiting host", async () => (await text(first, "#coop-status"))?.includes("Waiting"));
+  await first.evaluate(`
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async () => { throw new DOMException("Denied", "NotAllowedError"); },
+    } });
+    document.querySelector("#coop-copy-invite").click();
+  `);
+  await waitFor("the manual copy fallback", () => first.evaluate(`
+    (() => {
+      const field = document.querySelector("#coop-invite-url");
+      return !field.hidden && document.activeElement === field &&
+        field.selectionStart === 0 && field.selectionEnd === field.value.length;
+    })()
+  `));
+  const manualInvite = await first.evaluate('document.querySelector("#coop-invite-url").value');
+  await first.evaluate(`
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async value => { window.reviewCopiedInvite = value; },
+    } });
+    document.querySelector("#coop-copy-invite").click();
+  `);
+  await waitFor("copy confirmation", async () =>
+    (await text(first, "#coop-invite-status")) === "Invite link copied.");
+  assert.equal(await first.evaluate('document.querySelector("#coop-invite-url").hidden'), true);
+  const copiedInvite = await first.evaluate("window.reviewCopiedInvite");
+  assert.equal(copiedInvite, manualInvite);
+  const invite = new URL(copiedInvite);
+  assert.equal(invite.origin, frontend);
+  assert.equal(invite.pathname, match.pathname);
+  assert.deepEqual([...invite.searchParams], [["coop", room]]);
+  assert.equal(invite.hash, "");
+  // Opt the guest into the loopback-only automation hooks after checking the invite.
+  invite.searchParams.set("coopReview", "smoke");
+  invite.searchParams.set("quality", "low");
+  const second = await openBrowser(guestPort, "Guest", invite);
   await second.evaluate(`(() => {
     const kit = document.querySelector("#loadout");
     kit.value = "marksman";
     kit.dispatchEvent(new Event("change"));
   })()`);
-  await joinRound(first);
-  await waitFor("a waiting host", async () => (await text(first, "#coop-status"))?.includes("Waiting"));
   await joinRound(second);
   const starting = await waitFor("two players and teammate markers", async () => {
     const [host, guest] = await Promise.all([state(first), state(second)]);
@@ -298,7 +333,7 @@ try {
     !(await text(first, "#coop-rally")) && !(await text(second, "#coop-rally")), 12_000);
 
   assert.deepEqual(browserErrors, []);
-  console.log("Co-op browser test passed: joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats.");
+  console.log("Co-op browser test passed: invite copying and fallback, joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats.");
 } catch (error) {
   for (const { name, log } of processes) console.error(`${name}:\n${log}`);
   if (browserErrors.length) console.error(browserErrors.join("\n"));
