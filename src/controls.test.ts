@@ -34,7 +34,7 @@ it("debounces toggle sprint and clears the latch on lifecycle resets", () => {
 
 it("adds the emplacement binding without resetting an older custom layout", () => {
   const original = freshControls();
-  const { emplace: _missing, salute: _newerAction, ...bindings } = original.bindings;
+  const { emplace: _missing, salute: _newerAction, rally: _rally, ...bindings } = original.bindings;
   const saved = { ...original, bindings: { ...bindings, forward: "KeyB", interact: "KeyH" } };
   const restored = loadControls({ getItem: () => JSON.stringify(saved) });
   expect(restored.bindings.forward).toBe("KeyB");
@@ -62,4 +62,15 @@ it("adds the gas mask binding to an older layout without taking a key already in
   expect(restored.bindings.reload).toBe("KeyM");
   expect(restored.bindings.emplace).toBe("KeyB");
   expect(restored.bindings.mask).toBe("KeyX");
+});
+
+it("adds On me on J or the first free letter while preserving a custom salute binding", () => {
+  const original = freshControls();
+  expect(original.bindings.rally).toBe("KeyJ");
+  const { rally: _missing, ...bindings } = original.bindings;
+  const saved = { ...original, bindings: { ...bindings, salute: "KeyJ" } };
+  const restored = loadControls({ getItem: () => JSON.stringify(saved) });
+  expect(restored.bindings.salute).toBe("KeyJ");
+  expect(restored.bindings.rally).toBe("KeyK");
+  expect(rebind(restored, "rally", key("KeyL"))).toBeNull();
 });

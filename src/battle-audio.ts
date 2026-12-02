@@ -22,7 +22,7 @@ export class BattleAudio {
   private voicesEnabled = true;
   private speechBuffers = new Map<string, AudioBuffer>();
   private speechLoading?: Promise<void>;
-  private saluteLoading?: Promise<void>;
+  private coopSpeechLoading?: Promise<void>;
   private fort?: { send: GainNode; passage: GainNode; cistern: GainNode; wind: GainNode; mix: FortAcoustics };
   stats = {
     stolen: 0,
@@ -108,9 +108,9 @@ export class BattleAudio {
     this.speechLoading ??= Promise.all(voiceLines.map(line => this.loadVoice(line))).then(() => {});
     return this.speechLoading;
   }
-  prepareSalute() {
-    this.saluteLoading ??= this.loadVoice("hold-line");
-    return this.saluteLoading;
+  prepareCoopVoices() {
+    this.coopSpeechLoading ??= Promise.all([this.loadVoice("hold-line"), this.loadVoice("on-me")]).then(() => {});
+    return this.coopSpeechLoading;
   }
   private async loadVoice(line: VoiceLine) {
     await Promise.all([0, 1].map(async variant => {
@@ -246,7 +246,7 @@ export class BattleAudio {
     const speech = cue.kind === "voice";
     const voiceVariant = Math.abs(cue.seed) % 2;
     // The two player voices can overlap when a teammate answers immediately.
-    const channel = cue.line === "hold-line" ? `salute-${voiceVariant}` : "chatter";
+    const channel = cue.line === "hold-line" || cue.line === "on-me" ? `coop-${voiceVariant}` : "chatter";
     const background = ["forestWind","forestCreak","distantBattle","wireWind","distantGun","crow"].includes(cue.kind);
     const forest = forestVoice(cue.kind);
     if (speech && (!this.voicesEnabled || this.speech.has(channel))) return;

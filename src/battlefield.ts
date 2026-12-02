@@ -6,7 +6,7 @@ import { groundField, villageRoad } from "./ground-surface";
 import { treeHasCrown } from "./vegetation";
 import { inFortRect } from "./fort-vaux-map";
 import { fortAcoustics } from "./fort-acoustics";
-import type { VoiceLine } from "./soldier-chatter";
+import type { CoopVoiceLine, VoiceLine } from "./soldier-chatter";
 import { batteryPath, ballisticPath, closestApproach, mortarSound, overheadPass, shellVoices, type PathPoint, type ShellSound } from "./shell-sound";
 import { dist, hillHeight,
   baseGroundHeight,
@@ -258,14 +258,14 @@ export class BattlefieldFeedback {
       ...(line ? { line } : {}),
     });
   }
-  salute(g: Game, actor: number) {
+  coopVoice(g: Game, actor: number, line: CoopVoiceLine, at: V3 = g.players[actor]) {
     const speaker = g.players[actor], listener = g.localPlayer;
     if (!speaker || speaker.hp <= 0 || listener.hp <= 0) return;
     const local = actor === g.localPlayerId;
-    const reach = clamp((32 - dist(speaker, listener)) / 8);
+    const reach = clamp((32 - dist(at, listener)) / 8);
     if (!local && reach <= 0) return;
-    this.cue(g, "voice", { x: speaker.x, y: speaker.y + eyeHeightOf(speaker) - .12, z: speaker.z },
-      local ? .25 : .48 * reach, local, true, actor, "hold-line");
+    this.cue(g, "voice", { x: at.x, y: at.y + eyeHeightOf(speaker) - .12, z: at.z },
+      local ? .25 : .48 * reach, local, true, actor, line);
   }
   event(g: Game, e: Event) {
     const p = g.localPlayer;

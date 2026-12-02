@@ -7,7 +7,7 @@ import { coopMapRevision, coopProtocol, coopTickRate, reconnectMs, snapshotTicks
 import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
 export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSoldierSnapshot) {
-  const { emplacements, cover, players, salutes, ...state } = snapshot;
+  const { emplacements, cover, players, salutes, rallies, ...state } = snapshot;
   Object.assign(game, state);
   game.players = players.map(pose => decodeSoldier(pose, pose.id === game.localPlayerId ? local : undefined));
   game.emplacements = new Map(emplacements);
@@ -187,11 +187,12 @@ export class CoopClient {
     return true;
   }
 
-  input(command: Command, salute = false) {
+  input(command: Command, signals?: { salute: boolean; rally: boolean }) {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.closed || this.ended || this.socket.bufferedAmount > 8192) return;
     const yaw = Math.atan2(Math.sin(command.yaw), Math.cos(command.yaw));
     const message: RoundInput = { type: "input", round: this.round, sequence: ++this.sequence, command: { ...command, yaw } };
-    if (salute) message.salute = true;
+    if (signals?.salute) message.salute = true;
+    if (signals?.rally) message.rally = true;
     this.socket.send(JSON.stringify(message));
     this.pending.push(message);
     if (this.pending.length > maxHistory) this.pending.shift();

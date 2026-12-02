@@ -7,7 +7,7 @@ export const saluteDurationTicks = 21;
 const voiceOnsetTicks = 3;
 const voiceLatestTicks = 11;
 
-export class SaluteVoices {
+export class CoopVoices {
   private seen: [number, number] = [-1, -1];
 
   reset(salutes: Snapshot["salutes"]) {

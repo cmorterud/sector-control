@@ -2,7 +2,8 @@ import { eyeHeightOf } from "./crouch";
 import { dist } from "./map";
 import type { Game, Event, Soldier } from "./simulation";
 export const voiceLines = ["incoming", "grenade", "smoke"] as const;
-export type VoiceLine = (typeof voiceLines)[number] | "hold-line";
+export type CoopVoiceLine = "hold-line" | "on-me";
+export type VoiceLine = (typeof voiceLines)[number] | CoopVoiceLine;
 export const chatterRules = {
   nearby: 24,
   globalTicks: 7 * 30,

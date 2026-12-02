@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
-import { SaluteVoices } from "./salute";
+import { CoopVoices } from "./salute";
 import type { Seat } from "./protocol";
 
 it("times each voice to the rendered gesture and emits it once", () => {
-  const voices = new SaluteVoices(), heard: Seat[] = [];
+  const voices = new CoopVoices(), heard: Seat[] = [];
   const play = (seat: Seat) => heard.push(seat);
   voices.step(101, [100, 102], play);
   expect(heard).toEqual([]);
@@ -15,7 +15,7 @@ it("times each voice to the rendered gesture and emits it once", () => {
 });
 
 it("discards stale or silent cues and starts clean after a rejoin or rematch", () => {
-  const voices = new SaluteVoices(), heard: Seat[] = [];
+  const voices = new CoopVoices(), heard: Seat[] = [];
   const play = (seat: Seat) => heard.push(seat);
   voices.reset([100, -1]);
   voices.step(104, [100, -1], play);

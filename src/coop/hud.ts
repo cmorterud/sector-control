@@ -1,12 +1,15 @@
 import type { Renderer } from "../rendering";
-import type { Soldier } from "../simulation";
-import { saluteVisibleTicks, type Snapshot } from "./protocol";
+import type { Soldier, V3 } from "../simulation";
+import { saluteVisibleTicks, type RallyPoint, type Snapshot } from "./protocol";
 import { saluteActive } from "./salute";
 
 export class CoopHud {
   private marker = document.createElement("div");
   private label = document.createElement("span");
   private arrow = document.createElement("b");
+  private rally = document.createElement("div");
+  private rallyLabel = document.createElement("span");
+  private rallyArrow = document.createElement("b");
   private link = document.createElement("div");
   private salute = document.createElement("div");
 
@@ -15,6 +18,10 @@ export class CoopHud {
     this.marker.hidden = true;
     this.marker.setAttribute("aria-hidden", "true");
     this.marker.append(this.label, this.arrow);
+    this.rally.id = "coop-rally";
+    this.rally.hidden = true;
+    this.rally.setAttribute("aria-label", "Teammate regroup point");
+    this.rally.append(this.rallyArrow, this.rallyLabel);
     this.link.id = "coop-connection";
     this.salute.id = "coop-salute";
     for (const notice of [this.link, this.salute]) {
@@ -22,7 +29,7 @@ export class CoopHud {
       notice.hidden = true;
       notice.setAttribute("role", "status");
     }
-    root.append(this.marker, this.link, this.salute);
+    root.append(this.marker, this.rally, this.link, this.salute);
   }
 
   status(message: string) { this.notice(this.link, message); }
@@ -44,13 +51,25 @@ export class CoopHud {
     this.marker.hidden = !teammate || teammate.hp <= 0;
     this.marker.toggleAttribute("data-saluting", !this.marker.hidden && saluteActive(saluteAt, tick));
     if (this.marker.hidden || !teammate) return;
-    const { x, y, z } = renderer.projectSoldier(teammate);
+    this.positionMarker(renderer, player, teammate, renderer.projectSoldier(teammate), this.marker, this.label, this.arrow, "Teammate");
+  }
+
+  drawRally(renderer: Renderer, player: Soldier, point: RallyPoint | null) {
+    this.rally.hidden = !point;
+    if (!point) return;
+    const at = { ...point.at, y: point.at.y + .72 };
+    this.positionMarker(renderer, player, at, renderer.project(at), this.rally, this.rallyLabel, this.rallyArrow, "◆ On me", true);
+  }
+
+  private positionMarker(renderer: Renderer, player: Soldier, target: V3, projected: V3,
+    marker: HTMLElement, label: HTMLElement, indicator: HTMLElement, name: string, below = false) {
+    const { x, y, z } = projected;
     const insetX = Math.min(90, innerWidth * .2), insetY = Math.min(80, innerHeight * .2);
     let left = x, top = y, arrow = "▼";
     if (z <= 0 || x < insetX || x > innerWidth - insetX) {
       const cameraRight = renderer.camera.right;
       const right = z > 0 ? x > innerWidth / 2 :
-        cameraRight.x * (teammate.x - player.x) + cameraRight.z * (teammate.z - player.z) >= 0;
+        cameraRight.x * (target.x - player.x) + cameraRight.z * (target.z - player.z) >= 0;
       left = right ? innerWidth - insetX : insetX;
       top = innerHeight * .44;
       arrow = right ? "▶" : "◀";
@@ -58,12 +77,12 @@ export class CoopHud {
       top = y < insetY ? insetY : innerHeight - insetY;
       arrow = y < insetY ? "▲" : "▼";
     }
-    if (!Number.isFinite(left) || !Number.isFinite(top)) { this.marker.hidden = true; return; }
-    const distance = Math.round(Math.hypot(teammate.x - player.x, teammate.z - player.z));
-    const label = `Teammate · ${distance} m`;
-    if (this.label.textContent !== label) this.label.textContent = label;
-    if (this.arrow.textContent !== arrow) this.arrow.textContent = arrow;
-    this.marker.style.transform = `translate(${left}px, ${top}px) translate(-50%, -100%)`;
+    if (!Number.isFinite(left) || !Number.isFinite(top)) { marker.hidden = true; return; }
+    const distance = Math.round(Math.hypot(target.x - player.x, target.z - player.z));
+    const text = `${name} · ${distance} m`;
+    if (label.textContent !== text) label.textContent = text;
+    if (indicator.textContent !== arrow) indicator.textContent = arrow;
+    marker.style.transform = `translate(${left}px, ${top}px) translate(-50%, ${below ? "0" : "-100%"})`;
   }
 
   private notice(element: HTMLElement, message: string) {

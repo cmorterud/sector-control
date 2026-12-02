@@ -23,4 +23,5 @@ includes libflite.
 
 ```sh
 python3 tools/generate-voices.py --salute
+python3 tools/generate-voices.py --on-me
 ```

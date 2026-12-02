@@ -177,12 +177,12 @@ try {
   }, 3_000);
   assert.equal(await text(second, "#coop-salute"), "Teammate · Hold the line!");
   await waitFor("the callout to play once in both seats", async () =>
-    (await state(first)).saluteVoices === 1 && (await state(second)).saluteVoices === 1, 3_000);
+    (await state(first)).coopVoicesPlayed === 1 && (await state(second)).coopVoicesPlayed === 1, 3_000);
   await press(second, "KeyH");
   await waitFor("the salute answer on both screens", async () =>
     (await text(first, "#coop-salute")) === "Together · Hold the line!" &&
     (await text(second, "#coop-salute")) === "Together · Hold the line!" &&
-    (await state(first)).saluteVoices === 2 && (await state(second)).saluteVoices === 2, 3_000);
+    (await state(first)).coopVoicesPlayed === 2 && (await state(second)).coopVoicesPlayed === 2, 3_000);
 
   const beforeDrop = await state(second);
   await second.evaluate('window.reviewSocket.close(4000, "Playtest interruption")');
@@ -195,7 +195,7 @@ try {
       (await text(first, "#coop-connection")) === undefined && guest;
   }, 8_000);
   assert.equal(resumed.players[1].loadout, "marksman");
-  assert.equal(resumed.saluteVoices, 2);
+  assert.equal(resumed.coopVoicesPlayed, 2);
   await key(second, "KeyW");
   await waitFor("the host to see the resumed player's new movement", async () =>
     moved(resumed.players[1], (await state(first)).players[1]) > .65, 6_000);
@@ -270,8 +270,35 @@ try {
   });
   await waitFor("both browsers see the completed reload", async () =>
     (await state(first)).players[0].ammo === initialAmmo && (await state(second)).players[0].ammo === initialAmmo);
+  const beforeRally = await state(first);
+  await press(first, "KeyJ");
+  const anchor = await waitFor("the host's voiced regroup call and guest marker", async () => {
+    const [host, guest] = await Promise.all([state(first), state(second)]);
+    return host.coopVoicesPlayed === 1 && guest.coopVoicesPlayed === 1 &&
+      (await text(second, "#coop-rally"))?.includes("On me") && guest.rallies[0];
+  });
+  assert.ok(moved(beforeRally.players[0], anchor.at) < .6);
+  assert.ok(!(await text(first, "#coop-rally")));
+  await key(first, "KeyA");
+  try {
+    await waitFor("the host to leave the regroup point", async () =>
+      moved(anchor.at, (await state(second)).players[0]) > .65);
+  } finally {
+    await key(first, "KeyA", "keyup");
+  }
+  assert.deepEqual((await state(second)).rallies[0], anchor);
+
+  await press(second, "KeyJ");
+  await waitFor("the guest's voiced regroup call and host marker", async () => {
+    const [host, guest] = await Promise.all([state(first), state(second)]);
+    return host.coopVoicesPlayed === 2 && guest.coopVoicesPlayed === 2 && host.rallies[1] &&
+      (await text(first, "#coop-rally"))?.includes("On me");
+  });
+  await waitFor("both regroup markers to expire", async () =>
+    !(await text(first, "#coop-rally")) && !(await text(second, "#coop-rally")), 12_000);
+
   assert.deepEqual(browserErrors, []);
-  console.log("Co-op browser test passed: joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, and rematch.");
+  console.log("Co-op browser test passed: joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats.");
 } catch (error) {
   for (const { name, log } of processes) console.error(`${name}:\n${log}`);
   if (browserErrors.length) console.error(browserErrors.join("\n"));
