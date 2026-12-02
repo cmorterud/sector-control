@@ -8,7 +8,7 @@ import { inFortRect } from "./fort-vaux-map";
 import { fortAcoustics } from "./fort-acoustics";
 import type { VoiceLine } from "./soldier-chatter";
 import { batteryPath, ballisticPath, closestApproach, mortarSound, overheadPass, shellVoices, type PathPoint, type ShellSound } from "./shell-sound";
-import { hillHeight,
+import { dist, hillHeight,
   baseGroundHeight,
   groundHeight,
   inWire,
@@ -257,6 +257,15 @@ export class BattlefieldFeedback {
       seed,
       ...(line ? { line } : {}),
     });
+  }
+  salute(g: Game, actor: number) {
+    const speaker = g.players[actor], listener = g.localPlayer;
+    if (!speaker || speaker.hp <= 0 || listener.hp <= 0) return;
+    const local = actor === g.localPlayerId;
+    const reach = clamp((32 - dist(speaker, listener)) / 8);
+    if (!local && reach <= 0) return;
+    this.cue(g, "voice", { x: speaker.x, y: speaker.y + eyeHeightOf(speaker) - .12, z: speaker.z },
+      local ? .25 : .48 * reach, local, true, actor, "hold-line");
   }
   event(g: Game, e: Event) {
     const p = g.localPlayer;

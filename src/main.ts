@@ -2,6 +2,7 @@ import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, pl
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
 import { coopSeats, roomPattern, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
+import { SaluteVoices } from "./coop/salute";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
 import { heatRules, ventSeconds, type BarrelHeat } from "./weapon-heat";
@@ -248,6 +249,7 @@ const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
 let coopClient: CoopClient | undefined;
 let coopConnected: Presence = [false, false];
 let coopSalutes: Snapshot["salutes"] = [-1, -1];
+const coopSaluteVoices = new SaluteVoices();
 battlePerformance.enabled = params.has("perf") || params.has("playtest");
 // ?factions=anzac,ottoman (or =gallipoli) dresses both sides of any map in other armies.
 if (!coopMode) Object.assign(factionOverride, parseFactionOverride(params.get("factions")));
@@ -559,6 +561,7 @@ function joinCoop() {
   kit.disabled = true;
   status.textContent = "Connecting to the test room…";
   audio ??= new BattleAudio();
+  void audio.prepareSalute();
   audio.resume();
   let url: URL;
   try { url = new URL(`/coop/${coopRoom}`, endpoint); }
@@ -572,6 +575,7 @@ function joinCoop() {
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
     state: ({ state: snapshot, local, events, connected }, newRound) => {
+      if (newRound || !coopConnected[client.seat!]) coopSaluteVoices.reset(snapshot.salutes);
       coopConnected = connected;
       coopSalutes = snapshot.salutes;
       coopHud?.status(snapshot.phase === "playing" && !connected[1 - client.seat!]
@@ -1536,6 +1540,9 @@ function frame(now: number) {
       const player = game.localPlayer;
       const other = 1 - player.id;
       const playing = !paused && !held("scoreboard") && !tacticalMap.open && player.hp > 0;
+      const hearSalute = !paused && game.phase === "playing" && coopConnected[player.id];
+      coopSaluteVoices.step(game.tick - 1 + alpha, coopSalutes,
+        hearSalute ? seat => battlefield.salute(game, seat) : undefined);
       const showMarker = playing && coopConnected[other] &&
         !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
       coopHud.draw(renderer, player, showMarker ? game.players[other] : undefined, game.tick - 1 + alpha, coopSalutes[other]);
@@ -1784,6 +1791,7 @@ try {
         ({ id, x, z, yaw, hp, ammo, loadout, reloadAt })),
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
       saluteHands: renderer.reviewSaluteHands(),
+      saluteVoices: audio?.stats.byKind.voice ?? 0,
     },
   });
   menu(

@@ -18,10 +18,11 @@ export class BattleAudio {
   private noise: AudioBuffer;
   private voices = new Map<() => void, number>();
   private running = false;
-  private speech?: () => void;
+  private speech = new Map<string, () => void>();
   private voicesEnabled = true;
   private speechBuffers = new Map<string, AudioBuffer>();
   private speechLoading?: Promise<void>;
+  private saluteLoading?: Promise<void>;
   private fort?: { send: GainNode; passage: GainNode; cistern: GainNode; wind: GainNode; mix: FortAcoustics };
   stats = {
     stolen: 0,
@@ -104,29 +105,27 @@ export class BattleAudio {
   get bus(): AudioNode { return this.world; }
   get live() { return this.running; }
   prepareVoices() {
-    this.speechLoading ??= Promise.all(
-      voiceLines.flatMap((line) =>
-        [0, 1].map(async (variant) => {
-          try {
-            const response = await fetch(
-              publicAsset(`audio/voices/${line}-${variant}.wav`),
-            );
-            if (!response.ok) return;
-            const buffer = await this.context.decodeAudioData(
-              await response.arrayBuffer(),
-            );
-            this.speechBuffers.set(`${line}-${variant}`, buffer);
-          } catch {
-            /* Missing speech must not interrupt the game or replay late. */
-          }
-        }),
-      ),
-    ).then(() => {});
+    this.speechLoading ??= Promise.all(voiceLines.map(line => this.loadVoice(line))).then(() => {});
     return this.speechLoading;
+  }
+  prepareSalute() {
+    this.saluteLoading ??= this.loadVoice("hold-line");
+    return this.saluteLoading;
+  }
+  private async loadVoice(line: VoiceLine) {
+    await Promise.all([0, 1].map(async variant => {
+      const key = `${line}-${variant}`;
+      try {
+        const response = await fetch(publicAsset(`audio/voices/${key}.wav`));
+        if (response.ok) this.speechBuffers.set(key, await this.context.decodeAudioData(await response.arrayBuffer()));
+      } catch {
+        /* Missing speech must not interrupt the game or replay late. */
+      }
+    }));
   }
   chatter(enabled: boolean) {
     this.voicesEnabled = enabled;
-    if (!enabled) this.speech?.();
+    if (!enabled) for (const stop of this.speech.values()) stop();
   }
   volume(value: number) {
     this.master.gain.setTargetAtTime(
@@ -245,11 +244,14 @@ export class BattleAudio {
     if (!this.running) return;
     if (cue.kind === "incoming") return this.incoming(cue);
     const speech = cue.kind === "voice";
+    const voiceVariant = Math.abs(cue.seed) % 2;
+    // The two player voices can overlap when a teammate answers immediately.
+    const channel = cue.line === "hold-line" ? `salute-${voiceVariant}` : "chatter";
     const background = ["forestWind","forestCreak","distantBattle","wireWind","distantGun","crow"].includes(cue.kind);
     const forest = forestVoice(cue.kind);
-    if (speech && (!this.voicesEnabled || this.speech)) return;
+    if (speech && (!this.voicesEnabled || this.speech.has(channel))) return;
     const spoken = speech
-      ? this.speechBuffers.get(`${cue.line}-${Math.abs(cue.seed) % 2}`)
+      ? this.speechBuffers.get(`${cue.line}-${voiceVariant}`)
       : undefined;
     if (speech && !spoken) {
       this.stats.voiceMissing++;
@@ -529,10 +531,10 @@ export class BattleAudio {
         source.disconnect();
         for (const n of nodes) n.disconnect();
         this.voices.delete(stop);
-        if (this.speech === stop) this.speech = undefined;
+        this.speech.delete(channel);
       };
       source.onended = stop;
-      this.speech = stop;
+      this.speech.set(channel, stop);
       this.voices.set(stop, priority);
       this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
       source.start(start);
