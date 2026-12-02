@@ -4,7 +4,7 @@ import { fortVauxMap } from "../fort-vaux-map";
 import { loadoutIds, type Loadout } from "../loadouts";
 import { idle, type Command, type Event, type Game } from "../simulation";
 
-export const coopProtocol = 3;
+export const coopProtocol = 4;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -22,6 +22,8 @@ export const coopMapRevision = (hash >>> 0).toString(16);
 
 export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string };
 export type Input = { type: "input"; sequence: number; command: Command; salute?: true };
+export type RoundInput = Input & { round: number };
+export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
 export type Presence = readonly [boolean, boolean];
 export type Cover = { revision: number; objects: DestructionChange["objects"] };
 export type Snapshot = Pick<Game,
@@ -34,7 +36,8 @@ export type Snapshot = Pick<Game,
 };
 export type RoomMessage =
   | { type: "waiting"; seat: Seat; token: string; ack: number }
-  | { type: "state"; state: Snapshot; ack: number; events: Event[]; connected: Presence }
+  | { type: "state"; round: number; state: Snapshot; ack: number; events: Event[]; connected: Presence }
+  | { type: "rematch"; round: number; ready: Presence; connected: Presence; kit: Loadout | null }
   | { type: "error"; message: string };
 
 const booleanKeys = [
@@ -47,12 +50,19 @@ function record(value: unknown): value is Record<string, unknown> {
 function numberWithin(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
-export function readClientMessage(data: unknown): Join | Input | { type: "leave" } | undefined {
+function roundNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+export function readClientMessage(data: unknown): Join | RoundInput | Rematch | { type: "leave" } | undefined {
   if (typeof data !== "string" || data.length > 2048) return;
   let value: unknown;
   try { value = JSON.parse(data); } catch { return; }
   if (!record(value)) return;
   if (value.type === "leave") return { type: "leave" };
+  if (value.type === "rematch" && roundNumber(value.round) &&
+      (value.kit === null || typeof value.kit === "string" && loadoutIds.includes(value.kit as Loadout))) {
+    return { type: "rematch", round: value.round, kit: value.kit as Loadout | null };
+  }
   if (value.type === "join" && typeof value.version === "number" && typeof value.mapRevision === "string" &&
       typeof value.kit === "string" && loadoutIds.includes(value.kit as Loadout)) {
     if (value.resume !== undefined &&
@@ -60,8 +70,8 @@ export function readClientMessage(data: unknown): Join | Input | { type: "leave"
     return { type: "join", version: value.version, mapRevision: value.mapRevision,
       kit: value.kit as Loadout, resume: value.resume };
   }
-  if (value.type !== "input" || typeof value.sequence !== "number" || !Number.isSafeInteger(value.sequence) ||
-      value.sequence <= 0 || !record(value.command)) return;
+  if (value.type !== "input" || !roundNumber(value.round) || !roundNumber(value.sequence) ||
+      !record(value.command)) return;
   const source = value.command;
   if (!numberWithin(source.x, -1.5, 1.5) || !numberWithin(source.z, -1.5, 1.5) ||
       !numberWithin(source.yaw, -Math.PI, Math.PI) || !numberWithin(source.pitch, -1.1, 1.1)) return;
@@ -71,7 +81,7 @@ export function readClientMessage(data: unknown): Join | Input | { type: "leave"
     if (typeof source[key] === "boolean") command[key] = source[key];
   }
   if (source.equip === "primary" || source.equip === "sidearm") command.equip = source.equip;
-  const input: Input = { type: "input", sequence: value.sequence, command };
+  const input: RoundInput = { type: "input", round: value.round, sequence: value.sequence, command };
   if (value.salute === true) input.salute = true;
   return input;
 }

@@ -1,7 +1,7 @@
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
-import { coopSeats, roomPattern, type Presence, type Snapshot } from "./coop/protocol";
+import { coopSeats, roomPattern, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
 import { heatRules, ventSeconds, type BarrelHeat } from "./weapon-heat";
@@ -346,6 +346,17 @@ function clear() {
   pendingSalute = false;
   if (renderer) renderer.artilleryPreview = null;
 }
+function addLoadoutChoice(chosen: Loadout, caption: string) {
+  const faction = factions[factionFor(map,"blue")];
+  const loadouts = document.createElement("div"); loadouts.className = "loadout-choice";
+  loadouts.innerHTML = `<label>Deployment loadout <select id="loadout"><option value="rifleman">Rifleman · ${riflemanWeapon(factionFor(map,"blue"),kitFor(map))}</option><option value="marksman">Marksman · ${faction.scoped} · 4×</option>${faction.periscope ? `<option value="periscope">Marksman · ${faction.periscope} · fires over the parapet</option>` : ""}${faction.support ? `<option value="support">Support · ${faction.support}</option>` : ""}<option value="emplacement">Support · Emplacement kit</option>${mortarMap(map) ? `<option value="mortar">Support · Trench mortar · ${mortarFor(factionFor(map,"blue")).name}</option>` : ""}${supportsTanks(map) && faction.antiTank ? `<option value="antiTank" ${tanksOn ? "" : "disabled"}>Support · Anti-tank · ${faction.antiTank}${tanksOn ? "" : " (tanks on only)"}</option>` : ""}</select></label><small>${faction.pistol} sidearm · ${caption}</small>`;
+  el("controls-settings").before(loadouts);
+  const select = el("loadout") as HTMLSelectElement;
+  select.value = chosen;
+  // A kit this army doesn't issue falls back to the rifle.
+  if (select.value !== chosen) select.value = "rifleman";
+  return select;
+}
 function menu(
   title: string,
   subtitle: string,
@@ -367,12 +378,8 @@ function menu(
     });
   } else if (!coopMode || !started) {
   const faction = factions[factionFor(map,"blue")];
-  const loadouts = document.createElement("div"); loadouts.className = "loadout-choice";
-  loadouts.innerHTML = `<label>Deployment loadout <select id="loadout"><option value="rifleman">Rifleman · ${riflemanWeapon(factionFor(map,"blue"),kitFor(map))}</option><option value="marksman">Marksman · ${faction.scoped} · 4×</option>${faction.periscope ? `<option value="periscope">Marksman · ${faction.periscope} · fires over the parapet</option>` : ""}${faction.support ? `<option value="support">Support · ${faction.support}</option>` : ""}<option value="emplacement">Support · Emplacement kit</option>${mortarMap(map) ? `<option value="mortar">Support · Trench mortar · ${mortarFor(factionFor(map,"blue")).name}</option>` : ""}${supportsTanks(map) && faction.antiTank ? `<option value="antiTank" ${tanksOn ? "" : "disabled"}>Support · Anti-tank · ${faction.antiTank}${tanksOn ? "" : " (tanks on only)"}</option>` : ""}</select></label><small>${faction.pistol} sidearm · ${started ? "Changes apply on your next spawn" : "Choose before deployment"}</small>`;
-  el("controls-settings").before(loadouts);
-  const select = el("loadout") as HTMLSelectElement; select.value = chosenLoadout;
-  // A kit this army doesn't issue (the periscope rifle off Gallipoli) falls back to the rifle.
-  if (select.value !== chosenLoadout) select.value = chosenLoadout = "rifleman";
+  const select = addLoadoutChoice(chosenLoadout, started ? "Changes apply on your next spawn" : "Choose before deployment");
+  chosenLoadout = select.value as Loadout;
   if (supportsTanks(map)) {
     const armour = document.createElement("div"); armour.className = "loadout-choice";
     armour.innerHTML = tankChoice(map, tanksOn) + (started ? "<small>Takes effect when you restart the match</small>" : "");
@@ -563,12 +570,12 @@ function joinCoop() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
-    state: (snapshot, events, connected) => {
+    state: (snapshot, events, connected, newRound) => {
       coopConnected = connected;
       coopSalutes = snapshot.salutes;
       coopHud?.status(snapshot.phase === "playing" && !connected[1 - client.seat!]
         ? "Teammate disconnected · Waiting for them to rejoin" : "");
-      if (!started) {
+      if (newRound) {
         game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: coopSeats });
         game.localPlayerId = client.seat!;
         applyCoopSnapshot(game, snapshot);
@@ -583,18 +590,34 @@ function joinCoop() {
       if (p.hp <= 0) placingGun = false;
       game.events = events;
       for (const event of events) handle(event);
+      if (snapshot.phase === "ended" && !document.getElementById("coop-rematch-status")) showCoopDebrief();
       battlefield.step(game);
     },
+    rematch: packet => updateCoopRematch(packet, client.seat!),
     reconnecting: () => {
       clear();
       accumulator = 0;
       coopConnected = [false, false];
-      if (started) coopHud?.status("Connection lost · Rejoining your seat…");
+      const rematch = document.getElementById("coop-rematch-status");
+      if (rematch) {
+        rematch.textContent = "Connection lost · Rejoining your seat…";
+        (el("primary") as HTMLButtonElement).disabled = true;
+      } else if (started) coopHud?.status("Connection lost · Rejoining your seat…");
       else status.textContent = "Rejoining your seat…";
     },
     error: message => {
       coopClient = undefined;
       coopHud?.status("");
+      const rematch = document.getElementById("coop-rematch-status");
+      if (rematch) {
+        rematch.textContent = message;
+        (el("loadout") as HTMLSelectElement).disabled = true;
+        const button = el("primary") as HTMLButtonElement;
+        button.textContent = "Return to briefing";
+        button.disabled = false;
+        button.onclick = () => location.reload();
+        return;
+      }
       if (!started) {
         primary.disabled = false;
         kit.disabled = false;
@@ -611,6 +634,37 @@ function joinCoop() {
     },
   });
   coopClient = client;
+}
+function showCoopDebrief() {
+  paused = true;
+  clear();
+  document.exitPointerLock();
+  const result = game.winner === "draw" ? "Draw" : game.winner === "blue" ? "Victory" : "Defeat";
+  const score = `${factions[factionFor(map,"blue")].name} ${game.scores.blue} / ${factions[factionFor(map,"red")].name} ${game.scores.red}`;
+  menu(result, `Operation complete · ${score}`, "Ready for rematch", () => {},
+    (lives.length ? casualtyReturn(game, lives) : "") + table() +
+    '<p id="coop-rematch-status" role="status">Waiting for the rematch lobby…</p>' +
+    '<button class="secondary" id="leave-room">Leave test room</button>');
+  addLoadoutChoice(game.localPlayer.loadout ?? "rifleman", "Choose your kit for the next round");
+  (el("primary") as HTMLButtonElement).disabled = true;
+  el("leave-room").onclick = () => { coopClient?.leave(); location.reload(); };
+}
+function updateCoopRematch(packet: Extract<RoomMessage, { type: "rematch" }>, seat: number) {
+  const status = document.getElementById("coop-rematch-status");
+  if (!status) return;
+  const button = el("primary") as HTMLButtonElement;
+  const select = el("loadout") as HTMLSelectElement;
+  const ready = packet.ready[seat], other = 1 - seat;
+  status.textContent = !packet.connected[other] ? "Teammate disconnected · Waiting for them to rejoin"
+    : ready ? "You’re ready · Waiting for your teammate"
+    : packet.ready[other] ? "Your teammate is ready" : "Both players must ready up within one minute.";
+  if (packet.kit) select.value = packet.kit;
+  select.disabled = ready;
+  button.textContent = ready ? "Cancel ready" : "Ready for rematch";
+  button.disabled = false;
+  button.onclick = () => {
+    if (coopClient?.rematch(ready ? null : select.value as Loadout)) button.disabled = true;
+  };
 }
 function showTrainingDebrief(session: TrainingSession) {
   trainingDebriefOpen = paused = true;
@@ -851,9 +905,10 @@ function handle(e: Event) {
     else if (e.action === "overtime") sound(500, 0.8, 0.05);
   }
   if (e.type === "end") {
+    sound(440, 0.6);
+    if (coopMode) { showCoopDebrief(); return; }
     paused = true;
     document.exitPointerLock();
-    sound(440, 0.6);
     const result =
       e.winner === "draw" ? "Draw" : e.winner === "blue" ? "Victory" : "Defeat";
     const reason = offensiveEndReason(game) || reinforcementEndReason(game, teamName);
@@ -861,9 +916,9 @@ function handle(e: Event) {
       result,
       game.offensive ? `Operation complete · ${reason ? reason + " · " : ""}${offensiveSummary(game.offensive)}` :
       `Operation complete · ${reason ? reason + " · " : ""}${game.scoring === "ctf" ? "Capture the flag · " : game.scoring === "domination" ? "Domination · " : game.scoring === "eliminations" ? "Eliminations · " : ""}${factions[factionFor(map,"blue")].name} ${game.scores.blue} / ${factions[factionFor(map,"red")].name} ${game.scores.red}`,
-      coopMode ? "Return to briefing" : "Deploy again",
-      coopMode ? () => location.reload() : start,
-      (coopMode ? "" : battlefieldChoices()) + (lives.length ? casualtyReturn(game, lives) : "") + table(),
+      "Deploy again",
+      start,
+      battlefieldChoices() + (lives.length ? casualtyReturn(game, lives) : "") + table(),
     );
   }
 }
@@ -1719,7 +1774,7 @@ try {
   }});
   if (coopReview) Object.assign(window, {
     sectorCoopReview: () => !started ? null : {
-      seat: game.localPlayerId, tick: game.tick, phase: game.phase,
+      seat: game.localPlayerId, round: coopClient?.round, tick: game.tick, phase: game.phase,
       players: game.players.map(({ id, x, z, yaw, hp, ammo, loadout }) => ({ id, x, z, yaw, hp, ammo, loadout })),
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
       saluteHands: renderer.reviewSaluteHands(),

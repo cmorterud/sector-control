@@ -11,6 +11,8 @@ Open [the local Fort Vaux room](http://127.0.0.1:5173/?coop=fort-test) in two de
 
 Escape opens a local menu while the match continues. A connection drop clears that player's input immediately. The seat stays reserved for 30 seconds while the match continues, and the browser automatically tries to rejoin. You can also reload the same tab and click **Join test match** within that window. **Leave test room** ends the round immediately. After 30 seconds without a return the round also ends.
 
+After a completed round, the scoreboard stays open. Each player can choose a new kit and click **Ready for rematch** or cancel their ready state. Both players have one minute to be ready together. The next round uses the same invite and player seats with a fresh battlefield and score. A reconnect during the rematch lobby restores the previous result and ready selection.
+
 For a short playback test, start the Worker with `npm run dev:coop -- --var COOP_TEST_SECONDS:75`. Normal rounds last eight minutes. On loopback, append `&coopReview=1` for browser automation that needs to exercise keyboard and mouse input without pointer lock. This also exposes the read-only `window.sectorCoopReview()` state in the two browsers.
 
 The Worker owns the bots, damage, scores, world geometry, and match clock. Browser snapshots arrive every two simulation ticks. Each browser reconciles acknowledged input against its own soldier and interpolates the other soldiers. Fort Vaux cover updates include cumulative damage so the browser can rebuild current collision after skipping an update.

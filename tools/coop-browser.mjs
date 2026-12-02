@@ -197,14 +197,66 @@ try {
     moved(resumed.players[1], (await state(first)).players[1]) > .65, 6_000);
   await key(second, "KeyW", "keyup");
 
+  await second.send("Page.reload");
+  await waitFor("the refreshed briefing during the round", async () =>
+    second.evaluate("Boolean(document.querySelector('#coop-status') && document.querySelector('#primary:not(:disabled)'))"));
+  await joinRound(second);
+  const afterReload = await waitFor("the original seat and kit after a mid-round tab reload", async () => {
+    const view = await state(second);
+    return view?.seat === 1 && view.round === 1 && view.phase === "playing" && view.tick > resumed.tick && view;
+  });
+  assert.equal(afterReload.players[1].loadout, "marksman");
+
   const results = await waitFor("both players to finish the round", async () => {
     const views = await Promise.all([state(first), state(second)]);
     return views.every(view => view?.phase === "ended") && views;
   }, 45_000);
   assert.equal(results[0].tick, results[1].tick);
   assert.deepEqual(results[0].scores, results[1].scores);
+  const pickKit = (browser, kit) => browser.evaluate(
+    `document.querySelector("#loadout").value = ${JSON.stringify(kit)}`);
+  const ready = browser => browser.evaluate('document.querySelector("#primary:not(:disabled)")?.click()');
+  await waitFor("both rematch scoreboards", async () =>
+    (await text(first, "#coop-rematch-status"))?.includes("Both players") &&
+    (await text(second, "#coop-rematch-status"))?.includes("Both players"));
+  await pickKit(first, "marksman");
+  await ready(first);
+  await waitFor("one player ready without starting the next round", async () =>
+    (await text(second, "#coop-rematch-status")) === "Your teammate is ready");
+  await ready(first);
+  await waitFor("ready cancellation", async () =>
+    (await text(second, "#coop-rematch-status"))?.includes("Both players"));
+  assert.equal((await state(first)).round, 1);
+
+  await pickKit(second, "rifleman");
+  await ready(second);
+  await waitFor("the guest's ready selection", async () =>
+    (await text(second, "#primary")) === "Cancel ready");
+  await second.send("Page.reload");
+  await waitFor("the refreshed guest briefing", async () =>
+    second.evaluate("Boolean(document.querySelector('#coop-status') && document.querySelector('#primary:not(:disabled)'))"));
+  await joinRound(second);
+  await waitFor("the guest's final score and ready selection to survive reload", async () =>
+    (await state(second))?.phase === "ended" && (await text(second, "#primary")) === "Cancel ready" &&
+      await second.evaluate('document.querySelector("#loadout").value') === "rifleman");
+  assert.deepEqual((await state(second)).scores, results[1].scores);
+  await ready(first);
+  const rematch = await waitFor("both players in a fresh round using their selected kits", async () => {
+    const views = await Promise.all([state(first), state(second)]);
+    return views.every(view => view?.round === 2 && view.phase === "playing") && views;
+  });
+  for (const [seat, view] of rematch.entries()) {
+    assert.equal(view.seat, seat);
+    assert.deepEqual(view.scores, { blue: 0, red: 0 });
+    assert.equal(view.cover, 0);
+    assert.deepEqual(view.players.slice(0, 2).map(player => player.loadout), ["marksman", "rifleman"]);
+  }
+  await key(first, "KeyW");
+  await waitFor("fresh input accepted after the round tick and sequence resets", async () =>
+    moved(rematch[0].players[0], (await state(second)).players[0]) > .65);
+  await key(first, "KeyW", "keyup");
   assert.deepEqual(browserErrors, []);
-  console.log("Co-op browser test passed: joins, movement, raised fist and teammate marker pulse, salute answer, reconnect, and shared round result.");
+  console.log("Co-op browser test passed: joins, movement, salute, reconnect, active and post-round reloads, shared result, ready cancellation, and rematch.");
 } catch (error) {
   for (const { name, log } of processes) console.error(`${name}:\n${log}`);
   if (browserErrors.length) console.error(browserErrors.join("\n"));

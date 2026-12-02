@@ -122,11 +122,21 @@ it.each([
 
 it("rejects malformed moves and keeps actor IDs and bot actions out of the wire input", () => {
   const command = { ...idle(), x: 1, throwSpeed: 100, artillery: { x: 0, z: 0 } };
-  const valid = { type: "input", sequence: 2, seat: 1, command };
+  const valid = { type: "input", round: 1, sequence: 2, seat: 1, command };
   expect(readClientMessage(JSON.stringify(valid))).toEqual({
-    type: "input", sequence: 2, command: { ...idle(), x: 1 },
+    type: "input", round: 1, sequence: 2, command: { ...idle(), x: 1 },
   });
   expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, x: 100 } }))).toBeUndefined();
   expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, fire: 1 } }))).toBeUndefined();
   expect(readClientMessage(JSON.stringify({ ...valid, sequence: 0.1 }))).toBeUndefined();
+  expect(readClientMessage(JSON.stringify({ ...valid, round: undefined }))).toBeUndefined();
+});
+
+it("accepts a kit or a ready cancellation for a specific finished round", () => {
+  const ready = { type: "rematch", round: 2, kit: "marksman" };
+  const cancel = { ...ready, kit: null };
+  expect(readClientMessage(JSON.stringify(ready))).toEqual(ready);
+  expect(readClientMessage(JSON.stringify(cancel))).toEqual(cancel);
+  expect(readClientMessage(JSON.stringify({ ...ready, kit: "unknown" }))).toBeUndefined();
+  expect(readClientMessage(JSON.stringify({ ...ready, round: 0 }))).toBeUndefined();
 });
