@@ -30,6 +30,7 @@ import { sighted } from "./player-view";
 import { spreadRingRadius } from "./spread-reticle";
 import { deploymentPoints } from "./deployment";
 import { fortVauxMap } from "./fort-vaux-map";
+import { fortAcoustics } from "./fort-acoustics";
 import { battlefields } from "./battlefields";
 import { weaponProfiles } from "./weapons";
 import "./style.css";
@@ -1492,6 +1493,7 @@ function frame(now: number) {
         combatFeedback.camera(game,game.tick,view)?.pitch??view.pitch,
       );
       audio?.muffle(battlefield.state(game.tick).muffle);
+      if (game.map.fort) audio?.fortRoom(fortAcoustics(game.map.fort, p));
       if (game.rain && game.tick % 15 === 0) audio?.rain(true, rainIntensity(game.tick / 30));
       gasAudio.volume(audioVolume);
       gasAudio.update(game.localPlayer.hp > 0 && masked(game.localPlayer, game.tick));
@@ -1690,6 +1692,9 @@ try {
         const { yard, yardPassage: { z } } = map.fort;
         fortDetails["yard-west"] = [yard.x0 - 5.5, z, 0, z];
         fortDetails["yard-east"] = [yard.x1 + 5.5, z, 0, z];
+        fortDetails["barracks-junction"] = [-29, 1.7, -29, 7.04];
+        fortDetails["service-junction"] = [-5.5, -16, 0, -15.5];
+        fortDetails["service-cistern"] = [0, -11.5, 0, -7];
       }
       // Across the boundary wire behind Blue's spawn, and up Blue's front line to its trench block.
       // "no-mans-land" looks from the centre over a crater pond to Blue's wire belt.

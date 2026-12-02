@@ -13,6 +13,8 @@ Escape opens a local menu while the match continues. A connection drop clears th
 
 After a completed round, the scoreboard stays open. Each player can choose a new kit and click **Ready for rematch** or cancel their ready state. Both players have one minute to be ready together. The next round uses the same invite and player seats with a fresh battlefield and score. A reconnect during the rematch lobby restores the previous result and ready selection.
 
+For the Fort Vaux immersion check, start at the Barracks and follow the signs to the Cistern through the Service Passage via the West Stores. Listen for the short passage reflections to blend into longer reflections and water drips at the Cistern. From the Barracks, you can also follow the Sunken Yard signs south and cross to the East Casemate. The Yard has open-air wind and dry reports. Try the routes with audio muted to check that the signs and painted Cistern markers are enough to navigate.
+
 For a short playback test, start the Worker with `npm run dev:coop -- --var COOP_TEST_SECONDS:75`. Normal rounds last eight minutes. On loopback, append `&coopReview=1` for browser automation that needs to exercise keyboard and mouse input without pointer lock. This also exposes the read-only `window.sectorCoopReview()` state in the two browsers.
 
 The Worker owns the bots, damage, scores, world geometry, and match clock. Browser snapshots arrive every two simulation ticks. Each browser reconciles acknowledged input against its own soldier and interpolates the other soldiers. Fort Vaux cover updates include cumulative damage so the browser can rebuild current collision after skipping an update.

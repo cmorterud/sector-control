@@ -6,6 +6,7 @@ import { treeFallTime } from "./environment-effects";
 import { forestVoice } from "./forest-sound";
 import type { V3 } from "./simulation";
 import { shellVoices } from "./shell-sound";
+import type { FortAcoustics } from "./fort-acoustics";
 
 // Local synthesized effects and bundled voice clips; no microphone or speech service.
 export class BattleAudio {
@@ -21,6 +22,7 @@ export class BattleAudio {
   private voicesEnabled = true;
   private speechBuffers = new Map<string, AudioBuffer>();
   private speechLoading?: Promise<void>;
+  private fort?: { send: GainNode; passage: GainNode; cistern: GainNode; wind: GainNode; mix: FortAcoustics };
   stats = {
     stolen: 0,
     played: 0,
@@ -155,6 +157,15 @@ export class BattleAudio {
       voiceMissing: 0,
     };
     this.muffle(0);
+    if (this.fort) {
+      const { passage, cistern, wind } = this.fort;
+      const time = this.context.currentTime;
+      for (const gain of [passage, cistern, wind]) {
+        gain.gain.cancelScheduledValues(time);
+        gain.gain.setValueAtTime(0, time);
+      }
+      this.fort.mix = { passage: 0, cistern: 0, yard: 0 };
+    }
   }
   listener(at: V3, yaw: number, pitch: number) {
     const l = this.context.listener,
@@ -177,6 +188,58 @@ export class BattleAudio {
       0.035,
     );
     this.worldGain.gain.setTargetAtTime(1 - amount * 0.28, t, 0.035);
+  }
+  fortRoom(mix: FortAcoustics) {
+    const c = this.context;
+    if (!this.fort) {
+      const send = c.createGain();
+      const reflection = (seconds: number, firstTap: number, cutoff: number) => {
+        const length = Math.round(c.sampleRate * seconds);
+        const impulse = c.createBuffer(2, length, c.sampleRate);
+        const noise = this.noise.getChannelData(0);
+        for (let channel = 0; channel < 2; channel++) {
+          const data = impulse.getChannelData(channel);
+          const lead = Math.round(c.sampleRate * (firstTap + channel * .004));
+          const scale = 1 / Math.sqrt(c.sampleRate * .025);
+          data[lead] = .24;
+          for (let i = lead + 1; i < length; i++) {
+            const decay = (1 - (i - lead) / (length - lead)) ** 4;
+            data[i] = noise[(i + channel * c.sampleRate) % noise.length] * decay * scale;
+          }
+        }
+        const room = c.createConvolver();
+        room.normalize = false;
+        room.buffer = impulse;
+        const damp = c.createBiquadFilter(), gain = c.createGain();
+        damp.type = "lowpass";
+        damp.frequency.value = cutoff;
+        gain.gain.value = 0;
+        send.connect(room).connect(damp).connect(gain).connect(this.world);
+        return gain;
+      };
+      const passage = reflection(.27, .026, 2600), cistern = reflection(.88, .047, 4200);
+      const wind = c.createGain(), windBand = c.createBiquadFilter(), air = c.createBufferSource();
+      wind.gain.value = 0;
+      windBand.type = "bandpass";
+      windBand.frequency.value = 440;
+      windBand.Q.value = .7;
+      air.buffer = this.noise;
+      air.loop = true;
+      air.playbackRate.value = .62;
+      air.connect(windBand).connect(wind).connect(this.world);
+      air.start();
+      this.fort = { send, passage, cistern, wind, mix: { passage: 0, cistern: 0, yard: 0 } };
+    }
+    const fort = this.fort;
+    const levels = { passage: [fort.passage, .20], cistern: [fort.cistern, .29], yard: [fort.wind, .045] } as const;
+    for (const zone of ["passage", "cistern", "yard"] as const) {
+      const level = mix[zone];
+      const previous = fort.mix[zone];
+      if (level === previous || (level > 0 && level < 1 && Math.abs(level - previous) < .01)) continue;
+      fort.mix[zone] = level;
+      const [gain, volume] = levels[zone];
+      gain.gain.setTargetAtTime(level * volume, c.currentTime, .12);
+    }
   }
   play(cue: SoundCue) {
     if (!this.running) return;
@@ -447,6 +510,11 @@ export class BattleAudio {
       nodes.push(pan);
       output = pan;
     } else envelope.connect(this.world);
+    // Keep the positional dry cue. Critical warnings and speech stay clear
+    // while footsteps, reports, and their impacts pick up room reflections.
+    if (this.fort && (this.fort.mix.passage || this.fort.mix.cistern) &&
+        (rifle || explosion || foot || mechanism || cue.kind === "debris"))
+      (cue.local ? envelope : output).connect(this.fort.send);
     if (speech) {
       const source = c.createBufferSource();
       source.buffer = spoken!;

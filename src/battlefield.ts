@@ -5,6 +5,7 @@ import { floodAt, waterDepth } from "./weather";
 import { groundField, villageRoad } from "./ground-surface";
 import { treeHasCrown } from "./vegetation";
 import { inFortRect } from "./fort-vaux-map";
+import { fortAcoustics } from "./fort-acoustics";
 import type { VoiceLine } from "./soldier-chatter";
 import { batteryPath, ballisticPath, closestApproach, mortarSound, overheadPass, shellVoices, type PathPoint, type ShellSound } from "./shell-sound";
 import { hillHeight,
@@ -459,10 +460,13 @@ export class BattlefieldFeedback {
       this.cue(g, "wireSnag", { x: listener.x, y: listener.y + 0.6, z: listener.z }, 0.1, true, false, g.tick);
       this.stats.trenchSounds++;
     }
-    if (g.map.fort && g.phase === "playing" && listener.hp > 0 && Math.hypot(listener.x, listener.z) < 13 && g.tick >= this.nextDrip) {
-      const offset = Math.sin(g.tick * 7.27);
-      this.nextDrip = g.tick + 42 + Math.floor(Math.abs(offset) * 85);
-      this.cue(g, "drip", { x: offset * 5, y: g.map.fort.waterHeight, z: offset * 3 }, .032);
+    if (g.map.fort && g.phase === "playing" && listener.hp > 0 && g.tick >= this.nextDrip) {
+      const { cistern } = fortAcoustics(g.map.fort, listener);
+      if (cistern > 0) {
+        const offset = Math.sin(g.tick * 7.27);
+        this.nextDrip = g.tick + 42 + Math.floor(Math.abs(offset) * 85);
+        this.cue(g, "drip", { x: offset * 5, y: g.map.fort.waterHeight, z: offset * 3 }, .043 * cistern);
+      } else this.nextDrip = g.tick + 6;
     }
     const nearby = g.players
       .filter(
