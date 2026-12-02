@@ -16,6 +16,7 @@ class Param {
   setTargetAtTime(n: number) {
     this.value = n;
   }
+  cancelScheduledValues() {}
 }
 class Node {
   gain = new Param();
@@ -70,6 +71,7 @@ class Context {
   createDynamicsCompressor = () => this.node();
   createPanner = () => this.node();
   createBufferSource = () => this.node();
+  createConvolver = () => this.node();
   oscillators = 0;
   createOscillator = () => {
     this.oscillators++;
@@ -107,6 +109,34 @@ const cue: SoundCue = {
   distance: 10,
   seed: 1,
 };
+it("sends Fort Vaux footsteps and shots to the room without echoing urgent cues", () => {
+  const { a, c } = setup();
+  const start = c.nodes.length;
+  a.fortRoom({ passage: 1, cistern: 0, yard: 0 });
+  const send = c.nodes[start];
+  const [passage, cistern] = send.targets.map(room => room.targets[0].targets[0]);
+  expect(passage.gain.value).toBe(.20);
+  expect(cistern.gain.value).toBe(0);
+  const play = (kind: SoundCue["kind"]) => {
+    const first = c.nodes.length;
+    a.play({ ...cue, kind });
+    return c.nodes.slice(first).some(node => node.targets.includes(send));
+  };
+  expect(play("rifle")).toBe(true);
+  expect(play("concrete")).toBe(true);
+  expect(play("whistle")).toBe(false);
+  a.fortRoom({ passage: .5, cistern: .5, yard: 0 });
+  expect(passage.gain.value).toBe(.1);
+  expect(cistern.gain.value).toBe(.145);
+  a.fortRoom({ passage: 0, cistern: 0, yard: 1 });
+  expect(play("rifle")).toBe(false);
+  const wind = c.nodes.find(node => node.gain.value === .045)!;
+  expect(wind).toBeDefined();
+  a.reset();
+  expect(wind.gain.value).toBe(0);
+  expect(passage.gain.value).toBe(0);
+  expect(cistern.gain.value).toBe(0);
+});
 it("uses unpitched forest layers, keeps background below the combat voice budget and cleans them up on pause/reset",()=>{
  const {a,c}=setup();
  for(const kind of ["leaves","forestWind","forestCreak","branchSnap","distantBattle"] as const)a.play({...cue,kind,local:kind==="forestWind"});

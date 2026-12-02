@@ -1906,6 +1906,8 @@ export class Renderer implements CollisionWorld {
         this.cube("yard sign bracket", x, 2.79, z + offset, .037, .15, .037, "#64594a", false, this.mapRoot);
       }
       this.fortSign("COUR", x + facing * .041, y, z, facing * 90, "SUNKEN YARD");
+      this.fortSign(facing === -1 ? "CASERNE" : "CASEMATE", x - facing * .041, y, z, -facing * 90,
+        facing === -1 ? "BARRACKS" : "EAST CASEMATE");
     }
 
     this.fortPortal(-7.86, 3, 90, 1.86);
@@ -1914,8 +1916,23 @@ export class Renderer implements CollisionWorld {
     this.fortSign("CASEMATE", 7.85, 3.22, -3, -90);
     this.fortSign("STORES", 0, 2.98, -6.25, 0);
     this.fortSign("BARRACKS", -7.85, 3.25, 3, 90);
-    this.fortSign("CISTERNE", -22.05, 3.23, 0, -90);
-    this.fortSign("CISTERNE", 22.05, 3.23, 0, 90);
+    this.fortSign("CITERNE", -22.05, 2.55, 0, -90, "CISTERN");
+    this.fortSign("CITERNE", 22.05, 2.55, 0, 90, "CISTERN");
+    this.fortSign("GALERIE", -36.88, 2.55, 0, 90, "SERVICE PASSAGE", "↑");
+    this.fortSign("MAGASINS", -52, 2.54, -6.84, 0, "VIA WEST STORES", "↑");
+    this.fortSign("GALERIE", -24.06, 2.55, -19, -90, "SERVICE PASSAGE", "↑");
+    this.fortSign("GALERIE", 24.06, 2.55, -19, 90, "SERVICE PASSAGE", "↑");
+    this.fortSign("CITERNE", -2.05, 2.55, -16, -90, "CISTERN", "→");
+    this.fortSign("CITERNE", 2.05, 2.55, -16, 90, "CISTERN", "←");
+    this.fortSign("CITERNE", 0, 2.54, -7.18, 180, "CISTERN");
+    this.fortSign("COUR", -29, 2.55, 6.92, 180, "SUNKEN YARD", "↑");
+    this.fortSign("COUR", 29, 2.55, 6.92, 180, "SUNKEN YARD", "↑");
+
+    // Repeat a large painted reservoir mark on the columns facing the two
+    // galleries. The existing masonry and collisions stay in place.
+    for (const [side, z] of [[-1, 2.2], [1, -2.2]]) {
+      this.fortSign("B", side * 6.105, 1.95, z, side * 90, "CITERNE", undefined, .92);
+    }
     this.batchGroup = previous;
   }
   private fortYardBanks(yard: FortRect, mouthStart: number, mouthEnd: number) {
@@ -2013,8 +2030,9 @@ export class Renderer implements CollisionWorld {
     });
     portal.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, this.surfaceMaterial("fort-stone", tint), portal)] });
   }
-  private fortSign(label: string, x: number, y: number, z: number, yaw: number, subtitle?: string) {
-    const key = `fort sign:${label}${subtitle ? `/${subtitle}` : ""}`;
+  private fortSign(label: string, x: number, y: number, z: number, yaw: number,
+    subtitle?: string, arrow?: "↑" | "←" | "→", width = 1.55) {
+    const key = `fort sign:${label}/${subtitle ?? ""}/${arrow ?? ""}`;
     let material = this.materials.get(key);
     if (!material) {
       const texture = this.texture(key, 256, 64, () => {
@@ -2024,10 +2042,15 @@ export class Renderer implements CollisionWorld {
         ctx.strokeStyle = "#746347"; ctx.strokeRect(3, 3, 250, 58);
         ctx.font = subtitle ? "bold 25px serif" : "bold 34px sans-serif";
         ctx.fillStyle = "#e0cba1"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(label, 128, subtitle ? 23 : 33);
+        const inset = arrow === "←" ? 24 : arrow ? -24 : 0;
+        ctx.fillText(label, 128 + inset, subtitle ? 23 : 33);
         if (subtitle) {
           ctx.font = "bold 17px sans-serif";
-          ctx.fillText(subtitle, 128, 45);
+          ctx.fillText(subtitle, 128 + inset, 45, arrow ? 192 : 232);
+        }
+        if (arrow) {
+          ctx.font = "bold 32px sans-serif";
+          ctx.fillText(arrow, arrow === "←" ? 25 : 231, 31);
         }
         return new Uint8Array(ctx.getImageData(0, 0, 256, 64).data);
       }, false);
@@ -2038,7 +2061,7 @@ export class Renderer implements CollisionWorld {
     const sign = this.joint(label, this.mapRoot, x, y, z);
     sign.addComponent("render", { type: "plane", material, castShadows: false });
     sign.setEulerAngles(90, yaw, 0);
-    sign.setLocalScale(1.55, 1, .39);
+    sign.setLocalScale(width, 1, .39);
   }
   // Distant land, the continuing front and its silhouettes as three static
   // meshes, plus a few animated entities that Low quality leaves out.

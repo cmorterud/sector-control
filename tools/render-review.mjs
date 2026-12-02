@@ -149,7 +149,7 @@ try {
     :map==='verdun'?['boundary-wire','dead-zone-woods','west-horizon','east-horizon','south-front','woods','relay','front-trench','trench-dugout','trench-sign','no-mans-land']
     // By lamplight at a dugout, in the dark of no-man's land, and from a firing step.
     :map==='night-raid'?['trench-dugout','no-mans-land','firing-step']
-    :['cistern','barracks','casemate','yard'];
+    :['cistern','barracks','casemate','yard','barracks-junction','service-junction','service-cistern'];
    for(const detail of details) {
     let before;
     try{before=await client.evaluate(`window.sectorRenderReview.survey(true,${JSON.stringify(detail)}).frames`);}
