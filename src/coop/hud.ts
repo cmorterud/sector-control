@@ -1,7 +1,7 @@
 import type { Renderer } from "../rendering";
 import type { Soldier, V3 } from "../simulation";
 import { saluteVisibleTicks, type RallyPoint, type Snapshot } from "./protocol";
-import { saluteActive } from "./salute";
+import { beckonDurationTicks, saluteActive } from "./salute";
 
 export class CoopHud {
   private marker = document.createElement("div");
@@ -54,9 +54,12 @@ export class CoopHud {
     this.positionMarker(renderer, player, teammate, renderer.projectSoldier(teammate), this.marker, this.label, this.arrow, "Teammate");
   }
 
-  drawRally(renderer: Renderer, player: Soldier, point: RallyPoint | null) {
+  drawRally(renderer: Renderer, player: Soldier, point: RallyPoint | null, tick: number) {
     this.rally.hidden = !point;
     if (!point) return;
+    const pulse = Math.max(0, (tick - point.tick) / beckonDurationTicks);
+    this.rally.toggleAttribute("data-pulsing", pulse < 1);
+    if (pulse < 1) this.rally.style.setProperty("--rally-pulse", pulse.toFixed(3));
     const at = { ...point.at, y: point.at.y + .72 };
     this.positionMarker(renderer, player, at, renderer.project(at), this.rally, this.rallyLabel, this.rallyArrow, "◆ On me", true);
   }

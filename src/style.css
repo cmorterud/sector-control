@@ -49,6 +49,7 @@
 #coop-teammate b,#coop-rally b {display:block;line-height:1.2;text-shadow:0 1px 4px #000;}
 #coop-rally {color:#b4e5c1;}
 #coop-rally span {background:#172e23f2;border-color:#81bd96;color:#d0f4db;}
+#coop-rally[data-pulsing] span {box-shadow:0 0 0 calc(1px + 13px * var(--rally-pulse)) rgb(129 189 150 / calc(.7 * (1 - var(--rally-pulse))));}
 #coop-teammate[data-saluting] span {
   background:#25382f;border-color:#ffe292;color:#fff0bc;
   animation:coop-salute-pulse .7s ease-out;
@@ -60,6 +61,7 @@
 }
 @media (prefers-reduced-motion:reduce) {
   #coop-teammate[data-saluting] span {animation:none;}
+  #coop-rally[data-pulsing] span {box-shadow:none;}
 }
 .coop-notice {
   position:absolute;z-index:5;left:50%;transform:translateX(-50%);width:max-content;

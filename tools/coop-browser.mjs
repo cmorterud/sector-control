@@ -207,8 +207,8 @@ try {
     const [host, guest, marker] = await Promise.all([
       state(first), state(second), text(second, "#coop-teammate[data-saluting]"),
     ]);
-    return marker && host.saluteHands.firstPerson - beforeSalute.saluteHands.firstPerson > .22 &&
-      guest.saluteHands.teammate - watchingSalute.saluteHands.teammate > .25;
+    return marker && host.gestureHands.firstPerson - beforeSalute.gestureHands.firstPerson > .22 &&
+      guest.gestureHands.teammate - watchingSalute.gestureHands.teammate > .25;
   }, 3_000);
   assert.equal(await text(second, "#coop-salute"), "Teammate · Hold the line!");
   await waitFor("the callout to play once in both seats", async () =>
@@ -305,12 +305,14 @@ try {
   });
   await waitFor("both browsers see the completed reload", async () =>
     (await state(first)).players[0].ammo === initialAmmo && (await state(second)).players[0].ammo === initialAmmo);
-  const beforeRally = await state(first);
+  const [beforeRally, watchingRally] = await Promise.all([state(first), state(second)]);
   await press(first, "KeyJ");
-  const anchor = await waitFor("the host's voiced regroup call and guest marker", async () => {
+  const anchor = await waitFor("the host's voiced beckon, painted hand poses, and pulsing guest marker", async () => {
     const [host, guest] = await Promise.all([state(first), state(second)]);
     return host.coopVoicesPlayed === 1 && guest.coopVoicesPlayed === 1 &&
-      (await text(second, "#coop-rally"))?.includes("On me") && guest.rallies[0];
+      host.gestureHands.firstPerson - beforeRally.gestureHands.firstPerson > .18 &&
+      guest.gestureHands.teammate - watchingRally.gestureHands.teammate > .15 &&
+      (await text(second, "#coop-rally[data-pulsing]"))?.includes("On me") && guest.rallies[0]?.beckon && guest.rallies[0];
   });
   assert.ok(moved(beforeRally.players[0], anchor.at) < .6);
   assert.ok(!(await text(first, "#coop-rally")));
@@ -321,7 +323,11 @@ try {
   } finally {
     await key(first, "KeyA", "keyup");
   }
-  assert.deepEqual((await state(second)).rallies[0], anchor);
+  const remainingRally = (await state(second)).rallies[0];
+  assert.deepEqual(remainingRally.at, anchor.at);
+  assert.equal(remainingRally.tick, anchor.tick);
+  await waitFor("the pulse to end while the point stays visible", async () =>
+    (await text(second, "#coop-rally"))?.includes("On me") && !(await text(second, "#coop-rally[data-pulsing]")));
 
   await press(second, "KeyJ");
   await waitFor("the guest's voiced regroup call and host marker", async () => {

@@ -9,6 +9,7 @@ export const handPoses = {
   trigger: { fingers: [.55, 0, 0, 0], thumb: .1 },
   pinch: { fingers: [.4, .12, .05, 0], thumb: .55 },
   press: { fingers: [.15, .1, .08, .05], thumb: 1 },
+  beckon: { fingers: [.78, .72, .66, .6], thumb: .42 },
   grenade: { fingers: [.28, .25, .22, .2], thumb: .3 },
 } as const;
 export type HandPose = keyof typeof handPoses;
