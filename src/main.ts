@@ -242,6 +242,7 @@ const coopRoom = params.get("coop");
 const coopMode = coopRoom !== null;
 const coopHud = coopMode ? new CoopHud(el("hud")) : undefined;
 const loopback = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+const coopEndpoint = import.meta.env.VITE_COOP_URL || (loopback ? `http://${location.hostname}:8787` : undefined);
 const coopReview = coopMode && loopback && params.has("coopReview");
 const coopSmoke = coopReview && params.get("coopReview") === "smoke";
 const bots = coopMode || params.get("bots") !== "0";
@@ -374,6 +375,15 @@ function menu(
   el("menu").classList.remove("hidden");
   el("menu").innerHTML =
     `<section class="panel"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1><p>${subtitle}</p><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a>${extra}${training?trainingMenu(training,started):""}<button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>${renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`}<div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div></section>`;
+  if (coopEndpoint && coopRoom && roomPattern.test(coopRoom) && document.getElementById("coop-status")) {
+    el("coop-status").insertAdjacentHTML("afterend", `
+      <div class="coop-invite">
+        <button type="button" class="secondary" id="coop-copy-invite">Copy invite link</button>
+        <input id="coop-invite-url" type="text" aria-label="Room invite link" readonly hidden>
+        <span id="coop-invite-status" role="status"></span>
+      </div>`);
+    bindCoopInvite(coopRoom);
+  }
   if(training){
     bindTrainingMenu(el("menu"), training, {
       changed: () => { trainingReset = true; },
@@ -551,13 +561,33 @@ function presentMatch(operationStart: number | undefined, walkingKeys: readonly 
   resume(coopMode);
   sound(500, 0.3);
 }
+function bindCoopInvite(room: string) {
+  const invite = new URL(location.origin);
+  invite.pathname = location.pathname;
+  invite.searchParams.set("coop", room);
+  const copy = el("coop-copy-invite") as HTMLButtonElement;
+  const field = el("coop-invite-url") as HTMLInputElement;
+  const status = el("coop-invite-status");
+  field.value = invite.href;
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(invite.href);
+      field.hidden = true;
+      status.textContent = "Invite link copied.";
+    } catch {
+      field.hidden = false;
+      field.focus();
+      field.select();
+      status.textContent = "Copy the selected link to share it.";
+    }
+  };
+}
 function joinCoop() {
   if (coopClient) return;
   const status = el("coop-status");
   const primary = el("primary") as HTMLButtonElement;
   const kit = el("loadout") as HTMLSelectElement;
-  const endpoint = import.meta.env.VITE_COOP_URL || (loopback ? `http://${location.hostname}:8787` : undefined);
-  if (!endpoint || !coopRoom || !roomPattern.test(coopRoom)) {
+  if (!coopEndpoint || !coopRoom || !roomPattern.test(coopRoom)) {
     status.textContent = "Open a configured Fort Vaux test room.";
     return;
   }
@@ -568,7 +598,7 @@ function joinCoop() {
   void audio.prepareCoopVoices();
   audio.resume();
   let url: URL;
-  try { url = new URL(`/coop/${coopRoom}`, endpoint); }
+  try { url = new URL(`/coop/${coopRoom}`, coopEndpoint); }
   catch {
     primary.disabled = false;
     kit.disabled = false;

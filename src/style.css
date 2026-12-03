@@ -66,6 +66,9 @@
   max-width:85vw;text-align:center;font-size:13px;font-weight:700;pointer-events:none;
 }
 #coop-connection {top:108px;}
+.coop-invite {margin:0 0 12px;}
+.coop-invite input {box-sizing:border-box;width:min(100%,400px);margin:6px auto;background:#182120;border:1px solid #73867c;color:#e0e8e1;padding:6px 8px;font:inherit;}
+.coop-invite [role="status"] {display:block;font-size:13px;}
 #coop-salute {bottom:clamp(106px,18vh,170px);}
 #coop-teammate[hidden],#coop-rally[hidden],.coop-notice[hidden] {display:none;}
 .training-menu {margin:16px 0;padding:14px;border:1px solid #727b65;text-align:left;}
