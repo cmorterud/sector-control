@@ -4,7 +4,8 @@ import { isMortarWeapon } from "./mortar-stats";
 import { TankView } from "./tank-render";
 import { crewTank, tankCamera } from "./tanks";
 import {handlingPath,handlingWrist} from "./handling-pose";
-import { saluteHandsFree, salutePose, type SalutePose } from "./coop/salute";
+import { coopGesture, type CoopGesture } from "./coop/salute";
+import type { Snapshot } from "./coop/protocol";
 import { publicAsset } from "./public-assets";
 import { architectureGeometry, architectureKey, type ArchitectureSurface } from "./architecture-geometry";
 import { hullSkin, ringBands } from "./zeppelin-geometry";
@@ -3919,10 +3920,13 @@ export class Renderer implements CollisionWorld {
     rotation.mul(new pc.Quat().setFromEulerAngles(pose.pitch,0,pose.roll));
     hand.setLocalRotation(rig.arms[1].elbow.getRotation().clone().invert().mul(rotation));
   }
-  private poseSaluteWrist(rig: Pick<SoldierRig, "arms">, lift: number) {
+  private poseGestureWrist(rig: Pick<SoldierRig, "arms">, gesture: CoopGesture) {
     const hand = rig.arms[1].elbow.findByName("hand");
-    if (hand?.tags.has("hand-side:right")) hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(),
-      new pc.Quat().setFromEulerAngles(-8, 0, -18), lift));
+    if (!hand?.tags.has("hand-side:right")) return;
+    const wrist = new pc.Quat();
+    if (gesture.kind === "beckon") wrist.setFromEulerAngles(-18 - 58 * gesture.sweep, -20, -38);
+    else wrist.setFromEulerAngles(-8, 0, -18);
+    hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
   private attachSupportArm(rig: SoldierRig) {
     const hand = rig.rifle
@@ -4013,14 +4017,14 @@ export class Renderer implements CollisionWorld {
     };
     root.enabled = false;
   }
-  private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60, salute?: SalutePose) {
+  private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60, gesture?: CoopGesture) {
     const rig = this.firstPersonRig;
     if (!rig) return;
     rig.root.enabled = firstPersonView(p, true) && !p.mantle;
     if (!rig.root.enabled) { rig.pullback = 0; rig.grenade.enabled = false; return; }
     const source = this.soldiers[this.localPlayerId];
     const ads = sighted(p, tick, true);
-    const lift = salute?.lift ?? 0;
+    const lift = gesture?.lift ?? 0;
     rig.ads = aimBlend(p, tick) * (1 - lift);
     const change=switchPose(p,tick);
     const charge = chargePresentation(p, tick, source.phase, source.motion);
@@ -4094,7 +4098,12 @@ export class Renderer implements CollisionWorld {
       right = rig.rifle.getLocalTransform().transformPoint(local);
     }
     if (throwing) right.lerp(right, new pc.Vec3(throwing.hand.x, throwing.hand.y, throwing.hand.z), throwing.weight);
-    if (salute) right.lerp(right, new pc.Vec3(.24, .07 + .04 * salute.punch, -.45 - .08 * salute.punch), lift);
+    if (gesture?.kind === "beckon") {
+      const { sweep } = gesture;
+      right.lerp(right, new pc.Vec3(.36 - .19 * sweep, .015 + .04 * sweep, -.49 + .15 * sweep), lift);
+    } else if (gesture) {
+      right.lerp(right, new pc.Vec3(.24, .07 + .04 * gesture.punch, -.45 - .08 * gesture.punch), lift);
+    }
     rig.grenade.enabled = !!throwing?.held;
     rig.explosive.enabled = !p.throwAction?.smoke;
     rig.smoke.enabled = !!p.throwAction?.smoke;
@@ -4106,14 +4115,15 @@ export class Renderer implements CollisionWorld {
       const cycling = boltMotion(p, tick), service = p.weapon === "serviceRifle";
       const wanted: HandPose = throwing?.held ? "grenade"
         : loading ? (service && loading.progress > .46 && loading.progress < .68 ? "press" : service ? "pinch" : "grip")
-        : cycling && !salute ? "pinch" : salute || sprint > .5 || change.active || p.melee ? "grip" : "trigger";
+        : gesture?.kind === "beckon" && lift > .35 ? "beckon"
+        : cycling && !gesture ? "pinch" : gesture || sprint > .5 || change.active || p.melee ? "grip" : "trigger";
       if (wanted !== rig.handPose) {
         rig.handPose = wanted;
         rig.rightHand.render!.meshInstances[0].mesh = this.modelMesh(`hand-right-view-${wanted}`, () => gripHandGeometry("right", "view", wanted));
       }
     }
     this.alignGripHand(rig,p,tick);
-    if (salute) this.poseSaluteWrist(rig, lift);
+    if (gesture) this.poseGestureWrist(rig, gesture);
   }
   private plantFeet(p:Soldier,rig:SoldierRig,dt:number,tick:number,teleported:boolean) {
     const root=this.people[p.id],distance=root.getPosition().distance(this.camera.getPosition());
@@ -4153,7 +4163,7 @@ export class Renderer implements CollisionWorld {
     z: number,
     dt: number,
     tick: number,
-    salute?: SalutePose,
+    gesture?: CoopGesture,
   ) {
     const rig = this.soldiers[p.id], design=weaponDesign(p);
     rig.arms[0].shoulder.setLocalPosition(-0.27, 0.41, -0.12);
@@ -4578,21 +4588,24 @@ export class Renderer implements CollisionWorld {
       rig.rifle.setLocalPosition(position.x, position.y + raisedBy, position.z);
       this.poseArm(rig, 1, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -1.0, 0.14)), armLengths.upper, armLengths.forearm);
     }
-    if (salute) {
-      const { lift, punch } = salute;
+    if (gesture) {
+      const { lift } = gesture;
       const position = rig.rifle.getLocalPosition();
       rig.rifle.setLocalPosition(position.x - .10 * lift, position.y - .13 * lift, position.z + .04 * lift);
       rig.rifle.rotateLocal(-24 * lift, 0, 12 * lift);
       rig.upper.rotateLocal(0, -7 * lift, -4 * lift);
       const trigger = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(design?.trigger ?? [0, -.03, .14])));
-      const hand = trigger.lerp(trigger, new pc.Vec3(.42, .86 + .10 * punch, -.24 - .09 * punch), lift);
+      const raised = gesture.kind === "beckon"
+        ? new pc.Vec3(.49 - .31 * gesture.sweep, .76 + .07 * gesture.sweep, -.35 + .18 * gesture.sweep)
+        : new pc.Vec3(.42, .86 + .10 * gesture.punch, -.24 - .09 * gesture.punch);
+      const hand = trigger.lerp(trigger, raised, lift);
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
     }
     this.plantFeet(p,rig,dt,tick,distance>=2);
     this.attachSupportArm(rig);
     if (raisedBy > 0.01) this.poseArm(rig, 0, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -0.62, -0.02)), supportUpperLength, supportForearmLength);
     else this.alignGripHand(rig,p,tick);
-    if (salute) this.poseSaluteWrist(rig, salute.lift);
+    if (gesture) this.poseGestureWrist(rig, gesture);
   }
   private ragdollPose(p: Soldier) {
     const rig = this.soldiers[p.id], root = this.people[p.id];
@@ -5510,7 +5523,8 @@ export class Renderer implements CollisionWorld {
   private flameScorches = new Map<string,{entity:pc.Entity;life:number}>();
   private flamePickups = new Map<number,pc.Entity>();
   private actorKits = new Map<number,string>();
-  draw(g: Game, alpha: number, dt: number, overview = false, predicted?: Soldier, salutes?: readonly number[]) {
+  draw(g: Game, alpha: number, dt: number, overview = false, predicted?: Soldier,
+    salutes?: Snapshot["salutes"], rallies?: Snapshot["rallies"]) {
     // Spread terrain rebuilds and presentation work over frames instead of
     // doing every shell's work in the frame it lands.
     // One heavy job a frame. The frame a shell lands already carries the
@@ -5547,10 +5561,7 @@ export class Renderer implements CollisionWorld {
     this.drawCount++;
     this.scheduleShadowCascades();
     const eye = this.camera.getPosition(), look = this.camera.forward, zoomed = this.camera.camera!.fov < 45;
-    const saluteFor = (p: Soldier, tick: number) => {
-      const pose = salutePose(salutes?.[p.id], tick);
-      if (pose && saluteHandsFree(p, tick)) return pose;
-    };
+    const gestureFor = (p: Soldier, tick: number) => coopGesture(p, tick, salutes?.[p.id], rallies?.[p.id]);
     this.distantSoldiers?.begin();
     for (const soldier of g.players) {
       const p = soldier.id === g.localPlayerId ? predicted ?? soldier : soldier;
@@ -5590,12 +5601,12 @@ export class Renderer implements CollisionWorld {
         yaw = (-p.yaw * 180) / Math.PI;
       const rig = this.soldiers[p.id],
         tick = g.tick - 1 + alpha;
-      const salute = saluteFor(p, tick);
+      const gesture = gestureFor(p, tick);
       rig.bounds?.center.set(x, y + 1, z);
       // Far enough away, a living soldier is drawn as a stand-in and its
       // jointed model is hidden and left alone (src/soldier-standins.ts).
       const standKey = `${p.team}|${kit}`;
-      if (!salute && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined
+      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined
         && standInDue(Math.hypot(x - eye.x, y + 1 - eye.y, z - eye.z), !!rig.standIn, zoomed, this.standInDistance)) {
         if (!this.distantSoldiers.has(standKey)) this.bakeStandIn(p, standKey);
         if (!rig.standIn) {
@@ -5623,7 +5634,7 @@ export class Renderer implements CollisionWorld {
       // the time skipped is owed to the next pose, so nothing runs slow.
       const { every, inView } = soldierCadence(p.id === this.localPlayerId || p.hp <= 0 || !rig.alive, x - eye.x, y + 1 - eye.y, z - eye.z, look, zoomed);
       rig.owedSeconds = (rig.owedSeconds ?? 0) + dt;
-      const pose = salute || woke || every === 1 || (this.drawCount + p.id) % every === 0;
+      const pose = gesture || woke || every === 1 || (this.drawCount + p.id) % every === 0;
       // A soldier in view moves every frame, so a runner never judders. One
       // standing still keeps its transforms: moving the root would mark every
       // part for recalculation.
@@ -5642,7 +5653,7 @@ export class Renderer implements CollisionWorld {
         rig.fallReady = undefined; rig.downAtRange = false; rig.settled = false;
         this.visualWork.delete(`casualty:${p.id}`);
         this.pendingCasualties.delete(p.id);
-        this.animateSoldier(visible, x, z, owed, tick, salute);
+        this.animateSoldier(visible, x, z, owed, tick, gesture);
         rig.rifle.enabled = p.mountedGun === undefined;
         this.applyModelDetail(p,rig);
         this.poseGasMask(rig, maskProgress(p, tick));
@@ -5793,7 +5804,7 @@ export class Renderer implements CollisionWorld {
       this.camera.setEulerAngles(-90, 0, 0);
       this.app.scene.fog.type = "none";
     }
-    this.drawFirstPerson(visualWeapon(p,g.tick-1+alpha), g.tick - 1 + alpha, dt, saluteFor(p, g.tick - 1 + alpha));
+    this.drawFirstPerson(visualWeapon(p,g.tick-1+alpha), g.tick - 1 + alpha, dt, gestureFor(p, g.tick - 1 + alpha));
     if (this.firstPersonRig && ((scoped(p) && sighted(p,g.tick,true)) || periscopeRaised(p))) this.firstPersonRig.root.enabled = false;
     if (this.firstPersonRig && (overview || gun || crewed)) this.firstPersonRig.root.enabled = false;
     if (firstPerson) this.people[this.localPlayerId].setLocalScale(pc.Vec3.ZERO);
@@ -6401,7 +6412,7 @@ export class Renderer implements CollisionWorld {
       ? { x: center.x, y: center.y + (p.crouched ? .5 : .9), z: center.z }
       : { x: p.x, y: p.y + (p.crouched ? 1.5 : 1.9), z: p.z });
   }
-  reviewSaluteHands() {
+  reviewGestureHands() {
     const world = this.soldiers[1 - this.localPlayerId], view = this.firstPersonRig;
     const height = (rig: Pick<SoldierRig, "arms">, root: pc.Entity) => {
       const hand = rig.arms[1].elbow.getWorldTransform().transformPoint(new pc.Vec3(0, -armLengths.forearm, 0));

@@ -7,7 +7,7 @@ import { weaponAim } from "../recoil";
 import { applyCoopSnapshot } from "./client";
 import { coopSeats, rallyCooldownTicks, rallyVisibleTicks, readClientMessage, saluteCooldownTicks } from "./protocol";
 import { CoopRoom } from "./room";
-import { saluteDurationTicks } from "./salute";
+import { beckonDurationTicks, coopGesture, saluteDurationTicks } from "./salute";
 
 function testRoom() {
   const room = new CoopRoom(["rifleman", "marksman"]);
@@ -159,12 +159,12 @@ it("pins On me to each caller, expires the marker, and preserves movement and fi
   const guestStart = position(guest);
   signal(1, 1);
   signal(0, 2);
-  expect(room.snapshot().rallies).toEqual([{ tick: 0, at: start }, { tick: 1, at: guestStart }]);
+  expect(room.snapshot().rallies).toEqual([{ tick: 0, at: start }, { tick: 1, at: guestStart, beckon: true }]);
 
   while (room.game.tick < rallyCooldownTicks) room.step(600);
   const newStart = position(host);
   signal(0, 3);
-  expect(room.snapshot().rallies[0]).toEqual({ tick: rallyCooldownTicks, at: newStart });
+  expect(room.snapshot().rallies[0]).toEqual({ tick: rallyCooldownTicks, at: newStart, beckon: true });
   while (room.game.tick < rallyCooldownTicks + rallyVisibleTicks) room.step(600);
   expect(room.snapshot().rallies).toEqual([null, null]);
 
@@ -173,6 +173,27 @@ it("pins On me to each caller, expires the marker, and preserves movement and fi
   guest.hp = 0;
   signal(1, 2);
   expect(room.snapshot().rallies[1]).toBeNull();
+});
+
+it("sweeps an idle caller's hand in and cancels the gesture when they aim", () => {
+  const room = testRoom(), [host] = room.game.players;
+  room.input(0, { type: "input", sequence: 1, command: idle(), rally: true }, 0);
+  room.step(0);
+  const point = room.snapshot().rallies[0]!;
+  expect(point.beckon).toBe(true);
+  const reaching = coopGesture(host, 5, undefined, point);
+  expect(reaching).toMatchObject({ kind: "beckon", lift: 1 });
+  expect(reaching?.kind === "beckon" && reaching.sweep).toBeLessThan(.1);
+  expect(coopGesture(host, 13, undefined, point)).toMatchObject({ kind: "beckon", sweep: 1 });
+  expect(coopGesture(host, beckonDurationTicks, undefined, point)).toBeUndefined();
+
+  room.input(0, { type: "input", sequence: 2, command: { ...idle(), aim: true } }, 0);
+  room.step(0);
+  expect(host.command.aim).toBe(true);
+  expect(room.snapshot().rallies[0]).toEqual({ tick: point.tick, at: point.at });
+  room.input(0, { type: "input", sequence: 3, command: idle() }, 0);
+  room.step(0);
+  expect(coopGesture(host, room.game.tick, undefined, room.snapshot().rallies[0])).toBeUndefined();
 });
 
 it("lowers the saluting player's weapon while movement and the teammate's fire continue", () => {

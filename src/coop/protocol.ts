@@ -25,7 +25,7 @@ export const coopMapRevision = (hash >>> 0).toString(16);
 
 export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string };
 export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true };
-export type RallyPoint = { tick: number; at: V3 };
+export type RallyPoint = { tick: number; at: V3; beckon?: true };
 export type RoundInput = Input & { round: number };
 export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
 export type Presence = readonly [boolean, boolean];

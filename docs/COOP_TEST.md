@@ -17,7 +17,8 @@ fades out between 24 and 32 metres. The text and marker still show the salute
 and its answer when you are out of earshot.
 
 Press **J** to call “On me!” Your partner gets a green diamond and distance
-to the spot where you called for eight seconds. It stays there if you move.
+to the spot where you called for eight seconds. It pulses once and stays there if you move. With your hands free, your
+soldier beckons. Weapon actions take priority and the call still goes through.
 Each player can place a new marker every five seconds. Rebind **On me** in
 Controls.
 

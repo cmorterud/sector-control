@@ -1,9 +1,11 @@
-import type { Soldier } from "../simulation";
+import { periscopeLift } from "../periscope";
+import type { Command, Soldier } from "../simulation";
 import { switchPose } from "../weapon-handling";
 import { weaponProfile } from "../weapons";
-import { coopSeats, type Seat, type Snapshot } from "./protocol";
+import { coopSeats, type RallyPoint, type Seat, type Snapshot } from "./protocol";
 
 export const saluteDurationTicks = 21;
+export const beckonDurationTicks = 20;
 const voiceOnsetTicks = 3;
 const voiceLatestTicks = 11;
 
@@ -48,4 +50,23 @@ export function salutePose(start: number | undefined, tick: number) {
   };
 }
 
-export type SalutePose = NonNullable<ReturnType<typeof salutePose>>;
+export function beckonHandsFree(p: Soldier, tick: number, command: Command = p.command) {
+  return saluteHandsFree(p, tick) && tick - p.lastShotAt >= 5 && !p.hop && !p.fall &&
+    periscopeLift(p) === 0 && !(command.aim || command.fire || command.reload || command.equip ||
+      command.melee || command.grenade || command.smoke || command.mantle || command.interact || command.redeploy);
+}
+
+export function coopGesture(p: Soldier, tick: number, saluteAt: number | undefined, rally: RallyPoint | null | undefined) {
+  const salute = salutePose(saluteAt, tick);
+  if (salute && saluteHandsFree(p, tick)) return { ...salute, kind: "salute" } as const;
+  if (!rally?.beckon || !beckonHandsFree(p, tick)) return;
+  const progress = (tick - rally.tick) / beckonDurationTicks;
+  if (progress < 0 || progress >= 1) return;
+  return {
+    kind: "beckon",
+    lift: ease(progress / .24) * (1 - ease((progress - .69) / .31)),
+    sweep: ease((progress - .24) / .39),
+  } as const;
+}
+
+export type CoopGesture = NonNullable<ReturnType<typeof coopGesture>>;

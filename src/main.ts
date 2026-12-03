@@ -1574,6 +1574,7 @@ function frame(now: number) {
       !coopMode && params.has("overview"),
       !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson) : undefined,
       coopMode ? coopSalutes : undefined,
+      coopMode ? coopRallies : undefined,
     );
     updateTrainingMarker();
     if (coopHud) {
@@ -1589,7 +1590,7 @@ function frame(now: number) {
         !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
       coopHud.draw(renderer, player, showMarkers && coopConnected[other] ? game.players[other] : undefined,
         game.tick - 1 + alpha, coopSalutes[other]);
-      coopHud.drawRally(renderer, player, showMarkers && hearSignal ? coopRallies[other] : null);
+      coopHud.drawRally(renderer, player, showMarkers && hearSignal ? coopRallies[other] : null, game.tick - 1 + alpha);
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
     }
     battlePerformance.end("presentation",drawStart);
@@ -1834,7 +1835,7 @@ try {
       players: game.players.map(({ id, x, z, yaw, hp, ammo, loadout, reloadAt }) =>
         ({ id, x, z, yaw, hp, ammo, loadout, reloadAt })),
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
-      saluteHands: renderer.reviewSaluteHands(),
+      gestureHands: renderer.reviewGestureHands(),
       coopVoicesPlayed: audio?.stats.byKind.voice ?? 0,
       rallies: coopRallies,
     },

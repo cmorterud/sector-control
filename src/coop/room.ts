@@ -3,7 +3,7 @@ import type { Loadout } from "../loadouts";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
 import { coopSeats, coopTickRate, rallyCooldownTicks, rallyVisibleTicks, saluteCooldownTicks, snapshotTicks,
   type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
-import { saluteActive, saluteHandsFree } from "./salute";
+import { beckonDurationTicks, beckonHandsFree, saluteActive, saluteHandsFree } from "./salute";
 import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
 const inputExpiresMs = 500;
@@ -52,16 +52,18 @@ export class CoopRoom {
         continue;
       }
       const entry = state.pending.shift();
-      const tick = this.game.tick;
+      const tick = this.game.tick, player = this.game.players[seat];
       let command: Command;
       if (entry) {
         state.applied = entry.sequence;
         command = entry.command;
-        const player = this.game.players[seat], lastRally = this.rallies[seat];
+        const lastRally = this.rallies[seat];
         if (entry.rally && player.hp > 0 && !command.redeploy &&
             (!lastRally || tick - lastRally.tick >= rallyCooldownTicks)) {
           const { x, y, z } = player;
-          this.rallies[seat] = { tick, at: { x, y, z } };
+          const point: RallyPoint = { tick, at: { x, y, z } };
+          if (beckonHandsFree(player, tick, command)) point.beckon = true;
+          this.rallies[seat] = point;
         }
         if (entry.salute && tick - this.salutes[seat] >= saluteCooldownTicks &&
             saluteHandsFree(player, tick) &&
@@ -71,7 +73,11 @@ export class CoopRoom {
         const { x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact } = state.last;
         command = { ...idle(), x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact };
       }
-      if (saluteActive(this.salutes[seat], tick)) command = { ...command, aim: false, fire: false };
+      const rally = this.rallies[seat];
+      const saluting = saluteActive(this.salutes[seat], tick);
+      if (rally?.beckon && (tick - rally.tick >= beckonDurationTicks || saluting || !beckonHandsFree(player, tick, command)))
+        this.rallies[seat] = { tick: rally.tick, at: rally.at };
+      if (saluting) command = { ...command, aim: false, fire: false };
       if (entry) state.last = command;
       commands.set(seat, command);
     }
