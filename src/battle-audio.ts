@@ -1,14 +1,13 @@
 import { shotVoice, mechanicalVoice } from "./weapon-sound";
 import { publicAsset } from "./public-assets";
-import { voiceLines, type VoiceLine } from "./soldier-chatter";
-import type { SoundCue } from "./battlefield";
+import type { CoopVoiceLine, SoundCue } from "./battlefield";
 import { treeFallTime } from "./environment-effects";
 import { forestVoice } from "./forest-sound";
 import type { V3 } from "./simulation";
 import { shellVoices } from "./shell-sound";
 import type { FortAcoustics } from "./fort-acoustics";
 
-// Local synthesized effects and bundled voice clips; no microphone or speech service.
+// Local synthesized effects and two bundled wordless co-op calls; no microphone or speech service.
 export class BattleAudio {
   readonly context: AudioContext;
   readonly capture: MediaStreamAudioDestinationNode;
@@ -19,9 +18,7 @@ export class BattleAudio {
   private voices = new Map<() => void, number>();
   private running = false;
   private speech = new Map<string, () => void>();
-  private voicesEnabled = true;
   private speechBuffers = new Map<string, AudioBuffer>();
-  private speechLoading?: Promise<void>;
   private coopSpeechLoading?: Promise<void>;
   private fort?: { send: GainNode; passage: GainNode; cistern: GainNode; wind: GainNode; mix: FortAcoustics };
   stats = {
@@ -104,15 +101,11 @@ export class BattleAudio {
   // bus, and whether the battle is running.
   get bus(): AudioNode { return this.world; }
   get live() { return this.running; }
-  prepareVoices() {
-    this.speechLoading ??= Promise.all(voiceLines.map(line => this.loadVoice(line))).then(() => {});
-    return this.speechLoading;
-  }
   prepareCoopVoices() {
     this.coopSpeechLoading ??= Promise.all([this.loadVoice("hold-line"), this.loadVoice("on-me")]).then(() => {});
     return this.coopSpeechLoading;
   }
-  private async loadVoice(line: VoiceLine) {
+  private async loadVoice(line: CoopVoiceLine) {
     await Promise.all([0, 1].map(async variant => {
       const key = `${line}-${variant}`;
       try {
@@ -122,10 +115,6 @@ export class BattleAudio {
         /* Missing speech must not interrupt the game or replay late. */
       }
     }));
-  }
-  chatter(enabled: boolean) {
-    this.voicesEnabled = enabled;
-    if (!enabled) for (const stop of this.speech.values()) stop();
   }
   volume(value: number) {
     this.master.gain.setTargetAtTime(
@@ -246,10 +235,10 @@ export class BattleAudio {
     const speech = cue.kind === "voice";
     const voiceVariant = Math.abs(cue.seed) % 2;
     // The two player voices can overlap when a teammate answers immediately.
-    const channel = cue.line === "hold-line" || cue.line === "on-me" ? `coop-${voiceVariant}` : "chatter";
+    const channel = `coop-${voiceVariant}`;
     const background = ["forestWind","forestCreak","distantBattle","wireWind","distantGun","crow"].includes(cue.kind);
     const forest = forestVoice(cue.kind);
-    if (speech && (!this.voicesEnabled || this.speech.has(channel))) return;
+    if (speech && this.speech.has(channel)) return;
     const spoken = speech
       ? this.speechBuffers.get(`${cue.line}-${voiceVariant}`)
       : undefined;

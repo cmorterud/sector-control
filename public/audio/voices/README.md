@@ -1,27 +1,16 @@
-# Soldier voice prototype
+# Co-op calls
 
-Six locally authored speech clips, two variants of each line:
+Four wordless clips, one take per player seat for each co-op signal:
 
-- Incoming! Get down!
-- Grenade!
-- Smoke out!
+- `hold-line-0.wav`, `hold-line-1.wav`: the “Hold the line!” salute, a short chest grunt on the fist raise.
+- `on-me-0.wav`, `on-me-1.wav`: the “On me!” regroup call, a two-note finger whistle.
 
-Generated on macOS with the installed Daniel and Eddy (English UK) synthesizer voices, then trimmed, filtered, leveled and converted to mono 22.05 kHz PCM WAV. These are synthetic placeholder performances. No microphone recordings, runtime speech synthesis, or third-party speech service is used. Assets are served with the game, cached and mixed through its normal spatial audio output and recorder.
+Seat 0 has the lighter voice and higher whistle, seat 1 the deeper voice and lower whistle. The clips are mono 22.05 kHz 16-bit PCM WAV, synthesized locally from seeded sources with no speech engine, microphone recording or speech service. The game serves them as ordinary assets through its spatial audio mix.
 
-Optional regeneration on a Mac with those voices and ffmpeg installed:
+Optional regeneration (Python 3 and NumPy):
 
 ```sh
-python3 tools/generate-voices.py
+python3 tools/generate-coop-calls.py
 ```
 
 Normal builds and CI use the checked-in WAV files and do not run that script.
-
-The co-op salute uses two separately synthesized “Hold the line!” takes, one
-per player seat. The tracks use the Flite `awb` and `rms` voices and are edited
-for the short fist-raise gesture. Regenerate them with an FFmpeg build that
-includes libflite.
-
-```sh
-python3 tools/generate-voices.py --salute
-python3 tools/generate-voices.py --on-me
-```

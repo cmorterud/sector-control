@@ -6,7 +6,6 @@ import { groundField, villageRoad } from "./ground-surface";
 import { treeHasCrown } from "./vegetation";
 import { inFortRect } from "./fort-vaux-map";
 import { fortAcoustics } from "./fort-acoustics";
-import type { CoopVoiceLine, VoiceLine } from "./soldier-chatter";
 import { batteryPath, ballisticPath, closestApproach, mortarSound, overheadPass, shellVoices, type PathPoint, type ShellSound } from "./shell-sound";
 import { dist, hillHeight,
   baseGroundHeight,
@@ -63,6 +62,8 @@ export type SoundKind =
   | "distantGun"
   | "crow"
   | "voice";
+// The two wordless co-op calls: the salute grunt and the "On me" whistle.
+export type CoopVoiceLine = "hold-line" | "on-me";
 export type SoundCue = {
   kind: SoundKind;
   at: V3;
@@ -71,7 +72,7 @@ export type SoundCue = {
   occluded?: boolean;
   distance: number;
   seed: number;
-  line?: VoiceLine;
+  line?: CoopVoiceLine;
   weaponId?: string;
   action?: string;
   // Seconds after now; a spent case lands a moment after its shot.
@@ -195,7 +196,7 @@ export class BattlefieldFeedback {
     kind: SoundKind;
     distance: number;
     occluded: boolean;
-    line?: VoiceLine;
+    line?: CoopVoiceLine;
   }[] = [];
   constructor(private play: (cue: SoundCue) => void) {}
   reset(g: Game) {
@@ -229,7 +230,7 @@ export class BattlefieldFeedback {
     local = false,
     occlusion = true,
     seed = g.tick,
-    line?: VoiceLine,
+    line?: CoopVoiceLine,
     weapon?: {weaponId?:string;action?:string;delay?:number;shell?:ShellSound;path?:PathPoint[]},
   ) {
     const p = g.localPlayer;
