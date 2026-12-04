@@ -52,6 +52,8 @@ jobs:
           BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BUILD_PR: ${{ github.event.pull_request.number }}
           VITE_COOP_URL: ${{ github.event_name != 'pull_request' && vars.VITE_COOP_URL || '' }}
+          # Play counts (src/analytics.ts): only the production site reports to GoatCounter.
+          VITE_GOATCOUNTER_CODE: ${{ github.event_name != 'pull_request' && vars.VITE_GOATCOUNTER_CODE || '' }}
         run: npm run build -- --base "$PAGES_BASE_PATH"
 
       - name: Play a local co-op round in two browsers
