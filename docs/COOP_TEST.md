@@ -11,12 +11,13 @@ Open [the local Fort Vaux room](http://127.0.0.1:5173/?coop=fort-test) in a desk
 
 Escape opens a local menu while the match continues. A connection drop clears that player's input immediately. The seat stays reserved for 30 seconds while the match continues, and the browser automatically tries to rejoin. You can also reload the same tab and click **Join test match** within that window. **Leave test room** ends the round immediately. After 30 seconds without a return the round also ends.
 
-Both players can hear the salute on the fist raise. Each seat has a distinct
-voice. Your partner's call comes from their position, softens behind cover and
+Both players can hear the salute on the fist raise as a short wordless grunt.
+Each seat has a distinct voice. Your partner's call comes from their position, softens behind cover and
 fades out between 24 and 32 metres. The text and marker still show the salute
 and its answer when you are out of earshot.
 
-Press **J** to call “On me!” Your partner gets a green diamond and distance
+Press **J** to call “On me!” with a two-note finger whistle, higher for the
+first seat and lower for the second. Your partner gets a green diamond and distance
 to the spot where you called for eight seconds. It pulses once and stays there if you move. With your hands free, your
 soldier beckons. Weapon actions take priority and the call still goes through.
 Each player can place a new marker every five seconds. Rebind **On me** in

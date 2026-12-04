@@ -187,4 +187,4 @@ This is a prototype. Tests cover the simulation extensively, but rendered perfor
 
 ## License
 
-[GPL-3.0](LICENSE). The synthetic voice clips in `public/audio/voices/` and the contributed landmark models in `public/models/` are covered by the same license.
+[GPL-3.0](LICENSE). The synthesized co-op call clips in `public/audio/voices/` and the contributed landmark models in `public/models/` are covered by the same license.

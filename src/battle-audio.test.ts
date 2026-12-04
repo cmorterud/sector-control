@@ -1,6 +1,7 @@
 import { it, expect, vi, afterEach } from "vitest";
 import { BattleAudio } from "./battle-audio";
 import type { SoundCue } from "./battlefield";
+import { readFileSync } from "node:fs";
 class Param {
   value = 0;
   ramps: { value: number; time: number }[] = [];
@@ -271,36 +272,7 @@ it("uses unpitched explosion layers and guarantees a blast voice when rifle chat
   expect(a.stats.peakVoices).toBe(40);
 });
 
-it("loads bundled speech once, spatializes one voice at a time and cancels it on pause or mute", async () => {
-  const fetch = vi.fn(async () => ({
-    ok: true,
-    arrayBuffer: async () => new ArrayBuffer(16),
-  }));
-  vi.stubGlobal("fetch", fetch);
-  const { a, c } = setup();
-  await a.prepareVoices();
-  expect(fetch).toHaveBeenCalledTimes(6);
-  const spoken = { ...cue, kind: "voice" as const, line: "incoming" as const };
-  a.play(spoken);
-  expect(a.stats.byKind.voice).toBe(1);
-  expect(c.oscillators).toBe(0);
-  a.play(spoken);
-  expect(a.stats.byKind.voice).toBe(1);
-  expect(c.nodes.some((n) => n.positionX.value === 10)).toBe(true);
-  a.chatter(false);
-  a.play(spoken);
-  expect(a.stats.byKind.voice).toBe(1);
-  a.chatter(true);
-  a.play(spoken);
-  expect(a.stats.byKind.voice).toBe(2);
-  a.pause();
-  expect(c.nodes.filter((n) => n.onended !== null)).toHaveLength(0);
-  a.resume();
-  a.reset();
-  await a.prepareVoices();
-  expect(fetch).toHaveBeenCalledTimes(6);
-});
-it("drops unavailable speech without disrupting effects or replaying stale calls after loading", async () => {
+it("drops an unavailable co-op call without disrupting effects or replaying it after loading", async () => {
   let release: ((v: {
     ok: boolean;
     arrayBuffer: () => Promise<ArrayBuffer>;
@@ -310,8 +282,8 @@ it("drops unavailable speech without disrupting effects or replaying stale calls
     vi.fn(() => new Promise((resolve) => release.push(resolve))),
   );
   const { a } = setup(),
-    pending = a.prepareVoices();
-  a.play({ ...cue, kind: "voice", line: "smoke" });
+    pending = a.prepareCoopVoices();
+  a.play({ ...cue, kind: "voice", line: "on-me" });
   expect(a.stats.voiceMissing).toBe(1);
   a.play(cue);
   expect(a.stats.byKind.rifle).toBe(1);
@@ -321,8 +293,28 @@ it("drops unavailable speech without disrupting effects or replaying stale calls
   await pending;
   expect(a.stats.byKind.voice ?? 0).toBe(0);
   a.resume();
-  a.play({ ...cue, kind: "voice", line: "smoke" });
+  a.play({ ...cue, kind: "voice", line: "on-me" });
   expect(a.stats.byKind.voice).toBe(1);
+});
+it("ships the wordless co-op calls as short, non-silent mono PCM clips", () => {
+  for (const line of ["hold-line", "on-me"])
+    for (const seat of [0, 1]) {
+      const bytes = readFileSync(new URL(`../public/audio/voices/${line}-${seat}.wav`, import.meta.url));
+      expect(bytes.toString("ascii", 0, 4)).toBe("RIFF");
+      expect(bytes.toString("ascii", 8, 12)).toBe("WAVE");
+      const fmt = bytes.indexOf("fmt "), data = bytes.indexOf("data");
+      expect(bytes.readUInt16LE(fmt + 8)).toBe(1);
+      expect(bytes.readUInt16LE(fmt + 10)).toBe(1);
+      expect(bytes.readUInt32LE(fmt + 12)).toBe(22050);
+      expect(bytes.readUInt16LE(fmt + 22)).toBe(16);
+      const n = bytes.readUInt32LE(data + 4);
+      // A call stays under a second so it fits the gesture.
+      expect(n / 2 / 22050).toBeGreaterThan(0.2);
+      expect(n / 2 / 22050).toBeLessThan(1);
+      let energy = 0;
+      for (let i = data + 8; i < data + 8 + n; i += 2) energy += bytes.readInt16LE(i) ** 2;
+      expect(Math.sqrt(energy / (n / 2))).toBeGreaterThan(1000);
+    }
 });
 it("loads the co-op voice takes and lets the other player answer during playback", async () => {
   const fetch = vi.fn(async (_url: string) => ({
