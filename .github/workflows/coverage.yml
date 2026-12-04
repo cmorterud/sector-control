@@ -1,0 +1,104 @@
+name: Test coverage
+
+# Measures coverage of main for the README badge. It is separate from CI and
+# never gates a PR: V8 coverage makes the heavy bot-battle tests about four
+# times slower on runners, so the suite runs here in more shards with a longer
+# budget. CI's own test shards remain the pass/fail check.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # Also check changes to the coverage setup itself.
+  pull_request:
+    paths:
+      - '.github/workflows/coverage.yml'
+      - 'tools/coverage-badge.mjs'
+      - 'vitest.config.ts'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Coverage shard (${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      # A test that only misses its time limit under coverage still ran its
+      # code, so it still counts. Flag failures here without failing the run;
+      # CI's uninstrumented shards decide whether tests pass.
+      - name: Run the tests with coverage
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          npx vitest run --maxWorkers=1 --shard="$SHARD/6" --coverage --coverage.reportOnFailure \
+            --reporter=default --reporter=blob --outputFile.blob="playtest-artifacts/vitest-blobs/blob-$SHARD.json" \
+            || echo "::warning::Some tests failed under coverage in shard $SHARD (CI's own test run is the pass/fail check)"
+          test -f "playtest-artifacts/vitest-blobs/blob-$SHARD.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vitest-blob-${{ matrix.shard }}
+          path: playtest-artifacts/vitest-blobs/
+          retention-days: 1
+          if-no-files-found: error
+
+  merge:
+    name: Merge coverage and write badge
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Download every shard's results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: vitest-blob-*
+          path: playtest-artifacts/vitest-blobs
+          merge-multiple: true
+      - name: Merge coverage across shards
+        run: |
+          npx vitest run --merge-reports=playtest-artifacts/vitest-blobs --coverage --coverage.reportOnFailure --reporter=dot || true
+          test -f playtest-artifacts/coverage/coverage-summary.json
+      # The Pages deploy publishes the newest badge at badges/coverage.json.
+      - name: Write coverage badge and summary
+        run: node tools/coverage-badge.mjs playtest-artifacts/coverage/coverage-summary.json playtest-artifacts/coverage-badge/coverage.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-badge
+          path: playtest-artifacts/coverage-badge/coverage.json
+          retention-days: 30
+          if-no-files-found: error
+      - name: Save HTML coverage report
+        id: report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: playtest-artifacts/coverage/
+          retention-days: 14
+      - name: Link HTML coverage report
+        env:
+          ARTIFACT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: printf '[Download the line-by-line coverage report](%s) and open `index.html`.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"

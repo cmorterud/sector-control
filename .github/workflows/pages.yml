@@ -75,6 +75,26 @@ jobs:
           path: playtest-artifacts/pages-incoming
           run-id: ${{ steps.context.outputs.run }}
           github-token: ${{ github.token }}
+      # Production only: carry the newest finished coverage of main (Test
+      # coverage workflow). Without one, publishing keeps the live badge.
+      - name: Find the newest coverage badge of main
+        id: coverage
+        if: steps.context.outputs.publish == 'true' && steps.context.outputs.run != '' && steps.context.outputs.pr == ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/coverage.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: Download coverage badge
+        if: steps.coverage.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-badge
+          path: playtest-artifacts/pages-coverage
+          run-id: ${{ steps.coverage.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Preserve production and other previews; prune closed PRs
         if: steps.context.outputs.publish == 'true'
         env:
