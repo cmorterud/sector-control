@@ -3,6 +3,7 @@ import { applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
 import { coopSeats, roomPattern, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { CoopVoices } from "./coop/salute";
+import { countEvent, eventName } from "./analytics";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
 import { heatRules, ventSeconds, type BarrelHeat } from "./weapon-heat";
@@ -519,7 +520,17 @@ function start(arrival?: TrainingArrival) {
   );
   game.selectLoadout(game.localPlayer, chosenLoadout);
   training?.begin(game,arrival);
+  countStart();
   presentMatch(operationStart, walkingKeys);
+}
+// Play counts (src/analytics.ts): each deployed battle, and each training
+// lesson once per visit, since lessons restart on every retry.
+const countedLessons = new Set<string>();
+function countStart() {
+  if (training) {
+    if (!countedLessons.has(training.id)) countEvent(eventName("training", training.id));
+    countedLessons.add(training.id);
+  } else countEvent(eventName("match", map.id, gameMode));
 }
 function presentMatch(operationStart: number | undefined, walkingKeys: readonly string[]) {
   lives = training ? [] : [soldierIdentity(map, game.localPlayer.team, recordSeed + matchSerial++, 0)];
@@ -593,6 +604,7 @@ function joinCoop() {
   }
   primary.disabled = true;
   kit.disabled = true;
+  countEvent("coop/join");
   status.textContent = "Connecting to the test room…";
   audio ??= new BattleAudio();
   void audio.prepareCoopVoices();
@@ -955,6 +967,7 @@ function handle(e: Event) {
     document.exitPointerLock();
     const result =
       e.winner === "draw" ? "Draw" : e.winner === "blue" ? "Victory" : "Defeat";
+    if (!training) countEvent(eventName("finish", map.id, gameMode, result));
     const reason = offensiveEndReason(game) || reinforcementEndReason(game, teamName);
     menu(
       result,
