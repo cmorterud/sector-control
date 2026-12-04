@@ -75,6 +75,17 @@ jobs:
           path: playtest-artifacts/pages-incoming
           run-id: ${{ steps.context.outputs.run }}
           github-token: ${{ github.token }}
+      # Production only. Runs from before coverage existed have no badge;
+      # publishing keeps the live badge then.
+      - name: Download coverage badge from the validated CI run
+        if: steps.context.outputs.publish == 'true' && steps.context.outputs.run != '' && steps.context.outputs.pr == ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-badge
+          path: playtest-artifacts/pages-coverage
+          run-id: ${{ steps.context.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Preserve production and other previews; prune closed PRs
         if: steps.context.outputs.publish == 'true'
         env:

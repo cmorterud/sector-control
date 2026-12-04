@@ -85,10 +85,60 @@ jobs:
           node-version: "26"
           cache: npm
       - run: npm ci
+      # Each shard also records coverage in a blob report; the coverage job merges all three.
       - name: Run simulation and regression tests
         env:
           SHARD: ${{ matrix.shard }}
-        run: npm test -- --maxWorkers=1 --shard="$SHARD/3"
+        run: npm test -- --maxWorkers=1 --shard="$SHARD/3" --coverage --reporter=default --reporter=blob --outputFile.blob="playtest-artifacts/vitest-blobs/blob-$SHARD.json"
+      - name: Save shard results for the coverage merge
+        uses: actions/upload-artifact@v7
+        with:
+          name: vitest-blob-${{ matrix.shard }}
+          path: playtest-artifacts/vitest-blobs/
+          retention-days: 1
+          if-no-files-found: error
+
+  coverage:
+    name: Coverage (all shards)
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Download every shard's results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: vitest-blob-*
+          path: playtest-artifacts/vitest-blobs
+          merge-multiple: true
+      - name: Merge coverage across shards
+        run: npx vitest run --merge-reports=playtest-artifacts/vitest-blobs --coverage --reporter=dot
+      # The Pages deploy publishes main's badge at badges/coverage.json for the README.
+      - name: Write coverage badge and summary
+        run: node tools/coverage-badge.mjs playtest-artifacts/coverage/coverage-summary.json playtest-artifacts/coverage-badge/coverage.json
+      - name: Save coverage badge
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-badge
+          path: playtest-artifacts/coverage-badge/coverage.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Save HTML coverage report
+        id: report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: playtest-artifacts/coverage/
+          retention-days: 14
+      - name: Link HTML coverage report
+        env:
+          ARTIFACT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: printf '[Download the line-by-line coverage report](%s) and open `index.html`.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
 
   render:
     name: render (${{ matrix.group }})
@@ -153,13 +203,14 @@ jobs:
 
   pr-ready:
     if: always()
-    needs: [build, tests, render]
+    needs: [build, tests, coverage, render]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
-      - name: Require the build, every test shard and every rendered check
+      - name: Require the build, every test shard, merged coverage and every rendered check
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.tests.result }}
+          COVERAGE_RESULT: ${{ needs.coverage.result }}
           RENDER_RESULT: ${{ needs.render.result }}
-        run: test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success && test "$RENDER_RESULT" = success
+        run: test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success && test "$COVERAGE_RESULT" = success && test "$RENDER_RESULT" = success

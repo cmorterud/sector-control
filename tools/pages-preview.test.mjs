@@ -4,7 +4,7 @@ import {mkdtemp, mkdir, writeFile, readFile, rm, symlink, link} from 'node:fs/pr
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {basePath, safePath, staticFiles, gitHash, stamp, validateBuild, isCurrentPR, replaceBuild, verifyPublished, readPublishedManifest, awaitPublishedManifest, resolveContext, stageSite, reportPreview} from './pages-preview.mjs';
+import {basePath, safePath, staticFiles, gitHash, stamp, validateBuild, isCurrentPR, replaceBuild, verifyPublished, readPublishedManifest, awaitPublishedManifest, resolveContext, stageSite, reportPreview, coverageBadge, coverageBadgePath} from './pages-preview.mjs';
 
 const repository = 'cmorterud/sector-control', head = 'a'.repeat(40), source = 'b'.repeat(40);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -331,4 +331,64 @@ test('a lagging Pages edge is retried with fresh URLs, but a different publicati
   asked = 0;
   await assert.rejects(awaitPublishedManifest('http://example.com/x', expected, {...options, fetcher: replaced}), /Invalid verification target/);
   assert.equal(asked, 0);
+});
+
+test('coverage badges are accepted only in the exact endpoint shape and republished canonically', () => {
+  const good = {schemaVersion: 1, label: 'coverage', message: '73.4%', color: 'yellowgreen'};
+  assert.deepEqual(JSON.parse(coverageBadge(Buffer.from(JSON.stringify({color: 'yellowgreen', message: '73.4%', label: 'coverage', schemaVersion: 1})))), good);
+  for (const message of ['100%', '0%', '9.9%']) assert.ok(coverageBadge(Buffer.from(JSON.stringify({...good, message}))));
+  for (const bad of [{...good, message: '101%'}, {...good, message: '73.45%'}, {...good, message: '<svg onload=x>'}, {...good, color: 'url(#x)'},
+    {...good, label: 'tests'}, {...good, schemaVersion: 2}, {...good, logoSvg: '<svg/>'}, [good], null]) {
+    assert.throws(() => coverageBadge(Buffer.from(JSON.stringify(bad))), /Invalid coverage badge/, JSON.stringify(bad));
+  }
+  assert.throws(() => coverageBadge(Buffer.from('not json')), /Invalid coverage badge/);
+});
+
+test('a production publication carries its coverage badge, or keeps the live one when its run has none', async () => {
+  for (const withBadge of [true, false]) {
+    await temporary(async root => {
+      const cwd = process.cwd(), oldFetch = globalThis.fetch;
+      const envKeys = ['GITHUB_REPOSITORY', 'GH_TOKEN', 'GITHUB_STEP_SUMMARY'];
+      const env = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+      const oldBadge = Buffer.from('{"schemaVersion":1,"label":"coverage","message":"50%","color":"orange"}\n');
+      const existing = new Map([['index.html', Buffer.from('old production')], [coverageBadgePath, oldBadge], ['pr-preview/pr-7/index.html', Buffer.from('preview')]]);
+      const blobs = new Map([...existing.values()].map(bytes => [gitHash(bytes), bytes]));
+      try {
+        process.chdir(root); process.env.GITHUB_REPOSITORY = repository; process.env.GH_TOKEN = 'fake-test-token';
+        process.env.GITHUB_STEP_SUMMARY = join(root, 'summary.md');
+        await mkdir('playtest-artifacts/pages-incoming', {recursive: true});
+        await writeFile('playtest-artifacts/pages-incoming/index.html', '<script src="/sector-control/assets/main.js"></script>');
+        const files = await staticFiles('playtest-artifacts/pages-incoming');
+        const build = {...manifest(), pr: 0, base: '/sector-control/', files: Object.fromEntries([...files].map(([path, file]) => [path, hash(file.bytes)]))};
+        await writeFile('playtest-artifacts/pages-incoming/revision.json', JSON.stringify(build));
+        await writeFile('playtest-artifacts/pages-context.json', JSON.stringify({...context(), pr: 0, cleanup: false}));
+        if (withBadge) {
+          await mkdir('playtest-artifacts/pages-coverage', {recursive: true});
+          await writeFile('playtest-artifacts/pages-coverage/coverage.json', JSON.stringify({color: 'yellow', message: '64.2%', label: 'coverage', schemaVersion: 1}, null, 2));
+        }
+        globalThis.fetch = async (url, options) => {
+          const path = String(url).split(`/repos/${repository}/`)[1], body = options.body && JSON.parse(options.body);
+          let data;
+          if (path === 'git/ref/heads/pages-content') data = {object: {sha: source}};
+          else if (path === 'git/ref/heads/main') data = {object: {sha: head}};
+          else if (path === `git/commits/${source}`) data = {tree: {sha: head}};
+          else if (path === `git/trees/${head}?recursive=1`) data = {truncated: false, tree: [...existing].map(([path, bytes]) => ({path, type: 'blob', mode: '100644', size: bytes.length, sha: gitHash(bytes)}))};
+          else if (path.startsWith('pulls/')) data = {number: 7, state: 'open', head: {sha: head, repo: {full_name: repository}}, base: {ref: 'main', repo: {full_name: repository}}};
+          else if (path.startsWith('git/blobs/')) data = {encoding: 'base64', content: blobs.get(path.slice('git/blobs/'.length)).toString('base64')};
+          else if (path === 'git/blobs') data = {sha: gitHash(Buffer.from(body.content, 'base64'))};
+          else if (path === 'git/trees' || path === 'git/commits') data = {sha: head};
+          else if (path === 'git/refs/heads/pages-content') data = {};
+          else throw Error(`Unexpected API request: ${options.method} ${path}`);
+          return new Response(JSON.stringify(data));
+        };
+        await stageSite();
+        const published = JSON.parse(await readFile(`playtest-artifacts/pages-site/${coverageBadgePath}`, 'utf8'));
+        assert.equal(published.message, withBadge ? '64.2%' : '50%');
+        assert.equal(await readFile('playtest-artifacts/pages-site/pr-preview/pr-7/index.html', 'utf8'), 'preview');
+      } finally {
+        globalThis.fetch = oldFetch; process.chdir(cwd);
+        for (const key of envKeys) if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+      }
+    });
+  }
 });

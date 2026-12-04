@@ -10,6 +10,8 @@ export const stateBranch = 'pages-content';
 const contextFile = 'playtest-artifacts/pages-context.json';
 const siteDir = 'playtest-artifacts/pages-site';
 const incomingDir = 'playtest-artifacts/pages-incoming';
+const coverageIncoming = 'playtest-artifacts/pages-coverage/coverage.json';
+export const coverageBadgePath = 'badges/coverage.json';
 const shaPattern = /^[a-f0-9]{40}$/;
 const marker = '<!-- sector-control-pr-preview -->';
 const maxSiteBytes = 512 * 1024 * 1024;
@@ -101,6 +103,34 @@ export function replaceBuild(existing, incoming, pr, previousAssets = []) {
   }
   if (!next.has('index.html')) throw Error('Publish production from main before creating previews');
   return next;
+}
+
+// The README's coverage badge reads this shields.io endpoint from production.
+// It is CI output, so accept only the exact shape tools/coverage-badge.mjs
+// writes and republish a canonical copy, never the artifact's own bytes.
+export function coverageBadge(bytes) {
+  let badge;
+  try { badge = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { throw Error('Invalid coverage badge'); }
+  const colors = ['red', 'orange', 'yellow', 'yellowgreen', 'green', 'brightgreen'];
+  if (!badge || typeof badge !== 'object' || Array.isArray(badge) ||
+      Object.keys(badge).sort().join() !== 'color,label,message,schemaVersion' ||
+      badge.schemaVersion !== 1 || badge.label !== 'coverage' || !colors.includes(badge.color) ||
+      typeof badge.message !== 'string' || !/^(100|[1-9]?\d)(\.\d)?%$/.test(badge.message) || parseFloat(badge.message) > 100) {
+    throw Error('Invalid coverage badge');
+  }
+  return Buffer.from(JSON.stringify({schemaVersion: 1, label: 'coverage', message: badge.message, color: badge.color}) + '\n');
+}
+
+// Production publications carry the merged coverage of their CI run. A run
+// without it (an older run published again) keeps the badge already live.
+async function withCoverageBadge(files, previous) {
+  let bytes = null;
+  try { bytes = await readFile(coverageIncoming); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (bytes) {
+    const canonical = coverageBadge(bytes);
+    files.set(coverageBadgePath, {bytes: canonical, sha: gitHash(canonical)});
+  } else if (previous.has(coverageBadgePath)) files.set(coverageBadgePath, previous.get(coverageBadgePath));
+  return files;
 }
 
 function repositoryName() {
@@ -250,6 +280,7 @@ export async function stageSite() {
     const html = incoming.get('index.html')?.bytes.toString() ?? '';
     if (!html.includes(`src="${manifest.base}assets/`)) throw Error('Build uses the wrong asset base');
     files = replaceBuild(files, incoming, context.pr, await previousBuildFiles(files, context.pr));
+    if (!context.pr) files = await withCoverageBadge(files, previous.files);
   }
   if (!files.has('index.html')) throw Error('No production build to publish; run CI on main first');
   await rm(siteDir, {recursive: true, force: true}); await mkdir(siteDir, {recursive: true});

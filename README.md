@@ -9,6 +9,7 @@ Free, no install, no sign-in.</p>
 </p>
 <p align="center">
   <a href="https://github.com/cmorterud/sector-control/actions/workflows/ci.yml"><img alt="Build, test, render and publish" src="https://github.com/cmorterud/sector-control/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/cmorterud/sector-control/actions/workflows/ci.yml?query=branch%3Amain"><img alt="Test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fcodymorterud.com%2Fsector-control%2Fbadges%2Fcoverage.json"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
   <img alt="Built with TypeScript and PlayCanvas" src="https://img.shields.io/badge/built%20with-TypeScript%20%C2%B7%20PlayCanvas-3178c6">
 </p>
@@ -133,6 +134,7 @@ Open the printed localhost URL. Other scripts:
 
 ```sh
 npm run check    # type-check and run the tests
+npm run coverage # run the tests with a coverage report in playtest-artifacts/coverage
 npm run build    # type-check and build to dist/
 npm run preview  # serve the production build
 ```
