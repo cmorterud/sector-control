@@ -5,6 +5,7 @@
 // Bots only use what their team could know: what a member saw or heard, where
 // fire came from, and public flag state. No hidden enemy position is read.
 import { dist, walkSegment, type Box, type Vec } from "./map";
+import { insideCrushZone, kitCrushZone, kitFall, type KitFall } from "./kit-fall";
 import { angleDelta, semiAutoIntent, turnToward } from "./awareness";
 import { flagContains } from "./domination";
 import { objectiveOpen } from "./offensive";
@@ -196,19 +197,29 @@ export function kitBuildingAt(g: Game, at: Vec) {
 export const buildingUnsafe = (g: Game, id: string | undefined) =>
   !!id && (g.tactics?.unsafe[id] ?? 0) > g.tick;
 
-const failingCache = new WeakMap<Game, { key: string; boxes: Box[] }>();
-function failingBoxes(g: Game): Box[] {
+type FallZone = { box: Box; fall: KitFall; zone: NonNullable<ReturnType<typeof kitCrushZone>> };
+const failingCache = new WeakMap<Game, { key: string; boxes: Box[]; zones: FallZone[] }>();
+function failingPieces(g: Game) {
   const failing = g.map.destruction?.failing;
   const ids = failing ? Object.keys(failing) : [];
-  if (!ids.length) return [];
+  if (!ids.length) return { boxes: [] as Box[], zones: [] as FallZone[] };
   const key = ids.join("|");
   const cached = failingCache.get(g);
-  if (cached?.key === key) return cached.boxes;
+  if (cached?.key === key) return cached;
   const wanted = new Set(ids);
   const boxes = g.map.boxes.filter((b) => b.id && wanted.has(b.id));
-  failingCache.set(g, { key, boxes });
-  return boxes;
+  // Where each tall failing wall will land (src/kit-fall.ts).
+  const zones: FallZone[] = [];
+  for (const box of boxes) {
+    if (box.architecture?.part !== "wall") continue;
+    const fall = kitFall(g.map, box), zone = kitCrushZone(fall);
+    if (zone) zones.push({ box, fall, zone });
+  }
+  const entry = { key, boxes, zones };
+  failingCache.set(g, entry);
+  return entry;
 }
+const failingBoxes = (g: Game): Box[] => failingPieces(g).boxes;
 
 // --- Per-tick bookkeeping -------------------------------------------------
 // Reads the previous tick's public events: fire from a direction, wounds
@@ -470,6 +481,22 @@ export function threatScore(g: Game, p: Soldier, q: Soldier) {
 // --- Commands ---------------------------------------------------------------
 const yawTo = (from: Vec, to: Vec) => Math.atan2(to.x - from.x, from.z - to.z);
 
+// Sprint off along the first of these directions that is clear.
+function flee(g: Game, p: Soldier, options: { x: number; z: number }[], primary: { x: number; z: number }): Command {
+  const way = options.find((d) => walkSegment(p, { x: p.x + d.x * 1.5, z: p.z + d.z * 1.5, ...(p.y > 0.5 ? { y: p.y } : {}) }, g.map)) ?? primary;
+  const c = idle();
+  c.x = way.x;
+  c.z = way.z;
+  c.sprint = true;
+  c.yaw = Math.atan2(way.x, -way.z);
+  c.pitch = 0;
+  if (p.villagePlan) p.villagePlan.until = 0;
+  p.path = [];
+  p.nextThink = Math.min(p.nextThink, g.tick + 1);
+  p.mode = "Escaping collapse";
+  return c;
+}
+
 // A bot on, under or beside a piece that is about to fall leaves at once.
 export function collapseEscape(g: Game, p: Soldier): Command | null {
   if (!g.tactics || !squadFeatures.escape || p.mantle || p.fall) return null;
@@ -486,18 +513,16 @@ export function collapseEscape(g: Game, p: Soldier): Command | null {
       oz = (p.z - b.z) / Math.max(0.1, b.d / 2);
     const primary = Math.abs(ox) > Math.abs(oz) ? { x: Math.sign(ox) || 1, z: 0 } : { x: 0, z: Math.sign(oz) || 1 };
     const options = [primary, { x: primary.z, z: primary.x }, { x: -primary.z, z: -primary.x }, { x: -primary.x, z: -primary.z }];
-    const way = options.find((d) => walkSegment(p, { x: p.x + d.x * 1.5, z: p.z + d.z * 1.5, ...(p.y > 0.5 ? { y: p.y } : {}) }, g.map)) ?? primary;
-    const c = idle();
-    c.x = way.x;
-    c.z = way.z;
-    c.sprint = true;
-    c.yaw = Math.atan2(way.x, -way.z);
-    c.pitch = 0;
-    if (p.villagePlan) p.villagePlan.until = 0;
-    p.path = [];
-    p.nextThink = Math.min(p.nextThink, g.tick + 1);
-    p.mode = "Escaping collapse";
-    return c;
+    return flee(g, p, options, primary);
+  }
+  // Out of the strip a toppling wall will land on: along the wall, to its nearer end.
+  for (const { box, fall, zone } of failingPieces(g).zones) {
+    if (!insideCrushZone(zone, p)) continue;
+    const across = { x: -fall.dir.z, z: fall.dir.x };
+    const side = (p.x - box.x) * across.x + (p.z - box.z) * across.z >= 0 ? 1 : -1;
+    const primary = { x: across.x * side, z: across.z * side };
+    const options = [primary, { x: -primary.x, z: -primary.z }, fall.dir];
+    return flee(g, p, options, primary);
   }
   return null;
 }

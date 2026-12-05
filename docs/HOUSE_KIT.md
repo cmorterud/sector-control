@@ -33,6 +33,8 @@ Reusable one-, two- and three-story buildings, assembled from shared pieces, rep
 | Hit points | By role, not material (table below). Building pieces only. |
 | Artillery | Smooth falloff instead of the 20 cm cliff. Splash can't take masonry below 25% HP. Stray shells no longer double their structural radius. |
 | Collapse | Explicit support per bay, collapse per wing, a 0.6–1.5 s warning before pieces fall, about 50 damage to anyone still underneath. |
+| Watching it fall | Through the warning a piece leans out (walls up to 4.5°, floors sag 2°) and trembles, shedding grit; then walls topple about the foot of a face (exterior walls into the street, partitions to a side fixed by their id) and floors drop tilted, landing in chunks and a dust cloud that drifts downwind (`src/kit-fall.ts`, `src/kit-collapse-view.ts`). Only the 18 failing pieces nearest the camera move; the rest fall as before. |
+| Toppling walls | A wall whose top stands 1.6 m or more above the ground deals the same 50 damage to anyone in the strip it lands on (its height plus 0.3 m per metre it falls), once per soldier per 2 s. Bots in that strip run along the wall out of it. |
 
 ## Grid and openings
 

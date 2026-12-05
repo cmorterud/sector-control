@@ -94,6 +94,7 @@ import { DebrisView } from "./debris-view";
 // Metres from the camera within which a bullet strike puffs, and leaves chips.
 export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface } from "./impact-surface";
+import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
@@ -313,6 +314,21 @@ export class Renderer implements CollisionWorld {
   // Flying and fallen chips, drawn instanced (src/debris-view.ts).
   private debris = new DebrisField(maxDebris);
   private debrisView?: DebrisView;
+  // Failing kit-building pieces leaning, falling and raising dust (src/kit-collapse-view.ts).
+  private kitCollapseView?: KitCollapseView;
+  private get kitCollapse() {
+    return this.kitCollapseView ??= new KitCollapseView({
+      root: this.app.root,
+      map: this.map,
+      wind: this.wind,
+      camera: () => this.camera.getPosition(),
+      take: (id) => this.liftDestructible(id),
+      debris: (at, kind, count, seed, options) => this.debris.spawn(at, kind, count, seed, options),
+      debrisKind: (b) => impactDebris(boxMaterial(b, this.map)) ?? "stone",
+      dustMaterial: (hex) => this.dustMaterial(hex),
+      faceCamera: (e, roll) => this.faceCamera(e, roll),
+    });
+  }
   materials = new Map<string, pc.StandardMaterial>();
   private architecturalModels?: Map<string,{surface:ArchitectureSurface;meshKey:string}[]>;
   private coastalSea?: {water:pc.StandardMaterial;foam:pc.StandardMaterial;time:number;pending:number};
@@ -989,6 +1005,8 @@ export class Renderer implements CollisionWorld {
     battlePerformance.end("terrainMesh", start);
   }
   private clearEnvironmentEffects() {
+    this.kitCollapseView?.clear();
+    this.kitCollapseView = undefined;
     for (const fall of this.fallingTrees) fall.pivot.destroy();
     this.fallingTrees = [];
     this.debris.clear();
@@ -1106,6 +1124,16 @@ export class Renderer implements CollisionWorld {
     if (!this.debrisView && this.app.graphicsDevice) this.debrisView = new DebrisView(this.app, this.app.root, maxDebris);
     this.debrisView?.draw(this.debris);
     battlePerformance.end("debris", debrisStart);
+  }
+  // Hand a standing piece's visual to the collapse view: out of its static
+  // batch (which is rebuilt without it) and out of the world's bookkeeping.
+  private liftDestructible(id: string) {
+    const root = this.objectVisuals.get(id), b = this.map.destruction?.objects[id]?.original;
+    if (!root || !b) return null;
+    for (const render of root.findComponents("render") as pc.RenderComponent[]) render.batchGroupId = -1;
+    this.queueWorldBatch(this.worldBatch(this.coverBatch, b.x, b.z));
+    this.objectVisuals.delete(id);
+    return root;
   }
   private buildDestructible(object: Destructible) {
     const b = object.original;
@@ -1639,6 +1667,16 @@ export class Renderer implements CollisionWorld {
     // Overlapping blasts share one rebuild per patch; see flushTerrainWork.
     for (const key of change.patches) this.terrainWork.add(key);
     this.groundScatter?.invalidate(change.patches);
+    // Pieces a structural collapse let go fall in view; anything else that
+    // changes a moving piece (a shell, more damage) stops it moving.
+    const view = this.kitCollapseView;
+    if (change.kind === "collapse" && this.map.buildings?.some((b) => b.kit))
+      this.kitCollapse.letGo(change.objects.filter((o) => o.stage === 2).map((o) => o.id), this.map.destruction!.tick ?? 0);
+    else if (view) for (const o of change.objects) if (view.holds(o.id)) {
+      // Rebuilt in place below; still failing, it is lifted again next frame.
+      view.release(o.id);
+      this.objectStates.delete(o.id);
+    }
     for (const changed of change.objects) {
       const object = this.map.destruction!.objects[changed.id];
       if (this.buildDestructible(object))
@@ -3122,7 +3160,11 @@ export class Renderer implements CollisionWorld {
     const key = `wind-${type}-${base}-${flutter}`;
     if (!this.kitMeshes.has(key)) {
       const geometry = type === "sphere" ? new pc.SphereGeometry() : type === "cone" ? new pc.ConeGeometry() : new pc.BoxGeometry();
-      const mesh = pc.Mesh.fromGeometry(this.app.graphicsDevice, geometry);
+      // Built stream by stream: Mesh.fromGeometry uploads a finished vertex
+      // buffer, and a stream added to it afterwards is silently dropped.
+      const mesh = new pc.Mesh(this.app.graphicsDevice);
+      mesh.setPositions(geometry.positions!); mesh.setNormals(geometry.normals!); mesh.setUvs(0, geometry.uvs!);
+      mesh.setIndices(geometry.indices!);
       mesh.setVertexStream(windSemantic, centredSway(geometry.positions!, base, flutter), 4);
       mesh.update(pc.PRIMITIVE_TRIANGLES); mesh.incRefCount(); this.kitMeshes.set(key, mesh);
     }
@@ -5328,6 +5370,7 @@ export class Renderer implements CollisionWorld {
   // Render review: throw a handful of debris of each kind from a point, and
   // report how many pieces the field holds and the view last drew.
   get debrisDrawn() { return this.debrisView?.stats.pieces ?? 0; }
+  get kitCollapseStats() { return { ...(this.kitCollapseView?.stats ?? {}), debris: this.debris.pieces.length }; }
   reviewDebris(at: V3, kinds: DebrisKind[], count: number) {
     kinds.forEach((kind, i) => this.spawnDebris({ ...at, x: at.x + (i - (kinds.length - 1) / 2) * 0.9 }, kind, count, 11 + i));
     return { pieces: this.debris.pieces.length };
@@ -6005,6 +6048,11 @@ export class Renderer implements CollisionWorld {
     this.drawSmoke(g, alpha);
     this.drawBlasts(dt);
     this.drawEnvironmentEffects(dt);
+    if (this.map.destruction?.failing || this.kitCollapseView) {
+      const collapseStart = battlePerformance.begin();
+      this.kitCollapse.update(dt, g.tick, alpha);
+      battlePerformance.end("kitCollapse", collapseStart);
+    }
     this.drawBackdrop(g, alpha);
     this.drawAtmosphere(g, alpha);
     if (this.raining && this.rainView && !overview) {
