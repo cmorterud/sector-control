@@ -556,7 +556,7 @@ function start(arrival?: TrainingArrival) {
     ),
     12345,
     training ? undefined : { difficulty },
-    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn },
+    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn, zeroHour: params.get("zerohour") !== "0" },
   );
   game.selectLoadout(game.localPlayer, chosenLoadout);
   training?.begin(game,arrival);
@@ -963,6 +963,13 @@ function handle(e: Event) {
   if (whistled) {
     callout = whistled;
     calloutUntil = performance.now() + 2600;
+  }
+  // Zero hour: whistles all along the line, a beat apart, then the roar of
+  // the men going over (wordless, as every call in the game).
+  if (e.type === "zeroHour" && e.phase === "whistle" && audio) {
+    const heard = e.at.filter((at) => dist(listener, at) < 160).sort((a, b) => dist(listener, a) - dist(listener, b));
+    heard.forEach((at, i) => window.setTimeout(() => audio && playWhistle(audio, at, 0.16 * Math.max(0.35, 1 - dist(listener, at) / 160)), 120 + i * 260 + (i % 2) * 90));
+    if (listener.team === e.team && heard.length) window.setTimeout(() => audio && playChargeYell(audio, heard[0], 8), 900);
   }
   if (e.type === "whistle" && audio && dist(listener, e.at) < 120) {
     playWhistle(audio, e.actor === game.localPlayerId ? null : e.at);

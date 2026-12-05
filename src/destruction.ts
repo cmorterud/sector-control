@@ -65,6 +65,12 @@ export const boundaryArtilleryExplosionProfile: ExplosionProfile = {
   ...artilleryExplosionProfile,
   kind: "artillery-boundary",
 };
+// Zero hour's bombardment and creeping barrage: a field gun's shell.
+export const barrageExplosionProfile: ExplosionProfile = {
+  ...artilleryExplosionProfile,
+  kind: "artillery-barrage",
+  label: "Barrage",
+};
 export const ambientArtilleryExplosionProfile: ExplosionProfile = {
   ...artilleryExplosionProfile,
   kind: "artillery-ambient",

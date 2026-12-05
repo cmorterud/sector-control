@@ -31,8 +31,10 @@ export const botProgressCases = battlefields.filter((map) => !skipped.has(map.id
 // Soldiers whose orders keep them at a post that may stand near their spawn:
 // gun and mortar crews in action, and capture the flag guards beside the
 // flag they guard. Anyone else still at the spawn is stranded.
-function atPost(g: Game, p: Game["players"][number]) {
+function atPost(g: Game, p: Game["players"][number], barrages: Set<number>) {
   if (p.mountedGun !== undefined || p.mode === "Laying mortar") return true;
+  // Gone to ground under zero hour's barrage, as a defender should.
+  if (p.artilleryEvade && barrages.has(p.artilleryEvade.mission)) return true;
   const role = g.ctf?.roles[p.id];
   const flag = role?.kind === "guard" ? g.ctf!.flags.find((f) => f.id === role.flag) : undefined;
   const at = flag && flagPosition(g, flag);
@@ -50,7 +52,11 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number) 
   const stranded: string[] = [];
   let captures = 0, takes = 0;
   const limit = botProgressRules.within * 30;
-  while (g.phase === "playing" && g.tick < seconds * 30) {
+  // Attack and defend opens with zero hour (src/zero-hour.ts): the attackers
+  // wait for the whistle, so the battle is timed from it.
+  const start = g.offensive?.zeroHour?.at ?? 0;
+  const barrages = new Set<number>();
+  while (g.phase === "playing" && g.tick < start + seconds * 30) {
     g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
     for (const e of g.events) {
       // Neutralizing counts: in attack and defend the first flags must be
@@ -58,13 +64,15 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number) 
       if (e.type === "capture" || e.type === "neutralized") captures++;
       if (e.type === "flag" && e.action === "take") takes++;
     }
+    for (const b of g.offensive?.zeroHour?.barrages ?? []) barrages.add(b.id);
+    if (g.tick < start) continue;
     for (const p of g.players) {
       if (p.hp <= 0) { lives.delete(p.id); continue; }
       let life = lives.get(p.id);
       if (!life) lives.set(p.id, life = { at: { x: p.x, z: p.z }, tick: g.tick, left: false });
       if (life.left) continue;
       if (dist(p, life.at) >= botProgressRules.leave) life.left = true;
-      else if (g.tick - life.tick === limit && !atPost(g, p))
+      else if (g.tick - life.tick === limit && !atPost(g, p, barrages))
         stranded.push(`${p.team} ${p.id} (${p.weapon}, ${p.mode}) spawned at ${life.at.x.toFixed(1)},${life.at.z.toFixed(1)}, now ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
     }
   }

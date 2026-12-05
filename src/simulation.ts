@@ -82,8 +82,10 @@ import {
   advanceArtillery,
   botArtilleryTarget,
   evadeArtillery,
+  artilleryRules,
   type ArtilleryEvade,
 } from "./artillery";
+import { advanceZeroHour, createZeroHour, zeroHourBotCommand } from "./zero-hour";
 import { insideCrushZone, kitCrushZone, kitFall } from "./kit-fall";
 import { hillHeight,
   blocked,
@@ -775,6 +777,7 @@ export type Event = { id: number; tick: number } & (
   | { type: "end"; winner: Team | "draw" }
   | import("./reinforcements").ReinforcementEvent
   | import("./offensive").OffensiveEvent
+  | import("./zero-hour").ZeroHourEvent
   | { type: "periscope"; phase: "broken"; owner: number; actor: number; at: V3 }
   | { type: "emplacement"; actor: number; phase: "deploy" | "mount" | "dismount" | "reload" | "pack" | "destroy"; owner: number }
   // Trench mortar bombs: leaving the tube, whistling down, bursting, or an
@@ -1097,6 +1100,8 @@ export class Game {
       ambientArtillery?: boolean;
       tanks?: boolean;
       rain?: boolean;
+      // Attack and defend's opening bombardment and barrages (src/zero-hour.ts); on by default.
+      zeroHour?: boolean;
     } = {},
   ) {
     this.rain = !!options.rain && supportsRain(options.map ?? industrialMap);
@@ -1133,10 +1138,20 @@ export class Game {
       contested: false,
     }));
     this.offensive = createOffensive(this.map, this.sectors);
+    this.seed = seed;
+    if (this.offensive && options.zeroHour !== false) {
+      const zero = createZeroHour(this, this.offensive.attacker);
+      if (zero) {
+        // The attack's clock starts at the whistle, and the guns are busy with
+        // the barrage until then.
+        this.offensive.zeroHour = zero;
+        this.offensive.deadline += zero.at;
+        this.artillery.readyAt = { blue: zero.at + artilleryRules.initialDelay, red: zero.at + artilleryRules.initialDelay };
+      }
+    }
     // The attack keeps its own clock; the match lasts as long as it could.
     this.duration = this.map.id === "training" ? Number.MAX_SAFE_INTEGER :
-      this.map.offensive ? offensiveDuration(this.map.offensive) + 1 : duration;
-    this.seed = seed;
+      this.map.offensive ? offensiveDuration(this.map.offensive) + 1 + (this.offensive?.zeroHour?.at ?? 0) : duration;
     for (let i = 0; i < (bots ? this.teamSize * 2 : 1); i++) {
       const team: Team = i < this.teamSize ? "blue" : "red";
       this.players.push({
@@ -1676,6 +1691,7 @@ export class Game {
     this.advanceGrenades();
     advanceBoundary(this);
     advanceGas(this, (p, n, source, team, weapon) => this.damage(p, n, source, team, { kind: "gas", weapon }));
+    advanceZeroHour(this);
     advanceArtillery(this);
     advanceFlares(this);
     advanceCtf(this);
@@ -2983,9 +2999,9 @@ export function safeBotDestination(g: Game, p: Soldier): Vec | undefined {
   return dest;
 }
 export function botCommand(g: Game, p: Soldier): Command {
-  if (!battlePerformance.enabled) return mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p)));
+  if (!battlePerformance.enabled) return zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p))));
   const start = battlePerformance.begin();
-  try { return mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p))); } finally { battlePerformance.end("bots",start); }
+  try { return zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p)))); } finally { battlePerformance.end("bots",start); }
 }
 function chooseBotCommand(g: Game, p: Soldier): Command {
   const evasion = evadeArtillery(g, p);

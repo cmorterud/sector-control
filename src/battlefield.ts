@@ -675,7 +675,7 @@ export class BattlefieldFeedback {
   private followed(g: Game, id: number) {
     const shell = g.artillery.shells.find((s) => s.id === id);
     if (!shell || shell.boundary || !this.planned(g)) return false;
-    return !!shell.ambient || shell.gas !== undefined || g.artillery.missions.some((m) => m.id === shell.mission);
+    return !!shell.ambient || !!shell.barrage || shell.gas !== undefined || g.artillery.missions.some((m) => m.id === shell.mission);
   }
   // A shell or bomb on its way in, heard if its path comes close enough.
   private incoming(g: Game, shell: ShellSound, path: PathPoint[], seed: number, volume = 1) {
