@@ -3,6 +3,7 @@ import type { Game } from "./simulation";
 import { flagPosition } from "./ctf";
 import { flagStatus } from "./offensive";
 import { padlock } from "./offensive-hud";
+import { activeBarrage, attackSign } from "./zero-hour";
 import { createTacticalRoutes, drawTacticalTerrain } from "./tactical-terrain";
 
 export class Minimap {
@@ -12,6 +13,7 @@ export class Minimap {
   private drops: HTMLElement[] = [];
   private loose: HTMLElement[] = [];
   private player = document.createElement("i");
+  private barrage = document.createElement("i");
   private map?: MapDefinition;
   private terrainRevision = -1;
   private nextDraw = 0;
@@ -19,6 +21,8 @@ export class Minimap {
   constructor(private frame: HTMLElement) {
     this.player.className = "minimap-player";
     this.player.setAttribute("aria-hidden", "true");
+    this.barrage.className = "minimap-barrage";
+    this.barrage.setAttribute("aria-hidden", "true");
   }
 
   update(g: Game, showFlags: boolean) {
@@ -46,7 +50,7 @@ export class Minimap {
       };
       this.drops = g.ctf ? (["blue", "red"] as const).map((team) => marker(`minimap-drop ${team}`, "◆")) : [];
       this.loose = g.ctf?.flags.map((f) => marker(`minimap-loose ${f.team}`, "⚑")) ?? [];
-      this.frame.replaceChildren(this.canvas, routes, compass, ...this.flags, ...this.drops, ...this.loose, this.player);
+      this.frame.replaceChildren(this.canvas, routes, compass, ...this.flags, ...this.drops, ...this.loose, this.barrage, this.player);
     }
     const revision = map.destruction?.revision ?? 0;
     // Consecutive impacts can change terrain each tick. Redraw at most once a second.
@@ -89,6 +93,16 @@ export class Minimap {
         marker.dataset.state = f.state;
       }
     });
+    const band = activeBarrage(g);
+    this.barrage.hidden = !band;
+    if (band && g.offensive) {
+      const d = attackSign(g.offensive.attacker), width = playArea(map).width;
+      const a = band.near * d, b = band.far * d;
+      const left = (Math.min(a, b) / width + 0.5) * 100, right = (Math.max(a, b) / width + 0.5) * 100;
+      this.barrage.style.left = `${Math.max(0, left)}%`;
+      this.barrage.style.width = `${Math.max(0.8, Math.min(100, right) - Math.max(0, left))}%`;
+      this.barrage.classList.toggle("waiting", !band.firing);
+    }
     const p = g.localPlayer;
     this.player.hidden = p.hp <= 0;
     if (p.hp > 0) {
