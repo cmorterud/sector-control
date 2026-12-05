@@ -16,6 +16,8 @@ export interface ControlSettings {
   firstPerson: boolean;
   /** "frontLine" is the minimal HUD preset; see hud-preset.ts. */
   hud: HudPreset;
+  /** Near blasts shake the camera (position and roll only). */
+  cameraShake: boolean;
 }
 const canonicalKey = (code: string) => code === "ShiftRight" ? "ShiftLeft" : code;
 export const keyLabel = (code: string) => code.replace(/^Key|^Digit/, "").replace("Left", "").replace("Right", "");
@@ -30,7 +32,7 @@ export const controlLabels: Record<ControlAction, string> = {
   rally: "Co-op regroup (On me)",
 };
 export function freshControls(): ControlSettings {
-  return { bindings: { ...defaultBindings }, toggleSprint: false, firstPerson: true, hud: "standard" };
+  return { bindings: { ...defaultBindings }, toggleSprint: false, firstPerson: true, hud: "standard", cameraShake: true };
 }
 export function loadControls(storage?: Pick<Storage, "getItem">): ControlSettings {
   const settings = freshControls();
@@ -40,6 +42,7 @@ export function loadControls(storage?: Pick<Storage, "getItem">): ControlSetting
     if (typeof saved.firstPerson === "boolean") settings.firstPerson = saved.firstPerson;
     if (typeof saved.toggleSprint === "boolean") settings.toggleSprint = saved.toggleSprint;
     if (saved.hud === "frontLine") settings.hud = "frontLine";
+    if (typeof saved.cameraShake === "boolean") settings.cameraShake = saved.cameraShake;
     const bindings = saved.bindings ? { ...saved.bindings } : undefined;
     // Actions added since a layout was saved take their default key, or the
     // first free one, so an older custom layout survives.

@@ -87,6 +87,7 @@ import { casualtyNote, casualtyReturn, deployNotice, operationOrderHead, orderHe
 import { rainChoice, rainIntensity, rainStorageKey, supportsRain } from "./weather";
 import { crewTank, supportsTanks, takeCommand, tankRules, toWorld } from "./tanks";
 import { TankHitFeedback } from "./tank-hit-feedback";
+import { battleFxSettings } from "./battle-fx";
 import { tankBrief, tankChoice, tankNotice, tankPanel, tankPrompt, tankStorageKey } from "./tank-hud";
 const root = document.querySelector<HTMLDivElement>("#ui")!;
 root.innerHTML = `<div id="hud"><header><div class="brand">SC <span>SECTOR CONTROL</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
@@ -164,8 +165,10 @@ const crouchInput = new CrouchToggle();
 const sprintInput = new SprintInput();
 let settings = loadControls();
 try { settings = loadControls(localStorage); } catch { /* Storage can be blocked. */ }
+battleFxSettings.shake = settings.cameraShake;
 function persistSettings() {
   preferredFirstPerson = settings.firstPerson;
+  battleFxSettings.shake = settings.cameraShake;
   sprintInput.reset();
   try { saveControls(settings, localStorage); } catch { /* Keep session settings. */ }
   updateControlHints();

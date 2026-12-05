@@ -53,7 +53,8 @@ it("drifts hanging smoke downwind and lets it go", () => {
   expect(left.length).toBeGreaterThan(0);
   expect(left.reduce((n, p) => n + p.x, 0) / left.length).toBeGreaterThan(3);
   run(c, blastLooks.heavy.linger * 1.3);
-  expect(live(c.smoke)).toHaveLength(0);
+  // Only the haze it fed is left (wind 0.95 marks haze banks).
+  expect(live(c.smoke).filter(p => p.wind !== 0.95)).toHaveLength(0);
 });
 
 it("never grows past its pools under a heavy barrage, and thins on low quality", () => {
@@ -150,4 +151,51 @@ it("draws tracers with a halo, shells with a body, and lets near misses snap pas
   const drawn = write(c);
   expect(drawn.fire).toBe(4);
   expect(drawn.smoke).toBe(3);
+});
+
+it("blows a fireball and a dust ring off a field gun and leaves smoke hanging over the battery", () => {
+  const c = core();
+  c.gunBlast({ x: 0, y: 1.5, z: 0 }, { x: 0, y: 0.4, z: -0.9 }, 3);
+  expect(c.fire.length).toBeGreaterThan(4);
+  // The fireball goes out of the muzzle, not back over the crew.
+  expect(c.fire.every(p => p.vz < 0)).toBe(true);
+  run(c, 12);
+  expect(live(c.smoke).length).toBeGreaterThan(2);
+  expect(live(c.fire)).toHaveLength(0);
+});
+
+it("scours the ground only under a low muzzle", () => {
+  const low = core(), high = core();
+  low.muzzleDust({ x: 0, y: 0.4, z: 0 }, { x: 0, y: 0, z: -1 }, 1);
+  high.muzzleDust({ x: 0, y: 2.5, z: 0 }, { x: 0, y: 0, z: -1 }, 1);
+  expect(low.smoke.length).toBeGreaterThan(0);
+  expect(high.smoke).toHaveLength(0);
+});
+
+it("keeps a capped set of bullet holes on the face, fades them, and drops them with a fallen wall", () => {
+  const c = core();
+  c.hole({ x: 2, y: 1, z: 0 }, { x: 1, y: 0, z: 0 }, "brick", 1);
+  const h = c.holes[0];
+  // Lifted just off the face, both axes lying in it.
+  expect(h.x).toBeGreaterThan(2);
+  expect(Math.abs(h.ax)).toBeLessThan(1e-9);
+  expect(Math.abs(h.bx)).toBeLessThan(1e-9);
+  for (let i = 0; i < battleFxLimits.holes + 50; i++) c.hole({ x: 2, y: 1, z: i * 0.1 }, { x: 1, y: 0, z: 0 }, "stone", i);
+  expect(c.holes).toHaveLength(battleFxLimits.holes);
+  const before = write(c).smoke;
+  c.clearHoles({ x: 2, y: 0, z: 0 }, 1000);
+  expect(write(c).smoke).toBeLessThan(before - battleFxLimits.holes);
+});
+
+it("pools haze over a heavily shelled stretch, within its cap, and not on low quality", () => {
+  const c = core(), low = core("low");
+  for (let i = 0; i < 6; i++) { c.blast({ x: 4, y: 0, z: 4 }, "field", i); low.blast({ x: 4, y: 0, z: 4 }, "field", i); }
+  expect(c.haze.size).toBe(1);
+  expect(low.haze.size).toBe(0);
+  run(c, 30);
+  expect(c.stats.hazePuffs).toBeGreaterThan(2);
+  const banks = live(c.smoke).filter(p => p.wind === 0.95);
+  expect(banks.length).toBeLessThanOrEqual(battleFxLimits.hazePuffs);
+  // Haze lies low over the ground.
+  expect(banks.every(p => p.y < 4)).toBe(true);
 });

@@ -95,7 +95,7 @@ import { DebrisField, debrisRules } from "./debris-field";
 import { DebrisView } from "./debris-view";
 // Metres from the camera within which a bullet strike puffs, and leaves chips.
 export const impactRules = { puffs: 90, chips: 45 };
-import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface } from "./impact-surface";
+import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
@@ -104,7 +104,7 @@ import { duckboards, intactBoard } from "./battlefield";
 import { crouchRules } from "./crouch";
 import { weaponAim, recoilPulse, recoilFeel, feelFor, recoilBuzz } from "./recoil";
 import { WeaponFx } from "./weapon-fx";
-import { BattleFx, blastKind, earthTint, type BlastKind } from "./battle-fx";
+import { BattleFx, battleFxSettings, blastKind, earthTint, type BlastKind } from "./battle-fx";
 import { BatteryView } from "./battery-render";
 import { tankGunMuzzle, tracerEvery, tracerRound } from "./muzzle-blast";
 import { heatRules } from "./weapon-heat";
@@ -5904,7 +5904,7 @@ export class Renderer implements CollisionWorld {
     this.frameDt = dt;
     this.drawEmplacements(g, alpha);
     const batteryStart = battlePerformance.begin();
-    (this.batteryView ??= new BatteryView(this.app, (root) => this.shellModel(root), () => this.fx())).draw(g, alpha, dt);
+    (this.batteryView ??= new BatteryView(this.app, (root) => this.shellModel(root), () => this.fx(), () => this.battle())).draw(g, alpha, dt);
     battlePerformance.end("batteries", batteryStart);
     if (g.tanks?.list.length || this.tankView)
       (this.tankView ??= new TankView(this.app, (...a) => this.cube(...a), (c) => this.material(c))).draw(g, alpha);
@@ -6155,7 +6155,7 @@ export class Renderer implements CollisionWorld {
     }
     // A near blast shakes the eye: a jolt of position and roll only, so the
     // centre of a first-person sight stays on the simulation's aim line.
-    const tremor = overview || this.reviewCamera ? 0 : this.battleFxView?.core.tremor(pos) ?? 0;
+    const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0 : this.battleFxView?.core.tremor(pos) ?? 0;
     if (tremor > 0.01) {
       const t = (g.tick + alpha) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
       this.camera.translateLocal(n(1) * tremor * 0.09, n(2) * tremor * 0.12, n(3) * tremor * 0.05);
@@ -6541,6 +6541,14 @@ export class Renderer implements CollisionWorld {
       }
     }
     if (e.type === "destruction") {
+      // Holes go with the walls that held them.
+      if (this.battleFxView) {
+        this.battleFxView.core.clearHoles(e.change.at, e.change.kind === "rifle" ? 0.6 : 4);
+        for (const id of e.change.collapses ?? []) {
+          const b = this.map.destruction?.objects[id]?.original;
+          if (b) this.battleFxView.core.clearHoles({ x: b.x, y: 0, z: b.z }, Math.max(b.w, b.d) / 2 + 0.5);
+        }
+      }
       for (const [i, id] of (e.change.collapses ?? []).slice(0, 4).entries()) {
         const b = this.map.destruction!.objects[id].original;
         this.spawnDebris(
@@ -6656,6 +6664,22 @@ export class Renderer implements CollisionWorld {
     const toward = shooter ? { x: shooter.x - at.x, y: shooter.y + 1.4 - at.y, z: shooter.z - at.z } : { x: eye.x - at.x, y: eye.y - at.y, z: eye.z - at.z };
     const tracer = shooter?.weapon === "machineGun" && e.projectile % tracerEvery === 0;
     this.battle().core.strike(at, material, toward, e.projectile * 3.7 + e.actor, distance, { tracer, tank: e.tank !== undefined });
+    // Walls, sandbags and timber keep a chipped hole.
+    if (e.target === null && e.tank === undefined && distance < impactRules.chips) {
+      const box = struckBox(this.map, at);
+      if (box && box.kind !== "wire" && box.kind !== "brush") {
+        const base = box.baseY ?? 0, faces = [
+          { d: Math.abs(at.x - (box.x + box.w / 2)), n: { x: 1, y: 0, z: 0 } }, { d: Math.abs(at.x - (box.x - box.w / 2)), n: { x: -1, y: 0, z: 0 } },
+          { d: Math.abs(at.z - (box.z + box.d / 2)), n: { x: 0, y: 0, z: 1 } }, { d: Math.abs(at.z - (box.z - box.d / 2)), n: { x: 0, y: 0, z: -1 } },
+          { d: Math.abs(at.y - (base + box.h)), n: { x: 0, y: 1, z: 0 } },
+        ];
+        const face = faces.reduce((a, b) => (b.d < a.d ? b : a));
+        // On the face itself, so the decal neither floats nor sinks.
+        const inside = (v: number, mid: number, half: number) => Math.min(mid + half - 0.04, Math.max(mid - half + 0.04, v));
+        const on = { x: face.n.x ? box.x + face.n.x * box.w / 2 : inside(at.x, box.x, box.w / 2), y: face.n.y ? base + box.h : inside(at.y, base + box.h / 2, box.h / 2), z: face.n.z ? box.z + face.n.z * box.d / 2 : inside(at.z, box.z, box.d / 2) };
+        if (face.d < 0.2) this.battle().core.hole(on, face.n, material, e.projectile * 5.3 + e.actor);
+      }
+    }
     const chips = impactStyles[material].chips, kind = impactDebris(material);
     if (kind && chips && distance < impactRules.chips) {
       const n = Math.hypot(toward.x, toward.y, toward.z) || 1;
@@ -6704,6 +6728,8 @@ export class Renderer implements CollisionWorld {
       at, dir, right: { x: -dir.z / flat, y: 0, z: dir.x / flat },
       weapon: e.weapon, weaponId: e.weaponId, mounted, heat: e.heat ?? 0, seed: e.projectile * 7.13 + e.actor * 0.37, near,
     });
+    // Low muzzles scour the ground; every shot adds a little to the haze.
+    if (!crewed) this.battle().core.muzzleDust(e.from, dir, e.projectile * 3.1 + e.actor, mounted || e.weapon === "machineGun" ? 1 : 0.5);
   }
   private heatGlow(parent: pc.Entity, z: number, diameter: number, length: number) {
     if (!this.heatGlowMaterial) {

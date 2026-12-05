@@ -78,6 +78,17 @@ export class FxQuads {
     ], frame, r, g, b, a);
     return true;
   }
+  // A quad fixed in the world: centre and two half-axes (a decal on a wall).
+  oriented(x: number, y: number, z: number, ax: number, ay: number, az: number, bx: number, by: number, bz: number, frame: number, r = 1, g = 1, b = 1, a = 1) {
+    if (this.count >= this.capacity || a <= 0.002) return false;
+    this.quad([
+      x - ax - bx, y - ay - by, z - az - bz,
+      x + ax - bx, y + ay - by, z + az - bz,
+      x + ax + bx, y + ay + by, z + az + bz,
+      x - ax + bx, y - ay + by, z - az + bz,
+    ], frame, r, g, b, a);
+    return true;
+  }
   // Collapse the unused quads so they draw nothing; returns how many are live.
   end() {
     this.positions.fill(0, this.count * 12);

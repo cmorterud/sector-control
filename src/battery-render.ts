@@ -12,6 +12,7 @@ import type { MapDefinition } from "./map";
 import type { Game, V3 } from "./simulation";
 import type { WeaponFx } from "./weapon-fx";
 import { fieldGunMuzzle } from "./muzzle-blast";
+import type { BattleFx } from "./battle-fx";
 
 // Two missions of eight, two gas strikes of four and a stray, with room over.
 const shellPool = 28;
@@ -162,6 +163,7 @@ export class BatteryView {
     private app: pc.AppBase,
     private shellModel: (parent: pc.Entity) => pc.Entity,
     private fx: () => WeaponFx,
+    private battle?: () => BattleFx,
   ) {}
 
   private build(map: MapDefinition) {
@@ -285,6 +287,7 @@ export class BatteryView {
       at: shot.muzzle, dir, right: { x: -shot.v0.z / flat, y: 0, z: shot.v0.x / flat },
       weaponId: fieldGunMuzzle, mounted: true, heat: 0, seed: shot.fireTick * 7.31 + shot.gun, near: false,
     });
+    this.battle?.().core.gunBlast(shot.muzzle, dir, shot.fireTick * 7.31 + shot.gun);
   }
 
   destroy() {

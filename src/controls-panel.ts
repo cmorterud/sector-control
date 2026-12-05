@@ -170,6 +170,10 @@ export class ControlsPanel {
     const first = document.createElement("input"); first.type = "checkbox"; first.checked = this.settings.firstPerson;
     first.onchange = () => { this.settings.firstPerson = first.checked; this.changed(); };
     camera.append(first, " Start in first person"); this.panel.append(camera);
+    const shake = document.createElement("label");
+    const shakeBox = document.createElement("input"); shakeBox.type = "checkbox"; shakeBox.checked = this.settings.cameraShake;
+    shakeBox.onchange = () => { this.settings.cameraShake = shakeBox.checked; this.changed(); };
+    shake.append(shakeBox, " Camera shake near explosions"); this.panel.append(shake);
     const preset = document.createElement("label"); preset.className = "hud-preset";
     const frontLine = document.createElement("input"); frontLine.type = "checkbox"; frontLine.checked = this.settings.hud === "frontLine";
     frontLine.onchange = () => { this.settings.hud = frontLine.checked ? "frontLine" : "standard"; this.changed(); };

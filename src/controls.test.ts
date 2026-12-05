@@ -5,7 +5,8 @@ it("persists bindings, sprint and camera settings and tolerates invalid or unava
   const settings = freshControls();
   expect(settings.firstPerson).toBe(true);
   expect(rebind(settings, "sprint", key("KeyK"))).toBeNull();
-  settings.toggleSprint = true; settings.firstPerson = false;
+  expect(settings.cameraShake).toBe(true);
+  settings.toggleSprint = true; settings.firstPerson = false; settings.cameraShake = false;
   let data = "";
   saveControls(settings, { setItem: (_, value) => { data = value; } });
   expect(loadControls({ getItem: () => data })).toEqual(settings);
