@@ -61,6 +61,7 @@ import { terrainNormals, invalidateTerrainNormals } from "./terrain-shading";
 import { earthPixelsWork, earthDiffusePS, earthGlossPS, earthNormalPS } from "./environment-surface";
 import { finish, runSliced, type SliceOptions, type Work } from "./sliced-work";
 import { meleePose } from "./melee";
+import { meleeBody, parryFlinch } from "./melee-pose";
 import { characterGeometry, type CharacterShape } from "./character-geometry";
 import { RagdollPhysics, type Ragdoll, type RagdollPart } from "./ragdoll";
 import { anzacDress, factionKit, faceParts, isKitFaction, looksFor, soldierLookFor, wearsHat, type KitFaction } from "./soldier-kit";
@@ -4988,21 +4989,35 @@ export class Renderer implements CollisionWorld {
         (butt ? 60 * pose.ready + 35 * pose.thrust : 0) + charge.side,
         -8 * pose.ready + charge.side * 1.2,
       );
+      // The lunge or butt-stroke itself (src/melee-pose.ts).
+      const drive = meleeBody(p.melee, tick);
+      if (drive.ahead || drive.lean || drive.twist) {
+        const at = rig.body.getLocalPosition();
+        rig.body.setLocalPosition(at.x, at.y - drive.drop, at.z - drive.ahead);
+        rig.body.rotateLocal(-drive.lean, 0, 0);
+        rig.upper.rotateLocal(0, drive.twist, 0);
+        const gun = rig.rifle.getLocalPosition();
+        rig.rifle.setLocalPosition(gun.x, gun.y + drive.rifleLift, gun.z - drive.reach);
+        rig.rifle.rotateLocal(drive.riflePitch, drive.rifleYaw, 0);
+      }
       const hand = rig.rifle
         .getLocalTransform()
         .transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
       carryingMagazine = false;
     }
-    if (
-      p.hp > 0 &&
-      tick - p.staggerAt >= 0 &&
-      tick - p.staggerAt < 12 &&
-      !p.mantle
-    ) {
-      const reaction = Math.sin((Math.PI * (tick - p.staggerAt)) / 12);
-      rig.body.rotateLocal(-14 * reaction, 0, 4 * reaction);
-      rig.upper.rotateLocal(-8 * reaction, 0, 0);
+    // Struck in melee: rocked back from the blow, rifle knocked across the chest.
+    const parry = p.hp > 0 && !p.mantle ? parryFlinch(tick - p.staggerAt) : null;
+    if (parry) {
+      const at = rig.body.getLocalPosition();
+      rig.body.setLocalPosition(at.x, at.y, at.z + parry.back);
+      rig.body.rotateLocal(parry.pitch, 0, parry.roll);
+      rig.upper.rotateLocal(-4 * parry.pitch / 12, parry.twist, 0);
+      const gun = rig.rifle.getLocalPosition();
+      rig.rifle.setLocalPosition(gun.x, gun.y + parry.rifleLift, gun.z);
+      rig.rifle.rotateLocal(0, 0, parry.rifleRoll);
+      const trigger = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
+      this.poseArm(rig, 1, trigger, armLengths.upper, armLengths.forearm);
     }
     if (p.hp > 0 && !p.mantle && !p.hop) {
       const {brace, side} = combatReactionPose(p, tick);
