@@ -38,6 +38,8 @@ import {movementWeight,advanceMovementWeight,type MovementWeight} from "./moveme
 import {footRules,footCycle,gaitFrequency,updateFootContact,strideDip,advanceStandTurn,type FootContact,type StandTurn} from "./foot-placement";
 import {gripHandGeometry, type HandPose} from "./hand-geometry";
 import {viewCuffParts} from "./soldier-kit";
+import {ResolvedDepthCameraFrame} from "./camera-frame-depth";
+import {TerrainBlocks, boxesGeometry} from "./terrain-blocks";
 import {modelSurfaceAtlas,modelAtlasSize,modelUV,modelSurfaceFor,type ModelSurface} from "./model-surfaces";
 import {farmPropParts} from "./farm-props";
 import { battlePerformance } from "./battle-performance";
@@ -379,7 +381,7 @@ export class Renderer implements CollisionWorld {
   private kitMeshes = new Map<string, pc.Mesh>();
   private look!: MapLook;
   private sun!: pc.Entity;
-  private frame?: pc.CameraFrame;
+  private frame?: ResolvedDepthCameraFrame;
   quality: Quality = "medium";
   private blastSequence = 0;
   previous: V3[] = [];
@@ -433,10 +435,10 @@ export class Renderer implements CollisionWorld {
   private visualWork = new VisualWorkQueue();
   // Terrain patches reshaped by explosions, rebuilt a few per frame.
   private terrainWork = new Set<string>();
-  private terrainPatches = new Map<
-    string,
-    { entity: pc.Entity; mesh: pc.Mesh }
-  >();
+  // Each 8 m patch keeps its entity for the collider; the ground is drawn
+  // in 32 m blocks (src/terrain-blocks.ts).
+  private terrainPatches = new Map<string, { entity: pc.Entity }>();
+  private terrainBlocks?: TerrainBlocks;
   private objectVisuals = new Map<string, pc.Entity>();
   private objectStates = new Map<string, string>();
   private waterMeshes: pc.Mesh[] = [];
@@ -559,6 +561,7 @@ export class Renderer implements CollisionWorld {
     this.batchGroup = this.mapBatch;
     if (map.terrain) yield* this.prepareSurface("mud");
     for (const key of terrainPatchKeys(map)) { this.rebuildTerrainPatch(key); yield "terrain"; }
+    while (this.terrainBlocks?.flush(4)) yield "terrain";
     if (map.terrain) yield* this.buildTrenchTerrain();
     this.fortRoof = undefined;
     if (map.fort) { this.buildFort(); yield "fort"; }
@@ -738,7 +741,9 @@ export class Renderer implements CollisionWorld {
     this.batchGroup = -1;
     for (const [index, crater] of terrain.craters.entries()) {
       const root = this.joint("old shell scar", this.mapRoot);
-      this.groundDecor.push({ root, ...crater });
+      // Its rubble joins the 32 m scenery batch it lies in (below), rather
+      // than drawing each clod on its own.
+      this.groundDecor.push({ root, ...crater, batched: true });
       this.worldParent = root;
       if (!terrain.relief) {
         const disk = new pc.Entity("shell scar");
@@ -758,6 +763,7 @@ export class Renderer implements CollisionWorld {
         radiusZ: crater.radius,
         depth: crater.depth ?? 0.6,
       };
+      this.batchGroup = this.boardBatch;
       for (const clod of scarRubble(scar)) {
         const part = this.cube(
           "crater rubble",
@@ -772,6 +778,7 @@ export class Renderer implements CollisionWorld {
         part.render!.type = "sphere";
         part.setLocalEulerAngles(0, clod.yaw, 0);
       }
+      this.batchGroup = -1;
       yield "craters";
     }
     this.worldParent = this.mapRoot;
@@ -894,6 +901,8 @@ export class Renderer implements CollisionWorld {
         const plank = this.cube("duckboard", wear * 0.025, 0.025, (i - 4) * 0.2,
           1.22 + wear * 0.06, 0.045, 0.17, i % 3 ? "#74644e" : "#625542", false, root);
         plank.setLocalEulerAngles(0, wear * 1.5, 0);
+        // Planks 4.5 cm thick on the trench floor: no shadow worth a draw.
+        plank.render!.castShadows = false;
       }
       root.enabled = intactBoard(b, this.map);
       this.boardVisuals.push({ root, ...b });
@@ -923,11 +932,10 @@ export class Renderer implements CollisionWorld {
     this.casualtyTemplates.clear();
     this.terrainGeometryCache = undefined;
     this.terrainPhysics.destroy();
-    for (const patch of this.terrainPatches.values()) {
-      patch.entity.destroy();
-      patch.mesh.destroy();
-    }
+    for (const patch of this.terrainPatches.values()) patch.entity.destroy();
     this.terrainPatches.clear();
+    this.terrainBlocks?.destroy();
+    this.terrainBlocks = undefined;
     this.objectVisuals.clear();
     this.objectStates.clear();
     this.groundDecor = [];
@@ -954,7 +962,7 @@ export class Renderer implements CollisionWorld {
     // Reuse the entity and mesh. Native collision still changes synchronously.
     let patch = this.terrainPatches.get(key);
     if (!patch) {
-      patch = { entity: this.joint(`terrain ${key}`, this.mapRoot), mesh: new pc.Mesh(this.app.graphicsDevice) };
+      patch = { entity: this.joint(`terrain ${key}`, this.mapRoot) };
       this.terrainPatches.set(key, patch);
     }
     const physicsStart = battlePerformance.begin();
@@ -993,25 +1001,15 @@ export class Renderer implements CollisionWorld {
   }
   private uploadTerrainPatch(key: string, data: TerrainGeometry) {
     const start = battlePerformance.begin();
-    const { entity, mesh } = this.terrainPatches.get(key)!;
-    mesh.setPositions(data.positions);
     const normals = terrainNormals(this.map, data, pc.calculateNormals(data.positions, data.indices));
-    mesh.setNormals(normals);
-    mesh.setUvs(0, data.uvs);
-    if (this.map.terrain)
-      mesh.setVertexStream(pc.SEMANTIC_TANGENT,
-        pc.calculateTangents(data.positions, normals, data.uvs, data.indices), 4);
-    mesh.setColors(data.colors);
-    mesh.setIndices(data.indices);
-    mesh.update(pc.PRIMITIVE_TRIANGLES);
-    if (!entity.render) {
+    const tangents = this.map.terrain ? pc.calculateTangents(data.positions, normals, data.uvs, data.indices) : undefined;
+    this.terrainBlocks ??= new TerrainBlocks(this.app.graphicsDevice, (name) => this.joint(name, this.mapRoot), () => {
       const material = this.map.terrain ? this.surfaceMaterial("mud", "#ffffff") : this.material("#ffffff");
       material.diffuseVertexColor = true;
       material.update();
-      const instance = new pc.MeshInstance(mesh, material, entity);
-      instance.castShadow = true;
-      entity.addComponent("render", { meshInstances: [instance] });
-    }
+      return material;
+    });
+    this.terrainBlocks.set(key, { positions: data.positions, normals, uvs: data.uvs, tangents, colors: data.colors, indices: data.indices });
     battlePerformance.end("terrainMesh", start);
   }
   private clearEnvironmentEffects() {
@@ -2249,6 +2247,42 @@ export class Renderer implements CollisionWorld {
     }
     return { total: all.size, roots };
   }
+  // Render review: every visible shadow caster, grouped by node name (numbers
+  // stripped), with its count and largest half-size, biggest groups first.
+  shadowCasters(culled = false) {
+    const all = new Set<pc.MeshInstance>();
+    const cam = this.camera.camera!.camera;
+    for (const layer of this.app.scene.layers.layerList) {
+      if (!culled) { for (const instance of layer.meshInstances) all.add(instance); continue; }
+      const c = layer.getCulledInstances(cam);
+      for (const instance of [...c.opaque, ...c.transparent]) all.add(instance);
+    }
+    const groups = new Map<string, { n: number; size: number; batched: number }>();
+    let total = 0;
+    type BatchEntry = { batchGroupId: number; meshInstance: pc.MeshInstance | null; origMeshInstances: pc.MeshInstance[] };
+    const batcher = this.app.batcher as unknown as { _batchList: BatchEntry[]; _batchGroups: Record<number, { name: string }> };
+    const batchOf = new Map<pc.MeshInstance, BatchEntry>();
+    for (const b of batcher._batchList) if (b.meshInstance) batchOf.set(b.meshInstance, b);
+    const groupName = (id: number) => (batcher._batchGroups[id]?.name ?? String(id)).replace(/:.*/, "");
+    for (const m of all) {
+      if ((!culled && !m.castShadow) || !m.visible || !(m.node as pc.Entity | null)?.enabled) continue;
+      total++;
+      let name = m.node?.name ?? "?";
+      const batch = batchOf.get(m);
+      if (batch) {
+        const parts = new Map<string, number>();
+        for (const o of batch.origMeshInstances) { const k = o.node.name.replace(/[0-9]+/g, "#"); parts.set(k, (parts.get(k) ?? 0) + 1); }
+        const top = [...parts].sort((x, y) => y[1] - x[1])[0]?.[0] ?? "";
+        name = `[${groupName(batch.batchGroupId)}] ${top}`;
+      }
+      name = name.replace(/[0-9]+/g, "#").slice(0, 60);
+      const g = groups.get(name) ?? { n: 0, size: 0, batched: 0 };
+      const e = m.aabb.halfExtents;
+      g.n++; g.size = Math.max(g.size, Math.round(Math.max(e.x, e.y, e.z) * 10) / 10);
+      groups.set(name, g);
+    }
+    return { total, groups: [...groups].sort((a, b) => b[1].n - a[1].n).slice(0, 40) };
+  }
   // Vertex-coloured, lightly lit boxes shared by the backdrop and trench dressing.
   private paintedMaterial() {
     let painted = this.materials.get("backdrop scenery");
@@ -3009,7 +3043,7 @@ export class Renderer implements CollisionWorld {
       this.camera.camera!.toneMapping = pc.TONEMAP_NEUTRAL;
       return;
     }
-    const frame = this.frame ??= new pc.CameraFrame(this.app, this.camera.camera!);
+    const frame = this.frame ??= new ResolvedDepthCameraFrame(this.app, this.camera.camera!);
     frame.rendering.toneMapping = pc.TONEMAP_NEUTRAL;
     frame.rendering.samples = profile.samples;
     frame.grading.enabled = true;
@@ -5382,25 +5416,24 @@ export class Renderer implements CollisionWorld {
       const ring = new pc.Entity(s.id);
       this.app.root.addChild(ring);
       ring.setPosition(s.x, (s.y ?? groundHeight(s.x, s.z, this.map)) + (this.map.fort?.waterHeight ?? 0) + .04, s.z);
-      const segments = this.map.fort ? 40 : 64;
+      // The painted ring is one mesh of 40 or 64 short strips. Each strip is
+      // an entity without a render, kept for its place on the ground; the
+      // mesh is rebuilt from them when they move (see drawRing). Strips 5 cm
+      // high cast no shadow worth a draw.
+      const segments = this.map.fort ? 40 : 64, radius = g.scoring === "domination" ? dominationRules.radius : 8;
       for (let i = 0; i < segments; i++) {
         const a = (i / segments) * Math.PI * 2;
-        const e = this.cube(
-          "boundary",
-          Math.sin(a) *
-            (g.scoring === "domination" ? dominationRules.radius : 8),
-          0,
-          Math.cos(a) *
-            (g.scoring === "domination" ? dominationRules.radius : 8),
-          this.map.fort ? .10 : .16,
-          this.map.fort ? .028 : .05,
-          this.map.fort ? .46 : .65,
-          "#d4c699",
-          false,
-          ring,
-        );
+        const e = new pc.Entity("boundary");
+        ring.addChild(e);
+        e.setLocalPosition(Math.sin(a) * radius, 0, Math.cos(a) * radius);
+        e.setLocalScale(this.map.fort ? .10 : .16, this.map.fort ? .028 : .05, this.map.fort ? .46 : .65);
         e.setLocalEulerAngles(0, (a * 180) / Math.PI, 0);
       }
+      const strips = new pc.Entity("boundary ring");
+      ring.addChild(strips);
+      strips.addComponent("render", { meshInstances: [new pc.MeshInstance(new pc.Mesh(this.app.graphicsDevice), this.material("#d4c699"), strips)],
+        castShadows: false, receiveShadows: true });
+      this.drawRing(ring);
       if (g.scoring === "domination") {
         const flagScale = this.map.fort ? .64 : 1;
         this.cube(
@@ -5431,6 +5464,18 @@ export class Renderer implements CollisionWorld {
         this.cube("beacon", 0, 1, 0, 0.25, 2, 0.25, "#d4c699", false, ring);
       this.rings.push(ring);
     }
+  }
+  // Rebuilds a flag ring's strip mesh from its enabled "boundary" strips.
+  private drawRing(ring: pc.Entity) {
+    const strips = ring.findByName("boundary ring") as pc.Entity | null;
+    const instance = strips?.render?.meshInstances[0];
+    if (!instance?.mesh) return;
+    const transforms = ring.children.filter((c) => c.name === "boundary" && !c.tags.has("gap")).map((c) => c.getLocalTransform());
+    const box = boxesGeometry(transforms), mesh = instance.mesh;
+    mesh.setPositions(box.positions);
+    mesh.setNormals(box.normals);
+    mesh.setIndices(box.indices);
+    mesh.update(pc.PRIMITIVE_TRIANGLES);
   }
   // Compile the match's shaders while the briefing is open. Deploy a stand-in
   // match (same map and kits), pose it once, and draw everything once from the
@@ -5902,6 +5947,8 @@ export class Renderer implements CollisionWorld {
     const visualStart = battlePerformance.begin();
     battlePerformance.count("visualJobs", impact || rebuilt ? 0 : this.visualWork.flush());
     battlePerformance.end("visualWork", visualStart);
+    const blockStart = battlePerformance.begin();
+    if (this.terrainBlocks?.flush()) battlePerformance.end("terrainBlocks", blockStart);
     this.visualTurn = rebuilt > 0;
     this.flushWorldBatches();
     this.frameDt = dt;
@@ -6062,7 +6109,8 @@ export class Renderer implements CollisionWorld {
         // A render component built from its own mesh instances ignores `material`,
         // so the cloth's instance is dyed directly.
         if (e.name === "flag cloth") e.render!.meshInstances[0].material = this.flagMaterial(c);
-        else if (e.name !== "flagpole") e.render!.material = this.material(e.name === "boundary" ? ringColor : c);
+        else if (e.name === "boundary ring") e.render!.meshInstances[0].material = this.material(ringColor);
+        else if (e.name !== "flagpole" && e.name !== "boundary") e.render!.material = this.material(c);
         if (
           g.scoring === "domination" &&
           positionObjectives &&
@@ -6084,9 +6132,11 @@ export class Renderer implements CollisionWorld {
             surface - root.getPosition().y + 0.04,
             local.z,
           );
-          e.render!.enabled = flagContains(g, point, s);
+          // Strips over open drops are left out of the ring's mesh.
+          if (flagContains(g, point, s)) e.tags.remove("gap"); else e.tags.add("gap");
         }
       }
+      if (g.scoring === "domination" && positionObjectives) this.drawRing(root);
     }
     this.objectiveTerrainRevision = objectiveRevision;
     this.ctfMarkers.draw(g, overview);

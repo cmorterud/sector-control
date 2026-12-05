@@ -8,7 +8,7 @@ import {TerrainPhysics} from "./physics";
 import {artilleryExplosionProfile} from "./destruction";
 import {terrainGeometry} from "./terrain-geometry";
 
-test("terrain colliders change immediately while coalesced uploads reuse the entity, mesh and buffers", () => {
+test("terrain colliders change immediately while coalesced uploads reuse the block's entity, mesh and buffers", () => {
   const g = new Game(new TestCollision(industrialMap),false,10000,12345,undefined,{map:industrialMap,ambientArtillery:false});
   const device = new pc.NullGraphicsDevice(), root = new pc.Entity(), physics = new TerrainPhysics();
   const r = Object.assign(Object.create(Renderer.prototype), {
@@ -25,7 +25,11 @@ test("terrain colliders change immediately while coalesced uploads reuse the ent
   });
   const key="0,0";
   r.rebuildTerrainPatch(key);
-  const patch = r.terrainPatches.get(key), instance = patch.entity.render.meshInstances[0];
+  r.terrainBlocks.flush();
+  const block = r.terrainBlocks.blockOf(key), instance = block.entity.render.meshInstances[0];
+  // The patch entity carries only the collider; its block draws it.
+  expect(r.terrainPatches.get(key).entity.render).toBeUndefined();
+  expect(instance.castShadow).toBe(true);
   for (let i=0;i<2;i++) {
     g.explode({x:3+i*.25,y:.02,z:3},-1,null,{...artilleryExplosionProfile,damage:0});
     for (const event of g.events) if(event.type === "destruction") r.terrainGeometryCache.invalidate(event.change);
@@ -35,17 +39,18 @@ test("terrain colliders change immediately while coalesced uploads reuse the ent
     expect(3-hit*7).toBeCloseTo(groundHeight(3,3,g.map),3);
   }
   expect(r.visualWork.size).toBe(1);
-  expect(patch.entity.render.meshInstances[0]).toBe(instance);
-  const old:number[]=[];patch.mesh.getPositions(old);
-  expect(old).not.toEqual(terrainGeometry(g.map,key).positions);
+  const old:number[]=[];block.mesh.getPositions(old);
+  expect(old).not.toEqual(terrainGeometry(g.map,key).positions.map(Math.fround));
   r.visualWork.flush();
-  const current:number[]=[];patch.mesh.getPositions(current);
+  expect(r.terrainBlocks.flush()).toBe(1);
+  expect(block.entity.render.meshInstances[0]).toBe(instance);
+  const current:number[]=[];block.mesh.getPositions(current);
   expect(current).toEqual(terrainGeometry(g.map,key).positions.map(Math.fround));
-  const buffer=patch.mesh.vertexBuffer, index=patch.mesh.indexBuffer[0];
-  r.rebuildTerrainPatch(key,true);r.visualWork.flush();
-  expect(r.terrainPatches.get(key)).toBe(patch);
-  expect(patch.mesh.vertexBuffer).toBe(buffer);
-  expect(patch.mesh.indexBuffer[0]).toBe(index);
+  const buffer=block.mesh.vertexBuffer, index=block.mesh.indexBuffer[0];
+  r.rebuildTerrainPatch(key,true);r.visualWork.flush();r.terrainBlocks.flush();
+  expect(r.terrainBlocks.blockOf(key)).toBe(block);
+  expect(block.mesh.vertexBuffer).toBe(buffer);
+  expect(block.mesh.indexBuffer[0]).toBe(index);
   instance.destroy();root.destroy();physics.destroy();device.destroy();
 });
 
@@ -90,6 +95,6 @@ test("blast-reshaped terrain patches rebuild nearest the camera first, at least 
   // A generous budget clears several patches in one frame.
   r.applyWorldChange(change);
   expect(r.flushTerrainWork(1000)).toBe(change.patches.length);
-  for (const patch of r.terrainPatches.values()) patch.entity.render?.meshInstances[0].destroy();
+  r.terrainBlocks.destroy();
   root.destroy();physics.destroy();device.destroy();
 });

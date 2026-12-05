@@ -1,0 +1,107 @@
+import * as pc from "playcanvas";
+
+// Ambient occlusion reads the scene's depth. With multisampling on (Medium
+// and High), PlayCanvas's CameraFrame cannot write that depth alongside the
+// colour, so it draws every opaque mesh a second time first: a depth prepass.
+// On Spring Offensive at 64 a side that second pass cost about 13% of the main
+// thread on Cody's M3 (2026-12-05 profile), on top of its GPU time.
+//
+// This frame pass skips the prepass. The scene pass gives its multisampled
+// depth buffer a single-sample depth texture to resolve into (one blit,
+// WebGL2's blitFramebuffer), and the occlusion pass samples that texture as
+// ordinary hardware depth. The colour target, the multisampling and the
+// occlusion settings are unchanged; only where the depth comes from differs.
+//
+// `?depthPrepass` keeps the engine's own prepass, for before/after profiles.
+// Anything this does not cover (no multisampling, stencil, WebGPU, an engine
+// without the expected hooks) also falls back to the engine's own path.
+
+type FrameOptions = { samples: number; stencil: boolean; prepassEnabled: boolean; ssaoType: string };
+type Hooks = {
+  options: FrameOptions;
+  scenePass?: pc.RenderPass & { after(): void };
+  createRenderTarget(name: string, depth: boolean, stencil: boolean, samples: number, sceneTextures?: pc.Texture[]): pc.RenderTarget;
+  setupScenePrepass(options: FrameOptions): void;
+  setupScenePass(options: FrameOptions): unknown;
+  frameUpdate(): void;
+  reset(): void;
+};
+
+const enginePrepass = typeof location !== "undefined" && new URLSearchParams(location.search).has("depthPrepass");
+
+export function resolvedDepthSupported(device: pc.GraphicsDevice) {
+  const proto = pc.FramePassCameraFrame?.prototype as unknown as Partial<Hooks> | undefined;
+  return !enginePrepass && device.isWebGL2 && !!proto &&
+    ["createRenderTarget", "setupScenePrepass", "setupScenePass", "frameUpdate", "reset"].every((k) => typeof proto[k as keyof Hooks] === "function");
+}
+
+class ResolvedDepthFramePass extends pc.FramePassCameraFrame {
+  // The texture the scene pass resolves its depth into; set while in use.
+  // Declared without an initializer: the engine's constructor already builds
+  // the passes, and a field initializer would run after it and clear this.
+  declare resolvedDepth: pc.Texture | null | undefined;
+  private get hooks() { return this as unknown as Hooks; }
+  private wantsResolvedDepth() {
+    const o = this.hooks.options;
+    return !!o && o.prepassEnabled && o.samples > 1 && !o.stencil && o.ssaoType !== pc.SSAOTYPE_LIGHTING;
+  }
+  createRenderTarget(name: string, depth: boolean, stencil: boolean, samples: number, sceneTextures?: pc.Texture[]) {
+    if (name !== "SceneColor" || !depth || !this.wantsResolvedDepth())
+      return super.createRenderTarget(name, depth, stencil, samples, sceneTextures);
+    const device = this.app.graphicsDevice as pc.GraphicsDevice;
+    const color = super.createRenderTarget(name, false, false, samples, sceneTextures);
+    const colorBuffers = [...((color as unknown as { _colorBuffers: pc.Texture[] })._colorBuffers)];
+    color.destroy();
+    // Depth textures are not filterable in WebGL2: nearest, or it samples 0.
+    this.resolvedDepth = new pc.Texture(device, {
+      name: "SceneResolvedDepth", width: 4, height: 4, format: pc.PIXELFORMAT_DEPTH, mipmaps: false,
+      minFilter: pc.FILTER_NEAREST, magFilter: pc.FILTER_NEAREST,
+      addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE,
+    });
+    return new pc.RenderTarget({ name, colorBuffers, depthBuffer: this.resolvedDepth, samples });
+  }
+  setupScenePrepass(options: FrameOptions) {
+    if (!this.resolvedDepth) return super.setupScenePrepass(options);
+    // The occlusion shader is built next, from these flags: plain hardware depth.
+    const params = this.cameraComponent.shaderParams;
+    params.sceneDepthMapLinear = false;
+    params.sceneDepthMapPacked = false;
+    params.sceneDepthMapReciprocal = false;
+  }
+  setupScenePass(options: FrameOptions) {
+    const result = super.setupScenePass(options);
+    const pass = this.hooks.scenePass;
+    if (this.resolvedDepth && pass) {
+      pass.depthStencilOps.storeDepth = true;
+      pass.depthStencilOps.resolveDepth = true;
+    }
+    return result;
+  }
+  frameUpdate() {
+    super.frameUpdate();
+    if (!this.resolvedDepth) return;
+    const device = this.app.graphicsDevice as pc.GraphicsDevice;
+    device.scope.resolve("uSceneDepthMap").setValue(this.resolvedDepth);
+    (this.cameraComponent.camera as unknown as { publishSceneDepthMap?(t: pc.Texture, v: number): void })
+      .publishSceneDepthMap?.(this.resolvedDepth, (device as unknown as { renderVersion: number }).renderVersion);
+  }
+  reset() {
+    // The scene target owns the depth texture and destroys it with itself.
+    this.resolvedDepth = null;
+    super.reset();
+  }
+}
+
+// CameraFrame that uses ResolvedDepthFramePass where the device supports it.
+export class ResolvedDepthCameraFrame extends pc.CameraFrame {
+  createRenderPass() {
+    const self = this as unknown as { app: pc.AppBase; cameraComponent: pc.CameraComponent; options: object };
+    if (!resolvedDepthSupported(self.app.graphicsDevice)) return super.createRenderPass();
+    return new ResolvedDepthFramePass(self.app, this, self.cameraComponent, self.options);
+  }
+  // True while the scene's depth comes from the resolve rather than a prepass.
+  get resolvedDepth() {
+    const pass = (this as unknown as { renderPassCamera: unknown }).renderPassCamera;
+    return pass instanceof ResolvedDepthFramePass && !!pass.resolvedDepth && !pass.prePass;
+  }
+}
