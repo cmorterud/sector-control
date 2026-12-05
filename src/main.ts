@@ -64,6 +64,7 @@ import { chargePromptReady, whistleNotice, whistleReadyIn } from "./charge";
 import { playChargeYell, playWhistle } from "./charge-audio";
 import { BattleAudio } from "./battle-audio";
 import { aircraftAt, aircraftDrone, type Aircraft } from "./sky-life";
+import { burnable, igniteFromChange } from "./timber-fire";
 import { smokeRules } from "./smoke";
 import { BattlefieldFeedback } from "./battlefield";
 import { weaponAim } from "./recoil";
@@ -1848,6 +1849,15 @@ try {
     },
     // Mud on every soldier's legs (0..1), and the match light at a moment of
     // match time (the sun's climb, Ypres showers; undefined releases it).
+    // Set the nearest timber to the player alight (src/timber-fire.ts) and
+    // run the fire for `ticks`; reports the sites and the timber's state.
+    fire:(ticks=60,count=1)=>{
+      reviewManual=true;const p=game.localPlayer,objects=game.map.destruction?.objects??{};
+      const wood=Object.values(objects).filter(o=>burnable(o.original)&&o.stage<2).sort((a,b)=>Math.hypot(a.original.x-p.x,a.original.z-p.z)-Math.hypot(b.original.x-p.x,b.original.z-p.z)).slice(0,count);
+      igniteFromChange(game.fires,game.map,{kind:"flame",objects:wood.map(o=>({id:o.id,hp:o.hp,stage:o.stage}))} as never,game.tick);
+      advanceReview(ticks);
+      return {fires:game.fires.list.map(f=>({...f})),wood:wood.map(o=>({id:o.id,hp:o.hp,stage:o.stage,x:o.original.x,z:o.original.z,y:o.original.baseY??0}))};
+    },
     mud:(level:number)=>{reviewManual=true;renderer.reviewMud(level);advanceReview(2);},
     sun:(seconds?:number)=>{reviewManual=true;renderer.reviewMatchLight(seconds);advanceReview(1);const sun=renderer.reviewMatchLight(seconds,true);advanceReview(1);return sun;},
     // Aircraft, crows and rats (src/sky-life.ts) at a moment of match time,

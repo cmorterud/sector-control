@@ -14,6 +14,7 @@ import { qualityProfiles, type Quality } from "./graphics-quality";
 import { lookFor, type MapLook } from "./map-look";
 import { matchLight, skyRebakeDegrees } from "./match-light";
 import { gatherMud, mudCover, mudLook } from "./uniform-mud";
+import { fireLook } from "./timber-fire";
 import { fortVault, fortVaultHeight, inFortRect, type FortRect } from "./fort-vaux-map";
 import { skyCubemapFacesWork } from "./sky";
 import { shadeArchitecture } from "./room-light";
@@ -312,6 +313,7 @@ export class Renderer implements CollisionWorld {
   private skyLifeKey = "";
   private skyLifeSoldiers: { x: number; y: number; z: number }[] = [];
   skyLifeOn = true;
+  private fireSites: { id: number; x: number; y: number; z: number; flame: number; smoke: number; embers: number }[] = [];
   // Render review: hold the sky at this many seconds of match time.
   skyLifeTime?: number;
   // A flock of crows put up, for its caw (main.ts plays it).
@@ -6396,6 +6398,12 @@ export class Renderer implements CollisionWorld {
     });
     const effectStart = battlePerformance.begin();
     this.weaponFx?.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up);
+    if (g.fires.list.length) {
+      const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength), sites = this.fireSites;
+      sites.length = 0;
+      for (const f of g.fires.list) sites.push({ id: f.id, x: f.x, y: f.y, z: f.z, ...fireLook(f, g.tick) });
+      this.battle().core.timber(sites, dt, { x: wind.dir.x * pace, z: wind.dir.z * pace });
+    }
     if (this.battleFxView) {
       const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength);
       this.battleFxView.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up, { x: wind.dir.x * pace, z: wind.dir.z * pace });

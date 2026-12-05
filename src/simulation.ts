@@ -8,6 +8,7 @@ import { pitchedBoxRay } from "./box-geometry";
 import { NavigationEdges, type NavigationBounds } from "./navigation-edges";
 import { battlePerformance } from "./battle-performance";
 import { advanceBoundary, boundaryRules, type BoundaryWarning } from "./boundary";
+import { advanceFires, createFires, fireRules, igniteFromChange, type FireState } from "./timber-fire";
 import { advanceGas, botGasTarget, createGasState, escapeGas, requestGasStrike, resetGas, type GasEscape, type GasEvent, type GasMask, type GasState } from "./gas";
 import { reactToThreat, reactionCoverCommand, braceCommand, type CombatReaction, type CombatCover } from "./combat-reaction";
 import { weaponDesign } from "./weapon-design";
@@ -108,6 +109,7 @@ import {
   runtimeMap,
   runtimeSource,
   deformExplosion,
+  destructibles,
   damageVegetation,
   advanceStructuralFailures,
   grenadeExplosionProfile,
@@ -1025,6 +1027,8 @@ export class Game {
   commandOverride?: (game: Game, soldier: Soldier) => Command;
   artilleryAudit = freshArtilleryAudit();
   flames: FlameState = {kits:[]};
+  // Timber burning after flame or a shell (src/timber-fire.ts).
+  fires: FireState = createFires();
   emplacements = new Map<number, Emplacement>();
   mortars: MortarState = createMortarState();
   // Tanks, when the briefing turns them on (src/tanks.ts).
@@ -1430,6 +1434,18 @@ export class Game {
     }
     const failure = advanceStructuralFailures(this.map, this.tick);
     if (failure) this.structuralFailure(failure);
+    advanceFires(this.fires, this.tick, (f) => {
+      const objects = this.map.destruction?.objects, stages = new Map<string, number>();
+      if (!objects) return;
+      for (const o of destructibles(this.map.destruction!).all)
+        if (o.stage < 2 && Math.abs(o.original.x - f.x) < o.original.w / 2 + 2 && Math.abs(o.original.z - f.z) < o.original.d / 2 + 2) stages.set(o.id, o.stage);
+      const change = deformExplosion(this.map, f, timberFireBite, () => 1);
+      if (!change) return;
+      change.kind = "fire";
+      // Charring that breaks nothing changes no cover: skip the navigation work.
+      if (change.objects.every((o) => stages.get(o.id) === o.stage)) change.geometry = false;
+      this.applyDestruction(-1, change);
+    });
     advanceEmplacements(this);
     advanceMortars(this);
     for (const p of this.players) coolBarrel(p.barrel);
@@ -2528,6 +2544,7 @@ export class Game {
     }
   }
   private applyDestruction(actor: number, change: DestructionChange) {
+    igniteFromChange(this.fires, this.map, change, this.tick);
     if (change.geometry === false) {
       // Cosmetic tree damage advances the global destruction revision, but does
       // not change walkability. Preserve a graph pending a local rebuild instead
@@ -2578,6 +2595,8 @@ export class Game {
     this.emit({ type: "destruction", actor, change });
   }
 }
+// A flaming site biting the timber it sits on and touches.
+const timberFireBite = { kind: "flame", radius: 0, damage: 0, structuralRadius: fireRules.reach, structuralDamage: fireRules.bite, craterRadius: 0, craterDepth: 0, terrainReach: 0 };
 // Each map owns a cached height-aware navigation graph.
 const navigation = new WeakMap<
   MapDefinition,
