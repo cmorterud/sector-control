@@ -82,6 +82,7 @@ import {
   evadeArtillery,
   type ArtilleryEvade,
 } from "./artillery";
+import { insideCrushZone, kitCrushZone, kitFall } from "./kit-fall";
 import { hillHeight,
   blocked,
   invalidateCoverLookup,
@@ -197,6 +198,9 @@ export const grenadeFuseTicks = 90;
 export const grenadeBlastRadius = grenadeExplosionProfile.radius;
 export const grenadeRadius = 0.12;
 export const collapseDamage = 50;
+// Ticks after a soldier is hit by falling masonry before more can hurt them.
+export const collapseRepeatTicks = 60;
+const crushedAt = new WeakMap<Soldier, number>();
 // The crossing part of a vault, and the tucked body's height above its root.
 export const vaultTuck = { from: 0.25, to: 0.85, height: 1.3 };
 export const timberPassDamage = 0.5;
@@ -2486,15 +2490,27 @@ export class Game {
     return hits;
   }
   // Falling kit floors and roofs hurt whoever is still beneath them when the
-  // warning ends; the collapse itself never kills outright.
+  // warning ends, and toppling walls whoever is where they land
+  // (src/kit-fall.ts); the collapse itself never kills outright.
   private structuralFailure(change: DestructionChange) {
     const fallen = change.objects.map(o => this.map.destruction!.objects[o.id]?.original)
       .filter((b): b is Box => !!b?.architecture && (b.architecture.part === "floor" || b.architecture.part === "roof") && b.architecture.level > 0);
     const struck = this.players.filter(p => p.hp > 0 && fallen.some(b =>
       Math.abs(p.x - b.x) <= b.w / 2 + .2 && Math.abs(p.z - b.z) <= b.d / 2 + .2 &&
       p.y < (b.baseY ?? 0) && p.y > (b.baseY ?? 0) - 4.5));
+    // A tall wall goes over onto whoever stands in the strip it lands on.
+    const zones = change.objects.map(o => this.map.destruction!.objects[o.id]?.original)
+      .filter((b): b is Box => b?.architecture?.part === "wall")
+      .map(b => kitCrushZone(kitFall(this.map, b))).filter(z => !!z);
+    if (zones.length) for (const p of this.players)
+      if (p.hp > 0 && !struck.includes(p) && zones.some(z => insideCrushZone(z, p))) struck.push(p);
     this.applyDestruction(-1, change);
-    for (const p of struck) this.damage(p, collapseDamage, -1, null, { kind: "collapse", weapon: "Falling masonry", from: { ...change.at } });
+    // One building coming down hurts a soldier once, however many pieces land on them.
+    for (const p of struck) {
+      if (this.tick - (crushedAt.get(p) ?? -Infinity) < collapseRepeatTicks) continue;
+      crushedAt.set(p, this.tick);
+      this.damage(p, collapseDamage, -1, null, { kind: "collapse", weapon: "Falling masonry", from: { ...change.at } });
+    }
   }
   private applyDestruction(actor: number, change: DestructionChange) {
     if (change.geometry === false) {
