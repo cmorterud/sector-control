@@ -39,6 +39,9 @@ jobs:
     steps:
       - name: Skip until Cloudflare is configured
         id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; the co-op Worker was not deployed."
@@ -48,6 +51,12 @@ jobs:
           if [ "${#COOP_TEST_ROOM}" -lt 24 ] || ! printf '%s' "$COOP_TEST_ROOM" | grep -Eq '^[A-Za-z0-9_-]+$'; then
             echo "::error::COOP_TEST_ROOM must be at least 24 URL-safe characters (letters, digits, - or _)."
             exit 1
+          fi
+          # A superseded main run passes without building; deploy only the newest main.
+          if [ -n "$RUN_SHA" ] && [ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$RUN_SHA" ]; then
+            echo "::notice::Main has moved on; its own run deploys the Worker."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           echo "ok=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
