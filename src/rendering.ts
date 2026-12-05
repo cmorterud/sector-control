@@ -101,6 +101,7 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { duckboardTracks, pillboxConcrete, pillboxScars, worldTrackBoxes, ypresDressed, type TrackSegment } from "./ypres-dressing";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
 import { duckboards, intactBoard } from "./battlefield";
@@ -930,6 +931,9 @@ export class Renderer implements CollisionWorld {
       root.enabled = intactBoard(b, this.map);
       this.boardVisuals.push({ root, ...b });
     }
+    // Ypres (polish E4): duckboard tracks over the open mud; a crater
+    // landing on a stretch takes it away like other ground decor.
+    this.buildDuckboardTracks();
     for (const prop of [...this.boardVisuals, ...this.groundDecor.filter(p => p.batched)]) {
       const group = this.worldBatch(this.boardBatch, prop.x, prop.z);
       for (const render of prop.root.findComponents("render") as pc.RenderComponent[])
@@ -1490,7 +1494,9 @@ export class Renderer implements CollisionWorld {
             ? "#82766a"
             : b.kind === "gun"
               ? "#424b43"
-              : "#8b8c80";
+              : ypresDressed(this.map) && b.landmark === "D"
+                ? pillboxConcrete(object.stage)
+                : "#8b8c80";
       const solid = this.cube(
         b.kind,
         b.x,
@@ -1619,6 +1625,21 @@ export class Renderer implements CollisionWorld {
           false,
           root,
         );
+      }
+      // Pillbox scars (polish E4) as one vertex-coloured mesh per piece.
+      if (b.kind === "concrete" && b.landmark === "D" && ypresDressed(this.map)) {
+        const scars = backdropBoxMesh(pillboxScars(b, h, object.stage).map((part) => ({
+          x: b.x + part.at[0], y: base + part.at[1] - part.size[1] / 2, z: b.z + part.at[2], w: part.size[0], h: part.size[1], d: part.size[2],
+          yaw: ((part.rotation?.[1] ?? 0) * Math.PI) / 180, lean: ((part.rotation?.[2] ?? 0) * Math.PI) / 180, color: part.tint,
+        })));
+        const mesh = new pc.Mesh(this.app.graphicsDevice);
+        mesh.setPositions(scars.positions);
+        mesh.setNormals(scars.normals);
+        mesh.setColors(scars.colors);
+        mesh.setIndices(scars.indices);
+        mesh.update(pc.PRIMITIVE_TRIANGLES);
+        const entity = this.joint("pillbox scars", root);
+        entity.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, this.paintedMaterial(), entity)], castShadows: false, batchGroupId: this.batchGroup });
       }
       this.objectVisuals.set(object.id, root);
       this.batchGroup = previousBatch;
@@ -1762,6 +1783,11 @@ export class Renderer implements CollisionWorld {
         }
       }
     }
+    if (change.crater && this.tracks) {
+      const before = this.tracks.segments.length;
+      this.tracks.segments = this.tracks.segments.filter((t) => Math.hypot(t.x - change.at.x, t.z - change.at.z) >= 1.3 + change.crater!.radius);
+      if (this.tracks.segments.length !== before) this.drawDuckboardTracks();
+    }
     if (change.crater)
       for (const decor of this.groundDecor)
         if (
@@ -1773,6 +1799,29 @@ export class Renderer implements CollisionWorld {
           if (decor.batched)
             this.queueWorldBatch(this.worldBatch(this.boardBatch, decor.x, decor.z));
         }
+  }
+  // Ypres duckboard tracks (polish E4) as one vertex-coloured mesh: one draw
+  // for the lot, rewritten without a stretch when a shell lands on it.
+  private tracks?: { entity: pc.Entity; mesh: pc.Mesh; segments: TrackSegment[] };
+  private buildDuckboardTracks() {
+    this.tracks?.mesh.destroy();
+    this.tracks = undefined;
+    const segments = duckboardTracks(this.map);
+    if (!segments.length) return;
+    const entity = this.joint("duckboard tracks", this.mapRoot), mesh = new pc.Mesh(this.app.graphicsDevice);
+    this.tracks = { entity, mesh, segments };
+    this.drawDuckboardTracks();
+    const instance = new pc.MeshInstance(mesh, this.paintedMaterial(), entity);
+    instance.castShadow = false;
+    entity.addComponent("render", { meshInstances: [instance], castShadows: false });
+  }
+  private drawDuckboardTracks() {
+    const t = this.tracks!, m = backdropBoxMesh(t.segments.flatMap(worldTrackBoxes));
+    t.mesh.setPositions(m.positions);
+    t.mesh.setNormals(m.normals);
+    t.mesh.setColors(m.colors);
+    t.mesh.setIndices(m.indices);
+    t.mesh.update(pc.PRIMITIVE_TRIANGLES);
   }
   private worldBatch(base: number, x: number, z: number) {
     return this.sceneryBatches?.group(base, x, z) ?? base;
@@ -4154,11 +4203,12 @@ export class Renderer implements CollisionWorld {
           if(!mesh)continue;
           const points:number[]=[],ns:number[]=[],is:number[]=[],sourceUV:number[]=[];
           mesh.getPositions(points);mesh.getNormals(ns);mesh.getIndices(is);mesh.getUvs(0,sourceUV);
-          const base=positions.length/3,tint=(instance.material as pc.StandardMaterial).diffuse;
+          // Alpha weights the rain's sheen (wetKit): steel helmets shine most.
+          const base=positions.length/3,tint=(instance.material as pc.StandardMaterial).diffuse,wet=/helmet|crest|cape|groundsheet/i.test(e.name)?1:/head|face|hand|ear|nose|neck/i.test(e.name)?.3:.62;
           for(let i=0;i<points.length;i+=3){
             const v=matrix.transformPoint(new pc.Vec3(points[i],points[i+1],points[i+2]));positions.push(v.x,v.y,v.z);
             const n=normalMatrix.transformVector(new pc.Vec3(ns[i],ns[i+1],ns[i+2])).normalize();normals.push(n.x,n.y,n.z);
-            colors.push(tint.r**2.2,tint.g**2.2,tint.b**2.2,1);
+            colors.push(tint.r**2.2,tint.g**2.2,tint.b**2.2,wet);
             uvs.push(sourceUV[i/3*2]??modelUV(.5,.5,"solid")[0],sourceUV[i/3*2+1]??modelUV(.5,.5,"solid")[1]);
           }
           indices.push(...is.map(i=>i+base));
@@ -4171,8 +4221,24 @@ export class Renderer implements CollisionWorld {
     for(const part of parts){part.removeComponent("render");if(part.name!=="head"&&!part.children.length)part.enabled=false;}
     let material=textured?this.modelMaterial("#ffffff",true):this.materials.get("soldier-kit");
     if(!material){material=new pc.StandardMaterial();material.diffuse=new pc.Color(1,1,1);material.diffuseVertexColor=true;material.gloss=.1;material.update();this.materials.set("soldier-kit",material);}
+    if(this.raining)material=this.wetKit(material,textured);
     upper.addComponent("render",{meshInstances:[new pc.MeshInstance(this.kitMeshes.get(`${key}-near`)!,material,upper)],batchGroupId:textured?-1:this.actorBatch,castShadows:true,receiveShadows:true});
     upper.tags.add(`model-near:${key}-near`,`model-far:${key}-${textured?"far":"near"}`);
+  }
+  // Soaked kit for rain (polish E4): wool a shade darker, and a sheen that
+  // the vertex alpha (mergeSoldierKit) puts mostly on helmets and capes.
+  private wetKit(dry:pc.StandardMaterial,textured:boolean){
+    const key=textured?"soldier-kit-textured-wet":"soldier-kit-wet";
+    let m=this.materials.get(key);
+    if(!m){
+      m=dry.clone() as pc.StandardMaterial;
+      m.diffuse=new pc.Color(dry.diffuse.r*.82,dry.diffuse.g*.82,dry.diffuse.b*.84);
+      m.glossVertexColor=true;m.glossVertexColorChannel="a";
+      m.gloss=textured?.92:.45;
+      m.specular=color(textured?"#5a5f58":"#4d524c");
+      m.update();this.materials.set(key,m);
+    }
+    return m;
   }
   private poseArm(
     rig: Pick<SoldierRig, "arms">,
