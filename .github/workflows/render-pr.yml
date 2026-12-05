@@ -58,6 +58,7 @@ jobs:
 
   render:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     uses: ./.github/workflows/render-maps.yml
     with:
       groups: ${{ needs.build.outputs.render-groups }}

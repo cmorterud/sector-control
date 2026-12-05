@@ -71,6 +71,7 @@ jobs:
 
   render:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     # SwiftShader draws a 640x360 frame in a few seconds; a piece is 60-90 frames.
     timeout-minutes: 30
@@ -103,7 +104,7 @@ jobs:
 
   previews:
     needs: build
-    if: github.event_name == 'release' || inputs.previews
+    if: ${{ !cancelled() && needs.build.result == 'success' && (github.event_name == 'release' || inputs.previews) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
