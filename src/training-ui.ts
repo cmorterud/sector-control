@@ -1,5 +1,5 @@
 import {strafeDistance,type TrainingSession} from "./training";
-import {formatTrialTime,nextMedal} from "./training-trial";
+import {formatDelta,formatTrialTime,nextMedal} from "./training-trial";
 import {demolitionMarks,movementMarks,trainingWire,wireMarks,trainingAid,trainingFinale,trainingForwardZ,trainingStations,trainingTank} from "./training-map";
 import {keyLabel,type ControlSettings,type ControlAction} from "./controls";
 import {dist,type Vec} from "./map";
@@ -98,10 +98,23 @@ export function trainingHUD(session:TrainingSession,g:Game){
     <small>ESC · TRAINING MENU</small>`;
 }
 
-function trialClock(session:TrainingSession){
-  if(!session.trial) return "";
-  const target=nextMedal(session.trial.ticks);
-  return `<small class="training-trial">⏱ ${formatTrialTime(session.trial.ticks)}${target?` · ${target.label} under ${formatTrialTime(target.ticks)}`:""}</small>`;
+export function trialClock(session:TrainingSession){
+  const trial=session.trial;
+  if(!trial) return "";
+  if(!trial.started) return `<small class="training-trial waiting">⏱ 0:00.0 · Clock starts when you move</small>`;
+  const target=nextMedal(trial.ticks);
+  // Ahead or behind your best run at the last station passed.
+  const last=trial.splits.length-1,best=session.bestSplits?.[last];
+  const delta=last>=0 && best!==undefined ? ` <span class="${trial.splits[last]<=best?"ahead":"behind"}">${formatDelta(trial.splits[last]-best)}</span>` : "";
+  return `<small class="training-trial ${target?.id ?? "none"}">⏱ <b>${formatTrialTime(trial.ticks)}</b>${delta}${target?` · ${target.label} pace, under ${formatTrialTime(target.ticks)}`:" · Past bronze, finish it"}</small>`;
+}
+
+/** The split line under "Station complete" during a timed run. */
+export function splitLine(session:TrainingSession,index=session.lesson){
+  const split=session.trial?.splits[index] ?? (session.trialResult && session.trialResult.splits[index]);
+  if(split===undefined) return "";
+  const best=session.bestSplits?.[index];
+  return `<span class="training-split">Split ${formatTrialTime(split)}${best!==undefined?` <b class="${split<=best?"ahead":"behind"}">${formatDelta(split-best)} vs best</b>`:""}</span>`;
 }
 
 export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSettings){
@@ -113,7 +126,7 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
       session.routePoint?.trench ? `Take the marked ramp out of the trench, then follow the road to ${trainingStations[next].name}.` :
         `Follow the marked route to ${trainingStations[next].name}. The exercise starts when you arrive.`;
     const title=session.completed===trainingStations.length ? "Training course complete" : "Station complete";
-    return `<strong class="training-passed">✓ ${title}</strong><span>${controlsIn(action,settings)}</span>`;
+    return `<strong class="training-passed">✓ ${title}</strong>${splitLine(session)}<span>${controlsIn(action,settings)}</span>`;
   }
   const cue=trainingCue(session,g),distance=cue?dist(p,cue.at):Infinity;
   let instruction:string;
