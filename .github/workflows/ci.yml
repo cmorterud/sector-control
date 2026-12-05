@@ -6,9 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A PR update replaces the previous run. Main and manual runs stay independent.
+# A PR update replaces the previous run. Pushes to main share one group
+# without cancelling: the running one finishes, and only the newest waiting
+# push runs next (GitHub drops older pending runs in a group). Pages only
+# publishes the newest main anyway, and a burst of merges no longer queues one
+# full run per merge ahead of every PR. Manual runs stay independent.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

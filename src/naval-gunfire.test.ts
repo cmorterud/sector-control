@@ -48,7 +48,7 @@ it("cannot reach the dead ground behind the crest or down the gully, but reaches
 
 it("refuses a fire mission into dead ground and fires one onto the ridge from the ships", () => {
   const map = gallipoliMap;
-  const g = new Game(new TestCollision(map), true, 480 * 30, 5, undefined, { map, ambientArtillery: false, teamSize: 3 });
+  const g = new Game(new TestCollision(map), true, 480 * 30, 5, undefined, { map, ambientArtillery: false, teamSize: 3, zeroHour: false });
   g.commandOverride = () => idle();
   const human = g.players[0];
   expect(human.team).toBe("blue");
