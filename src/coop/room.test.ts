@@ -252,3 +252,35 @@ it("accepts a kit or a ready cancellation for a specific finished round", () => 
   expect(readClientMessage(JSON.stringify({ ...ready, kit: "unknown" }))).toBeUndefined();
   expect(readClientMessage(JSON.stringify({ ...ready, round: 0 }))).toBeUndefined();
 });
+
+it("drains an input backlog left by a lag spike without losing presses", () => {
+  const room = testRoom();
+  const host = room.game.players[0];
+  let now = 0, sequence = 0;
+  const send = (command = idle()) => room.input(0, { type: "input", sequence: ++sequence, command }, now);
+  // A 200 ms stall, then six inputs land together; one of them is a click.
+  for (let i = 0; i < 6; i++) send(i === 1 ? { ...idle(), fire: true } : { ...idle(), x: 1 });
+  const backlog: number[] = [];
+  let fired = false;
+  for (let tick = 0; tick < 12; tick++) {
+    now += 33;
+    send({ ...idle(), x: 1 });
+    room.step(now);
+    fired ||= room.takeEvents().some(e => e.type === "fire" && e.actor === 0);
+    backlog.push(room.backlog(0));
+  }
+  expect(fired).toBe(true);
+  // Back to the steady depth instead of carrying the spike as added delay.
+  expect(backlog.at(-1)).toBeLessThanOrEqual(2);
+  expect(room.ack(0)).toBeGreaterThanOrEqual(sequence - 2);
+  expect(host.command.x).toBe(1);
+});
+
+it("folds rather than drops inputs past the queue limit", () => {
+  const room = testRoom();
+  for (let sequence = 1; sequence <= 12; sequence++)
+    room.input(0, { type: "input", sequence, command: { ...idle(), grenade: sequence === 1 } }, 0);
+  expect(room.backlog(0)).toBe(8);
+  room.step(33);
+  expect(room.game.players[0].command.grenade).toBe(true);
+});

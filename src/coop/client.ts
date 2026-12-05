@@ -2,8 +2,9 @@ import { setCoverDamage } from "../destruction";
 import type { Loadout } from "../loadouts";
 import { supportHeight } from "../map";
 import { advanceSoldierStride, type Command, type Game, type Soldier } from "../simulation";
-import { coopMapRevision, coopProtocol, coopTickRate, reconnectMs, snapshotTicks, type RoundInput, type Presence, type RoomMessage,
+import { coopMapRevision, coopProtocol, reconnectMs, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
+import { Playout } from "./playout";
 import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
 export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSoldierSnapshot) {
@@ -28,14 +29,32 @@ export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSo
   });
 }
 
+type StatePacket = Extract<RoomMessage, { type: "state" }>;
+export type ConnectionStats = {
+  /** Input sent to input confirmed, smoothed; undefined before a sample. */
+  latencyMs?: number;
+  /** How unevenly snapshots arrive (90th percentile lateness). */
+  jitterMs: number;
+  /** How far behind the newest snapshot the screen is drawn. */
+  bufferMs: number;
+  /** Time since the last snapshot arrived. */
+  silentMs: number;
+};
 type Callbacks = {
   waiting(seat: Seat): void;
-  state(packet: Extract<RoomMessage, { type: "state" }>, newRound: boolean): void;
+  state(packet: StatePacket, newRound: boolean): void;
   rematch(packet: Extract<RoomMessage, { type: "rematch" }>): void;
   reconnecting(): void;
   error(message: string): void;
 };
-const maxHistory = 16;
+// Enough unconfirmed inputs to replay a ~250 ms round trip plus the playout
+// delay; older ones would be confirmed before they could matter.
+const maxHistory = 32;
+const maxReplay = 24;
+// A hidden tab draws no frames, so snapshots queued for playout are applied
+// as they arrive past this many instead of piling up.
+const maxQueued = 20;
+const pingEvery = 15;
 const retryIntervalMs = 1_000;
 const handshakeMs = 5_000;
 
@@ -53,6 +72,12 @@ export class CoopClient {
   private receivedAt = 0;
   private newestTick = -1;
   private lastEventId = 0;
+  private queue: StatePacket[] = [];
+  private playout = new Playout();
+  private shownFrom = -1;
+  private shownTick = -1;
+  private sentAt = new Map<number, number>();
+  private latencyMs?: number;
   private ended = false;
   private closed = false;
 
@@ -111,6 +136,9 @@ export class CoopClient {
       this.lastEventId = 0;
       this.sequence = packet.ack;
       this.pending.length = 0;
+      this.sentAt.clear();
+      this.queue.length = 0;
+      this.playout.reset();
     }
     const wasEnded = this.ended;
     this.ended = packet.state.phase === "ended";
@@ -124,10 +152,41 @@ export class CoopClient {
     this.retryUntil = undefined;
     if (packet.state.tick <= this.newestTick) return;
     this.newestTick = packet.state.tick;
-    this.pending = this.pending.filter(input => input.sequence > packet.ack);
+    this.measure(packet.ack);
     const events = packet.events.filter(event => event.id > this.lastEventId);
     for (const event of events) this.lastEventId = Math.max(this.lastEventId, event.id);
-    this.callbacks.state({ ...packet, events }, newRound);
+    const ready = { ...packet, events };
+    // A new round, the final whistle and the first snapshot show at once;
+    // play continues through the playout queue.
+    if (newRound || this.ended || wasEnded || this.shownTick < 0) {
+      this.flush();
+      this.playout.reset();
+      this.playout.arrive(packet.state.tick, this.receivedAt);
+      this.show(ready, newRound);
+      return;
+    }
+    this.playout.arrive(packet.state.tick, this.receivedAt);
+    this.queue.push(ready);
+    while (this.queue.length > maxQueued) this.show(this.queue.shift()!, false);
+  }
+
+  private measure(ack: number) {
+    const sent = this.sentAt.get(ack);
+    if (sent === undefined) return;
+    const sample = this.receivedAt - sent;
+    this.latencyMs = this.latencyMs === undefined ? sample : this.latencyMs + (sample - this.latencyMs) * .1;
+    for (const sequence of this.sentAt.keys()) if (sequence <= ack) this.sentAt.delete(sequence);
+  }
+
+  private show(packet: StatePacket, newRound: boolean) {
+    this.pending = this.pending.filter(input => input.sequence > packet.ack);
+    this.shownFrom = newRound || this.shownTick < 0 ? packet.state.tick : this.shownTick;
+    this.shownTick = packet.state.tick;
+    this.callbacks.state(packet, newRound);
+  }
+
+  private flush() {
+    while (this.queue.length) this.show(this.queue.shift()!, false);
   }
 
   private watchSnapshots(socket: WebSocket) {
@@ -144,7 +203,11 @@ export class CoopClient {
     if (socket !== this.socket || this.closed) return;
     clearTimeout(this.socketTimer);
     this.socket = undefined;
+    this.flush();
+    this.playout.reset();
+    this.shownTick = -1;
     this.pending.length = 0;
+    this.sentAt.clear();
     this.ready = false;
     socket.close();
     if (!this.token) {
@@ -191,15 +254,32 @@ export class CoopClient {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.closed || this.ended || this.socket.bufferedAmount > 8192) return;
     const yaw = Math.atan2(Math.sin(command.yaw), Math.cos(command.yaw));
     const message: RoundInput = { type: "input", round: this.round, sequence: ++this.sequence, command: { ...command, yaw } };
+    if (this.latencyMs !== undefined && this.sequence % pingEvery === 0) message.ping = Math.min(9999, Math.round(this.latencyMs));
     if (signals?.salute) message.salute = true;
     if (signals?.rally) message.rally = true;
     this.socket.send(JSON.stringify(message));
     this.pending.push(message);
     if (this.pending.length > maxHistory) this.pending.shift();
+    this.sentAt.set(message.sequence, performance.now());
+    if (this.sentAt.size > maxHistory * 2) this.sentAt.delete(this.sentAt.keys().next().value!);
   }
 
+  /**
+   * Applies the snapshots now due and returns how far the screen is between
+   * the previous snapshot (0) and the current one (1).
+   */
   alpha(now: number) {
-    return Math.max(0, Math.min(1, (now - this.receivedAt) * coopTickRate / (1000 * snapshotTicks)));
+    const tick = this.playout.tick(now);
+    while (this.queue.length && tick > this.shownTick) this.show(this.queue.shift()!, false);
+    if (this.shownTick <= this.shownFrom) return 1;
+    return Math.max(0, Math.min(1, (tick - this.shownFrom) / (this.shownTick - this.shownFrom)));
+  }
+
+  connection(now: number): ConnectionStats {
+    return {
+      latencyMs: this.latencyMs, jitterMs: this.playout.jitterMs, bufferMs: this.playout.delayMs,
+      silentMs: this.ready ? now - this.receivedAt : Infinity,
+    };
   }
 
   predict(game: Game, yaw: number, pitch: number, firstPerson: boolean): Soldier | undefined {
@@ -207,7 +287,7 @@ export class CoopClient {
     if (base.hp <= 0 || base.mantle || base.hop || base.fall || base.melee || base.mountedGun !== undefined) return;
     const player = { ...base, yaw, pitch, command: { ...base.command, firstPerson } };
     const movement = { tick: game.tick, map: game.map, collision: game.collision, rain: game.rain, rainSince: game.rainSince };
-    for (const { command } of this.pending.slice(0, 8)) {
+    for (const { command } of this.pending.slice(0, maxReplay)) {
       if (command.mantle || command.melee || !!command.crouch !== player.crouched) break;
       movement.tick++;
       advanceSoldierStride(movement, player, command);

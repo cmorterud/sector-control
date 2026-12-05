@@ -5,7 +5,7 @@ import { loadoutIds, type Loadout } from "../loadouts";
 import { idle, type Command, type Event, type Game, type V3 } from "../simulation";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 6;
+export const coopProtocol = 7;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -24,11 +24,15 @@ for (let i = 0; i < authoredMap.length; i++) hash = Math.imul(hash ^ authoredMap
 export const coopMapRevision = (hash >>> 0).toString(16);
 
 export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string };
-export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true };
+// ping: the sender's measured input round trip in ms, sent now and then so
+// each player can see the other's connection.
+export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true; ping?: number };
 export type RallyPoint = { tick: number; at: V3; beckon?: true };
 export type RoundInput = Input & { round: number };
 export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
 export type Presence = readonly [boolean, boolean];
+export type Pings = readonly [number | null, number | null];
+export const maxReportedPing = 9999;
 export type Cover = { revision: number; objects: DestructionChange["objects"] };
 export type Snapshot = Pick<Game,
   "tick" | "duration" | "phase" | "winner" | "sectors" | "scores" |
@@ -42,7 +46,8 @@ export type Snapshot = Pick<Game,
 };
 export type RoomMessage =
   | { type: "waiting"; seat: Seat; token: string; ack: number }
-  | { type: "state"; round: number; state: Snapshot; local: LocalSoldierSnapshot; ack: number; events: Event[]; connected: Presence }
+  | { type: "state"; round: number; state: Snapshot; local: LocalSoldierSnapshot; ack: number; events: Event[];
+      connected: Presence; pings: Pings }
   | { type: "rematch"; round: number; ready: Presence; connected: Presence; kit: Loadout | null }
   | { type: "error"; message: string };
 
@@ -90,5 +95,7 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
   const input: RoundInput = { type: "input", round: value.round, sequence: value.sequence, command };
   if (value.salute === true) input.salute = true;
   if (value.rally === true) input.rally = true;
+  // A malformed report is ignored rather than ejecting the player.
+  if (Number.isSafeInteger(value.ping) && numberWithin(value.ping, 0, maxReportedPing)) input.ping = value.ping as number;
   return input;
 }

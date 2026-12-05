@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { connectionText, linkQuality } from "./hud";
+import { maxPlayoutDelayMs, Playout } from "./playout";
+import { readClientMessage } from "./protocol";
+
+const tickMs = 1000 / 30;
+
+// Deterministic jitter, so the test doesn't depend on Math.random.
+function noise(i: number) { return ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1; }
+
+function play(jitter: number, seconds = 6) {
+  const playout = new Playout();
+  const arrivals: [number, number][] = [];
+  for (let tick = 0; tick < seconds * 30; tick += 2) arrivals.push([tick, 40 + tick * tickMs + noise(tick) * jitter]);
+  arrivals.sort((a, b) => a[1] - b[1]);
+  const shown: number[] = [];
+  let next = 0, newest = -1;
+  for (let now = 0; now < seconds * 1000; now += 1000 / 60) {
+    while (next < arrivals.length && arrivals[next][1] <= now) {
+      newest = Math.max(newest, arrivals[next][0]);
+      playout.arrive(...arrivals[next++]);
+    }
+    const tick = playout.tick(now);
+    if (Number.isFinite(tick)) {
+      expect(tick).toBeLessThanOrEqual(newest);
+      shown.push(tick);
+    }
+  }
+  // Frames that had to hold still because the next snapshot had not arrived.
+  const late = shown.slice(120);
+  const held = late.filter((tick, i) => i > 0 && tick === late[i - 1]).length;
+  return { playout, held, shown: late };
+}
+
+describe("snapshot playout", () => {
+  it("draws one snapshot gap behind on a steady connection", () => {
+    const { playout, held } = play(0);
+    expect(playout.delayMs).toBeGreaterThan(66);
+    expect(playout.delayMs).toBeLessThan(80);
+    expect(held).toBe(0);
+  });
+
+  it("widens the delay to cover jitter and keeps motion moving", () => {
+    const { playout, held, shown } = play(90);
+    expect(playout.jitterMs).toBeGreaterThan(60);
+    expect(playout.delayMs).toBeGreaterThan(130);
+    expect(playout.delayMs).toBeLessThanOrEqual(maxPlayoutDelayMs);
+    expect(held).toBeLessThan(shown.length * .02);
+    // Each frame advances about half a tick at 60 fps; never a jump.
+    const steps = shown.slice(1).map((tick, i) => tick - shown[i]);
+    expect(Math.max(...steps)).toBeLessThan(1);
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
+  });
+
+  it("holds the last snapshot through a stall instead of running ahead", () => {
+    const playout = new Playout();
+    for (let tick = 0; tick <= 60; tick += 2) playout.arrive(tick, tick * tickMs);
+    expect(playout.tick(60 * tickMs)).toBeLessThan(60);
+    expect(playout.tick(60 * tickMs + 400)).toBe(60);
+  });
+});
+
+describe("connection report", () => {
+  it("reads the teammate's ping from input and ignores a malformed one", () => {
+    const command = { x: 0, z: 0, yaw: 0, pitch: 0 };
+    const read = (ping: unknown) => readClientMessage(JSON.stringify({ type: "input", round: 1, sequence: 1, command, ping }));
+    expect(read(87)).toMatchObject({ ping: 87 });
+    expect(read(-4)).not.toHaveProperty("ping");
+    expect(read("fast")).not.toHaveProperty("ping");
+    expect(read(1.5)).not.toHaveProperty("ping");
+  });
+
+  it("rates both links and warns about the worse one", () => {
+    expect(linkQuality(60, 10)).toBe("good");
+    expect(linkQuality(180, 10)).toBe("fair");
+    expect(linkQuality(60, 120)).toBe("poor");
+    expect(linkQuality(60, 0, 900)).toBe("poor");
+    const base = { latencyMs: 55, jitterMs: 8, bufferMs: 75, silentMs: 30 };
+    expect(connectionText(base, 70, true)).toEqual({ line: "You 55 ms · Teammate 70 ms", warning: "", quality: "good" });
+    expect(connectionText(base, 320, true)).toMatchObject({ warning: "Teammate's connection is slow", quality: "poor" });
+    expect(connectionText({ ...base, jitterMs: 110 }, 70, true)).toMatchObject({ warning: "Your connection is uneven" });
+    expect(connectionText({ ...base, silentMs: 1200 }, 70, true).warning).toBe("No updates for 1.2 s");
+    expect(connectionText(base, null, false)).toMatchObject({ line: "You 55 ms · Teammate offline", warning: "" });
+  });
+});

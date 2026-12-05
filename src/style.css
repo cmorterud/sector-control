@@ -1303,3 +1303,13 @@ a.armory-link:hover { background: #3f5856; }
 }
 .training-entry:hover, .training-entry:focus-visible { background: #eee0b0; }
 .training-entry span { float: right; }
+/* Both players' connection, top right; a warning line appears when it degrades. */
+#coop-ping {
+  position:absolute;z-index:5;top:8px;right:10px;pointer-events:none;text-align:right;
+  font-size:11px;font-weight:700;color:#c4efff;text-shadow:0 1px 3px #000;
+}
+#coop-ping span::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:#7fd38f;vertical-align:1px;}
+#coop-ping[data-quality="fair"] span::before {background:#e8c776;}
+#coop-ping[data-quality="poor"] span::before {background:#e87a62;}
+#coop-ping b {display:block;margin-top:4px;padding:3px 7px;background:#3a1d17e6;border:1px solid #e87a62;color:#ffd9cf;}
+#coop-ping[hidden],#coop-ping b[hidden] {display:none;}

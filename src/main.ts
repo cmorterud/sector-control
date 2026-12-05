@@ -2,7 +2,7 @@ import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
-import { coopSeats, roomPattern, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
+import { coopSeats, roomPattern, type Pings, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { CoopVoices } from "./coop/salute";
 import { countEvent, eventName } from "./analytics";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
@@ -253,6 +253,7 @@ const autoplay = !coopMode && params.has("autoplay");
 const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
 let coopClient: CoopClient | undefined;
 let coopConnected: Presence = [false, false];
+let coopPings: Pings = [null, null];
 let coopSalutes: Snapshot["salutes"] = [-1, -1];
 let coopRallies: Snapshot["rallies"] = [null, null];
 let coopRallyTicks: Snapshot["salutes"] = [-1, -1];
@@ -622,7 +623,8 @@ function joinCoop() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
-    state: ({ state: snapshot, local, events, connected }, newRound) => {
+    state: ({ state: snapshot, local, events, connected, pings }, newRound) => {
+      coopPings = pings ?? [null, null];
       coopRallies = snapshot.rallies;
       coopRallyTicks = [coopRallies[0]?.tick ?? -1, coopRallies[1]?.tick ?? -1];
       if (newRound || !coopConnected[client.seat!]) {
@@ -1607,6 +1609,8 @@ function frame(now: number) {
         game.tick - 1 + alpha, coopSalutes[other]);
       coopHud.drawRally(renderer, player, showMarkers && hearSignal ? coopRallies[other] : null, game.tick - 1 + alpha);
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
+      coopHud.connection(coopClient && game.phase === "playing" ? coopClient.connection(now) : undefined,
+        coopPings[other], coopConnected[other]);
     }
     battlePerformance.end("presentation",drawStart);
     if (now - uiTime > 50) {
@@ -1895,7 +1899,7 @@ try {
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
       gestureHands: renderer.reviewGestureHands(),
       coopVoicesPlayed: audio?.stats.byKind.voice ?? 0,
-      rallies: coopRallies,
+      rallies: coopRallies, salutes: coopSalutes,
     },
   });
   menu(
