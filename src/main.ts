@@ -284,6 +284,8 @@ const activeQuality = (): Quality => qualityChoice === "auto" ? autoQuality.qual
 const qualityLabel = (q: Quality) => q[0].toUpperCase() + q.slice(1);
 const saveQuality = (value: string) => { try { localStorage.setItem(qualityStorageKey, value); } catch { /* per-viewer convenience only */ } };
 let reviewFrames = 0;
+// The briefing's warm-up (route graph, shaders) has finished: `npm run profile` waits for it.
+let warmedUp = false;
 let reviewManual = false;
 // sectorRenderReview.film's still anchor (follow.fixed).
 let filmAnchor: { x: number; z: number } | null = null;
@@ -2001,6 +2003,8 @@ try {
     ...(params.has("loadTrace") ? { onSlowStep: (stage, ms) => console.info(`Slow battlefield step: ${stage} ${ms.toFixed(0)} ms`) } : {}),
   });
   renderer = building;
+  // Render review frames must be whole: draws wait for their shaders in battle.
+  if (renderReview || coopSmoke) renderer.patientInBattle = false;
   // Graphics changed while it was building.
   if (activeQuality() !== builtQuality) renderer.setQuality(activeQuality());
   // ?scatter=0 leaves out the near-camera ground scatter, for before/after looks and frame times.
@@ -2014,7 +2018,7 @@ try {
     const profile = new FrameProfile(renderer.app, () => (started ? game.tick : 0));
     Object.assign(window, { sectorProfile: {
       start: () => profile.start(), mark: (label: string) => profile.mark(label), stop: () => profile.stop(), info: () => profile.info(),
-      started: () => started && game.tick > 0, perf: () => battlePerformance.summary(),
+      started: () => started && game.tick > 0, warmedUp: () => warmedUp, perf: () => battlePerformance.summary(),
       scene: () => ({ soldiers: game.players.length, alive: game.players.filter((p) => p.hp > 0).length, tanks: game.tanks.list.length, drawables: renderer!.drawables().total }),
     } });
   }
@@ -2050,6 +2054,7 @@ try {
     standIn.players[0].command.firstPerson = true;
     yield "soldiers";
     yield* renderer.warmShadersWork(standIn);
+    warmedUp = true;
   };
   const runWarmUp = () => {
     if (briefingOver()) return;
