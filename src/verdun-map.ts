@@ -206,6 +206,55 @@ for(const b of [...boxes,...vegetation]) b.baseY=groundHeight(b.x,b.z,verdunMap)
 const forest = buildVerdunForest(verdunMap);
 vegetation.push(...forest.filter(b=>b.kind==="tree" || b.kind==="brush"));
 boxes.push(...forest.filter(b=>b.kind!=="tree" && b.kind!=="brush"));
+// Fleury itself (laid out after the woods, clear of every trunk): by June 1916 the village was a field of brick and stone with
+// only knee-high wall stumps tracing where its houses stood along the street.
+// Each plot keeps a few broken stretches of its outline (low enough to vault,
+// high enough to crouch behind) and a heap where the house came down; a well
+// ring stands at the old crossroads. Nothing goes within 8 m of the flag, near
+// a sap, ramp, trench or shell scar, or on other cover, so every approach stays open.
+export const fleuryRuins=(()=>{
+ const flag=verdunMap.sectors.find(s=>s.id==="A")!,placed:Box[]=[];
+ const hash=(n:number)=>{const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v);};
+ const free=(x:number,z:number,w:number,d:number)=>{
+  if(Math.hypot(x-flag.x,z-flag.z)<8+Math.max(w,d)/2)return false;
+  if(terrain.shellScars!.some(c=>Math.hypot(c.x-x,c.z-z)<Math.min(c.radiusX,c.radiusZ)*.8+Math.max(w,d)/4))return false;
+  if([...terrain.rectangles,...terrain.ramps].some(q=>Math.abs(q.x-x)<(q.w+w)/2+2.5&&Math.abs(q.z-z)<(q.d+d)/2+2.5))return false;
+  if(vegetation.some(t=>t.kind==="tree"&&Math.abs(t.x-x)<(t.w+w)/2+1&&Math.abs(t.z-z)<(t.d+d)/2+1))return false;
+  return boxes.every(b=>Math.abs(b.x-x)>=(b.w+w)/2+1.2||Math.abs(b.z-z)>=(b.d+d)/2+1.2||placed.includes(b));
+ };
+ const piece=(id:string,x:number,z:number,w:number,d:number,h:number,kind:Box["kind"])=>{
+  if(!free(x,z,w,d))return;
+  const b=add(`fleury-${id}`,x,z,w,d,h,kind);b.landmark="A";placed.push(b);
+  // Laid after the woods (so the forest's own layout is unchanged), on the
+  // ground as it lies; the lowest corner keeps the stump from floating.
+  b.baseY=Math.min(...[-1,1].flatMap(sx=>[-1,1].map(sz=>groundHeight(x+sx*w/2,z+sz*d/2,verdunMap))))-.05;
+ };
+ // Plots on both sides of the street (east-west through the flag) and of the
+ // lane that crossed it, each about 6 m by 5 m.
+ let plot=0;
+ for(const row of [-2,-1,1,2])for(const dx of [-11,-4,3,10,17,24]){
+  const cx=flag.x+dx+(hash(plot)-.5)*1.5,cz=flag.z+Math.sign(row)*(Math.abs(row)*6.5+1+hash(plot+9)*1.5),w=5.4+hash(plot+3)*1.4,d=4.4+hash(plot+5)*1.2;
+  // Four walls in two stretches each; about a third of them are gone.
+  const walls:[number,number,number,number][]=[
+   [cx-w/4,cz-d/2,w/2,.5],[cx+w/4,cz-d/2,w/2,.5],[cx-w/4,cz+d/2,w/2,.5],[cx+w/4,cz+d/2,w/2,.5],
+   [cx-w/2,cz-d/4,.5,d/2],[cx-w/2,cz+d/4,.5,d/2],[cx+w/2,cz-d/4,.5,d/2],[cx+w/2,cz+d/4,.5,d/2],
+  ];
+  walls.forEach(([x,z,ww,dd],i)=>{
+   const roll=hash(plot*11+i);
+   if(roll<.34)return;
+   // Broken ends: each stretch keeps 60-100% of its length.
+   const keep=.6+hash(plot*13+i)*.4;
+   piece(`plot-${plot}-wall-${i}`,x,z,ww>dd?ww*keep:ww,dd>ww?dd*keep:dd,.4+roll*.5,"masonry");
+  });
+  piece(`plot-${plot}-heap`,cx+(hash(plot+21)-.5)*2,cz+(hash(plot+23)-.5)*1.5,1.8+hash(plot+25),1.3+hash(plot+27)*.8,.5+hash(plot+29)*.35,"rubble");
+  plot++;
+ }
+ // The well at the crossroads east of the flag: a low ring of stone.
+ const well={x:flag.x+11,z:flag.z-1};
+ for(const [i,ox,oz,w,d] of [[0,0,-.75,1.6,.3],[1,0,.75,1.6,.3],[2,-.75,0,.3,1.2],[3,.75,0,.3,1.2]] as const)
+  piece(`well-${i}`,well.x+ox,well.z+oz,w,d,.75,"masonry");
+ return placed;
+})();
 for(const line of terrain.trenchLines!) for(const s of line.sections) for(const side of [-1,1])
  for(let z=s.z-s.length/2+1;z<s.z+s.length/2;z+=2) {
   const x=s.x+side*1.15;

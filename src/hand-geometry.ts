@@ -11,6 +11,8 @@ export const handPoses = {
   press: { fingers: [.15, .1, .08, .05], thumb: 1 },
   beckon: { fingers: [.78, .72, .66, .6], thumb: .42 },
   grenade: { fingers: [.28, .25, .22, .2], thumb: .3 },
+  // Palm flat on a ledge, fingers nearly straight, taking the weight of a climb.
+  plant: { fingers: [.92, .9, .88, .86], thumb: .75 },
 } as const;
 export type HandPose = keyof typeof handPoses;
 // A point path bent `open` of the way toward the straight line its first

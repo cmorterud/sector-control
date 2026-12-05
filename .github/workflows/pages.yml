@@ -206,10 +206,11 @@ jobs:
     if: always() && needs.publish.outputs.pr != ''
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    # Keep the final status write atomic with respect to newer deployments.
-    concurrency:
-      group: pages-publication
-      queue: max
+    # Not in the pages-publication queue: there it waited behind every
+    # publication requested meanwhile, each of which waits for a runner, so
+    # preview-ready lagged hours when many PRs were open. It needs no lock:
+    # it reports only if the PR is still at this head and the saved snapshot
+    # still holds this exact run and attempt, and statuses are per revision.
     permissions:
       contents: read
       statuses: write
