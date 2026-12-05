@@ -100,6 +100,8 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { FortDustView } from "./fort-dust-view";
+import { fortSiegeOn, siegeMarks, thumpShake } from "./fort-siege";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
 import { duckboards, intactBoard } from "./battlefield";
@@ -446,6 +448,8 @@ export class Renderer implements CollisionWorld {
   gaitFlood?: number;
   // Rain over the maps that have weather, when the match turns it on (src/weather.ts).
   private rainView?: RainView;
+  private fortLamps: { pivot: pc.Entity; light: pc.LightComponent; intensity: number; seed: number }[] = [];
+  private fortDust?: FortDustView;
   // Distant soldiers drawn as instanced stand-ins.
   private distantSoldiers?: SoldierStandIns;
   // Near-camera grass, stones, brass and litter (src/ground-scatter.ts).
@@ -965,6 +969,9 @@ export class Renderer implements CollisionWorld {
     this.boardVisuals = [];
     this.rainView?.destroy();
     this.rainView = undefined;
+    this.fortDust?.destroy();
+    this.fortDust = undefined;
+    this.fortLamps = [];
     this.groundScatter?.destroy();
     this.groundScatter = undefined;
     this.mapRoot.destroy();
@@ -1749,6 +1756,19 @@ export class Renderer implements CollisionWorld {
             this.queueWorldBatch(this.worldBatch(this.boardBatch, decor.x, decor.z));
         }
   }
+  // Fort Vaux under siege (polish E6): lamps swing and flicker and dust falls
+  // from the vaults after each thump on the roof (src/fort-siege.ts).
+  private drawFortSiege(tick: number) {
+    const eye = this.camera.getPosition(), seconds = tick / 30;
+    for (const lamp of this.fortLamps) {
+      const at = lamp.pivot.getPosition(), shake = thumpShake(tick, { x: at.x, z: at.z });
+      // A pendulum kicked by the shake, with a slow idle drift.
+      const swing = shake * 14 + 0.6, phase = seconds * 2.6 + lamp.seed * 1.7;
+      lamp.pivot.setLocalEulerAngles(Math.sin(phase) * swing, 0, Math.cos(phase * 0.83) * swing * 0.7);
+      lamp.light.intensity = lamp.intensity * (1 - Math.min(0.6, shake * 0.9 * (0.5 + 0.5 * Math.sin(seconds * 41 + lamp.seed))));
+    }
+    (this.fortDust ??= new FortDustView(this.app, this.mapRoot, this.map)).draw(tick, eye, this.camera.right, this.camera.up);
+  }
   private worldBatch(base: number, x: number, z: number) {
     return this.sceneryBatches?.group(base, x, z) ?? base;
   }
@@ -1872,6 +1892,20 @@ export class Renderer implements CollisionWorld {
   }
   private buildFort() {
     const fort = this.map.fort!;
+    this.fortLamps = [];
+    // Marks of the siege (polish E6): one vertex-coloured mesh.
+    const marks = backdropBoxMesh(siegeMarks(this.map));
+    if (marks.indices.length) {
+      const mesh = new pc.Mesh(this.app.graphicsDevice);
+      mesh.setPositions(marks.positions);
+      mesh.setNormals(marks.normals);
+      mesh.setColors(marks.colors);
+      mesh.setIndices(marks.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      const siege = this.joint("marks of the siege", this.mapRoot), instance = new pc.MeshInstance(mesh, this.paintedMaterial(), siege);
+      instance.castShadow = false;
+      siege.addComponent("render", { meshInstances: [instance], castShadows: false });
+    }
     const previous = this.batchGroup;
     this.fortRoof = this.joint("fort roof", this.mapRoot);
     const roof = this.fortRoof;
@@ -1981,10 +2015,13 @@ export class Renderer implements CollisionWorld {
       const light = fortLight("fort light", x, 2.47, z, tint, intensity, range);
       if (!fixture) return;
       const metal = "#3c3530";
-      this.cube("lantern base", 0, -.22, 0, .20, .075, .20, metal, false, light);
-      this.cube("lantern roof", 0, .14, 0, .22, .10, .22, metal, false, light);
-      this.cube("lantern hook", 0, .28, 0, .046, .22, .05, metal, false, light);
-      const glass = this.cube("lantern glass", 0, -.04, 0, .14, .31, .14, tint, false, light);
+      // The fixture hangs from its hook, so a thump overhead can swing it (polish E6).
+      const hang = this.joint("lantern pivot", light, 0, .38, 0);
+      this.fortLamps.push({ pivot: hang, light: light.light!, intensity, seed: this.fortLamps.length });
+      this.cube("lantern base", 0, -.6, 0, .20, .075, .20, metal, false, hang);
+      this.cube("lantern roof", 0, -.24, 0, .22, .10, .22, metal, false, hang);
+      this.cube("lantern hook", 0, -.1, 0, .046, .22, .05, metal, false, hang);
+      const glass = this.cube("lantern glass", 0, -.42, 0, .14, .31, .14, tint, false, hang);
       let glow = this.materials.get(`fort lantern ${tint}`);
       if (!glow) {
         glow = new pc.StandardMaterial(); glow.useLighting = false; glow.emissive = color(tint); glow.update();
@@ -1993,7 +2030,7 @@ export class Renderer implements CollisionWorld {
       glass.render!.material = glow;
       glass.render!.castShadows = false;
       for (const dx of [-.08, .08]) for (const dz of [-.08, .08])
-        this.cube("lantern frame", dx, -.04, dz, .018, .36, .018, metal, false, light);
+        this.cube("lantern frame", dx, -.42, dz, .018, .36, .018, metal, false, hang);
     };
     for (const [x, z] of [[-49, -.9], [-32, -3.7], [-25, 4.2], [-17, 1.3], [-5.7, 4.8], [-2.8, -5.7], [4.3, 5.6],
       [-30, -18], [-12, -16], [2.6, -14.5], [14, -16], [30, -19], [-29, 16.5], [29, 15], [46, 0]])
@@ -6235,7 +6272,8 @@ export class Renderer implements CollisionWorld {
     }
     // A near blast shakes the eye: a jolt of position and roll only, so the
     // centre of a first-person sight stays on the simulation's aim line.
-    const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0 : this.battleFxView?.core.tremor(pos) ?? 0;
+    const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0
+      : Math.max(this.battleFxView?.core.tremor(pos) ?? 0, this.map.fort ? thumpShake(g.tick + alpha, pos) * 0.3 : 0);
     if (tremor > 0.01) {
       const t = (g.tick + alpha) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
       this.camera.translateLocal(n(1) * tremor * 0.09, n(2) * tremor * 0.12, n(3) * tremor * 0.05);
@@ -6289,6 +6327,11 @@ export class Renderer implements CollisionWorld {
       const rainStart = battlePerformance.begin(), seconds = (g.tick + alpha) / 30;
       this.rainView.draw(this.camera.getPosition(), this.camera.right, this.camera.up, seconds, floodAt(g.tick + alpha - g.rainSince), rainIntensity(seconds), dt);
       battlePerformance.end("rain", rainStart);
+    }
+    if (fortSiegeOn(this.map) && !overview && this.app.graphicsDevice) {
+      const siegeStart = battlePerformance.begin();
+      this.drawFortSiege(g.tick + alpha);
+      battlePerformance.end("siege", siegeStart);
     }
     this.drawGroundScatter(overview);
     if (g.gas.clouds.length || this.gasView) (this.gasView ??= this.createGasView()).draw(g, alpha, this.camera.getPosition(), this.quality);
