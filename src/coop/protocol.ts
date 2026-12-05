@@ -5,7 +5,7 @@ import { loadoutIds, type Loadout } from "../loadouts";
 import { idle, type Command, type Event, type Game, type V3 } from "../simulation";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 7;
+export const coopProtocol = 8;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -36,7 +36,7 @@ export const maxReportedPing = 9999;
 export type Cover = { revision: number; objects: DestructionChange["objects"] };
 export type Snapshot = Pick<Game,
   "tick" | "duration" | "phase" | "winner" | "sectors" | "scores" |
-  "projectiles" | "grenades" | "smokeClouds" | "charges" | "flames" | "gas" |
+  "projectiles" | "grenades" | "smokeClouds" | "charges" | "flames" | "weaponDrops" | "gas" |
   "mortars" | "reinforcements"> & {
   emplacements: [number, Emplacement][];
   cover: Cover;

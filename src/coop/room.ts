@@ -123,7 +123,7 @@ export class CoopRoom {
       tick: g.tick, duration: g.duration, phase: g.phase, winner: g.winner, scores: g.scores,
       players: g.players.map(p => soldierSnapshot(p, g.tick)),
       sectors: g.sectors, projectiles: g.projectiles, grenades: g.grenades,
-      smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, gas: g.gas,
+      smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, weaponDrops: g.weaponDrops, gas: g.gas,
       mortars: g.mortars, reinforcements: g.reinforcements, emplacements: [...g.emplacements],
       salutes: [...this.salutes],
       rallies: [visible(this.rallies[0]), visible(this.rallies[1])],
