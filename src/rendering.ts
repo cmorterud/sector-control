@@ -3096,7 +3096,11 @@ export class Renderer implements CollisionWorld {
     const key = `wind-${type}-${base}-${flutter}`;
     if (!this.kitMeshes.has(key)) {
       const geometry = type === "sphere" ? new pc.SphereGeometry() : type === "cone" ? new pc.ConeGeometry() : new pc.BoxGeometry();
-      const mesh = pc.Mesh.fromGeometry(this.app.graphicsDevice, geometry);
+      // Built stream by stream: Mesh.fromGeometry uploads a finished vertex
+      // buffer, and a stream added to it afterwards is silently dropped.
+      const mesh = new pc.Mesh(this.app.graphicsDevice);
+      mesh.setPositions(geometry.positions!); mesh.setNormals(geometry.normals!); mesh.setUvs(0, geometry.uvs!);
+      mesh.setIndices(geometry.indices!);
       mesh.setVertexStream(windSemantic, centredSway(geometry.positions!, base, flutter), 4);
       mesh.update(pc.PRIMITIVE_TRIANGLES); mesh.incRefCount(); this.kitMeshes.set(key, mesh);
     }
