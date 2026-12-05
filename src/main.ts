@@ -1,3 +1,5 @@
+import type { DamageKind } from "./combat-history";
+import type { HitZone } from "./weapon-stats";
 import { crownLevel } from "./vegetation";
 import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
@@ -1795,6 +1797,21 @@ try {
     // face where they are), to film gait and turns from the player's view.
     drive:(id:number,script:(tick:number,soldier:Soldier)=>Partial<Command>)=>{
       reviewManual=true;game.commandOverride=(_,q)=>q.id===id?{...idle(),yaw:q.yaw,...script(game.tick,q)}:{...idle(),yaw:q.yaw};
+    },
+    // Kill soldiers in place, each by a given cause (src/death-style.ts), to
+    // film the death styles: [id, kind, zone?, automatic?] per soldier.
+    // The killing round comes from the player.
+    deaths:(list:[number,string,string?,boolean?][])=>{
+      reviewManual=true;
+      for(const [id,kind,zone,automatic] of list){
+        const q=game.players[id];if(!q||q.hp<=0)continue;
+        const amount=q.hp;Object.assign(q,{hp:0,mode:"Respawn",respawnAt:game.tick+100000});
+        const weapon=game.localPlayer.weapon;if(automatic)game.localPlayer.weapon="machineGun";
+        handle({id:-1,tick:game.tick,type:"damage",actor:id,source:0,amount,kind:kind as DamageKind,...(zone?{zone:zone as HitZone}:{})});
+        game.localPlayer.weapon=weapon;
+        handle({id:-1,tick:game.tick,type:"death",actor:id});
+      }
+      return advanceReview(1);
     },
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
     trainingRoute:()=>({point:training && trainingCue(training,game)?.at,yaw}),
