@@ -3,7 +3,7 @@
 // where a carrier fell, or on a short staff strapped to a carrier's back.
 // Presentation only; flag state comes from Game.ctf.
 import * as pc from "playcanvas";
-import { flagCloth, flagColor, flagRingColor } from "./flag";
+import { flagColor, flagRingColor } from "./flag";
 import { groundHeight } from "./map";
 import { firstPersonView } from "./player-view";
 import { ctfRules, type CtfFlag } from "./ctf";
@@ -74,13 +74,11 @@ export class CtfMarkers {
     const r = this.renderer, banner = new pc.Entity("ctf flag");
     this.root!.addChild(banner);
     r.cube("ctf flag staff", 0, staff / 2, 0, 0.05, staff, 0.05, "#a39a82", false, banner);
-    const cloth = flagCloth(0.85, 0.52, 30), mesh = new pc.Mesh(r.app.graphicsDevice);
-    mesh.setPositions(cloth.positions);
-    mesh.setNormals(cloth.normals);
-    mesh.setIndices(cloth.indices);
-    mesh.update(pc.PRIMITIVE_TRIANGLES);
+    // It ripples in the map's wind (src/wind.ts) but keeps its set: a carried
+    // flag turns with its carrier.
+    const mesh = r.flagMesh(0.85, 0.52, 30);
     const e = new pc.Entity("ctf flag cloth");
-    e.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, r.material(flagColor(team, g.map)), e)], castShadows: false });
+    e.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, r.flagMaterial(flagColor(team, g.map)), e)], castShadows: false });
     banner.addChild(e);
     // The cloth runs out along the entity's +x, a little to the rear: from
     // behind a carrier it shows its face rather than its edge.

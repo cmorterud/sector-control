@@ -1,5 +1,7 @@
 // Fast, connected dirt column followed by slower drifting ground dust. Purely cosmetic.
-export function blastPlume(age: number, index: number, power = 1, seed = 0) {
+// `drift` is how far the dust moves per second, in metres along x and z: the
+// map's wind (src/wind.ts) where the renderer knows it.
+export function blastPlume(age: number, index: number, power = 1, seed = 0, drift = { x: 0.22, z: 0.1 }) {
   const t = Math.max(0, age),
     core = index < 3;
   const sample = (salt: number) => {
@@ -16,9 +18,9 @@ export function blastPlume(age: number, index: number, power = 1, seed = 0) {
   const size =
     (0.45 + Math.sqrt(t) * (core ? 2.8 : 1.6 + sample(4) * 1.1)) * power;
   return {
-    x: Math.sin(angle) * spread + (index === 0 ? 0 : t * 0.22),
+    x: Math.sin(angle) * spread + (index === 0 ? 0 : t * drift.x),
     y: rise,
-    z: Math.cos(angle) * spread + (index === 0 ? 0 : t * 0.1),
+    z: Math.cos(angle) * spread + (index === 0 ? 0 : t * drift.z),
     size,
     height: size * (core ? 1.2 : 0.55 + sample(5) * 0.35),
     roll: core
