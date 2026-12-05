@@ -26,6 +26,8 @@ export interface ExplosionProfile {
   craterDepth: number;
   terrainReach: number;
   bankDepth?: number;
+  // A deep bite into a trench wall brings the bank down as a mound (D3 PR 2).
+  slump?: boolean;
   craterVariation?: number;
   // Hurts the firer's own side too (trench mortar bombs).
   friendlyFire?: boolean;
@@ -57,8 +59,15 @@ export const artilleryExplosionProfile: ExplosionProfile = {
   craterDepth: 1.3 * artilleryScale,
   terrainReach: 3.5,
   bankDepth: 1.6 * artilleryScale,
+  slump: true,
   craterVariation: 0.18,
 };
+// Polish D3 PR 2: when a shell cuts at least `minSamples` quarter-metre cells
+// out of a trench wall, the earth it loosened slumps into the trench as a
+// mound up to `height` above the floor and `radius` round, centred `out` from the cut
+// toward the blast. It stays `clearance` below the bank top, so the trench is
+// partly blocked but a soldier can still climb over it.
+export const slumpRules = { minSamples: 20, height: 0.8, radius: 1.6, out: 0.7, clearance: 0.6 };
 // Heavy stray shells double the footprint, retaining trench-friendly cut depth.
 // Shells for soldiers who leave the play area: an ordinary strike, credited to no one.
 export const boundaryArtilleryExplosionProfile: ExplosionProfile = {
@@ -419,7 +428,7 @@ export function deformExplosion(
           (1 - q ** 2) ** (shape ? 1.7 : 2);
         lower(x, z, read(x, z) + depth);
       }
-  let wallSamples = 0;
+  let wallSamples = 0, wallX = 0, wallZ = 0;
   if (r > 0 && profile.bankDepth && map.terrain) {
     for (
       let x = Math.ceil((at.x - r) / terrainResolution);
@@ -461,7 +470,7 @@ export function deformExplosion(
         const amount = profile.bankDepth * Math.sqrt(Math.max(0, 1 - q ** 2));
         const previous = read(x, z);
         lower(x, z, previous + amount);
-        if (read(x, z) > previous + 0.0001) wallSamples++;
+        if (read(x, z) > previous + 0.0001) { wallSamples++; wallX += wx; wallZ += wz; }
       }
   }
   const directCuts = new Set(edits.keys());
@@ -575,6 +584,33 @@ export function deformExplosion(
       }
       if (!changed) break;
       relax();
+    }
+  }
+  if (profile.slump && map.terrain && wallSamples >= slumpRules.minSamples) {
+    // From the middle of the bite, toward the blast: the foot of the wall.
+    const cx = wallX / wallSamples, cz = wallZ / wallSamples;
+    const away = Math.hypot(at.x - cx, at.z - cz) || 1;
+    const fx = cx + ((at.x - cx) / away) * slumpRules.out, fz = cz + ((at.z - cz) / away) * slumpRules.out;
+    const top = map.terrain.bankHeight - slumpRules.clearance, rad = slumpRules.radius;
+    const cells: { x: number; z: number; q: number }[] = [];
+    // The trench floor: the lowest authored ground under the mound.
+    let floor = Infinity;
+    for (let x = Math.ceil((fx - rad) / terrainResolution); x <= Math.floor((fx + rad) / terrainResolution); x++)
+      for (let z = Math.ceil((fz - rad) / terrainResolution); z <= Math.floor((fz + rad) / terrainResolution); z++) {
+        const wx = x * terrainResolution, wz = z * terrainResolution;
+        if (Math.abs(wx) >= map.width / 2 - 1 || Math.abs(wz) >= map.depth / 2 - 1) continue;
+        const q = Math.hypot(wx - fx, wz - fz) / rad;
+        if (q >= 1) continue;
+        cells.push({ x, z, q });
+        floor = Math.min(floor, localAt(x, z));
+      }
+    for (const { x, z, q } of cells) {
+      // Only the trench floor fills; firing steps and bank tops stay put.
+      if (localAt(x, z) > floor + 0.3) continue;
+      const surface = localAt(x, z) - read(x, z);
+      const target = Math.min(top, floor + slumpRules.height * (1 - q * q) ** 1.5);
+      if (target <= surface + 0.01) continue;
+      edits.set(cellKey(x, z), localAt(x, z) - target);
     }
   }
   // Blasts cut wire belt segments within reach (about 1.8 m for a shell, 1.4 m

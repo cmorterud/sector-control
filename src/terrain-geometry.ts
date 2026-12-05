@@ -69,7 +69,8 @@ function buildTerrainGeometry(
       uvs.push((dark ? (acrossX ? x : z) : x) / 3, (dark ? y : z) / 3);
       positions.push(x, y, z);
       if (map.terrain) {
-        const cut = terrainCut(x, z, map);
+        // Slumped earth (a negative cut, D3 PR 2) is bare earth too.
+        const cut = Math.abs(terrainCut(x, z, map));
         colors.push(...soilColor(x, y, z, dark, cut), exposedEarth(cut, dark));
       }
       else
@@ -80,7 +81,7 @@ function buildTerrainGeometry(
                 Math.max(
                   0.45,
                   1 -
-                    terrainCut(x, z, map) * 1.5 -
+                    Math.abs(terrainCut(x, z, map)) * 1.5 -
                     authoredTerrainCut(x, z, map) * 0.65,
                 ) *
                 (dark ? 0.7 : 1)) **
@@ -114,7 +115,7 @@ function buildTerrainGeometry(
             row >= 0 &&
             col < grid.columns &&
             row < grid.rows &&
-            grid.values[row * grid.columns + col] > 0
+            grid.values[row * grid.columns + col] !== 0
           )
             refine(x, z);
         }
