@@ -27,7 +27,7 @@ if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base 
 await mkdir(out,{recursive:true});
 const profile=await mkdtemp(join(tmpdir(),'sector-control-render-'));
 const chrome=process.env.CHROME_PATH??'/usr/bin/google-chrome';
-const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.jpg':'image/jpeg','.glb':'model/gltf-binary','.wav':'audio/wav'};
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.jpg':'image/jpeg','.glb':'model/gltf-binary','.wav':'audio/wav','.mp4':'video/mp4'};
 const server=createServer(async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost');
