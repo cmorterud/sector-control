@@ -47,9 +47,15 @@ export class TrainingSession {
   private strafed={left:0,right:0,back:0};
   private wireStarted=false;
   /** The running time trial: only a guided course from the first station, advanced along the camp road, counts. */
-  trial?:{ticks:number};
-  /** Ticks of the last finished time trial, if this course just ended one. */
-  trialResult?:number;
+  // The clock waits for the trainee's first step, so reading the welcome is free.
+  // `splits` holds the course time at which each station was passed.
+  trial?:{ticks:number; started:boolean; splits:number[]};
+  /** The last finished time trial, if this course just ended one. */
+  trialResult?:{ticks:number; splits:number[]};
+  /** Course time at each station in this device's best run, to show splits against. */
+  bestSplits?:number[];
+  /** Set on the tick a station is passed during a timed run: that station's index. */
+  splitAt?:number;
   private reloadingRifle=false;
   private enteredCaptureZone=false;
   private assaultMission?:number;
@@ -140,7 +146,7 @@ export class TrainingSession {
     this.enteredCaptureZone=false;this.assaultMission=undefined;this.route=undefined;this.resetDrill();
     const s=this.station,p=g.players[0];
     if(!this.free && this.lesson===0 && !this.trial && this.progress.every(done=>!done.size)){
-      this.trial={ticks:0};this.trialResult=undefined;
+      this.trial={ticks:0,started:false,splits:[]};this.trialResult=undefined;
     }
     if((this.id==="gas" || this.id==="tank") && !this.passed){
       this.progress[this.lesson].clear();
@@ -239,7 +245,9 @@ export class TrainingSession {
     const credit=(action:TrainingGoal)=>{
       if((!ordered || action===goal) && this.goals.includes(action)) done.add(action);
     };
-    if(this.trial && !this.free && !this.finalePassed) this.trial.ticks++;
+    this.splitAt=undefined;
+    if(this.trial && !this.trial.started && p.hp>0 && this.previous && dist(p,this.previous)>.02) this.trial.started=true;
+    if(this.trial?.started && !this.free && !this.finalePassed) this.trial.ticks++;
     if(this.lesson===0 && p.hp>0){
       const travelled=this.previous ? dist(p,this.previous) : 0;
       if(travelled<1){
@@ -367,7 +375,11 @@ export class TrainingSession {
       if(!this.enteredCaptureZone && flagOccupant(g,p,flag)) this.enteredCaptureZone=true;
       if(done.has("clear") && this.enteredCaptureZone && flag.owner===p.team) credit("capture");
     }
-    if(this.finalePassed && this.trial){this.trialResult=this.trial.ticks;this.trial=undefined;}
+    if(this.trial && !this.free && this.passed && this.trial.splits.length===this.lesson){
+      this.trial.splits.push(this.trial.ticks);
+      this.splitAt=this.lesson;
+    }
+    if(this.finalePassed && this.trial){this.trialResult={ticks:this.trial.ticks,splits:[...this.trial.splits]};this.trial=undefined;}
     if(goal!==this.nextGoal && !this.free){
       this.resetDrill();
       if(p.hp>0 && this.lesson===1 && this.nextGoal &&

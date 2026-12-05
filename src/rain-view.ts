@@ -3,10 +3,12 @@ import { FxQuads } from "./fx-quads";
 import { backdropBoxMesh } from "./backdrop";
 import { duckboards } from "./battlefield";
 import { groundHeight, type MapDefinition } from "./map";
+import type { Crater } from "./destruction";
+import { fillCrater } from "./no-mans-land";
 import { duckboardTracks, floatingAt, floatingDebris, trackSurface, type FloatingPiece } from "./ypres-dressing";
 import {
-  floodStrips, pondLevel, puddleMaskPixels, puddleThreshold, rainAtlasPixels, rainDirection, rainDropCount, rainDrops,
-  rainPonds, rainRippleNormals, trenchWaterLevel, waterDepth, type RainDrop,
+  freshPondLevel, freshPondRules, floodStrips, pondLevel, puddleMaskPixels, puddleThreshold, rainAtlasPixels, rainDirection, rainDropCount, rainDrops,
+  rainPonds, rainRippleNormals, trenchWaterLevel, waterDepth, weatherRules, type RainDrop,
 } from "./weather";
 
 type Quality = keyof typeof rainDropCount;
@@ -36,6 +38,9 @@ export class RainView {
   private floating: { mesh: pc.Mesh; pieces: FloatingPiece[]; local: { positions: number[]; normals: number[] }[]; positions: Float32Array; normals: Float32Array } | undefined;
   private seconds = 0;
   private ponds: { mesh: pc.Mesh; positions: Float32Array; flood: number } | undefined;
+  // Craters blown during the match, filling (polish D4).
+  private fresh: { x: number; z: number; low: number; high: number; edge: number[]; bornAt: number; crater: Crater }[] = [];
+  private freshMesh: { entity: pc.Entity; mesh: pc.Mesh; positions: Float32Array; dirty: boolean; levels: number[] } | undefined;
   private trench: { entity: pc.Entity; material: pc.StandardMaterial; flood: number } | undefined;
   private water: pc.StandardMaterial;
   private textures: pc.Texture[] = [];
@@ -107,6 +112,62 @@ export class RainView {
         for (const dx of [-0.5, 0, 0.5]) this.boards.set(boardKey(p.x + dx, p.z + dz), groundHeight(p.x + dx, p.z + dz, map) + 0.048);
     this.tracks = trackSurface(duckboardTracks(map));
     this.buildTrenchWater(texture("trench puddles", 128, 128, puddleMaskPixels(128), true), ripples);
+  }
+  // A new crater fills from dry. Ponds it cut into are measured again.
+  addCrater(crater: Crater, now: number) {
+    if (crater.radius < freshPondRules.minRadius) return;
+    const hit = this.fresh.filter((p) => Math.hypot(p.x - crater.x, p.z - crater.z) < crater.radius + Math.max(...p.edge));
+    this.fresh = this.fresh.filter((p) => !hit.includes(p));
+    for (const old of [...hit.map((p) => ({ crater: p.crater, bornAt: p.bornAt })), { crater, bornAt: now }]) {
+      const high = fillCrater({ x: old.crater.x, z: old.crater.z, radius: old.crater.radius }, this.map, weatherRules.pondDepth, 0.08, true);
+      if (!high || this.fresh.some((p) => Math.hypot(p.x - high.x, p.z - high.z) < 1)) continue;
+      this.fresh.push({ x: high.x, z: high.z, low: high.floor - 0.05, high: high.y, edge: high.edge, bornAt: old.bornAt, crater: old.crater });
+    }
+    while (this.fresh.length > freshPondRules.cap) this.fresh.shift();
+    this.buildFreshPonds();
+  }
+  get freshPonds() { return this.fresh.length; }
+  private buildFreshPonds() {
+    if (this.freshMesh) { this.freshMesh.entity.destroy(); this.freshMesh.mesh.destroy(); this.freshMesh = undefined; }
+    if (!this.fresh.length) return;
+    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+    for (const p of this.fresh) {
+      const centre = positions.length / 3, n = p.edge.length;
+      positions.push(p.x, p.low, p.z);
+      uvs.push(p.x / 2, p.z / 2);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2, x = p.x + Math.cos(a) * p.edge[i], z = p.z + Math.sin(a) * p.edge[i];
+        positions.push(x, p.low, z);
+        uvs.push(x / 2, z / 2);
+        indices.push(centre, centre + 1 + ((i + 1) % n), centre + 1 + i);
+      }
+      for (let i = 0; i <= n; i++) normals.push(0, 1, 0);
+    }
+    const mesh = new pc.Mesh(this.app.graphicsDevice);
+    mesh.setPositions(positions);
+    mesh.setNormals(normals);
+    mesh.setUvs(0, uvs);
+    mesh.setIndices(indices);
+    mesh.update(pc.PRIMITIVE_TRIANGLES);
+    const entity = new pc.Entity("filling shell holes");
+    entity.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, this.water, entity)], castShadows: false });
+    this.root.addChild(entity);
+    this.freshMesh = { entity, mesh, positions: new Float32Array(positions), dirty: true, levels: this.fresh.map(() => -1e9) };
+  }
+  private drawFreshPonds(seconds: number, flood: number) {
+    const m = this.freshMesh;
+    if (!m) return;
+    let k = 0, changed = m.dirty;
+    this.fresh.forEach((p, j) => {
+      const y = freshPondLevel(p, seconds - p.bornAt, flood);
+      const move = Math.abs(y - m.levels[j]) > 0.004;
+      if (move) { m.levels[j] = y; changed = true; }
+      for (let i = 0; i <= p.edge.length; i++, k++) if (move) m.positions[k * 3 + 1] = y;
+    });
+    if (!changed) return;
+    m.dirty = false;
+    m.mesh.setPositions(m.positions);
+    m.mesh.update(pc.PRIMITIVE_TRIANGLES, false);
   }
   private buildPonds() {
     const ponds = rainPonds(this.map);
@@ -226,6 +287,7 @@ export class RainView {
   draw(eye: pc.Vec3, right: pc.Vec3, up: pc.Vec3, seconds: number, flood: number, intensity: number, dt: number) {
     this.seconds = seconds;
     this.drawWater(flood, dt);
+    this.drawFreshPonds(seconds, flood);
     this.drawFloating(flood);
     const q = this.quads;
     q.begin([eye.x, eye.y, eye.z], [right.x, right.y, right.z], [up.x, up.y, up.z]);
@@ -345,6 +407,7 @@ export class RainView {
     this.root.destroy();
     this.mesh.destroy();
     this.ponds?.mesh.destroy();
+    this.freshMesh?.mesh.destroy();
     this.floating?.mesh.destroy();
     for (const t of this.textures) t.destroy();
   }

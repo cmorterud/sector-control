@@ -5,6 +5,8 @@ import {mkdir, readFile, writeFile, readdir, lstat, rm, appendFile} from 'node:f
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 
 export const stateBranch = 'pages-content';
 const contextFile = 'playtest-artifacts/pages-context.json';
@@ -16,6 +18,11 @@ const shaPattern = /^[a-f0-9]{40}$/;
 const marker = '<!-- sector-control-pr-preview -->';
 const maxSiteBytes = 512 * 1024 * 1024;
 const maxFileBytes = 50 * 1024 * 1024;
+// Ready previews of other PRs that one publication carries along (about 10 MB
+// each, well inside the 512 MiB site budget).
+const maxBatch = 20;
+const batchDir = 'playtest-artifacts/pages-batch';
+const batchFile = 'playtest-artifacts/pages-batch.json';
 
 export function basePath(repository, pr = 0) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw Error('Invalid repository');
@@ -185,7 +192,7 @@ const publishingWorkflows = {'.github/workflows/ci.yml': 'ci', '.github/workflow
 
 export async function resolveContext({poll = () => delay(5000)} = {}) {
   const event = await eventData(), repository = repositoryName();
-  const context = {repository, pr: 0, head: '', run: 0, attempt: 0, publish: false, cleanup: false, reason: '', url: siteURL(repository, 0)};
+  const context = {repository, pr: 0, head: '', run: 0, attempt: 0, publish: false, already: false, cleanup: false, reason: '', url: siteURL(repository, 0)};
   const runId = event.workflow_run?.id ?? event.inputs?.run_id;
   if (runId) {
     if (!/^\d+$/.test(String(runId))) throw Error('Invalid CI run ID');
@@ -225,7 +232,17 @@ export async function resolveContext({poll = () => delay(5000)} = {}) {
       context.publish = run.conclusion === 'success';
       context.reason = context.publish ? '' : workflow === 'preview' ? 'The preview build failed' : 'Build, tests and all rendered checks must pass';
       context.url = siteURL(repository, context.pr);
-      if (context.pr && context.publish) await status(context.head, 'pending', 'Publishing and playtesting the PR preview');
+      if (context.pr && context.publish) {
+        // An earlier publication may have carried this exact build along with
+        // its own (see readyPreviews) and reported it; leave that result alone.
+        const staged = await stagedRevision((await readState()).files, context.pr);
+        // Unless that publication's check of it failed: then try again here.
+        const latest = staged?.head === context.head && staged.run === context.run && staged.attempt === context.attempt ?
+          (await api(`commits/${context.head}/statuses?per_page=100`)).find(entry => entry.context === 'preview-ready') : null;
+        if (latest && latest.state !== 'failure') {
+          context.publish = false; context.already = true; context.reason = 'An earlier publication already deployed and checked this preview';
+        } else await status(context.head, 'pending', 'Publishing and playtesting the PR preview');
+      }
     }
   } else {
     context.cleanup = true; context.publish = true;
@@ -258,18 +275,71 @@ async function readState() {
   return {parent: ref.object.sha, files};
 }
 
+// The saved revision.json of a build in the snapshot, or null if unreadable.
+async function stagedRevision(files, pr) {
+  const entry = files.get(`${pr ? `pr-preview/pr-${pr}/` : ''}revision.json`);
+  if (!entry) return null;
+  if (entry.bytes) return JSON.parse(entry.bytes.toString());
+  try {
+    const blob = await api(`git/blobs/${entry.sha}`);
+    return JSON.parse(Buffer.from(blob.content, 'base64').toString());
+  } catch { return null; }
+}
+
 // The file list of the build about to be replaced, or none if it has no
 // readable manifest. Retention is a courtesy; it must never block a publish.
 async function previousBuildFiles(files, pr) {
-  const entry = files.get(`${pr ? `pr-preview/pr-${pr}/` : ''}revision.json`);
-  if (!entry) return [];
-  try {
-    const blob = await api(`git/blobs/${entry.sha}`);
-    return Object.keys(JSON.parse(Buffer.from(blob.content, 'base64').toString()).files ?? {});
-  } catch { return []; }
+  return Object.keys((await stagedRevision(files, pr))?.files ?? {});
 }
 
-export async function stageSite() {
+// Reads a downloaded build and checks it is exactly the stamped, hashed output
+// of the expected run, for the expected path. Static data only: nothing runs.
+async function loadBuild(dir, context) {
+  const incoming = await staticFiles(dir);
+  const manifest = JSON.parse(incoming.get('revision.json')?.bytes.toString() ?? 'null');
+  validateBuild(manifest, context);
+  if (incoming.size !== Object.keys(manifest.files).length + 1) throw Error('Unexpected files in CI artifact');
+  for (const [path, hash] of Object.entries(manifest.files)) if (!incoming.has(path) || digest(incoming.get(path).bytes) !== hash) throw Error(`Asset hash mismatch: ${path}`);
+  const html = incoming.get('index.html')?.bytes.toString() ?? '';
+  if (!html.includes(`src="${manifest.base}assets/`)) throw Error('Build uses the wrong asset base');
+  return incoming;
+}
+
+// Every open same-repository PR whose current head has a successful preview
+// build that the snapshot does not hold yet. When many PRs are open, each
+// publication carries all of them, so a backlog clears in one pass instead of
+// one serialized publication (and one runner wait) per PR.
+export async function readyPreviews(files, repository, skip = 0) {
+  const prs = [];
+  for (let page = 1; ; page++) {
+    const batch = await api(`pulls?state=open&base=main&per_page=100&page=${page}`);
+    prs.push(...batch);
+    if (batch.length < 100) break;
+  }
+  const candidates = prs.filter(pr => pr.number !== skip && isCurrentPR(pr, repository, pr.head?.sha));
+  if (!candidates.length) return [];
+  const runs = (await api('actions/workflows/preview.yml/runs?event=pull_request&status=success&per_page=100')).workflow_runs ?? [];
+  const ready = [];
+  for (const pr of candidates) {
+    if (ready.length >= maxBatch) break;
+    const run = runs.filter(r => r.head_sha === pr.head.sha && r.path === '.github/workflows/preview.yml' && r.event === 'pull_request' &&
+      r.conclusion === 'success' && r.head_repository?.full_name === repository)
+      .sort((a, b) => b.id - a.id || b.run_attempt - a.run_attempt)[0];
+    if (!run) continue;
+    const staged = await stagedRevision(files, pr.number);
+    if (staged?.head === pr.head.sha && staged.run === run.id && staged.attempt === run.run_attempt) continue;
+    ready.push({pr: pr.number, head: pr.head.sha, run: run.id, attempt: run.run_attempt, url: siteURL(repository, pr.number)});
+  }
+  return ready;
+}
+
+const execFileAsync = promisify(execFile);
+async function downloadBuild(entry, dir, repository) {
+  await rm(dir, {recursive: true, force: true});
+  await execFileAsync('gh', ['run', 'download', String(entry.run), '--repo', repository, '--name', 'production-build', '--dir', dir], {timeout: 120000});
+}
+
+export async function stageSite({download = downloadBuild} = {}) {
   const context = JSON.parse(await readFile(contextFile, 'utf8'));
   const previous = await readState();
   let files = previous.files;
@@ -286,16 +356,27 @@ export async function stageSite() {
       const pr = await api(`pulls/${context.pr}`);
       if (!isCurrentPR(pr, context.repository, context.head)) throw Error('PR changed while publication was preparing; rerun its latest CI');
     } else if ((await api('git/ref/heads/main')).object.sha !== context.head) throw Error('Main changed while publication was preparing; publish the latest CI');
-    const incoming = await staticFiles(incomingDir);
-    const manifest = JSON.parse(incoming.get('revision.json')?.bytes.toString() ?? 'null');
-    validateBuild(manifest, context);
-    if (incoming.size !== Object.keys(manifest.files).length + 1) throw Error('Unexpected files in CI artifact');
-    for (const [path, hash] of Object.entries(manifest.files)) if (!incoming.has(path) || digest(incoming.get(path).bytes) !== hash) throw Error(`Asset hash mismatch: ${path}`);
-    const html = incoming.get('index.html')?.bytes.toString() ?? '';
-    if (!html.includes(`src="${manifest.base}assets/`)) throw Error('Build uses the wrong asset base');
+    const incoming = await loadBuild(incomingDir, context);
     files = replaceBuild(files, incoming, context.pr, await previousBuildFiles(files, context.pr));
     if (!context.pr) files = await withCoverageBadge(files, previous.files);
   }
+  // Carry every other ready preview along. One that fails to download or
+  // validate is left out (its own publication still follows), never fatal.
+  const batch = [];
+  if (!context.cleanup) {
+    for (const entry of await readyPreviews(files, context.repository, context.pr)) {
+      try {
+        const dir = join(batchDir, `pr-${entry.pr}`);
+        await download(entry, dir, context.repository);
+        const incoming = await loadBuild(dir, {repository: context.repository, ...entry});
+        files = replaceBuild(files, incoming, entry.pr, await previousBuildFiles(files, entry.pr));
+        batch.push(entry);
+      } catch (error) { console.log(`Leaving PR #${entry.pr} to its own publication: ${error.message}`); }
+    }
+  }
+  await mkdir('playtest-artifacts', {recursive: true});
+  await writeFile(batchFile, JSON.stringify(batch));
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `batch=${JSON.stringify(batch)}\n`);
   if (!files.has('index.html')) throw Error('No production build to publish; run CI on main first');
   await rm(siteDir, {recursive: true, force: true}); await mkdir(siteDir, {recursive: true});
   const known = new Set([...previous.files.values()].map(f => f.sha));
@@ -316,9 +397,11 @@ export async function stageSite() {
   // Reapply the aggregate budget after combining multiple independent previews.
   await staticFiles(siteDir);
   const tree = await api('git/trees', {method: 'POST', body: {tree: [...files].map(([path, file]) => ({path, mode: '100644', type: 'blob', sha: file.sha}))}});
-  const commit = await api('git/commits', {method: 'POST', body: {message: context.cleanup ? 'Remove closed PR previews' : `Publish ${context.pr ? `PR #${context.pr}` : 'production'} ${context.head}`, tree: tree.sha, parents: previous.parent ? [previous.parent] : []}});
+  const commit = await api('git/commits', {method: 'POST', body: {message: context.cleanup ? 'Remove closed PR previews' : `Publish ${context.pr ? `PR #${context.pr}` : 'production'} ${context.head}${batch.length ? ` with PRs ${batch.map(entry => `#${entry.pr}`).join(', ')}` : ''}`, tree: tree.sha, parents: previous.parent ? [previous.parent] : []}});
   if (previous.parent) await api(`git/refs/heads/${stateBranch}`, {method: 'PATCH', body: {sha: commit.sha, force: false}});
   else await api('git/refs', {method: 'POST', body: {ref: `refs/heads/${stateBranch}`, sha: commit.sha}});
+  // Their own queued publications see this and leave them to this run's checks.
+  for (const entry of batch) await status(entry.head, 'pending', `Published with ${context.pr ? `PR #${context.pr}` : 'production'}; playtesting the preview`);
   await appendFile(process.env.GITHUB_STEP_SUMMARY, `Published content snapshot: \`${commit.sha}\`\n\n${context.cleanup ? 'Closed previews removed.' : `[Play ${context.pr ? `PR #${context.pr}` : 'production'}](${context.url}) — browser verification follows.`}\n`);
 }
 
@@ -396,29 +479,29 @@ async function verifyCleanup() {
   }
 }
 
-export async function reportPreview() {
-  const prNumber = Number(process.env.PREVIEW_PR), head = process.env.PREVIEW_HEAD;
+export async function reportPreview(env = process.env) {
+  const prNumber = Number(env.PREVIEW_PR), head = env.PREVIEW_HEAD;
   if (!Number.isSafeInteger(prNumber) || prNumber < 1) throw Error('Invalid PR number');
-  const pr = await api(`pulls/${prNumber}`), cleanup = process.env.PREVIEW_CLEANUP === 'true';
+  const pr = await api(`pulls/${prNumber}`), cleanup = env.PREVIEW_CLEANUP === 'true';
   if (cleanup ? pr.state === 'open' : !isCurrentPR(pr, repositoryName(), head)) return;
-  if (!cleanup && process.env.PREVIEW_STAGED === 'true') {
+  if (!cleanup && env.PREVIEW_STAGED === 'true') {
     // The Pages snapshot may have been replaced while a read-only Chrome job
     // ran. A new CI attempt can supersede it even at the same PR head SHA.
     const file = await api(`contents/pr-preview/pr-${prNumber}/revision.json?ref=${stateBranch}`, {missing: true});
     if (!file) return;
     if (file.encoding !== 'base64') throw Error('Invalid published revision encoding');
     const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString());
-    const {run, attempt} = expectedCI();
+    const {run, attempt} = expectedCI(env);
     if (manifest.head !== head || manifest.run !== run || manifest.attempt !== attempt) return;
   }
-  const ready = process.env.PUBLISH_RESULT === 'success' && process.env.VERIFY_RESULT === 'success';
-  const runURL = `https://github.com/${repositoryName()}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+  const ready = env.PUBLISH_RESULT === 'success' && env.VERIFY_RESULT === 'success';
+  const runURL = `https://github.com/${repositoryName()}/actions/runs/${env.GITHUB_RUN_ID}`;
   const url = siteURL(repositoryName(), prNumber);
-  if (url !== process.env.PREVIEW_URL) throw Error('Unexpected preview link');
+  if (url !== env.PREVIEW_URL) throw Error('Unexpected preview link');
   if (!cleanup) await status(head, ready ? 'success' : 'failure', ready ? 'Playable preview passed deployed asset and browser checks' : 'Preview not ready; see publication and browser checks');
   const text = cleanup ? (ready ? 'This PR is closed; its playable preview has been removed.' : `Preview cleanup failed. [Publication log](${runURL}).`) :
     ready ? `**[Play this PR](${url})**\n\nRevision: \`${head}\`. Deployed asset hashes and the deployed browser combat check passed. Tests and map renders run in CI alongside; the \`pr-ready\` check shows their result.\n\n[Browser screenshots and deployment log](${runURL}). New commits update this link; closing the PR removes the preview.` :
-      `The preview is **not ready for the latest revision** (\`${head}\`). ${process.env.PREVIEW_REASON || 'Publication or deployed browser verification failed.'}\n\n[Check the publication log](${runURL}). An older version may still be visible at the preview URL.`;
+      `The preview is **not ready for the latest revision** (\`${head}\`). ${env.PREVIEW_REASON || 'Publication or deployed browser verification failed.'}\n\n[Check the publication log](${runURL}). An older version may still be visible at the preview URL.`;
   let comment;
   for (let page = 1; ; page++) {
     const comments = await api(`issues/${prNumber}/comments?per_page=100&page=${page}`);
@@ -428,9 +511,25 @@ export async function reportPreview() {
   await api(comment ? `issues/comments/${comment.id}` : `issues/${prNumber}/comments`, {method: comment ? 'PATCH' : 'POST', body: {body: `${marker}\n${text}`}});
 }
 
+// Reports each preview a publication carried along, from its verify-batch job:
+// a PR whose browser check passed left a batch-verified/pr-<n> marker.
+export async function reportBatch(env = process.env, verifiedDir = 'playtest-artifacts/batch-verified') {
+  const batch = JSON.parse(env.BATCH || '[]'), failures = [];
+  for (const entry of batch) {
+    let verified = false;
+    try { await lstat(join(verifiedDir, `pr-${Number(entry.pr)}`)); verified = true; } catch {}
+    try {
+      await reportPreview({...env, PREVIEW_PR: String(entry.pr), PREVIEW_HEAD: entry.head, PREVIEW_URL: entry.url, PREVIEW_REASON: '',
+        PREVIEW_CLEANUP: 'false', PREVIEW_STAGED: 'true', EXPECTED_CI_RUN: String(entry.run), EXPECTED_CI_ATTEMPT: String(entry.attempt),
+        PUBLISH_RESULT: 'success', VERIFY_RESULT: verified ? 'success' : 'failure'});
+    } catch (error) { failures.push(`PR #${entry.pr}: ${error.message}`); }
+  }
+  if (failures.length) throw Error(`Batch report failed: ${failures.join('; ')}`);
+}
+
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const command = process.argv[2];
-  const commands = {stamp, resolve: resolveContext, stage: stageSite, verify: verifyWithRetry, 'verify-cleanup': verifyCleanup, report: reportPreview};
-  if (!commands[command]) throw Error('Expected stamp, resolve, stage, verify, verify-cleanup or report');
+  const commands = {stamp, resolve: resolveContext, stage: stageSite, verify: verifyWithRetry, 'verify-cleanup': verifyCleanup, report: () => reportPreview(), 'report-batch': () => reportBatch()};
+  if (!commands[command]) throw Error('Expected stamp, resolve, stage, verify, verify-cleanup, report or report-batch');
   await commands[command]();
 }
