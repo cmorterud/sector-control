@@ -35,6 +35,8 @@ export type Box = Vec & {
   spanSupports?: string[];
   // Overrides the per-kind hit points; kit pieces set these by structural role.
   maxHp?: number;
+  // Starting hit points when below maxHp: a ruin's walls begin the match cracked.
+  startHp?: number;
   baseY?: number;
   farmProp?: "crate" | "cart" | "fence" | "relayMast" | "radio" | "bench" | "planter" | "fountain" | "timber" | "worktable" | "trough" | "barrels";
   footingY?: number;

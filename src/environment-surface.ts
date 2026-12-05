@@ -6,7 +6,9 @@ const hash = (x: number, y: number, p: number) =>
 
 // One shared 1.6 m tile. Cellular clods, embedded grit and dark fissures supply
 // real albedo/height/roughness detail rather than a uniform brown noise wash.
-export function earthPixels(size = 512) {
+// `chalk`: the white Upper Chalk under the Picardy topsoil, broken into
+// blocks along its joints with dark flint nodules in bands.
+export function earthPixels(size = 512, chalk = false) {
   const diffuse = new Uint8Array(size * size * 4);
   const normal = new Uint8Array(diffuse.length), gloss = new Uint8Array(diffuse.length);
   const height = new Float32Array(size * size);
@@ -28,6 +30,14 @@ export function earthPixels(size = 512) {
     const clod = Math.max(0, 1 - first / 0.68);
     const tone = Math.min(0.98, 0.49 + coarse * 0.25 + clod * clod * 0.14 + grain * 0.14 - fissure * 0.1 + pebble * 0.15);
     const i = (y * size + x) * 4;
+    if (chalk) {
+      // Bedding planes run level through the tile; flints lie along them.
+      const bed = Math.abs(Math.sin(v * Math.PI * 8 + coarse * 0.8));
+      const flint = bed < 0.1 && pebble > 0.1 || pebble > 0.8;
+      const white = Math.min(1, 0.86 + coarse * 0.06 + grain * 0.06 - fissure * 0.06 - (bed < 0.05 && coarse > 0.45 ? 0.06 : 0));
+      if (flint) diffuse.set([0.3 * 255, 0.3 * 255, 0.32 * 255, 255], i);
+      else diffuse.set([white * 255, white * 250, white * 236, 255], i);
+    } else
     diffuse.set([tone * 255, tone * 235, tone * 202, 255], i);
     height[y * size + x] = clod * clod * 0.55 - fissure * 0.08 + grain * 0.14 + pebble * 0.4;
     const shine = 15 + (1 - coarse) * 24 + fissure * 28;
@@ -62,11 +72,23 @@ vec3 earthAlbedo() {
     texture2DBias(earthDiffuse, p.xy, -0.5).rgb * w.z;
 }
 `;
+// Below chalkLine (world height) a cut face is chalk rather than soil: a
+// trench on the downs shows a thin brown band of topsoil over white.
 export const earthDiffusePS = `${earthSampling}
 uniform vec3 material_diffuse;
+uniform sampler2D chalkDiffuse;
+uniform float chalkLine;
 void getAlbedo() {
   vec3 painted = {STD_DIFFUSE_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, {STD_TEXTURE_BIAS})).rgb;
   vec3 soil = earthAlbedo();
+  float chalky = 1.0 - smoothstep(chalkLine - 0.15, chalkLine + 0.15, vPositionW.y + (texture2DBias(earthDiffuse, vPositionW.xz * 0.21, 0.0).r - 0.5) * 0.5);
+  if (chalky > 0.0) {
+    vec3 w = earthWeights();
+    vec3 p = vPositionW * 0.625;
+    vec3 chalk = texture2DBias(chalkDiffuse, p.zy, -0.5).rgb * w.x + texture2DBias(chalkDiffuse, p.xz, -0.5).rgb * w.y +
+      texture2DBias(chalkDiffuse, p.xy, -0.5).rgb * w.z;
+    soil = mix(soil, chalk, chalky);
+  }
   vec3 detail = mix(vec3(1.0), soil / vec3(0.50, 0.42, 0.30), 0.38);
   float exposed = max(vVertexColor.a, smoothstep(0.35, 0.8, 1.0 - abs(dVertexNormalW.y)));
   dAlbedo = material_diffuse * vVertexColor.rgb * mix(painted * detail, soil, exposed);

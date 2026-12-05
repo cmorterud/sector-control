@@ -1776,6 +1776,13 @@ try {
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
     },
+    // Hold the camera at eye, looking at target, for overviews (null releases it).
+    aerial:(eye:{x:number;y:number;z:number}|null,target?:{x:number;y:number;z:number})=>{
+      reviewManual=true;renderer.reviewCamera=eye&&target?{eye,target}:undefined;
+      advanceReview(2);
+      const weapon=renderer.app.root.findByName("first-person weapon and arms") as Entity|null;
+      for(const component of weapon?.findComponents("render")??[])component.enabled=!eye;
+    },
     survey:(firstPerson:boolean,detail?:string)=>{
       const poses:Record<string,[number,number,number,number]>={training:[0,66,0,47],industrial:[-18,3,0,0],trenches:[-10,-16,8,-8],"night-raid":[-10,-16,8,-8],verdun:[-10,-18,8,0],"spring-offensive":[-30,-4,0,0],gallipoli:[-80,0,-40,8],village:[-23,-30,0,-15],headland:[-35,-4,5,-9],"fort-vaux":[-6.4,5.6,5,-3]};
       const villageDetails:Record<string,[number,number,number,number]>={school:[-41,-63,-46,-48],inn:[41,-63,46,-48],street:[-36,-19,-17,-5],"manor-room":[-3.3,-2.4,-6.8,-5.6]};
