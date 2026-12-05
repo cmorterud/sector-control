@@ -48,6 +48,14 @@ export const setPieces=[
   shot:()=>({x:-4,y:4.5,z:5,tx:2,ty:0.3,tz:-2,fov:55,follow:{soldier:3,fixed:true}}),
  },
  {
+  // Zero hour on the Spring Offensive: the last seconds of the bombardment,
+  // whistles along the German line, and the storm troops going over behind
+  // the creeping barrage (src/zero-hour.ts). Seen from behind the jump-off line.
+  name:'zerohour',file:'zero-hour.gif',map:'spring-offensive',query:{tanks:'0'},
+  size:[480,270],fps:15,frames:120,ticks:2,warm:690,
+  shot:()=>({x:8,y:4.4,z:5,tx:-22,ty:0,tz:-3,fov:58,follow:{soldier:74,fixed:true}}),
+ },
+ {
   // Spring Offensive, March 1918: a German storm squad pushes west through
   // the lifting morning fog.
   name:'spring',file:'spring.gif',map:'spring-offensive',

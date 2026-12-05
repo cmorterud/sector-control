@@ -1,6 +1,7 @@
 import { groundHeight, type MapDefinition, type OffensivePlan, type Vec } from "./map";
 import { flagContains } from "./domination";
 import type { Game, Sector, Team } from "./simulation";
+import { liftBarrage, type ZeroHourState } from "./zero-hour";
 
 // Attack and defend: an optional mode for a map that sets MapDefinition.offensive.
 // The defender starts holding every flag. Only the open phase's flags can
@@ -28,6 +29,8 @@ export interface OffensiveState {
   // When the open phase opened.
   since: number;
   result: "taken" | "time" | null;
+  // The opening bombardment, the whistles and the barrages (src/zero-hour.ts).
+  zeroHour?: ZeroHourState;
 }
 
 export type OffensiveEvent =
@@ -106,11 +109,17 @@ export function flagStatus(g: Pick<Game, "offensive" | "sectors">, s: Sector | n
 export function teamSpawn(g: Pick<Game, "map" | "offensive">, team: Team): Vec {
   const plan = g.map.offensive, o = g.offensive;
   if (!plan || !o) return g.map.spawn[team];
-  for (let i = Math.min(o.phase, plan.phases.length - 1); i >= 0; i--) {
+  return phaseSpawn(g.map, o.phase, team);
+}
+// Where a side deploys while a given phase is open.
+export function phaseSpawn(map: MapDefinition, phase: number, team: Team): Vec {
+  const plan = map.offensive;
+  if (!plan) return map.spawn[team];
+  for (let i = Math.min(phase, plan.phases.length - 1); i >= 0; i--) {
     const at = plan.phases[i].spawn?.[team];
     if (at) return at;
   }
-  return g.map.spawn[team];
+  return map.spawn[team];
 }
 
 // How long a soldier of this side waits to redeploy. The defender comes back
@@ -145,6 +154,8 @@ export function advanceOffensive(g: Game): Team | undefined {
       reinforcements: Math.round(men * plan.pool.perPhase),
     };
     if (!last) {
+      // The guns lift onto the next line and walk a barrage in ahead of the attack.
+      liftBarrage(g);
       o.deadline = Math.max(o.deadline, g.tick) + added.seconds * 30;
       // The "low" warning is a share of what the side has to start the phase with.
       g.reinforcements.remaining[o.attacker] += added.reinforcements;

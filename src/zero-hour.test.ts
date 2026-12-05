@@ -1,0 +1,186 @@
+import { describe, expect, it, vi } from "vitest";
+import { gallipoliMap } from "./gallipoli-map";
+import { springOffensiveMap } from "./spring-offensive-map";
+import { groundHeight } from "./map";
+import { Game, TestCollision, botCommand, idle, type Soldier } from "./simulation";
+import { offensiveTicks, phaseSpawn } from "./offensive";
+import { OffensiveNotices, offensiveBrief } from "./offensive-hud";
+import { spawnLineDistance } from "./spawn-front";
+import { BatteryPlan } from "./artillery-battery";
+import {
+  activeBarrage, attackLimit, attackSign, barrageBand, barrageShells, barrageTarget, upcomingBarrageShells,
+  zeroHourBotCommand, zeroHourRules,
+} from "./zero-hour";
+
+vi.setConfig({ testTimeout: 120000 });
+
+function match(map = springOffensiveMap, options: { zeroHour?: boolean; teamSize?: number } = {}) {
+  const g = new Game(new TestCollision(map), true, 3600, 1918, undefined, { map, humanPlayerIds: [], ambientArtillery: false, teamSize: options.teamSize ?? 6, zeroHour: options.zeroHour });
+  g.commandOverride = () => idle();
+  return g;
+}
+const run = (g: Game, ticks: number) => { for (let i = 0; i < ticks && g.phase === "playing"; i++) g.step(idle()); };
+const place = (g: Game, p: Soldier, x: number, z = 0) => {
+  Object.assign(p, { x, z, vx: 0, vz: 0, protectedUntil: 0 });
+  p.y = groundHeight(x, z, g.map);
+};
+
+describe("zero hour", () => {
+  it("opens attack and defend with a bombardment, and starts the clock at the whistle", () => {
+    const g = match();
+    const z = g.offensive!.zeroHour!;
+    expect(z.at).toBe(25 * 30);
+    expect(z.barrages.map((b) => b.kind)).toEqual(["bombard", "creep"]);
+    expect(g.offensive!.deadline).toBe(offensiveTicks(springOffensiveMap.offensive!, 0) + z.at);
+    // The guns are busy until the barrage is fired.
+    expect(g.artillery.readyAt.red).toBeGreaterThan(z.at);
+    // Gallipoli has the bombardment but no creeping barrage.
+    const gp = match(gallipoliMap);
+    expect(gp.offensive!.zeroHour!.barrages.map((b) => b.kind)).toEqual(["bombard"]);
+  });
+
+  it("can be turned off, and plain domination has none", () => {
+    expect(match(springOffensiveMap, { zeroHour: false }).offensive!.zeroHour).toBeUndefined();
+    const g = match(springOffensiveMap, { zeroHour: false });
+    expect(g.offensive!.deadline).toBe(offensiveTicks(springOffensiveMap.offensive!, 0));
+  });
+
+  it("drops every shell on the defender's side of no man's land and never on a spawn line", () => {
+    const g = match();
+    const o = g.offensive!, d = attackSign(o.attacker);
+    for (const b of o.zeroHour!.barrages) {
+      for (let k = 0; k < barrageShells(b); k++) {
+        const t = barrageTarget(g, b, k);
+        if (!t) continue;
+        for (const team of ["blue", "red"] as const)
+          expect(spawnLineDistance(g.map, team, t, phaseSpawn(g.map, 0, team))).toBeGreaterThanOrEqual(zeroHourRules.spawnClearance);
+        // Well ahead of the attacker's jump-off line.
+        expect(t.x * d).toBeGreaterThan(phaseSpawn(g.map, 0, o.attacker).x * d + 15);
+      }
+    }
+  });
+
+  it("whistles all along the line at zero hour and fires the bombardment before it", () => {
+    const g = match();
+    let impacts = 0, whistle: Extract<typeof g.events[number], { type: "zeroHour"; phase: "whistle" }> | undefined;
+    for (let i = 0; i < 25 * 30 + 2; i++) {
+      g.step(idle());
+      for (const e of g.events) {
+        if (e.type === "artilleryImpact") impacts++;
+        if (e.type === "zeroHour" && e.phase === "whistle") whistle = e;
+      }
+    }
+    expect(impacts).toBeGreaterThan(40);
+    expect(whistle?.team).toBe("red");
+    expect(whistle!.at.length).toBeGreaterThan(1);
+    // From one end of the line to the other.
+    const zs = whistle!.at.map((a) => a.z);
+    expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(40);
+  });
+
+  it("holds attacking bots at their jump-off line until the whistle", () => {
+    const g = match();
+    const o = g.offensive!, d = attackSign(o.attacker);
+    const p = g.players.find((q) => q.team === o.attacker)!;
+    const limit = attackLimit(g)!;
+    expect(limit).toBeCloseTo(phaseSpawn(g.map, 0, o.attacker).x * d + zeroHourRules.jumpOff);
+    place(g, p, (limit - 0.2) * d);
+    const forward = zeroHourBotCommand(g, p, { ...idle(), x: d, z: 0.1, sprint: true, whistle: true });
+    expect(forward.x).toBe(0);
+    expect(forward.whistle).toBe(false);
+    expect(p.mode).toBe("Waiting for zero hour");
+    // Defenders are not held.
+    const q = g.players.find((s) => s.team === o.defender)!;
+    expect(zeroHourBotCommand(g, q, { ...idle(), x: -d }).x).toBe(-d);
+  });
+
+  it("walks the creeping barrage forward in lifts and keeps attacking bots behind it", () => {
+    const g = match();
+    const o = g.offensive!, z = o.zeroHour!, d = attackSign(o.attacker);
+    const creep = z.barrages.find((b) => b.kind === "creep")!;
+    const first = barrageBand(creep, creep.start), later = barrageBand(creep, creep.start + creep.liftTicks * 2);
+    expect(later.near - first.near).toBe(creep.liftMetres * 2);
+    expect(barrageBand(creep, creep.end).near).toBe(creep.to);
+    // Its last line stands past the first phase's flags.
+    const flags = springOffensiveMap.offensive!.phases[0].flags.map((id) => g.sectors.find((s) => s.id === id)!.x * d);
+    expect(creep.to).toBeGreaterThan(Math.max(...flags));
+    run(g, z.at + creep.liftTicks * 2 + 1);
+    const limit = attackLimit(g)!;
+    expect(limit).toBe(barrageBand(creep, g.tick).near - zeroHourRules.followGap);
+    const p = g.players.find((q) => q.team === o.attacker && q.hp > 0)!;
+    place(g, p, (limit + 5) * d);
+    expect(zeroHourBotCommand(g, p, { ...idle(), x: d }).x).toBe(-d);
+    place(g, p, (limit - 10) * d);
+    expect(zeroHourBotCommand(g, p, { ...idle(), x: d }).x).toBe(d);
+  });
+
+  it("kills anyone under it, its own side included, but its own side does not run from it", () => {
+    const g = match();
+    const o = g.offensive!, z = o.zeroHour!, d = attackSign(o.attacker);
+    const creep = z.barrages.find((b) => b.kind === "creep")!;
+    run(g, z.at + 2);
+    const band = barrageBand(creep, g.tick);
+    const attacker = g.players.find((q) => q.team === o.attacker && q.hp > 0)!;
+    // Stand in the open in the middle of the band for the rest of the barrage.
+    let hurt = false;
+    for (let i = 0; i < creep.liftTicks - 4 && !hurt; i++) {
+      place(g, attacker, ((band.near + band.far) / 2) * d, (i % 9) * 8 - 32);
+      attacker.hp = 100;
+      g.step(idle());
+      hurt = attacker.hp < 100;
+    }
+    expect(hurt).toBe(true);
+  });
+
+  it("lifts onto the next line when a phase falls, starting ahead of the leading attackers", () => {
+    const g = match();
+    const o = g.offensive!, z = o.zeroHour!, d = attackSign(o.attacker);
+    run(g, z.at + 5);
+    const lead = g.players.filter((p) => p.team === o.attacker && p.hp > 0)[0];
+    place(g, lead, 10 * d);
+    for (const i of o.phases[0]) { g.sectors[i].owner = o.attacker; g.sectors[i].control = d < 0 ? -1 : 1; }
+    g.step(idle());
+    expect(o.phase).toBe(1);
+    const lift = z.barrages.find((b) => b.phase === 1)!;
+    expect(lift.kind).toBe("creep");
+    expect(lift.start).toBe(g.tick + zeroHourRules.liftDelay);
+    expect(lift.from).toBeGreaterThanOrEqual(10 + zeroHourRules.followGap);
+    // Attackers wait for it to form before going on.
+    expect(attackLimit(g)!).toBeLessThanOrEqual(lift.from - zeroHourRules.followGap);
+    expect(activeBarrage(g)?.firing).toBe(false);
+    expect(g.events.some((e) => e.type === "zeroHour" && e.phase === "barrage")).toBe(true);
+  });
+
+  it("lets the batteries fire each barrage shell before it hands off", () => {
+    const g = match();
+    run(g, 60);
+    const ahead = upcomingBarrageShells(g, 68);
+    expect(ahead.length).toBeGreaterThan(3);
+    const plan = new BatteryPlan();
+    const shots = plan.update(g).filter((s) => s.key.startsWith("z"));
+    expect(shots.length).toBe(ahead.length);
+    for (const shot of shots) expect(shot.fireTick).toBeLessThan(shot.handoffTick);
+  });
+
+  it("tells each side what is happening", () => {
+    const g = match();
+    const notices = new OffensiveNotices();
+    notices.tick(g, 0);
+    // Soldier 0 is Blue, the defender here.
+    expect(notices.text(0)).toMatch(/^BOMBARDMENT · TAKE COVER · THE GUNS LIFT IN 0:25$/);
+    expect(offensiveBrief(springOffensiveMap)).toMatch(/creeping barrage/);
+    expect(offensiveBrief(gallipoliMap)).toMatch(/no creeping barrage/);
+  });
+
+  it("gets the attack across: bots follow the barrage onto the first line", () => {
+    const g = new Game(new TestCollision(springOffensiveMap), true, 3600, 21, { difficulty: "regular" },
+      { map: springOffensiveMap, humanPlayerIds: [], ambientArtillery: false, teamSize: 12 });
+    const o = g.offensive!, d = attackSign(o.attacker), z = o.zeroHour!;
+    const front = () => Math.max(...g.players.filter((p) => p.team === o.attacker && p.hp > 0).map((p) => p.x * d));
+    while (g.tick < z.at - 1) g.step(botCommand(g, g.players[0]));
+    const waiting = front();
+    expect(waiting).toBeLessThanOrEqual(phaseSpawn(g.map, 0, o.attacker).x * d + zeroHourRules.jumpOff + 2.5);
+    while (g.tick < z.at + 40 * 30) g.step(botCommand(g, g.players[0]));
+    expect(front()).toBeGreaterThan(waiting + 25);
+  });
+});

@@ -3,6 +3,7 @@
 // Strings only, so it reads game state without touching the DOM.
 import { factionFor, factions } from "./loadouts";
 import { flagStatus, type OffensiveState } from "./offensive";
+import { activeBarrage, attackSign, zeroHourRules } from "./zero-hour";
 import type { MapDefinition } from "./map";
 import type { Event, Game, Sector, Team } from "./simulation";
 
@@ -31,7 +32,9 @@ export function offensiveBrief(map: MapDefinition) {
   const attacker = escape(name(map, plan.attacker)), defender = escape(name(map, plan.attacker === "blue" ? "red" : "blue"));
   const phases = plan.phases.map((p, i) => `${i + 1}: ${escape(flagNames(map, p.flags))} (${ids(p.flags)})`).join("; ");
   const held = plan.held?.length ? ` but ${attacker}'s own ${escape(flagNames(map, plan.held))} (${ids(plan.held)}), which stay locked in ${attacker}'s hands` : "";
-  return `${attacker} attacks and ${defender} defends. ${defender} starts holding every flag${held}. Take them phase by phase: ${phases}. Only the open phase's flags can be captured; later flags are locked. Once every flag of a phase is yours it locks in your hands and the next opens. The attack starts with ${minutes(plan.clock.start)} minutes and ${plan.pool.perSoldier} reinforcements per soldier; each phase taken adds ${minutes(plan.clock.perPhase)} minutes and ${plan.pool.perPhase} more per soldier, ${attacker} deploys closer behind the line it took, and ${defender} falls back to the next. Capture works as in domination: neutralize, then hold the ring for 15 seconds. ${defender} redeploys without limit, ${plan.defenderRespawn ?? 5} seconds after falling. ${attacker} wins by taking the last phase; ${defender} wins if the clock runs out, or if ${attacker} runs out of reinforcements with nobody left standing.`;
+  const zero = plan.zeroHour;
+  const opening = !zero ? "" : ` Zero hour: the battle opens with ${zero.bombardSeconds} seconds of ${attacker}'s guns on ${defender}'s first line. ${attacker} waits in the jump-off trench for the whistles and ${defender} goes to ground; when the guns lift, ${attacker} goes over the top and ${defender} races back to the parapet.${zero.creep ? ` Then the guns walk a creeping barrage ahead of the attack, lifting ${zero.creep.liftMetres} m every ${zero.creep.liftSeconds} seconds, and again onto each later line. Keep about ${zeroHourRules.followGap} m behind it: a barrage kills whoever is under it, its own side included.` : " There is no creeping barrage in 1915: whoever crosses does it in the open."} The clock starts at the whistle.`;
+  return `${attacker} attacks and ${defender} defends.${opening} ${defender} starts holding every flag${held}. Take them phase by phase: ${phases}. Only the open phase's flags can be captured; later flags are locked. Once every flag of a phase is yours it locks in your hands and the next opens. The attack starts with ${minutes(plan.clock.start)} minutes and ${plan.pool.perSoldier} reinforcements per soldier; each phase taken adds ${minutes(plan.clock.perPhase)} minutes and ${plan.pool.perPhase} more per soldier, ${attacker} deploys closer behind the line it took, and ${defender} falls back to the next. Capture works as in domination: neutralize, then hold the ring for 15 seconds. ${defender} redeploys without limit, ${plan.defenderRespawn ?? 5} seconds after falling. ${attacker} wins by taking the last phase; ${defender} wins if the clock runs out, or if ${attacker} runs out of reinforcements with nobody left standing.`;
 }
 
 // The strip under the score: the phase, the attacker's pool and each flag.
@@ -76,6 +79,11 @@ export class OffensiveNotices {
   reset() { this.notice = { text: "", until: 0, urgent: false }; this.warned.clear(); }
   event(g: Game, e: Event, now: number) {
     const o = g.offensive;
+    if (e.type === "zeroHour" && e.phase === "whistle" && o) {
+      const attacking = g.players[0].team === o.attacker;
+      this.notice = { text: attacking ? "ZERO HOUR · OVER THE TOP" : "THE GUNS HAVE LIFTED · MAN THE PARAPET", until: now + 3500, urgent: !attacking };
+      return;
+    }
     if (e.type !== "offensive" || !o) return;
     const attacking = g.players[0].team === o.attacker;
     if (e.phase === "taken") {
@@ -89,10 +97,34 @@ export class OffensiveNotices {
       };
     }
   }
+  // Zero hour: the countdown to the whistle, then the barrage to follow.
+  private zeroHour(g: Game, now: number) {
+    const o = g.offensive, z = o?.zeroHour;
+    if (!o || !z) return false;
+    const attacking = g.players[0].team === o.attacker;
+    if (g.tick < z.at) {
+      const left = clock(z.at - g.tick).replace(/^00:/, "0:");
+      this.notice = attacking
+        ? { text: `ZERO HOUR IN ${left} · WAIT FOR THE WHISTLE`, until: now + 200, urgent: false }
+        : { text: `BOMBARDMENT · TAKE COVER · THE GUNS LIFT IN ${left}`, until: now + 200, urgent: true };
+      return true;
+    }
+    const b = activeBarrage(g);
+    if (b?.barrage.kind === "creep" && g.tick >= z.at + 90) {
+      const me = g.players[0], ahead = me.hp > 0 && me.x * attackSign(o.attacker) > b.near - zeroHourRules.followGap * 0.5;
+      this.notice = attacking
+        ? { text: !b.firing ? "THE GUNS ARE LIFTING ONTO THE NEXT LINE · FORM UP" : ahead ? "TOO CLOSE · DROP BACK BEHIND THE BARRAGE" : "FOLLOW THE BARRAGE IN", until: now + 200, urgent: ahead }
+        : { text: "CREEPING BARRAGE · KEEP DOWN · THEY ARE COMING BEHIND IT", until: now + 200, urgent: true };
+      return true;
+    }
+    return false;
+  }
   // A minute and then ten seconds before the clock runs out.
   tick(g: Game, now: number) {
     const o = g.offensive;
     if (!o || g.phase !== "playing") return;
+    // A phase falling or the whistle keeps its banner up for its time.
+    if (now >= this.notice.until && this.zeroHour(g, now)) return;
     const left = Math.ceil((o.deadline - g.tick) / 30);
     for (const mark of [60, 10]) {
       const key = `${o.deadline}:${mark}`;

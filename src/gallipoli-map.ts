@@ -243,6 +243,10 @@ export const gallipoliMap: MapDefinition = {
     pool: { perSoldier: 2, perPhase: 1 },
     clock: { start: 300, perPhase: 240 },
     defenderRespawn: 10,
+    // August 1915: the ships and the few guns ashore shelled the Ottoman
+    // trenches, then lifted at zero hour and the line went over. There was no
+    // creeping barrage yet; whoever crossed did it in the open.
+    zeroHour: { bombardSeconds: 20 },
   },
   boxes, vegetation, terrain, sectors,
   landmarks: [
