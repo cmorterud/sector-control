@@ -32,7 +32,7 @@ import {onlineBoardHTML,trialResultHTML} from "./training-debrief";
 import {LeaderboardClient,cleanName,leaderboardPlayer,trainingCourseRevision,type BoardReply} from "./training-leaderboard";
 import { prepareNavigation, prepareNavigationWork } from "./simulation";
 import { runSliced, WorkCancelled } from "./sliced-work";
-import { ambientArtilleryExplosionProfile, artilleryExplosionProfile } from "./destruction";
+import { ambientArtilleryExplosionProfile, artilleryExplosionProfile, grenadeExplosionProfile } from "./destruction";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
 import { equipLoadout, factionOverride, factions, factionFor, kitFor, loadoutIds, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
@@ -2027,10 +2027,20 @@ try {
     },
     // Land a field-gun shell on the ground at x, z (polish D4: spray, fading
     // scorch, rain filling the crater); returns the crater it cut.
-    shell:(x:number,z:number,heavy=false)=>{
-      game.explode({x,y:groundHeight(x,z,game.map)+0.1,z},-1,null,heavy?ambientArtilleryExplosionProfile:artilleryExplosionProfile);
+    shell:(x:number,z:number,heavy:boolean|"grenade"=false)=>{
+      game.explode({x,y:groundHeight(x,z,game.map)+0.1,z},-1,null,heavy==="grenade"?grenadeExplosionProfile:heavy?ambientArtilleryExplosionProfile:artilleryExplosionProfile);
       advanceReview(2);
       return game.map.destruction?.craters.at(-1)??null;
+    },
+    // Trench lining (polish D3): set the panels within 1.6 m of x, z to a
+    // damage stage, as shellfire would, to look at broken revetments.
+    lining:(x:number,z:number,stage:1|2=1)=>{
+      const state=game.map.destruction!,objects=Object.values(state.objects).filter(o=>o.lining&&Math.hypot(o.original.x-x,o.original.z-z)<1.6);
+      for(const o of objects){o.stage=stage;o.hp=stage===2?0:o.maxHp/2;}
+      state.revision++;
+      renderer.updateWorld({revision:state.revision,kind:"review",at:{x,y:0,z},crater:null,terrain:[],objects:objects.map(o=>({id:o.id,hp:o.hp,stage:o.stage})),patches:[],geometry:false});
+      advanceReview(2);
+      return objects.map(o=>o.id);
     },
     // Kit collapse: knock out one wing's bearing walls of a kit building (by
     // id, or the first) with pinpoint blasts, so the rest of the wing leans

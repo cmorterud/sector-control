@@ -37,6 +37,7 @@ import { GasView } from "./gas-view";
 import { maskProgress } from "./gas";
 import { craterPonds, noMansLandDebris, wireBeltGeometry, type WireCache } from "./no-mans-land";
 import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
+import { brokenDuckboard, damagedRevetment, panelSeed, wreckedRevetment } from "./revetment-damage";
 import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdropScenery, distantFlares, distantFlashes, flarePosition, flareTicks } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
@@ -110,6 +111,8 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { FortDustView } from "./fort-dust-view";
+import { fortSiegeOn, siegeMarks, thumpShake } from "./fort-siege";
 import { HeatSeaView } from "./heat-sea-view";
 import { heatAndSeaOn } from "./heat-and-sea";
 import { duckboardTracks, pillboxConcrete, pillboxScars, worldTrackBoxes, ypresDressed, type TrackSegment } from "./ypres-dressing";
@@ -148,7 +151,7 @@ import { GroundScatterView } from "./scatter-render";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
 import { SkyLifeView } from "./sky-life-view";
 import { centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
-import { hillHeight,
+import { hillHeight, baseGroundHeight,
   playArea,
   trenchGround,
   industrialMap,
@@ -380,7 +383,7 @@ export class Renderer implements CollisionWorld {
   // A living teammate the camera follows once the player is out of reinforcements.
   spectating:number|null=null;
   private boardBatch = -1;
-  private boardVisuals: { root: pc.Entity; x: number; z: number }[] = [];
+  private boardVisuals: { root: pc.Entity; x: number; z: number; broken?: pc.Entity }[] = [];
   people: pc.Entity[] = [];
   private soldiers: SoldierRig[] = [];
   // The shader warm-up's deployment, hidden but kept: Begin reuses each
@@ -525,6 +528,8 @@ export class Renderer implements CollisionWorld {
   gaitFlood?: number;
   // Rain over the maps that have weather, when the match turns it on (src/weather.ts).
   private rainView?: RainView;
+  private fortLamps: { pivot: pc.Entity; light: pc.LightComponent; intensity: number; seed: number }[] = [];
+  private fortDust?: FortDustView;
   private heatView?: HeatSeaView;
   // Distant soldiers drawn as instanced stand-ins.
   private distantSoldiers?: SoldierStandIns;
@@ -1053,6 +1058,9 @@ export class Renderer implements CollisionWorld {
     this.boardVisuals = [];
     this.rainView?.destroy();
     this.rainView = undefined;
+    this.fortDust?.destroy();
+    this.fortDust = undefined;
+    this.fortLamps = [];
     this.heatView?.destroy();
     this.heatView = undefined;
     this.groundScatter?.destroy();
@@ -1293,7 +1301,8 @@ export class Renderer implements CollisionWorld {
     this.objectStates.set(object.id, signature);
     this.objectVisuals.get(object.id)?.destroy();
     this.objectVisuals.delete(object.id);
-    if (object.stage === 2) return true;
+    if (object.stage === 2 && !object.lining) return true;
+    if (object.lining && object.stage > 0) return this.buildBrokenLining(object);
     const previousBatch = this.batchGroup;
     this.batchGroup = this.worldBatch(this.coverBatch, b.x, b.z);
     const root = this.joint(object.id, this.mapRoot);
@@ -1816,6 +1825,41 @@ export class Renderer implements CollisionWorld {
     this.batchGroup = previousBatch;
     return true;
   }
+  // Polish D3 PR 1: a damaged trench lining splinters and leans over the
+  // floor; one blown out with its backing lies wrecked at the foot
+  // (src/revetment-damage.ts). Lining never collides, so neither does this.
+  private buildBrokenBoard(board: { x: number; z: number }) {
+    const previousBatch = this.batchGroup;
+    this.batchGroup = this.worldBatch(this.boardBatch, board.x, board.z);
+    const root = this.joint("broken duckboard", this.mapRoot);
+    for (const piece of brokenDuckboard(board, (x, z) => groundHeight(x, z, this.map))) {
+      const e = this.cube(piece.name, piece.x, piece.y, piece.z, piece.w, piece.h, piece.d, piece.tint, false, root);
+      e.setLocalEulerAngles(piece.rx, piece.ry, piece.rz);
+      e.render!.castShadows = false;
+    }
+    this.batchGroup = previousBatch;
+    return root;
+  }
+  private buildBrokenLining(object: Destructible) {
+    const b = object.original, previousBatch = this.batchGroup;
+    this.batchGroup = this.worldBatch(this.coverBatch, b.x, b.z);
+    const root = this.joint(object.id, this.mapRoot);
+    const floorSide = baseGroundHeight(b.x - 0.3, b.z, this.map) < baseGroundHeight(b.x + 0.3, b.z, this.map) ? -1 : 1;
+    const style = this.map.backdrop ? revetmentStyle(Number(object.id.split("-")[1]), b.x, factionFor(this.map, "blue")) : "timber";
+    const footX = b.x + floorSide * (b.w / 2 + 0.3);
+    const panel = { x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, base: b.baseY ?? 0, floorSide, style, seed: panelSeed(object.id),
+      floor: groundHeight(footX, b.z, this.map) } as const;
+    for (const piece of object.stage === 1 ? damagedRevetment(panel) : wreckedRevetment(panel)) {
+      const e = this.cube(piece.name, piece.x, piece.y, piece.z, piece.w, piece.h, piece.d, piece.tint, false, root);
+      e.setLocalEulerAngles(piece.rx, piece.ry, piece.rz);
+      if (piece.name.endsWith("revetment") && style !== "timber") e.render!.material = this.revetmentMaterial(style);
+      // Floor litter is too thin to cast a shadow worth its draw.
+      if (piece.h < 0.13 || piece.w < 0.13 && piece.h < 0.2) e.render!.castShadows = false;
+    }
+    this.objectVisuals.set(object.id, root);
+    this.batchGroup = previousBatch;
+    return true;
+  }
   updateWorld(change: DestructionChange) {
     this.worldChanged = true;
     if (change.geometry !== false) invalidateCoverLookup(this.map);
@@ -1875,8 +1919,11 @@ export class Renderer implements CollisionWorld {
     if (change.crater) {
       for (const board of this.boardVisuals) {
         const enabled = intactBoard(board, this.map);
-        if (board.root.enabled !== enabled) {
+        if (board.root.enabled !== enabled || (!enabled && Math.hypot(board.x - change.at.x, board.z - change.at.z) < change.crater.radius + 1.5)) {
           board.root.enabled = enabled;
+          // A blown board lies broken on the ground that's left (D3 PR 1).
+          board.broken?.destroy();
+          board.broken = enabled ? undefined : this.buildBrokenBoard(board);
           this.queueWorldBatch(this.worldBatch(this.boardBatch, board.x, board.z));
         }
       }
@@ -1897,6 +1944,19 @@ export class Renderer implements CollisionWorld {
           if (decor.batched)
             this.queueWorldBatch(this.worldBatch(this.boardBatch, decor.x, decor.z));
         }
+  }
+  // Fort Vaux under siege (polish E6): lamps swing and flicker and dust falls
+  // from the vaults after each thump on the roof (src/fort-siege.ts).
+  private drawFortSiege(tick: number) {
+    const eye = this.camera.getPosition(), seconds = tick / 30;
+    for (const lamp of this.fortLamps) {
+      const at = lamp.pivot.getPosition(), shake = thumpShake(tick, { x: at.x, z: at.z });
+      // A pendulum kicked by the shake, with a slow idle drift.
+      const swing = shake * 14 + 0.6, phase = seconds * 2.6 + lamp.seed * 1.7;
+      lamp.pivot.setLocalEulerAngles(Math.sin(phase) * swing, 0, Math.cos(phase * 0.83) * swing * 0.7);
+      lamp.light.intensity = lamp.intensity * (1 - Math.min(0.6, shake * 0.9 * (0.5 + 0.5 * Math.sin(seconds * 41 + lamp.seed))));
+    }
+    (this.fortDust ??= new FortDustView(this.app, this.mapRoot, this.map)).draw(tick, eye, this.camera.right, this.camera.up);
   }
   // A new crater's spray reaches past the ground it cut: repaint those
   // patches from their kept geometry (no collider work), and start its scorch.
@@ -2072,6 +2132,20 @@ export class Renderer implements CollisionWorld {
   }
   private buildFort() {
     const fort = this.map.fort!;
+    this.fortLamps = [];
+    // Marks of the siege (polish E6): one vertex-coloured mesh.
+    const marks = backdropBoxMesh(siegeMarks(this.map));
+    if (marks.indices.length) {
+      const mesh = new pc.Mesh(this.app.graphicsDevice);
+      mesh.setPositions(marks.positions);
+      mesh.setNormals(marks.normals);
+      mesh.setColors(marks.colors);
+      mesh.setIndices(marks.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      const siege = this.joint("marks of the siege", this.mapRoot), instance = new pc.MeshInstance(mesh, this.paintedMaterial(), siege);
+      instance.castShadow = false;
+      siege.addComponent("render", { meshInstances: [instance], castShadows: false });
+    }
     const previous = this.batchGroup;
     this.fortRoof = this.joint("fort roof", this.mapRoot);
     const roof = this.fortRoof;
@@ -2181,10 +2255,13 @@ export class Renderer implements CollisionWorld {
       const light = fortLight("fort light", x, 2.47, z, tint, intensity, range);
       if (!fixture) return;
       const metal = "#3c3530";
-      this.cube("lantern base", 0, -.22, 0, .20, .075, .20, metal, false, light);
-      this.cube("lantern roof", 0, .14, 0, .22, .10, .22, metal, false, light);
-      this.cube("lantern hook", 0, .28, 0, .046, .22, .05, metal, false, light);
-      const glass = this.cube("lantern glass", 0, -.04, 0, .14, .31, .14, tint, false, light);
+      // The fixture hangs from its hook, so a thump overhead can swing it (polish E6).
+      const hang = this.joint("lantern pivot", light, 0, .38, 0);
+      this.fortLamps.push({ pivot: hang, light: light.light!, intensity, seed: this.fortLamps.length });
+      this.cube("lantern base", 0, -.6, 0, .20, .075, .20, metal, false, hang);
+      this.cube("lantern roof", 0, -.24, 0, .22, .10, .22, metal, false, hang);
+      this.cube("lantern hook", 0, -.1, 0, .046, .22, .05, metal, false, hang);
+      const glass = this.cube("lantern glass", 0, -.42, 0, .14, .31, .14, tint, false, hang);
       let glow = this.materials.get(`fort lantern ${tint}`);
       if (!glow) {
         glow = new pc.StandardMaterial(); glow.useLighting = false; glow.emissive = color(tint); glow.update();
@@ -2193,7 +2270,7 @@ export class Renderer implements CollisionWorld {
       glass.render!.material = glow;
       glass.render!.castShadows = false;
       for (const dx of [-.08, .08]) for (const dz of [-.08, .08])
-        this.cube("lantern frame", dx, -.04, dz, .018, .36, .018, metal, false, light);
+        this.cube("lantern frame", dx, -.42, dz, .018, .36, .018, metal, false, hang);
     };
     for (const [x, z] of [[-49, -.9], [-32, -3.7], [-25, 4.2], [-17, 1.3], [-5.7, 4.8], [-2.8, -5.7], [4.3, 5.6],
       [-30, -18], [-12, -16], [2.6, -14.5], [14, -16], [30, -19], [-29, 16.5], [29, 15], [46, 0]])
@@ -6781,7 +6858,8 @@ export class Renderer implements CollisionWorld {
     }
     // A near blast shakes the eye: a jolt of position and roll only, so the
     // centre of a first-person sight stays on the simulation's aim line.
-    const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0 : this.battleFxView?.core.tremor(pos) ?? 0;
+    const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0
+      : Math.max(this.battleFxView?.core.tremor(pos) ?? 0, this.map.fort ? thumpShake(g.tick + alpha, pos) * 0.3 : 0);
     if (tremor > 0.01) {
       const t = (g.tick + alpha) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
       this.camera.translateLocal(n(1) * tremor * 0.09, n(2) * tremor * 0.12, n(3) * tremor * 0.05);
@@ -6831,6 +6909,11 @@ export class Renderer implements CollisionWorld {
       const rainStart = battlePerformance.begin(), seconds = (g.tick + alpha) / 30;
       this.rainView.draw(this.camera.getPosition(), this.camera.right, this.camera.up, seconds, floodAt(g.tick + alpha - g.rainSince), rainIntensity(seconds), dt);
       battlePerformance.end("rain", rainStart);
+    }
+    if (fortSiegeOn(this.map) && !overview && this.app.graphicsDevice) {
+      const siegeStart = battlePerformance.begin();
+      this.drawFortSiege(g.tick + alpha);
+      battlePerformance.end("siege", siegeStart);
     }
     if (heatAndSeaOn(this.map) && !overview && this.app.graphicsDevice) {
       const heatStart = battlePerformance.begin();

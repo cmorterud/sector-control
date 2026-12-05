@@ -1,0 +1,83 @@
+name: Render maps
+
+# The map render checks: headless Chrome plays each map from the
+# production-build artifact the caller uploaded in the same run. ci.yml calls
+# it on main; render-pr.yml calls it on a PR labelled `render-maps`.
+on:
+  workflow_call:
+    inputs:
+      groups:
+        description: The render matrix (.github/render-groups.json) as JSON.
+        required: true
+        type: string
+      base-path:
+        description: The Vite base the build was made with (the caller's PAGES_BASE_PATH).
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: render (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.groups) }}
+    env:
+      # A called workflow does not inherit the caller's env.
+      PAGES_BASE_PATH: ${{ inputs.base-path }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - name: Download tested production build
+        uses: actions/download-artifact@v8
+        with:
+          name: production-build
+          path: dist
+      - name: Install locked tools for the Armory check
+        if: contains(matrix.maps, 'industrial')
+        run: npm ci
+      - name: Prepare gameplay stats for the Armory check
+        if: contains(matrix.maps, 'industrial')
+        run: |
+          mkdir -p playtest-artifacts
+          node_modules/.bin/esbuild tools/armory-expectations.ts --bundle --platform=node --format=esm --outfile=playtest-artifacts/armory-expectations.mjs
+          node playtest-artifacts/armory-expectations.mjs > playtest-artifacts/armory-expectations.json
+      # Every map runs even if an earlier one fails; the step fails if any did.
+      # Only Industrial opens the Armory, so only its run gets the stats.
+      - name: Render maps and check browser errors
+        env:
+          MAPS: ${{ matrix.maps }}
+        run: |
+          failed=""
+          for map in $MAPS; do
+            echo "::group::$map"
+            stats=""
+            if [ "$map" = industrial ]; then stats=playtest-artifacts/armory-expectations.json; fi
+            REVIEW_ARMORY_STATS="$stats" node tools/render-review.mjs "$map" || failed="$failed $map"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::Rendered check failed:$failed"; exit 1; fi
+      - name: Save screenshots and browser diagnostics
+        id: screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: render-${{ matrix.group }}
+          path: playtest-artifacts/render-*/
+          retention-days: 14
+          if-no-files-found: error
+      - name: Link visual review
+        if: always()
+        env:
+          MAPS: ${{ matrix.maps }}
+          ARTIFACT_URL: ${{ steps.screenshots.outputs.artifact-url }}
+        run: |
+          node --input-type=module -e 'import {appendFileSync} from "node:fs"; appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### " + process.env.MAPS + " rendered review\n\n[Download screenshots and diagnostics](" + process.env.ARTIFACT_URL + ")\n\nOverview before battle, overview during battle, first person and third person for each map. Software rendering is not a hardware FPS benchmark.\n");'

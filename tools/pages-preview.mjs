@@ -500,7 +500,7 @@ export async function reportPreview(env = process.env) {
   if (url !== env.PREVIEW_URL) throw Error('Unexpected preview link');
   if (!cleanup) await status(head, ready ? 'success' : 'failure', ready ? 'Playable preview passed deployed asset and browser checks' : 'Preview not ready; see publication and browser checks');
   const text = cleanup ? (ready ? 'This PR is closed; its playable preview has been removed.' : `Preview cleanup failed. [Publication log](${runURL}).`) :
-    ready ? `**[Play this PR](${url})**\n\nRevision: \`${head}\`. Deployed asset hashes and the deployed browser combat check passed. Tests and map renders run in CI alongside; the \`pr-ready\` check shows their result.\n\n[Browser screenshots and deployment log](${runURL}). New commits update this link; closing the PR removes the preview.` :
+    ready ? `**[Play this PR](${url})**\n\nRevision: \`${head}\`. Deployed asset hashes and the deployed browser combat check passed. Tests run in CI alongside; the \`pr-ready\` check shows their result. Map renders run on main, or on this PR with the \`render-maps\` label.\n\n[Browser screenshots and deployment log](${runURL}). New commits update this link; closing the PR removes the preview.` :
       `The preview is **not ready for the latest revision** (\`${head}\`). ${env.PREVIEW_REASON || 'Publication or deployed browser verification failed.'}\n\n[Check the publication log](${runURL}). An older version may still be visible at the preview URL.`;
   let comment;
   for (let page = 1; ; page++) {
