@@ -27,6 +27,10 @@ export interface MapLook {
   // Fog that starts this close and opens out to `fog` over `seconds` of match
   // time: a morning fog lifting. Presentation only; bots see as usual.
   fogLift?: { start: number; end: number; seconds: number };
+  // The sun climbing over a match (src/match-light.ts): where it, its colour
+  // and its strength have got to after `seconds` of match time, eased from
+  // `sun`. Presentation only.
+  sunPath?: { seconds: number; elevation: number; azimuth: number; intensity: number; color: string; shadowStrength: number };
 }
 
 export const mapLooks: Record<MapDefinition["id"], MapLook> = {
@@ -71,6 +75,8 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
     sky: { zenith: "#7d8a98", horizon: "#c3c6c2", ground: "#55564b", clouds: 0.7, cloud: "#b9bcba", glow: "#f1d6ae" },
     fog: { start: 40, end: 300 },
     fogLift: { start: 4, end: 55, seconds: 180 },
+    // Ten minutes of the morning: the low sun climbs out of the fog and whitens.
+    sunPath: { seconds: 600, elevation: 33, azimuth: 64, intensity: 1.32, color: "#f7ead8", shadowStrength: 0.68 },
     grade: { brightness: 0, contrast: 1.05, saturation: 0.8, tint: "#eef0ee" },
     vignette: 0.34, exposure: 1.1, ambient: 1.8, farClip: 440,
     atmosphere: { fieldMist: 0.26, trenchMist: 0.2, fieldWidth: 140 },
@@ -92,6 +98,8 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
     fog: { start: 45, end: 260 },
     grade: { brightness: 0, contrast: 1.06, saturation: 0.88, tint: "#eef5ec" },
     vignette: 0.35, exposure: 1.1, ambient: 1.35, farClip: 400,
+    // Toward noon the cloud thins: the sun climbs, swings south and firms the shadows.
+    sunPath: { seconds: 600, elevation: 42, azimuth: -4, intensity: 1.1, color: "#f2efe4", shadowStrength: 0.72 },
     // Mist lies through the woods across the whole field and pools in the trenches.
     atmosphere: { fieldMist: 0.18, trenchMist: 0.14, fieldWidth: 132 },
   },
