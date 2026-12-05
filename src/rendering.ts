@@ -53,6 +53,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { droppedKitBoxes, droppedKitFor, settledPieces, settledRules, type DroppedKit } from "./settled-casualties";
 import { rearFigures, rearPose, rearRules, rearVisible, type RearFigure } from "./rear-figures";
 import { deathImpulse, deathStyle, deathStyleRules, deathStyleTicks, type DeathCause, type DeathStyle } from "./death-style";
 import { idleFidget, idleRules, wallBeside } from "./idle-life";
@@ -473,13 +474,22 @@ export class Renderer implements CollisionWorld {
     x: number;
     z: number;
     age: number;
+    // For settling it when its time is up (src/settled-casualties.ts).
+    settle?: { key: string; seed: number; helmet: string; pelvis: number; torso: number };
   }[] = [];
+  // Bodies frozen where they lay, drawn as stand-in instances, and the
+  // helmets and rifles left on the ground (one merged mesh).
+  private settled: { key: string; torso: pc.Mat4; left: pc.Mat4; right: pc.Mat4 }[] = [];
+  private droppedKit: DroppedKit[] = [];
+  private droppedKitEntity?: pc.Entity;
+  private droppedKitDirty = false;
   soldierStats = {
     collapses: 0,
     remnants: 0,
     expired: 0,
     evicted: 0,
     peakRemnants: 0,
+    settled: 0,
   };
   private mapBatch = -1;
   private actorBatch = -1;
@@ -5690,6 +5700,51 @@ export class Renderer implements CollisionWorld {
     if (rig.rifle.enabled) parts.push({ name: "weapon", position: rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, -0.03, -0.2)), rotation: rig.rifle.getRotation().clone(), mass: 4, shape: "box", size: new pc.Vec3(0.045, 0.07, 0.7), parent: "right forearm", anchor: wrist, axis: rig.rifle.getWorldTransform().transformVector(pc.Vec3.FORWARD).normalize(), swing: 65, twist: 55 });
     return { parts, bindings, head: head.getPosition().clone(), up };
   }
+  // A body whose ragdoll time is up stays where it lies as a settled body,
+  // if its kit has a stand-in; otherwise it leaves a helmet or rifle there.
+  private settleCasualty(c: (typeof this.casualties)[number]) {
+    const s = c.settle;
+    if (!s || s.pelvis < 0 || s.torso < 0) return;
+    c.ragdoll.read();
+    const bone = (i: number) => ({ position: c.ragdoll.positions[i].clone(), rotation: c.ragdoll.rotations[i].clone() });
+    const pelvis = bone(s.pelvis);
+    const at = { x: pelvis.position.x, y: pelvis.position.y, z: pelvis.position.z };
+    if (this.distantSoldiers?.has(s.key)) {
+      const pieces = settledPieces(pelvis, bone(s.torso), groundHeight(at.x, at.z, this.map), .08 + (s.seed % 7) * .03);
+      (this.settled ??= []).push({ key: s.key, ...pieces });
+      if (this.settled.length > settledRules.max) this.settled.shift();
+      this.soldierStats.settled++;
+      const kit = droppedKitFor(s.seed, at, s.helmet);
+      if (kit) this.dropKit(kit);
+    } else {
+      const kit = droppedKitFor(s.seed, at, s.helmet, true);
+      if (kit) this.dropKit(kit);
+    }
+  }
+  private dropKit(kit: DroppedKit) {
+    (this.droppedKit ??= []).push(kit);
+    if (this.droppedKit.length > settledRules.kit) this.droppedKit.shift();
+    this.droppedKitDirty = true;
+  }
+  // Settled bodies join this frame's stand-in instances; dropped kit is
+  // rebuilt only when it changes.
+  private drawSettled() {
+    if (this.distantSoldiers) for (const body of this.settled ?? []) this.distantSoldiers.addPosed(body.key, body.torso, body.left, body.right);
+    if (!this.droppedKitDirty || !this.app.graphicsDevice) return;
+    this.droppedKitDirty = false;
+    this.droppedKitEntity?.destroy();
+    this.droppedKitEntity = undefined;
+    if (!this.droppedKit?.length) return;
+    const data = backdropBoxMesh(droppedKitBoxes(this.droppedKit, (x, z) => groundHeight(x, z, this.map)));
+    const mesh = new pc.Mesh(this.app.graphicsDevice);
+    mesh.setPositions(data.positions); mesh.setNormals(data.normals); mesh.setColors(data.colors); mesh.setIndices(data.indices);
+    mesh.update(pc.PRIMITIVE_TRIANGLES);
+    const entity = this.joint("dropped kit", this.app.root);
+    const instance = new pc.MeshInstance(mesh, this.paintedMaterial(), entity);
+    instance.castShadow = false;
+    entity.addComponent("render", { meshInstances: [instance], castShadows: false });
+    this.droppedKitEntity = entity;
+  }
   private releaseCasualty(c: (typeof this.casualties)[number]) {
     c.ragdoll.destroy(); c.entity.destroy();
   }
@@ -5762,6 +5817,7 @@ export class Renderer implements CollisionWorld {
       return;
     if (this.casualties.length >= casualtyRules.max) {
       const old = this.casualties.shift()!;
+      this.settleCasualty(old);
       this.releaseCasualty(old);
       this.soldierStats.evicted++;
     }
@@ -5790,7 +5846,10 @@ export class Renderer implements CollisionWorld {
     skin.bones = bones; skin.rootBone = entity; instance.skinInstance = skin;
     instance.castShadow = false;
     entity.addComponent("render", { meshInstances: [instance] });
-    const corpse = { entity, mesh, skin, bones, ragdoll, x: p.x, z: p.z, age: 0 };
+    const part = (name: string) => pose.parts.findIndex((q) => q.name === name);
+    const settle = { key: `${p.team}|${this.actorKits?.get(p.id) ?? ""}`, seed: p.id * 7919 + (this.activeGame?.tick ?? 0), helmet: factions[p.faction ?? (p.team === "blue" ? "trainingBlue" : "trainingRed")].helmet,
+      pelvis: part("pelvis"), torso: part("torso") };
+    const corpse = { entity, mesh, skin, bones, ragdoll, x: p.x, z: p.z, age: 0, settle };
     this.casualties.push(corpse);
     this.soldierStats.remnants++;
     this.soldierStats.peakRemnants = Math.max(
@@ -5942,6 +6001,7 @@ export class Renderer implements CollisionWorld {
     this.casualties = this.casualties.filter((c) => {
       c.age += dt;
       if (c.age >= casualtyRules.lifetime) {
+        this.settleCasualty(c);
         this.releaseCasualty(c);
         this.soldierStats.expired++;
         return false;
@@ -6004,6 +6064,9 @@ export class Renderer implements CollisionWorld {
       this.releaseCasualty(c);
     }
     this.casualties = [];
+    this.settled = [];
+    this.droppedKit = [];
+    this.droppedKitDirty = true;
     this.ragdollPhysics?.destroy(); this.ragdollPhysics = undefined;
     // Soldiers from the shader warm-up whose kit this match deploys again.
     const standIns = this.standIns?.game !== g && this.standIns?.map === this.map.id ? this.standIns : undefined;
@@ -6087,7 +6150,7 @@ export class Renderer implements CollisionWorld {
     });
     this.distantSoldiers?.destroy();
     this.distantSoldiers = this.app.graphicsDevice
-      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length + rearRules.sentries * 2 + rearRules.party * 2)
+      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length + settledRules.max + rearRules.sentries * 2 + rearRules.party * 2)
       : undefined;
     this.ctfMarkers.reset(g);
     for (const s of g.scoring !== "eliminations" && g.scoring !== "ctf" ? g.sectors : []) {
@@ -6896,8 +6959,9 @@ export class Renderer implements CollisionWorld {
       }
     }
     this.drawRearFigures(g, eye);
-    this.distantSoldiers?.end();
     this.drawCasualties(dt);
+    this.drawSettled();
+    this.distantSoldiers?.end();
     const objectiveRevision = g.map.destruction?.terrainRevision ?? 0;
     const positionObjectives =
       this.objectiveTerrainRevision !== objectiveRevision;

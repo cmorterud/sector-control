@@ -139,6 +139,19 @@ export class SoldierStandIns {
     }
     return true;
   }
+  // Queue one stand-in posed piece by piece: world matrices for the torso
+  // piece (its body joint) and each leg piece (its hip joint). Settled
+  // casualties lie this way (src/settled-casualties.ts).
+  addPosed(key: string, torso: pc.Mat4, left: pc.Mat4, right: pc.Mat4) {
+    const kit = this.kits.get(key);
+    if (!kit) return false;
+    for (const piece of kit.pieces) {
+      if (piece.count >= this.capacity) continue;
+      piece.data.set((piece.name === "torso" ? torso : piece.name === "left" ? left : right).data, piece.count * 16);
+      piece.count++;
+    }
+    return true;
+  }
   end() {
     for (const kit of this.kits.values())
       for (const piece of kit.pieces) {
