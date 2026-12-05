@@ -67,7 +67,7 @@ export const artilleryExplosionProfile: ExplosionProfile = {
 // mound up to `height` above the floor and `radius` round, centred `out` from the cut
 // toward the blast. It stays `clearance` below the bank top, so the trench is
 // partly blocked but a soldier can still climb over it.
-export const slumpRules = { minSamples: 20, height: 0.8, radius: 1.6, out: 0.7, clearance: 0.6 };
+export const slumpRules = { minSamples: 20, height: 0.8, radius: 1.6, out: 0.7, clearance: 0.6, step: 0.18 };
 // Heavy stray shells double the footprint, retaining trench-friendly cut depth.
 // Shells for soldiers who leave the play area: an ordinary strike, credited to no one.
 export const boundaryArtilleryExplosionProfile: ExplosionProfile = {
@@ -604,14 +604,45 @@ export function deformExplosion(
         cells.push({ x, z, q });
         floor = Math.min(floor, localAt(x, z));
       }
+    const mound = new Map<number, { x: number; z: number; h: number }>();
     for (const { x, z, q } of cells) {
       // Only the trench floor fills; firing steps and bank tops stay put.
       if (localAt(x, z) > floor + 0.3) continue;
       const surface = localAt(x, z) - read(x, z);
       const target = Math.min(top, floor + slumpRules.height * (1 - q * q) ** 1.5);
-      if (target <= surface + 0.01) continue;
-      edits.set(cellKey(x, z), localAt(x, z) - target);
+      if (target > surface + 0.01) mound.set(cellKey(x, z), { x, z, h: target });
     }
+    // Keep every edge of the mound walkable: no cell may stand more than
+    // `step` above a neighbour. Loose earth runs down into a fresh crater or
+    // cut beside it (filling it as a ramp, out to twice the mound's radius);
+    // past that the mound is lowered instead.
+    const height = (x: number, z: number) => mound.get(cellKey(x, z))?.h ?? localAt(x, z) - read(x, z);
+    const spill = (rad * 2) ** 2;
+    for (let pass = 0, changed = true; changed && pass < 16; pass++) {
+      changed = false;
+      for (const cell of [...mound.values()])
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = cell.x + dx, nz = cell.z + dz, below = height(nx, nz);
+          if (cell.h <= below + slumpRules.step + 1e-6) continue;
+          const wx = nx * terrainResolution, wz = nz * terrainResolution;
+          if ((wx - fx) ** 2 + (wz - fz) ** 2 < spill) {
+            const fill = mound.get(cellKey(nx, nz));
+            if (fill) fill.h = cell.h - slumpRules.step;
+            else mound.set(cellKey(nx, nz), { x: nx, z: nz, h: cell.h - slumpRules.step });
+          } else cell.h = below + slumpRules.step;
+          changed = true;
+        }
+    }
+    // Whatever spilling could not settle, lower.
+    for (let pass = 0, changed = true; changed && pass < 16; pass++) {
+      changed = false;
+      for (const cell of mound.values()) {
+        const low = Math.min(height(cell.x + 1, cell.z), height(cell.x - 1, cell.z), height(cell.x, cell.z + 1), height(cell.x, cell.z - 1));
+        if (cell.h > low + slumpRules.step + 1e-6) { cell.h = low + slumpRules.step; changed = true; }
+      }
+    }
+    for (const { x, z, h } of mound.values())
+      if (h > localAt(x, z) - read(x, z) + 0.01) edits.set(cellKey(x, z), localAt(x, z) - h);
   }
   // Blasts cut wire belt segments within reach (about 1.8 m for a shell, 1.4 m
   // for a grenade: shellfire was poor at clearing wire); flame does not.

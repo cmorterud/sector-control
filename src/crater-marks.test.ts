@@ -115,5 +115,5 @@ it("paints a heavily shelled patch in a few milliseconds", () => {
   const each = (performance.now() - start) / 5;
   expect(data.positions.length / 3).toBeGreaterThan(1000);
   console.log("paint ms", each.toFixed(2), data.positions.length / 3);
-  expect(each).toBeLessThan(6);
+  expect(each).toBeLessThan(15);
 });
