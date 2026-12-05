@@ -30,7 +30,7 @@ import { BillboardBuffer } from "./billboards";
 import { GasView } from "./gas-view";
 import { maskProgress } from "./gas";
 import { craterPonds, noMansLandDebris, wireBeltGeometry, type WireCache } from "./no-mans-land";
-import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
+import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
 import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdropScenery, distantFlares, distantFlashes, flarePosition, flareTicks } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
@@ -46,6 +46,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { mantleKind, mantlePose } from "./mantle-pose";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
@@ -151,6 +152,7 @@ import {
   type V3,
   type Event,
   type Soldier,
+  type Mantle,
   type Team,
   projectileRange,
   mantleProgress,
@@ -2480,7 +2482,7 @@ export class Renderer implements CollisionWorld {
   private buildTrenchDressing() {
     const device = this.app.graphicsDevice, root = this.joint("trench dressing", this.mapRoot);
     const props = trenchProps(this.map, brazierSites(this.map));
-    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...dugouts(this.map).flatMap(dugoutBoxes)]);
+    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...scalingLadders(this.map), ...dugouts(this.map).flatMap(dugoutBoxes)]);
     const shapes = new pc.Mesh(device);
     if (solids.indices.length) {
       shapes.setPositions(solids.positions);
@@ -4209,6 +4211,42 @@ export class Renderer implements CollisionWorld {
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
+  // Over a parapet, sill or wall (src/mantle-pose.ts): both hands plant on
+  // the edge, the rifle laid across it under the left, and the body rolls
+  // over a raised knee. The sim's mantlePosition still moves the root.
+  private poseMantle(rig: SoldierRig, m: Mantle, tick: number) {
+    const pose = mantlePose(mantleKind(m), mantleProgress(m, tick), rig.style.side);
+    const w = pose.weight;
+    const mix = (from: pc.Quat, x: number, y: number, z: number) => new pc.Quat().slerp(from, new pc.Quat().setFromEulerAngles(x, y, z), w);
+    rig.body.setLocalPosition(rig.body.getLocalPosition().clone().lerp(rig.body.getLocalPosition(), new pc.Vec3(0, .94 - pose.drop, pose.ahead), w));
+    rig.body.setLocalRotation(mix(rig.body.getLocalRotation(), pose.pitch, pose.yaw, pose.roll));
+    rig.upper.setLocalRotation(mix(rig.upper.getLocalRotation(), pose.upper, 0, 0));
+    rig.hips.setLocalEulerAngles(0, 0, 0);
+    for (let i = 0; i < 2; i++) {
+      const leg = pose.legs[i];
+      rig.legs[i].hip.setLocalRotation(mix(rig.legs[i].hip.getLocalRotation(), leg.hip, 0, 0));
+      rig.legs[i].knee.setLocalRotation(mix(rig.legs[i].knee.getLocalRotation(), leg.knee, 0, 0));
+      rig.legs[i].ankle.setLocalRotation(mix(rig.legs[i].ankle.getLocalRotation(), leg.ankle, 0, 0));
+    }
+    const right = new pc.Vec3(Math.cos(m.yaw), 0, Math.sin(m.yaw));
+    const toUpper = rig.upper.getWorldTransform().clone().invert();
+    // Carried low in the left hand, then laid across the edge under it.
+    const carry = new pc.Vec3(weaponMount.x - .12, .2, weaponMount.z + .3), carryTilt = new pc.Quat().setFromEulerAngles(-40, 0, 25);
+    const grip = toUpper.transformPoint(new pc.Vec3(m.edge.x, m.edge.y + .05, m.edge.z).add(right.clone().mulScalar(-.32)));
+    // Barrel along the edge to the left, lying flat in the world.
+    const laidWorld = new pc.Quat().setFromEulerAngles(0, -m.yaw * 180 / Math.PI + 90, 0);
+    const laid = rig.upper.getRotation().clone().invert().mul(laidWorld);
+    const laidAt = grip.clone().sub(laid.transformVector(rig.supportHand.getLocalPosition()));
+    const carried = new pc.Quat().slerp(rig.rifle.getLocalRotation(), carryTilt, w);
+    rig.rifle.setLocalRotation(new pc.Quat().slerp(carried, laid, pose.left));
+    const carriedAt = rig.rifle.getLocalPosition().clone();
+    carriedAt.lerp(carriedAt, carry, w);
+    rig.rifle.setLocalPosition(carriedAt.lerp(carriedAt, laidAt, pose.left));
+    if (pose.right > 0) {
+      const hand = toUpper.transformPoint(new pc.Vec3(m.edge.x, m.edge.y + .04, m.edge.z).add(right.mulScalar(.3)));
+      this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm, pose.right);
+    }
+  }
   private attachSupportArm(rig: SoldierRig) {
     const hand = rig.rifle
       .getLocalTransform()
@@ -4712,47 +4750,7 @@ export class Renderer implements CollisionWorld {
         rig.legs[i].ankle.setLocalEulerAngles(squatAngle + 30 * tuck, 0, 0);
       }
     }
-    if (p.mantle) {
-      const m = p.mantle,
-        t = mantleProgress(m, tick),
-        up = m.to.y > m.from.y;
-      const effort = smooth(t / 0.2) * (1 - smooth((t - 0.82) / 0.18));
-      const tuck = up
-        ? smooth((t - 0.3) / 0.32) * (1 - smooth((t - 0.82) / 0.18))
-        : smooth(t / 0.2) * (1 - smooth((t - 0.45) / 0.4));
-      const mantleBlend=smooth(t/.16),fromPosition=rig.body.getLocalPosition().clone(),fromRotation=rig.body.getLocalRotation().clone();
-      rig.body.setLocalPosition(fromPosition.lerp(fromPosition,new pc.Vec3(0,0.94-0.12*effort,-.025*Math.sin(t*Math.PI)),mantleBlend));
-      rig.body.setLocalRotation(fromRotation.slerp(fromRotation,new pc.Quat().setFromEulerAngles(-(up?35:20)*effort,0,0),mantleBlend));
-      rig.upper.setLocalEulerAngles(10 * effort, 0, -5 * effort);
-      rig.hips.setLocalEulerAngles(0, 0, 0);
-      for (let i = 0; i < 2; i++) {
-        const hip = (i === 0 ? 90 : 100) * tuck + 25 * effort * (1 - tuck);
-        const knee = (i === 0 ? -130 : -140) * tuck - 50 * effort * (1 - tuck);
-        for(const [joint,angle] of [[rig.legs[i].hip,hip],[rig.legs[i].knee,knee],[rig.legs[i].ankle,35*effort-hip-knee]] as const)
-          joint.setLocalRotation(new pc.Quat().slerp(joint.getLocalRotation(),new pc.Quat().setFromEulerAngles(angle,0,0),mantleBlend));
-      }
-      // Keep the rifle in the left hand; the free right hand braces against the ledge.
-      rig.rifle.setLocalPosition(
-        weaponMount.x - 0.12 * effort,
-        0.36 - 0.18 * effort,
-        weaponMount.z + 0.3 * effort,
-      );
-      rig.rifle.setLocalEulerAngles(-40 * effort, 0, 25 * effort);
-      const contact = up
-        ? smooth((t - 0.16) / 0.18) * (1 - smooth((t - 0.5) / 0.14))
-        : smooth((t - 0.42) / 0.16) * (1 - smooth((t - 0.75) / 0.12));
-      const worldHand = new pc.Vec3(
-        m.edge.x + Math.cos(m.yaw) * 0.32,
-        m.edge.y + 0.04,
-        m.edge.z + Math.sin(m.yaw) * 0.32,
-      );
-      const hand = rig.upper
-        .getWorldTransform()
-        .clone()
-        .invert()
-        .transformPoint(worldHand);
-      this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm, contact);
-    }
+    if (p.mantle) this.poseMantle(rig, p.mantle, tick);
     if (this.map.terrain && !p.mantle) {
       const trigger = rig.rifle
         .getLocalTransform()
