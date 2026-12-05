@@ -1,3 +1,4 @@
+import { issuedKits } from "./loadout-picker";
 import {describe,it,expect} from "vitest";
 import {Game,TestCollision,idle,type Command} from "./simulation";
 import {trainingWire,wireMarks,trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks,trainingRoutes,trainingTrenchExit,trainingInstructor,trainingAid,trainingTank,trainingFinale} from "./training-map";
@@ -565,7 +566,8 @@ describe("training grounds",()=>{
     session.free=true;expect(trainingPrompt(session,g,controls)).toBe("");
     expect(trainingHUD(session,g)).not.toContain('aria-label="Exercise progress"');
     const menu=trainingMenu(session,true);for(const s of trainingStations)expect(menu).toContain(s.name.replace("&","&amp;"));
-    for(const role of ["rifleman","marksman","support"])expect(menu).toContain(`value="${role}"`);
+    // The armory is the loadout screen, mounted into this slot (src/loadout-picker.ts).
+    expect(menu).toContain('id="training-kit-slot"');for(const role of ["rifleman","marksman","support","emplacement"] as const)expect(issuedKits(trainingMap,"british")).toContain(role);
     expect(trainingLessons).toHaveLength(trainingStations.length);
   });
 });

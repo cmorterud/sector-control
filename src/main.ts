@@ -36,8 +36,13 @@ import { ambientArtilleryExplosionProfile, artilleryExplosionProfile, grenadeExp
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
 import { nearestDrop } from "./weapon-drops";
-import { equipLoadout, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
-import { battlefieldCard } from "./battlefield-info";
+import { equipLoadout, factionOverride, factions, factionFor, kitFor, loadoutIds, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
+import { battlefieldCard, battlefieldInfo } from "./battlefield-info";
+import { LoadoutPicker } from "./loadout-picker";
+import { weaponPicture } from "./kit-render";
+import { publicAsset } from "./public-assets";
+import { bindPhoneNotice, phoneNoticeHTML, touchVisit } from "./device-gate";
+import { clipReelHTML, startClipReel } from "./landing-clips";
 import { loadControls, saveControls, keyLabel, SprintInput, type ControlAction } from "./controls";
 import { ControlsPanel } from "./controls-panel";
 import { controlHints, type HintSituation } from "./control-hints";
@@ -51,6 +56,7 @@ import { fortAcoustics } from "./fort-acoustics";
 import { battlefields } from "./battlefields";
 import { weaponProfiles } from "./weapons";
 import "./style.css";
+import "./briefing.css";
 import { ArtilleryMap, mapCallKey } from "./artillery-map";
 import { Minimap } from "./minimap";
 import { frontLineAmmoShown, frontLineFlagShown, frontLineRules } from "./hud-preset";
@@ -133,6 +139,9 @@ const spectateLabel = document.createElement("div");
 spectateLabel.className = "spectate-label";
 spectateLabel.setAttribute("role", "status");
 let spectateNext = false;
+// Resolves once the battlefield is built (or a phone skips the build): the clip reel starts then.
+let markBattlefieldReady = () => {};
+const battlefieldReady = new Promise<void>(resolve => { markBattlefieldReady = resolve; });
 const fieldNotices = document.createElement("div");
 fieldNotices.className = "field-notices";
 const gasWarning = document.createElement("div");
@@ -229,7 +238,11 @@ let pendingInteract = false;
 let pendingRedeploy = false;
 let pendingSalute = false;
 let pendingRally = false;
-let chosenLoadout: Loadout = "rifleman";
+// The last kit picked comes back on the next briefing: picking a map reloads the page.
+const loadoutStorageKey = "sector-control-loadout";
+const storedLoadout = (() => { try { return localStorage.getItem(loadoutStorageKey); } catch { return null; } })();
+let chosenLoadout: Loadout = (loadoutIds as string[]).includes(storedLoadout ?? "") ? storedLoadout as Loadout : "rifleman";
+let loadoutPicker: LoadoutPicker | undefined;
 const storedDifficulty = (() => { try { return localStorage.getItem("sector-control-difficulty"); } catch { return null; } })();
 let difficulty: Difficulty = (difficulties as string[]).includes(new URLSearchParams(location.search).get("difficulty") ?? "")
   ? new URLSearchParams(location.search).get("difficulty") as Difficulty
@@ -264,7 +277,8 @@ tacticalMap.decorate = (grid) => tacticalGas.update(game, grid);
 const params = new URLSearchParams(location.search);
 const browserStorage = (() => { try { return localStorage; } catch { return undefined; } })();
 // A browser that has never finished training lands in the camp (src/onboarding.ts).
-if (startsInTraining(params, browserStorage)) {
+// Phones browse the battle briefing (src/device-gate.ts): no training camp to walk through there.
+if (!touchVisit.notice && startsInTraining(params, browserStorage)) {
   params.set("map", "training");
   history.replaceState(null, "", `?${params}${location.hash}`);
 }
@@ -403,15 +417,23 @@ function clear() {
   if (renderer) renderer.artilleryPreview = null;
 }
 function addLoadoutChoice(chosen: Loadout, caption: string) {
-  const faction = factions[factionFor(map,"blue")];
-  const loadouts = document.createElement("div"); loadouts.className = "loadout-choice";
-  loadouts.innerHTML = `<label>Deployment loadout <select id="loadout"><option value="rifleman">Rifleman · ${riflemanWeapon(factionFor(map,"blue"),kitFor(map))}</option><option value="marksman">Marksman · ${faction.scoped} · 4×</option>${faction.periscope ? `<option value="periscope">Marksman · ${faction.periscope} · fires over the parapet</option>` : ""}${faction.support ? `<option value="support">Support · ${faction.support}</option>` : ""}<option value="emplacement">Support · Emplacement kit</option>${mortarMap(map) ? `<option value="mortar">Support · Trench mortar · ${mortarFor(factionFor(map,"blue")).name}</option>` : ""}${supportsTanks(map) && faction.antiTank ? `<option value="antiTank" ${tanksOn ? "" : "disabled"}>Support · Anti-tank · ${faction.antiTank}${tanksOn ? "" : " (tanks on only)"}</option>` : ""}</select></label><small>${faction.pistol} sidearm · ${caption}</small>`;
-  el("controls-settings").before(loadouts);
-  const select = el("loadout") as HTMLSelectElement;
-  select.value = chosen;
-  // A kit this army doesn't issue falls back to the rifle.
-  if (select.value !== chosen) select.value = "rifleman";
-  return select;
+  // The loadout screen (src/loadout-picker.ts); a kit this army doesn't issue falls back to the rifle.
+  const picker = loadoutPicker = new LoadoutPicker({ map, chosen, caption, tanksOn });
+  const slot = document.getElementById("kit-slot");
+  if (slot) slot.replaceChildren(picker.element); else el("controls-settings").before(picker.element);
+  picker.element.addEventListener("kitchange", updateDeploySummary);
+  updateDeploySummary();
+  return picker;
+}
+// The deploy bar names the battlefield and kit beside the Begin button.
+function updateDeploySummary() {
+  const summary = document.getElementById("deploy-summary");
+  if (!summary) return;
+  const kit = loadoutPicker?.element.isConnected ? loadoutPicker.selected : undefined;
+  if (!kit) { summary.innerHTML = `<b>${map.name}</b>`; return; }
+  const weapon = kit.carried ? kit.sidearm : kit.primary;
+  const picture = kit.carried ? undefined : weaponPicture(weapon.kind, weapon.id, 150, 44, 1.95);
+  summary.innerHTML = `${picture ? `<img src="${picture}" alt="">` : ""}<span><small>${map.name.toUpperCase()} · ${factions[factionFor(map, "blue")].name.toUpperCase()}</small><b>${kit.name} · ${kit.carried?.name ?? kit.primary.id}</b></span>`;
 }
 function menu(
   title: string,
@@ -421,8 +443,21 @@ function menu(
   extra = "",
 ) {
   el("menu").classList.remove("hidden");
+  // The briefing reads top to bottom as the steps to deploy: battlefield, kit,
+  // match settings, then the orders; the deploy bar stays on screen.
+  const info = (battlefieldInfo as Record<string, { setting: string; factions: string } | undefined>)[map.id];
+  const facts = info && !coopMode ? `<ul class="hero-facts"><li>${info.setting}</li><li>${info.factions}</li>${!training && bots ? `<li>${teamSize} v ${teamSize}</li>` : ""}</ul>` : "";
+  // Only the landing briefing shows the reel of in-game clips (src/landing-clips.ts).
+  // The co-op lobby is an invite page: it leaves the reel out.
+  const landing = !started && action === start && !coopMode;
+  const beginButton = renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`;
   el("menu").innerHTML =
-    `<section class="panel"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1><p>${subtitle}</p><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a>${extra}${training?trainingMenu(training,started):""}<button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div>${renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`}<div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div></section>`;
+    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links"><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${extra}${training?trainingMenu(training,started):""}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div><div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
+  if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
+  // The orders follow the choices.
+  const orders = el("menu").querySelector(".panel > .brief");
+  if (orders) el("menu").querySelector(".match-setup")!.after(orders);
+  updateDeploySummary();
   if (coopEndpoint && coopRoom && roomPattern.test(coopRoom) && document.getElementById("coop-status")) {
     el("coop-status").insertAdjacentHTML("afterend", `
       <div class="coop-invite">
@@ -442,39 +477,37 @@ function menu(
       restart: () => start(),
     });
   } else if (!coopMode || !started) {
-  const faction = factions[factionFor(map,"blue")];
   const select = addLoadoutChoice(chosenLoadout, started ? "Changes apply on your next spawn" : "Choose before deployment");
   chosenLoadout = select.value as Loadout;
   if (supportsTanks(map)) {
     const armour = document.createElement("div"); armour.className = "loadout-choice";
     armour.innerHTML = tankChoice(map, tanksOn) + (started ? "<small>Takes effect when you restart the match</small>" : "");
-    el("controls-settings").before(armour);
+    el("match-options").append(armour);
     (el("tanks") as HTMLInputElement).onchange = (e) => {
       tanksOn = (e.target as HTMLInputElement).checked;
       // The anti-tank kit is only issued where tanks fight.
-      const kit = select.querySelector<HTMLOptionElement>('option[value="antiTank"]');
-      if (kit) {
-        kit.disabled = !tanksOn;
-        kit.textContent = `Support · Anti-tank · ${faction.antiTank}${tanksOn ? "" : " (tanks on only)"}`;
-        if (!tanksOn && select.value === "antiTank") { select.value = "rifleman"; select.onchange?.(new Event("change")); }
-      }
+      select.setTanks(tanksOn);
       try { localStorage.setItem(tankStorageKey, tanksOn ? "1" : "0"); } catch { /* per-viewer convenience only */ }
     };
   }
   if (supportsRain(map)) {
     const weather = document.createElement("div"); weather.className = "loadout-choice";
     weather.innerHTML = rainChoice(rainOn) + (started ? "<small>Takes effect when you restart the match</small>" : "");
-    el("controls-settings").before(weather);
+    el("match-options").append(weather);
     (el("rain") as HTMLInputElement).onchange = (e) => {
       rainOn = (e.target as HTMLInputElement).checked;
       try { localStorage.setItem(rainStorageKey, rainOn ? "1" : "0"); } catch { /* per-viewer convenience only */ }
     };
   }
-  select.onchange = () => { chosenLoadout = select.value as Loadout; if (game) game.selectLoadout(game.localPlayer, chosenLoadout); };
+  select.onchange = () => {
+    chosenLoadout = select.value;
+    if (game) game.selectLoadout(game.localPlayer, chosenLoadout);
+    try { localStorage.setItem(loadoutStorageKey, chosenLoadout); } catch { /* per-viewer convenience only */ }
+  };
   if (bots && !coopMode) {
     const skill = document.createElement("div"); skill.className = "loadout-choice";
     skill.innerHTML = `<label>Bot difficulty <select id="difficulty"><option value="recruit">Recruit · slower, looser, fewer grenades</option><option value="regular">Regular</option><option value="veteran">Veteran · quicker, sharper, more grenades</option></select></label><small>Both teams' soldiers: reaction, aim, grenades and squad coordination</small>`;
-    el("controls-settings").before(skill);
+    el("match-options").append(skill);
     const pick = el("difficulty") as HTMLSelectElement; pick.value = difficulty;
     pick.onchange = () => {
       difficulty = pick.value as Difficulty;
@@ -646,7 +679,7 @@ function joinCoop() {
   if (coopClient) return;
   const status = el("coop-status");
   const primary = el("primary") as HTMLButtonElement;
-  const kit = el("loadout") as HTMLSelectElement;
+  const kit = loadoutPicker!;
   if (!coopEndpoint || !coopRoom || !roomPattern.test(coopRoom)) {
     status.textContent = "Open a configured Fort Vaux test room.";
     return;
@@ -717,7 +750,7 @@ function joinCoop() {
       const rematch = document.getElementById("coop-rematch-status");
       if (rematch) {
         rematch.textContent = message;
-        (el("loadout") as HTMLSelectElement).disabled = true;
+        if (loadoutPicker) loadoutPicker.disabled = true;
         const button = el("primary") as HTMLButtonElement;
         button.textContent = "Return to briefing";
         button.disabled = false;
@@ -759,7 +792,7 @@ function updateCoopRematch(packet: Extract<RoomMessage, { type: "rematch" }>, se
   const status = document.getElementById("coop-rematch-status");
   if (!status) return;
   const button = el("primary") as HTMLButtonElement;
-  const select = el("loadout") as HTMLSelectElement;
+  const select = loadoutPicker!;
   const ready = packet.ready[seat], other = 1 - seat;
   status.textContent = !packet.connected[other] ? "Teammate disconnected · Waiting for them to rejoin"
     : ready ? "You’re ready · Waiting for your teammate"
@@ -887,6 +920,23 @@ function showPreparing(stage: string | undefined) {
   if (!primary?.dataset.label) return;
   const text = `Preparing battlefield · ${preparingStages[stage ?? ""] ?? "loading"}…`;
   if (primary.textContent !== text) primary.textContent = text;
+}
+// A phone's briefing: the notice under the hero, and the deploy button shares
+// the link instead. Resolves when the player taps "Try anyway".
+async function phoneBriefing() {
+  const panel = el("menu").querySelector(".panel");
+  const primary = document.getElementById("primary") as HTMLButtonElement | null;
+  if (!panel || !primary) return;
+  (panel.querySelector(".briefing-hero") ?? panel.firstElementChild)!.insertAdjacentHTML("afterend", phoneNoticeHTML(typeof navigator.share === "function"));
+  panel.classList.add("phone");
+  const label = primary.dataset.label, action = primary.onclick;
+  primary.disabled = false; primary.removeAttribute("aria-busy");
+  primary.innerHTML = `Play on a computer · ${typeof navigator.share === "function" ? "share" : "copy"} link <span>→</span>`;
+  primary.onclick = () => (el("phone-notice-link") as HTMLButtonElement).click();
+  await bindPhoneNotice(panel);
+  el("phone-notice-anyway").remove();
+  if (label) { primary.dataset.label = label; primary.disabled = true; primary.setAttribute("aria-busy", "true"); primary.textContent = "Preparing battlefield…"; }
+  primary.onclick = action;
 }
 // Enable the briefing's Begin button once the renderer is built.
 function armPrimary() {
@@ -2194,7 +2244,7 @@ try {
         : "Capture. Hold. Prevail. Lead Blue Team through an eight-minute fight for three industrial sectors.",
     coopMode ? "Join test match" : "Begin operation",
     start,
-    coopMode ? '<p id="coop-status" role="status">Choose your kit before joining.</p>' : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry${trained ? "" : " recruit"}" href="?map=training">${trained ? "Training Grounds" : "New here? Start training first"} <span aria-hidden="true">→</span></a>${careerCounts ? recordCard(career, factionFor(map, "blue"), preferredFirstPerson) : ""}${battlefieldChoices()}${campaignChapter === undefined ? modeChoice(chosenMap, gameMode, params) : ""}<div class="brief">${campaignChapter !== undefined ? chapterBrief(career, campaignChapter) : ""}${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map to call artillery: ready 10 seconds in, then every 30 seconds."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
+    coopMode ? '<p id="coop-status" role="status">Choose your kit before joining.</p>' : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry${trained ? "" : " recruit"}" href="?map=training">${trained ? "Training Grounds" : "New here? Start training first"} <span aria-hidden="true">→</span></a>${careerCounts ? recordCard(career, factionFor(map, "blue"), preferredFirstPerson) : ""}<h2 class="step-head"><span class="step" aria-hidden="true"></span> Choose a battlefield</h2>${battlefieldChoices()}${campaignChapter === undefined ? modeChoice(chosenMap, gameMode, params) : ""}<div class="brief"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Read your orders</h2>${campaignChapter !== undefined ? chapterBrief(career, campaignChapter) : ""}${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map to call artillery: ready 10 seconds in, then every 30 seconds."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
   );
   const warRestart = document.getElementById("war-restart");
   if (warRestart) warRestart.onclick = () => {
@@ -2209,6 +2259,9 @@ try {
   // Begin stays disabled until the renderer exists.
   // (A hidden tab gets no animation frames, so it goes ahead after a second.)
   await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 1000); });
+  // On a phone the briefing works by touch, but the battle needs a computer:
+  // building it can exhaust a phone's memory, so wait for "Try anyway".
+  if (touchVisit.notice) { markBattlefieldReady(); await phoneBriefing(); }
   // The battlefield is then built in short slices, so the briefing stays live
   // (scrolling, map cards, settings) while it loads. Begin shows the stage.
   // `renderer` is only set once it is whole: input handlers check for it.
@@ -2219,6 +2272,7 @@ try {
     ...(params.has("loadTrace") ? { onSlowStep: (stage, ms) => console.info(`Slow battlefield step: ${stage} ${ms.toFixed(0)} ms`) } : {}),
   });
   renderer = building;
+  markBattlefieldReady();
   // Render review frames must be whole: draws wait for their shaders in battle.
   if (renderReview || coopSmoke) renderer.patientInBattle = false;
   // Graphics changed while it was building.

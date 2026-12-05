@@ -1,7 +1,7 @@
 // Sector Control is played with a keyboard and a captured mouse. Phones and
-// tablets without a mouse get a short notice before the battle loads, because
-// building a 50v50 battlefield can exhaust a phone's memory before the
-// briefing appears, and there is no way to play once it does.
+// tablets without a mouse get the briefing with a notice, and no battlefield
+// is built behind it: building a 50v50 battlefield can exhaust a phone's
+// memory, and there is no way to play once it does.
 
 export interface InputSupport {
   /** Some connected pointer can hover and point precisely: a mouse or trackpad. */
@@ -36,44 +36,40 @@ export function readInputSupport(): InputSupport {
   };
 }
 
-export function deviceGateHTML(base: string, canShare: boolean): string {
-  return `<div class="overlay device-gate"><section class="panel">
-  <div class="eyebrow">SECTOR CONTROL</div>
-  <img class="device-gate-preview" src="${base}previews/verdun.jpg" alt="A squad advancing through the Verdun forest" width="640" height="360">
-  <h1>Play on a computer</h1>
-  <p>Sector Control needs a keyboard and mouse. You aim by moving the mouse and use about twenty keys, so it can't be played on a touchscreen. Open this page in a desktop browser to deploy.</p>
-  <button id="device-gate-link">${canShare ? "Share link" : "Copy link"} <span>→</span></button>
-  <p class="device-gate-status" id="device-gate-status" role="status"></p>
-  <a class="secondary armory-link" href="${base}armory/">Browse the Armory</a>
-  <button class="device-gate-anyway" id="device-gate-anyway">Try anyway</button>
-  <div class="fine">DESKTOP · KEYBOARD AND MOUSE · WEBGL 2</div>
-</section></div>`;
+// Phones and touch tablets still get the whole briefing: maps, kits, match
+// setup, the service record and the Armory all work by touch. Only the battle
+// needs a computer, so the briefing carries the notice above and the
+// battlefield is not built (that is what runs out of memory) unless the
+// player asks to try anyway.
+export const touchVisit = { notice: false };
+
+export function phoneNoticeHTML(canShare: boolean): string {
+  return `<div class="phone-notice" role="note">
+  <div><b>Optimized for PC · play on a computer</b>
+  <p>Sector Control needs a keyboard and mouse. You aim by moving the mouse and use about twenty keys, so it can't be played on a touchscreen. Look around here, pick your battlefield and kit, then open this page in a desktop browser to deploy.</p>
+  <p class="device-gate-status" id="phone-notice-status" role="status"></p></div>
+  <div class="phone-notice-actions"><button type="button" id="phone-notice-link">${canShare ? "Share link" : "Copy link"} <span>→</span></button>
+  <button type="button" class="device-gate-anyway" id="phone-notice-anyway">Try anyway</button></div>
+</div>`;
 }
 
-/** Shows the notice in `root`; resolves when the player chooses to load anyway. */
-export function showDeviceGate(root: HTMLElement, base: string): Promise<void> {
+/** Wires the notice's buttons in `root`; resolves when the player chooses to load the battle anyway. */
+export function bindPhoneNotice(root: ParentNode): Promise<void> {
   const canShare = typeof navigator.share === "function";
-  root.innerHTML = deviceGateHTML(base, canShare);
-  const status = root.querySelector<HTMLElement>("#device-gate-status")!;
-  const url = location.href.split("#")[0];
-  root.querySelector<HTMLButtonElement>("#device-gate-link")!.onclick = async () => {
+  const status = root.querySelector<HTMLElement>("#phone-notice-status")!;
+  const share = async () => {
+    const url = location.href.split("#")[0];
     try {
-      if (canShare) {
-        await navigator.share({ title: "Sector Control", url });
-        return;
-      }
+      if (canShare) { await navigator.share({ title: "Sector Control", url }); return; }
       await navigator.clipboard.writeText(url);
       status.textContent = "Link copied. Open it on your computer.";
     } catch (error) {
-      // Dismissing the share sheet is not an error worth reporting.
       if ((error as Error)?.name === "AbortError") return;
       status.textContent = url;
     }
   };
+  root.querySelector<HTMLButtonElement>("#phone-notice-link")!.onclick = share;
   return new Promise((resolve) => {
-    root.querySelector<HTMLButtonElement>("#device-gate-anyway")!.onclick = () => {
-      root.innerHTML = "";
-      resolve();
-    };
+    root.querySelector<HTMLButtonElement>("#phone-notice-anyway")!.onclick = () => resolve();
   });
 }

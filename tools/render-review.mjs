@@ -27,7 +27,7 @@ if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base 
 await mkdir(out,{recursive:true});
 const profile=await mkdtemp(join(tmpdir(),'sector-control-render-'));
 const chrome=process.env.CHROME_PATH??'/usr/bin/google-chrome';
-const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.jpg':'image/jpeg','.glb':'model/gltf-binary','.wav':'audio/wav'};
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.jpg':'image/jpeg','.glb':'model/gltf-binary','.wav':'audio/wav','.mp4':'video/mp4'};
 const server=createServer(async(req,res)=>{
  try {
   const url=new URL(req.url,'http://localhost');
@@ -120,7 +120,7 @@ try {
    report.briefing=await client.evaluate(`(${checkBriefing})(${JSON.stringify(map)},${JSON.stringify(pickerMaps)},${!!published})`);
    if(map==='fort-vaux')await client.evaluate(`(()=>{
     const card=document.querySelector('[data-battlefield="fort-vaux"]');
-    const brief=document.querySelector('#menu .panel > p');
+    const brief=document.querySelector('#menu .briefing-hero p, #menu .panel > p');
     if(!card.textContent.includes('6v6')||!card.textContent.includes('Verdun · 1916')||!brief?.textContent.includes('6v6'))
      throw Error('Fort Vaux card or briefing differs from the 6v6 default');
    })()`);
@@ -349,7 +349,8 @@ try {
    const b=window.sectorRenderReview,check=(ok,text)=>{if(!ok)throw Error(text);};
    const key=(code,type='keydown')=>window.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true}));
    const press=code=>{key(code);key(code,'keyup');};
-   const select=(id,value)=>{const el=document.getElementById(id);check(!!el,'Missing '+id);el.value=String(value);el.dispatchEvent(new Event('change',{bubbles:true}));};
+   // A loadout screen picks with radios; the rest are dropdowns.
+   const select=(id,value)=>{const el=document.getElementById(id);check(!!el,'Missing '+id);const radio=el.querySelector('input[type=radio][value="'+value+'"]');if(radio){radio.checked=true;radio.dispatchEvent(new Event('change',{bubbles:true}));return;}el.value=String(value);el.dispatchEvent(new Event('change',{bubbles:true}));};
    b.manual();b.training(0);
    const before=b.state().player;
    const prompt=document.getElementById('training-action'),marker=document.getElementById('training-marker');
@@ -481,7 +482,7 @@ try {
    const press=key=>{window.dispatchEvent(new KeyboardEvent('keydown',{code:key,bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{code:key,bubbles:true}));};
    const click=(button,type='mousedown')=>window.dispatchEvent(new MouseEvent(type,{button,bubbles:true}));
    const expect=(ok,message)=>{if(!ok)throw Error(message);};
-   const select=(id,value)=>{const el=document.getElementById(id);el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
+   const select=(id,value)=>{const el=document.getElementById(id);const radio=el.querySelector('input[type=radio][value="'+value+'"]');if(radio){radio.checked=true;radio.dispatchEvent(new Event('change',{bubbles:true}));return;}el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
    if(code==='preview'){
     press('KeyQ');press('Escape');
     expect(b.state().paused,'Could not open training armory');

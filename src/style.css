@@ -1110,33 +1110,7 @@ a.armory-link:hover { background: #3f5856; }
 .training-debrief .map-choice { margin-top: 12px; }
 @media(min-width:1100px) {#menu :is(.map-choice, .mode-choice) {grid-template-columns:repeat(3,minmax(0,1fr));}}
 @media(min-width:1400px) {#menu :is(.map-choice, .mode-choice) {grid-template-columns:repeat(4,minmax(0,1fr));}}
-/* Shown on phones and tablets without a mouse, before the game loads. */
-.device-gate {
-  position: fixed;
-  overflow-y: auto;
-  /* Auto margins centre the panel but let a tall one scroll from its top. */
-  place-items: start center;
-  padding: 16px;
-  z-index: 10;
-}
-.device-gate .panel {
-  width: min(480px, 100%);
-  max-height: none;
-  margin: auto 0;
-  padding: 24px;
-}
-.device-gate h1 {
-  font-size: clamp(32px, 9vw, 46px);
-  letter-spacing: -1px;
-  margin: 18px 0 14px;
-}
-.device-gate-preview {
-  display: block;
-  width: 100%;
-  height: auto;
-  margin-top: 16px;
-  border: 1px solid #b5b39a55;
-}
+/* The PC notice on a phone's briefing (src/device-gate.ts, src/briefing.css). */
 .device-gate-status {
   min-height: 1em;
   margin: 8px 0;

@@ -1,0 +1,114 @@
+// Side-on pictures of the weapons for the briefing's loadout screen, drawn from
+// the same part lists and meshes the game renders (src/weapon-design.ts,
+// src/rifle-geometry.ts), so the picture can't drift from the gun in hand.
+// Drawn once per weapon into a 2D canvas with the painter's algorithm: no
+// WebGL context, and a few milliseconds per picture.
+import { rifleGeometry, type RiflePart } from "./rifle-geometry";
+import { weaponDesign } from "./weapon-design";
+import type { WeaponKind } from "./weapons";
+
+type V = [number, number, number];
+const tints: Record<string, V> = { walnut: [128, 78, 42], dark: [30, 35, 37], edge: [150, 160, 152], steel: [78, 88, 86] };
+
+function rotate([x, y, z]: V, angles: V): V {
+  for (let axis = 0; axis < 3; axis++) {
+    const a = angles[axis] * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    if (axis === 0) [y, z] = [y * c - z * s, y * s + z * c];
+    else if (axis === 1) [x, z] = [x * c + z * s, -x * s + z * c];
+    else [x, y] = [x * c - y * s, x * s + y * c];
+  }
+  return [x, y, z];
+}
+
+/** Every part of a weapon as the world sees it, with the action closed. */
+export function weaponParts(kind: WeaponKind, id: string): RiflePart[] | undefined {
+  const d = weaponDesign({ weapon: kind, weaponId: id });
+  if (!d) return undefined;
+  const parts: RiflePart[] = [...d.parts, d.magazine, ...d.actionParts.map(p => ({ ...p, at: p.at.map((v, i) => v + d.actionOrigin[i]) as V }))];
+  // Marksman rifles carry their telescopic sight (drawn by the renderer apart from the design).
+  if (id.startsWith("Scoped")) {
+    parts.push({ name: "scope", shape: "shroud", at: [-.035, .18, -.03], size: [.065, .4, .065], tint: "steel", rotation: [90, 0, 0] });
+    for (const z of [-.14, .09]) {
+      parts.push({ name: "scope mounting foot", shape: "buttplate", at: [-.035, .103, z], size: [.035, .075, .04], tint: "steel" });
+      parts.push({ name: "scope mounting ring", shape: "band", at: [-.035, .16, z], size: [.085, .035, .085], tint: "steel", rotation: [90, 0, 0] });
+    }
+  }
+  return parts;
+}
+
+export interface Triangle { points: [number, number][]; depth: number; color: string }
+/** The weapon's triangles projected side-on, muzzle to the right, sorted far to near. */
+const triangleCache = new Map<string, Triangle[]>();
+export function weaponTriangles(kind: WeaponKind, id: string, facing = -1): Triangle[] {
+  const key = `${kind}:${id}:${facing}`, cached = triangleCache.get(key);
+  if (cached) return cached;
+  const parts = weaponParts(kind, id);
+  if (!parts) return [];
+  const meshes = new Map<string, ReturnType<typeof rifleGeometry>>();
+  const triangles: Triangle[] = [];
+  for (const p of parts) {
+    let mesh = meshes.get(p.shape);
+    if (!mesh) meshes.set(p.shape, mesh = rifleGeometry(p.shape, "world"));
+    const base = tints[p.tint] ?? tints.steel;
+    const projected: V[] = [];
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      const v = rotate([mesh.positions[i] * p.size[0], mesh.positions[i + 1] * p.size[1], mesh.positions[i + 2] * p.size[2]], p.rotation ?? [0, 0, 0]);
+      const x = v[0] + p.at[0], y = v[1] + p.at[1], z = v[2] + p.at[2];
+      // Seen from the weapon's left, a little from above.
+      projected.push([-z * .97 + x * .2, -y + x * .1 + z * .02, x * .97 + z * .2 + y * .05]);
+    }
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      const ids = [mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]];
+      const [a, b, c] = ids.map(n => projected[n]);
+      // Faces turned away are hidden behind the near ones anyway; slivers under a pixel add nothing.
+      const area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (area * facing <= 2e-6) continue;
+      const n = rotate([0, 1, 2].map(k => mesh.normals[ids[0] * 3 + k] / p.size[k]) as V, p.rotation ?? [0, 0, 0]);
+      const len = Math.hypot(...n) || 1;
+      const light = Math.max(0, (n[0] * .45 + n[1] * .8 + n[2] * .2) / len);
+      const shade = .38 + .62 * light + (light > .92 ? .18 : 0);
+      triangles.push({
+        points: [a, b, c].map(v => [v[0], v[1]] as [number, number]),
+        depth: (a[2] + b[2] + c[2]) / 3,
+        color: `rgb(${base.map(v => Math.min(255, Math.round(v * shade))).join(",")})`,
+      });
+    }
+  }
+  triangles.sort((a, b) => a.depth - b.depth);
+  triangleCache.set(key, triangles);
+  return triangles;
+}
+
+const pictures = new Map<string, string>();
+/**
+ * A transparent PNG data URL of the weapon, fitted to `width`×`height` with
+ * the same scale for every weapon at that size (so a pistol looks small next
+ * to a rifle), or undefined when the game has no model for it.
+ */
+export function weaponPicture(kind: WeaponKind, id: string, width = 520, height = 170, metresAcross = 1.9): string | undefined {
+  const key = `${kind}:${id}:${width}x${height}:${metresAcross}`;
+  if (pictures.has(key)) return pictures.get(key);
+  const triangles = weaponTriangles(kind, id);
+  if (!triangles.length || typeof document === "undefined") return undefined;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const t of triangles) for (const [x, y] of t.points) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  const pixelRatio = Math.min(2, globalThis.devicePixelRatio || 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(width * pixelRatio); canvas.height = Math.round(height * pixelRatio);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return undefined;
+  // One scale for every weapon; shrink only what would not fit.
+  const scale = Math.min(width / metresAcross, (width * .94) / (maxX - minX), (height * .9) / (maxY - minY)) * pixelRatio;
+  const ox = canvas.width / 2 - (minX + maxX) / 2 * scale, oy = canvas.height / 2 - (minY + maxY) / 2 * scale;
+  ctx.lineJoin = "round"; ctx.lineWidth = .6 * pixelRatio;
+  for (const t of triangles) {
+    ctx.beginPath();
+    t.points.forEach(([x, y], i) => i ? ctx.lineTo(ox + x * scale, oy + y * scale) : ctx.moveTo(ox + x * scale, oy + y * scale));
+    ctx.closePath();
+    ctx.fillStyle = ctx.strokeStyle = t.color;
+    ctx.fill(); ctx.stroke();
+  }
+  const url = canvas.toDataURL("image/png");
+  pictures.set(key, url);
+  return url;
+}

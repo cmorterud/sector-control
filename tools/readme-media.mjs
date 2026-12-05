@@ -5,6 +5,8 @@
 //   node tools/readme-media.mjs --preview collapse   half size, every third frame, into playtest-artifacts/readme-media
 //   node tools/readme-media.mjs --keyframes=5 tank   five evenly spaced frames as PNGs (default 3), for framing a shot
 // Options: --dist <dir> (default dist), --out <dir> (default docs/media),
+// --clips <dir> (default public/clips: the landing page's muted MP4 clip and
+// poster for every moving piece; off in --preview and --keyframes),
 // --gpu (use the machine's GPU instead of SwiftShader: much faster where
 // there is one), --frames (also keep each piece's PNG frames).
 // Set pieces live in tools/readme-set-pieces.mjs. Each one is a seeded
@@ -20,15 +22,16 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {CDP} from './cdp.mjs';
 import {setPieces} from './readme-set-pieces.mjs';
 
-const argv=process.argv.slice(2),flags=new Set(argv.filter(a=>a.startsWith('--')&&!['--dist','--out'].includes(a)));
+const argv=process.argv.slice(2),flags=new Set(argv.filter(a=>a.startsWith('--')&&!['--dist','--out','--clips'].includes(a)));
 const option=name=>{const i=argv.indexOf(name);return i>=0?argv[i+1]:undefined;};
-const optionValues=new Set([option('--dist'),option('--out')].filter(Boolean));
+const optionValues=new Set([option('--dist'),option('--out'),option('--clips')].filter(Boolean));
 const names=argv.filter(a=>!a.startsWith('--')&&!optionValues.has(a));
 const keyArg=[...flags].find(f=>f.startsWith('--keyframes')),keyframes=keyArg?Math.max(2,Number(keyArg.split('=')[1]??3)):0,preview=flags.has('--preview')||keyframes,gpu=flags.has('--gpu'),keepFrames=flags.has('--frames');
 const unknown=names.filter(n=>!setPieces.some(p=>p.name===n));
 if(unknown.length)throw Error(`Unknown set piece ${unknown.join(', ')}; known: ${setPieces.map(p=>p.name).join(', ')}`);
 const chosen=names.length?setPieces.filter(p=>names.includes(p.name)):setPieces;
 const dist=resolve(option('--dist')??'dist'),out=resolve(option('--out')??(preview?'playtest-artifacts/readme-media':'docs/media'));
+const clips=preview?undefined:resolve(option('--clips')??'public/clips');
 const sitePath=process.env.PAGES_BASE_PATH??'/sector-control/';
 if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base path');
 const chromePath=process.env.CHROME_PATH??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
@@ -36,6 +39,7 @@ const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm
 execFileSync('ffmpeg',['-version'],{stdio:'ignore'});
 await stat(join(dist,'index.html')).catch(()=>{throw Error(`No build in ${dist}: run npm run build -- --base ${sitePath}`);});
 await mkdir(out,{recursive:true});
+if(clips)await mkdir(clips,{recursive:true});
 
 const server=createServer(async(req,res)=>{
  try{
@@ -107,6 +111,14 @@ async function film(piece){
   const fps=(piece.fps??15)/step;
   const filter=`fps=${fps},scale=${w}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${piece.colors??160}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`;
   execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',filter,'-loop','0',file]);
+  // The landing page's reel (src/landing-clips.ts): the same frames as a small
+  // muted H.264 MP4 that starts playing while it loads, and its first frame.
+  if(clips){
+   const clip=join(clips,`${piece.name}.mp4`),poster=join(clips,`${piece.name}.jpg`);
+   execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',`scale=${w}:-2:flags=lanczos,format=yuv420p`,'-c:v','libx264','-preset','slow','-crf',String(piece.crf??27),'-profile:v','main','-movflags','+faststart','-an',clip]);
+   execFileSync('ffmpeg',['-y','-loglevel','error','-i',join(dir,'f0000.png'),'-vf',`scale=${w}:-2:flags=lanczos`,'-q:v','4',poster]);
+   console.log(JSON.stringify({piece:piece.name,clip,kilobytes:Math.round((await stat(clip)).size/1024)}));
+  }
  }else execFileSync('ffmpeg',['-y','-loglevel','error','-i',join(dir,'f0000.png'),'-vf',`scale=${w}:-2:flags=lanczos`,'-q:v','3',file]);
  if(keepFrames)execFileSync('cp',['-r',dir,join(out,`${piece.name}-frames`)]);
  await rm(dir,{recursive:true,force:true});
