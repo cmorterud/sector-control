@@ -1,6 +1,7 @@
 // The player's soldier on paper: each life is a named man of a real unit that
 // fought on (or, on the invented maps, in the kind of action fought on) that
 // ground. Presentation only: nothing here changes a rule.
+import { rankTitle } from "./career";
 import { factionFor, type FactionId } from "./loadouts";
 import { anzac, british, french, german, ottoman } from "./soldier-names";
 import type { Game, Team } from "./simulation";
@@ -230,13 +231,16 @@ export function sideFor(map: { id: string; name: string }, team: Team): Side & {
   return { faction, ...(setting(map).sides[faction] ?? fallback[faction]()) };
 }
 
-// The same seed and life always give the same soldier.
-export function soldierIdentity(map: { id: string; name: string }, team: Team, seed: number, life: number): SoldierIdentity {
+// The same seed and life always give the same soldier. careerRank (0 Private
+// to 3 Sergeant, src/career.ts) sets the player's rank from their service
+// record instead of the draw.
+export function soldierIdentity(map: { id: string; name: string }, team: Team, seed: number, life: number, careerRank?: number): SoldierIdentity {
   const r = random(seed * 1013 + life * 7919 + 17);
   const side = sideFor(map, team), faction = side.faction;
   const unit = pick(r, side.units);
   const rankRoll = r(), titles = ranks[faction];
-  const rank = rankRoll < 0.72 ? unit.private ?? titles.private : titles.others[Math.min(titles.others.length - 1, Math.floor((rankRoll - 0.72) / 0.28 * titles.others.length))];
+  let rank = rankRoll < 0.72 ? unit.private ?? titles.private : titles.others[Math.min(titles.others.length - 1, Math.floor((rankRoll - 0.72) / 0.28 * titles.others.length))];
+  if (careerRank !== undefined) rank = careerRank > 0 ? rankTitle(careerRank, faction) : unit.private ?? titles.private;
   let name: string;
   if (faction === "ottoman") {
     const own = pick(r, ottoman.names);

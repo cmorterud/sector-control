@@ -18,6 +18,8 @@ Each build's browser jobs check the map links and available loadouts in the brie
 
 For debris, `window.sectorRenderReview.debris(kinds?, count?, distance?)` throws a handful of each debris kind a few metres in front of the player, lets it land, and returns how many pieces the field holds and how many the instanced view drew.
 
+For torn tree crowns, `window.sectorRenderReview.crowns(count?, damage?)` puts a pinpoint blast in each of the nearest fully crowned trees (default 8 trees, 50 damage of 180). That takes them past `crownThinAt` without snapping the trunk, so they shed leaves and redraw with a thin crown. It returns each tree with its hit points and crown level (2 full, 1 torn, 0 none). Pass damage 0 to only list the trees.
+
 ## Before-and-after images
 
 **Map and model visual comparison** is opt-in: add the `visual-comparison` label to a map, model or rendering PR, and it builds both the target branch and proposed merge, then compares again on each push while the label stays on. It renders every map twice, so it does not run unlabelled. Each map job uses the same browser, graphics preset, opening seed and camera setup for both revisions. Download `visual-comparison-<map>` from the run summary, extract it and open `index.html` to compare overviews and first-person views side by side. Village and Fort Vaux also include four inspection views each. New maps receive screenshots of the proposed build until a base revision contains the map. These opening scenes are for review and do not gate publishing or merges. A viewpoint that only one revision has is shown alone, labelled as new or removed; the base build is simply not asked for viewpoints it predates. Trench front's close-ups (boundary wire, trench block, dugout, signboard, no-man's land, firing step) are captured before the battle, so they are compared too.
@@ -31,7 +33,7 @@ npx vite build --base /sector-control/
 node tools/map-previews.mjs dist public/previews
 ```
 
-Each map opens at `quality=high` with the fixed opening seed, runs a short battle and is captured in third person with the HUD hidden, at 1280×720 downscaled to a 640×360 JPEG. Name maps after the output folder to render only those, for example `node tools/map-previews.mjs dist public/previews verdun village`. The per-map camera and timing live in `previewShots` at the top of the script. It runs under SwiftShader, which is slow (about a minute a map); `CHROME_PATH` can point at a Chrome with a GPU.
+Each map opens at `quality=high` with the fixed opening seed, runs a short battle and is captured in third person with the HUD hidden, at 1280×720 downscaled to a 640×360 JPEG. Name maps after the output folder to render only those, for example `node tools/map-previews.mjs dist public/previews verdun village`. The per-map camera and timing live in `previewShots` in `tools/map-preview-shots.mjs`. `npm run previews` renders them all into `public/previews/`, and the **README media** workflow re-renders them alongside the README GIFs (untick **Also re-render the map picker's card pictures** to skip them). It runs under SwiftShader, which is slow (about a minute a map); `CHROME_PATH` can point at a Chrome with a GPU.
 
 ## README media
 
@@ -47,7 +49,7 @@ npm run media -- --gpu                # use this machine's GPU instead of SwiftS
 
 Under SwiftShader a 640×360 frame takes about three seconds, so a piece takes three to five minutes. Keep cameras still where you can: a GIF stores only the pixels that change, so a moving camera costs two to three times the bytes. The script warns when a GIF passes its budget (3.5 MB by default).
 
-**README media** in Actions runs the same script, one job per set piece, on demand (name pieces to render only those) and whenever a release is published. It commits changed files to a `readme-media/<run>` branch and opens a pull request. Creating that pull request needs **Settings › Actions › General › Allow GitHub Actions to create and approve pull requests**; without it the run pushes the branch and links it in its summary. Pull requests opened by the workflow's token don't start the CI workflow, so close and reopen one, or push to it, if checks are wanted.
+**README media** in Actions runs the same script, one job per set piece (plus one per map picker card), on demand (name pieces to render only those) and whenever a release is published. It commits changed files to a `readme-media/<run>` branch and opens a pull request. Creating that pull request needs **Settings › Actions › General › Allow GitHub Actions to create and approve pull requests**; without it the run pushes the branch and links it in its summary. Pull requests opened by the workflow's token don't start the CI workflow, so close and reopen one, or push to it, if checks are wanted.
 
 ## Nightly and on-demand audits
 

@@ -212,3 +212,46 @@ export function trenchProps(map: MapDefinition, braziers: Vec[] = []): TrenchPro
   duckboards(map).forEach((p, i) => { if (i % 4 === 1) water.push({ x: p.x, z: p.z }); });
   return { boxes: lift(map, boxes), embers: embers.map((e) => ({ ...e, y: (e.y ?? 0) + hillHeight(e.x, e.z, map) })), lanterns: lift(map, lanterns), water, cable: liftLines(map, cable) };
 }
+
+// Scaling ladders stood against the front wall of front-line trenches, ready
+// for zero hour (polish A3 PR 1). Dressing only: nothing climbs them, the
+// ramps and mantles still do the work, and a ladder is too thin to pose as
+// cover. Each leans from the trench floor to the parapet top, kept clear of
+// the firing steps, junctions and anywhere the front wall is broken.
+export function scalingLadders(map: MapDefinition): BackdropBox[] {
+  const boxes: BackdropBox[] = [], top = bank(map);
+  if (top < 1.2) return boxes;
+  const firing = map.terrain?.firingPositions ?? [];
+  trenchStretches(map).filter((s) => s.front).forEach((s, n) => {
+    for (let z = s.z0 + 3 + hash(n) * 3; z < s.z1 - 2; z += 7 + hash(n * 7 + z) * 4) {
+      if (firing.some((f) => Math.hypot(f.x - (s.floorX - s.rear * s.half), f.z - z) < 1.6)) continue;
+      // Find the front wall: walk forward from the floor centre until the ground rises to the bank.
+      // The parapet lip: walk forward from the floor centre until the ground
+      // reaches the bank. Then back down the face to its foot (the floor, or
+      // a firing step), and stand the ladder 0.9 m out from there, resting on
+      // the lip and reaching 0.45 m past it.
+      let lip = NaN;
+      for (let d = 0; d < s.half + 3; d += 0.05)
+        if (groundHeight(s.floorX - s.rear * d, z, map) > top - 0.05) { lip = d; break; }
+      if (!Number.isFinite(lip)) continue;
+      const at = (d: number, dz = 0) => groundHeight(s.floorX - s.rear * d, z + dz, map);
+      let face = lip;
+      while (face > 0 && at(face - 0.05) < at(face) - 0.01) face -= 0.05;
+      const footD = face - 0.9, floor = at(footD);
+      if (footD < -s.half || floor > 1.1) continue;
+      const intact = [-0.35, 0, 0.35].every((dz) =>
+        Math.abs(at(footD, dz) - floor) < 0.1 && Math.abs(at(face, dz) - floor) < 0.15 && at(lip + 0.1, dz) > top - 0.05);
+      if (!intact) continue;
+      const footX = s.floorX - s.rear * footD;
+      // A box leans its top toward -x by sin(lean) per metre: toward the wall here.
+      const run = lip - footD, rise = top - floor;
+      const length = Math.hypot(run, rise) + 0.5, lean = s.rear * Math.atan2(run, rise);
+      const wood = hash(n * 3 + z) > 0.5 ? "#55432b" : "#4a3a25";
+      for (const dz of [-0.23, 0.23]) boxes.push({ x: footX, y: floor, z: z + dz, w: 0.06, h: length, d: 0.06, lean, color: wood });
+      for (let along = 0.3; along < length - 0.1; along += 0.3)
+        boxes.push({ x: footX - Math.sin(lean) * along, y: floor + Math.cos(lean) * along, z, w: 0.045, h: 0.04, d: 0.46, lean, color: wood });
+    }
+  });
+  return lift(map, boxes);
+}
+
