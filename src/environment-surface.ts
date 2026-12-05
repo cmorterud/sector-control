@@ -1,3 +1,4 @@
+import { finish, type Work } from "./sliced-work";
 import { lookNoise } from "./battlefield-look";
 
 const fract = (n: number) => n - Math.floor(n);
@@ -9,10 +10,14 @@ const hash = (x: number, y: number, p: number) =>
 // `chalk`: the white Upper Chalk under the Picardy topsoil, broken into
 // blocks along its joints with dark flint nodules in bands.
 export function earthPixels(size = 512, chalk = false) {
+  return finish(earthPixelsWork(size, chalk));
+}
+export function* earthPixelsWork(size = 512, chalk = false): Work<{ diffuse: Uint8Array; normal: Uint8Array; gloss: Uint8Array }> {
   const diffuse = new Uint8Array(size * size * 4);
   const normal = new Uint8Array(diffuse.length), gloss = new Uint8Array(diffuse.length);
   const height = new Float32Array(size * size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    if (x === 0 && y % 16 === 0) yield;
     const u = x / size, v = y / size;
     const gx = u * 18 + (lookNoise(u * 8, v * 8, 8) - 0.5) * 1.2;
     const gy = v * 18 + (lookNoise(u * 8 + 3, v * 8 + 7, 8) - 0.5) * 1.2;
