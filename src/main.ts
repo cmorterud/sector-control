@@ -1894,6 +1894,19 @@ try {
       const at={x:parts.reduce((n,b)=>n+b.x,0)/parts.length,z:parts.reduce((n,b)=>n+b.z,0)/parts.length};
       return {building:target.id,wing:chosen.id,at,failing:Object.keys(game.map.destruction?.failing??{}).length};
     },
+    // Blow `count` ground-floor outer walls (not bearing ones) out of a kit
+    // building with pinpoint blasts, so daylight comes in (polish D8);
+    // returns the building's centre and floor height to look from.
+    breach:(building?:string,count=3,stage:1|2=2)=>{
+      reviewManual=true;
+      const target=game.map.buildings?.find(b=>b.kit&&(building===undefined||b.id===building));
+      if(!target?.kit)throw Error("No kit building on this operation");
+      const pin={...artilleryExplosionProfile,damage:0,structuralDamage:stage===2?300:30,structuralRadius:0.05,craterRadius:0,craterDepth:0,terrainReach:0};
+      const walls=Object.values(game.map.destruction!.objects).filter(o=>o.stage<stage&&o.original.architecture?.building===target.id&&o.original.architecture.part==="wall"&&o.original.architecture.exterior!==undefined&&o.original.architecture.level===0&&!o.original.architecture.bearing&&!target.kit!.wings.some(w=>w.bearing.includes(o.id))).slice(0,count);
+      for(const o of walls){const b=o.original;game.explode({x:b.x,y:(b.baseY??0)+b.h/2,z:b.z},-1,null,pin);}
+      advanceReview(45);
+      return {building:target.id,relit:renderer.roomRelights,x:target.x,z:target.z,y:target.baseY,w:target.w,d:target.d,walls:walls.map(o=>({id:o.id,stage:o.stage,x:o.original.x,z:o.original.z}))};
+    },
     survey:(firstPerson:boolean,detail?:string)=>{
       const poses:Record<string,[number,number,number,number]>={training:[0,66,0,47],industrial:[-18,3,0,0],trenches:[-10,-16,8,-8],"night-raid":[-10,-16,8,-8],verdun:[-10,-18,8,0],"spring-offensive":[-30,-4,0,0],gallipoli:[-80,0,-40,8],village:[-23,-30,0,-15],headland:[-35,-4,5,-9],"fort-vaux":[-6.4,5.6,5,-3]};
       const villageDetails:Record<string,[number,number,number,number]>={school:[-41,-63,-46,-48],inn:[41,-63,46,-48],street:[-36,-19,-17,-5],"manor-room":[-3.3,-2.4,-6.8,-5.6]};

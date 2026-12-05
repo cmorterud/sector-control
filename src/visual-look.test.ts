@@ -114,3 +114,35 @@ it("darkens kit-building rooms away from their windows and leaves outdoors alone
   }
   expect(darker).toBeGreaterThan(0);
 });
+
+it("breaches let daylight into a kit building's rooms (polish D8)", async () => {
+  const { runtimeMap } = await import("./destruction");
+  const { breaches, breachKey, daylightPieces } = await import("./room-light");
+  const map = runtimeMap(villageMap), state = map.destruction!;
+  const manor = map.buildings!.find((b) => b.id === "manor")!;
+  const walls = daylightPieces(state, manor).map((id) => state.objects[id]).filter((o) => o.original.architecture!.part === "wall" && o.original.architecture!.level === 0);
+  expect(walls.length).toBeGreaterThan(3);
+  expect(breaches(state, manor)).toEqual([]);
+  const key = breachKey(state, manor), up: [number, number, number] = [0, 1, 0];
+  // The darkest spot on the ground floor, and the outer wall nearest it.
+  let inside: [number, number, number] = [manor.x, manor.baseY + 0.2, manor.z];
+  for (let x = -manor.w / 2 + 1; x < manor.w / 2 - 1; x += 0.5)
+    for (let z = -manor.d / 2 + 1; z < manor.d / 2 - 1; z += 0.5) {
+      const p: [number, number, number] = [manor.x + x, manor.baseY + 0.2, manor.z + z];
+      if (roomLight(manor, p, up) < roomLight(manor, inside, up)) inside = p;
+    }
+  const nearest = walls.reduce((a, b) => Math.hypot(b.original.x - inside[0], b.original.z - inside[2]) < Math.hypot(a.original.x - inside[0], a.original.z - inside[2]) ? b : a);
+  const before = roomLight(manor, inside, up);
+  expect(before).toBeLessThan(0.9);
+  nearest.stage = 1;
+  const holed = roomLight(manor, inside, up, breaches(state, manor));
+  nearest.stage = 2;
+  const open = roomLight(manor, inside, up, breaches(state, manor));
+  expect(breachKey(state, manor)).not.toBe(key);
+  expect(holed).toBeGreaterThan(before);
+  expect(open).toBeGreaterThan(holed);
+  expect(open).toBeLessThanOrEqual(1);
+  // Other buildings are untouched.
+  const other = map.buildings!.find((b) => b.kit && b.id !== "manor")!;
+  expect(breaches(state, other)).toEqual([]);
+});

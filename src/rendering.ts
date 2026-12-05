@@ -17,7 +17,7 @@ import { gatherMud, mudCover, mudLook } from "./uniform-mud";
 import { fireLook } from "./timber-fire";
 import { fortVault, fortVaultHeight, inFortRect, type FortRect } from "./fort-vaux-map";
 import { skyCubemapFacesWork } from "./sky";
-import { shadeArchitecture } from "./room-light";
+import { breaches, breachKey, shadeArchitecture } from "./room-light";
 import type {DeathView} from "./combat-feedback";
 import { architecturePixels, architecturalTextures, cisternWaterNormals, type ArchitecturalTexture } from "./architecture-surfaces";
 import { coastalGeometry, coastalGrass, coastalWaterNormals, coastalRules } from "./coastal-scenery";
@@ -191,6 +191,9 @@ const footResults:(ReturnType<typeof updateFootContact>)[]=[null,null];
 const legInverse=new pc.Mat4(),legTarget=new pc.Vec3(),legDirection=new pc.Vec3(),legBend=new pc.Vec3(),legScratch=new pc.Vec3(),legKnee=new pc.Vec3();
 const legUpper=new pc.Quat(),legLower=new pc.Quat(),legInvert=new pc.Quat(),legFoot=new pc.Quat();
 const supportUpperLength = armLengths.upper;
+// Rooms baked again after a breach: wait this long after the last hit on
+// the building, then rebuild this many of its pieces per frame.
+export const relightRules = { settleTicks: 30, perFrame: 12 };
 // Where the free hand presses a wound, in the upper body's space (reused).
 const woundPress = new pc.Vec3();
 const supportForearmLength = armLengths.forearm;
@@ -313,6 +316,16 @@ export class Renderer implements CollisionWorld {
   private skyLifeKey = "";
   private skyLifeSoldiers: { x: number; y: number; z: number }[] = [];
   skyLifeOn = true;
+  // Room light through breaches (polish D8): each kit piece's baked-light
+  // model key, meshes of superseded bakes (freed after the next batch
+  // flush), buildings waiting to be baked again and when, and the pieces
+  // queued to be rebuilt a few per frame.
+  private pieceModelKeys?: Map<string, string>;
+  private retiredMeshes?: string[];
+  private relightDue = new Map<string, number>();
+  private relightQueue: string[] = [];
+  // Kit pieces baked again for a breach, for the render review.
+  roomRelights = 0;
   private fireSites: { id: number; x: number; y: number; z: number; flame: number; smoke: number; embers: number }[] = [];
   // Render review: hold the sky at this many seconds of match time.
   skyLifeTime?: number;
@@ -978,6 +991,8 @@ export class Renderer implements CollisionWorld {
     this.terrainBlocks = undefined;
     this.objectVisuals.clear();
     this.objectStates.clear();
+    this.relightDue.clear();
+    this.relightQueue = [];
     this.groundDecor = [];
     for (const mesh of this.waterMeshes) mesh.destroy();
     this.waterMeshes = [];
@@ -1185,6 +1200,9 @@ export class Renderer implements CollisionWorld {
   }
   private buildDestructible(object: Destructible) {
     const b = object.original;
+    // Kit pieces bake the room light, which their building's breaches change.
+    const building = b.architecture && !b.architecture.roofPitch && object.stage < 2 ? this.map.buildings?.find(x => x.kit && x.id === b.architecture!.building) : undefined;
+    const light = building ? breachKey(this.map.destruction, building) : 0;
     const signature = JSON.stringify([
       object.stage,
       b.baseY,
@@ -1192,6 +1210,7 @@ export class Renderer implements CollisionWorld {
       b.h,
       b.d,
       b.treeStyle,
+      light,
     ]);
     if (this.objectStates.get(object.id) === signature) return false;
     this.objectStates.set(object.id, signature);
@@ -1208,10 +1227,15 @@ export class Renderer implements CollisionWorld {
       const solid=this.cube("architectural collision",b.x,base+h/2,b.z,b.w,h,b.d,"#aa9680",true,root,pitch);
       solid.render!.enabled=false;
       // Kit-building pieces carry their own baked room light, so they don't share meshes.
-      const building=b.architecture&&!b.architecture.roofPitch?this.map.buildings?.find(x=>x.kit&&x.id===b.architecture!.building):undefined;
-      const shape={...b,h},key=architectureKey(shape,object.stage)+(building?"@"+b.id:"");
+      // The room light includes the building's breaches (src/room-light.ts):
+      // its key changes as they open, and the piece is baked again.
+      const shape={...b,h},key=architectureKey(shape,object.stage)+(building?"@"+b.id+(light?"#"+light:""):"");
       const models=this.architecturalModels??=new Map();
-      if(!models.has(key))models.set(key,(building?shadeArchitecture(architectureGeometry(shape,object.stage),b,h,building):architectureGeometry(shape,object.stage)).map(data=>{
+      // A piece baked again drops its previous light's meshes.
+      const pieceKeys=this.pieceModelKeys??=new Map(),previousKey=building?pieceKeys.get(object.id):undefined;
+      if(previousKey!==undefined&&previousKey!==key){for(const m of models.get(previousKey)??[])(this.retiredMeshes??=[]).push(m.meshKey);models.delete(previousKey);}
+      if(building)pieceKeys.set(object.id,key);
+      if(!models.has(key))models.set(key,(building?shadeArchitecture(architectureGeometry(shape,object.stage),b,h,building,light?breaches(this.map.destruction,building):[]):architectureGeometry(shape,object.stage)).map(data=>{
         const meshKey="architecture-"+key+"-"+data.surface;
         this.modelMesh(meshKey,()=>data);return {surface:data.surface,meshKey};
       }));
@@ -1730,6 +1754,7 @@ export class Renderer implements CollisionWorld {
       if (this.buildDestructible(object))
         this.queueWorldBatch(this.worldBatch(this.coverBatch, object.original.x, object.original.z));
     }
+    this.noteBreaches(change);
     for (const fall of this.fallingTrees) {
       if (fall.hidden) continue;
       const hide = (id: string) => {
@@ -2840,6 +2865,35 @@ export class Renderer implements CollisionWorld {
     battlePerformance.count("sceneryBatches",this.dirtyWorldBatches.size);
     battlePerformance.end("sceneryBatch",start);
     this.dirtyWorldBatches.clear();
+    // Meshes of a room light baked again: nothing draws them any more.
+    for (const key of this.retiredMeshes?.splice(0) ?? []) { this.kitMeshes?.get(key)?.destroy(); this.kitMeshes?.delete(key); }
+  }
+  // A breach opened in a kit building: bake its rooms' light again once the
+  // shelling there pauses for a second, a few pieces a frame.
+  private noteBreaches(change: DestructionChange) {
+    const objects = this.map.destruction?.objects, tick = this.activeGame?.tick ?? 0;
+    if (!objects || !this.map.buildings?.some((b) => b.kit)) return;
+    for (const o of change.objects) {
+      const a = objects[o.id]?.original.architecture;
+      if (a && (a.part === "wall" || a.part === "roof" || a.part === "ceiling")) this.relightDue.set(a.building, tick + relightRules.settleTicks);
+    }
+  }
+  private relightRooms(tick: number) {
+    if (this.relightDue.size) for (const [id, due] of this.relightDue) {
+      if (tick < due) continue;
+      this.relightDue.delete(id);
+      for (const o of Object.values(this.map.destruction?.objects ?? {}))
+        if (o.stage < 2 && o.original.architecture?.building === id && !o.original.architecture.roofPitch && !this.relightQueue.includes(o.id)) this.relightQueue.push(o.id);
+    }
+    if (!this.relightQueue.length) return;
+    const start = battlePerformance.begin(), failing = this.map.destruction?.failing;
+    for (let n = 0; n < relightRules.perFrame && this.relightQueue.length; n++) {
+      const id = this.relightQueue.shift()!, object = this.map.destruction?.objects[id];
+      // Pieces falling or about to fall are the collapse view's.
+      if (!object || failing?.[id] !== undefined || this.kitCollapseView?.holds(id) || !this.objectVisuals.has(id)) continue;
+      if (this.buildDestructible(object)) { this.roomRelights++; this.queueWorldBatch(this.worldBatch(this.coverBatch, object.original.x, object.original.z)); }
+    }
+    battlePerformance.end("roomRelight", start);
   }
   private texture(
     name: string,
@@ -6368,6 +6422,7 @@ export class Renderer implements CollisionWorld {
     this.drawArtillery(g, alpha);
     this.drawSmoke(g, alpha);
     this.drawEnvironmentEffects(dt);
+    if (this.relightDue.size || this.relightQueue.length) this.relightRooms(g.tick);
     if (this.map.destruction?.failing || this.kitCollapseView) {
       const collapseStart = battlePerformance.begin();
       this.kitCollapse.update(dt, g.tick, alpha);
