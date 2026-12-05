@@ -37,6 +37,7 @@ import { GasView } from "./gas-view";
 import { maskProgress } from "./gas";
 import { craterPonds, noMansLandDebris, wireBeltGeometry, type WireCache } from "./no-mans-land";
 import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
+import { brokenDuckboard, damagedRevetment, panelSeed, wreckedRevetment } from "./revetment-damage";
 import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdropScenery, distantFlares, distantFlashes, flarePosition, flareTicks } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
@@ -148,7 +149,7 @@ import { GroundScatterView } from "./scatter-render";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
 import { SkyLifeView } from "./sky-life-view";
 import { centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
-import { hillHeight,
+import { hillHeight, baseGroundHeight,
   playArea,
   trenchGround,
   industrialMap,
@@ -380,7 +381,7 @@ export class Renderer implements CollisionWorld {
   // A living teammate the camera follows once the player is out of reinforcements.
   spectating:number|null=null;
   private boardBatch = -1;
-  private boardVisuals: { root: pc.Entity; x: number; z: number }[] = [];
+  private boardVisuals: { root: pc.Entity; x: number; z: number; broken?: pc.Entity }[] = [];
   people: pc.Entity[] = [];
   private soldiers: SoldierRig[] = [];
   // The shader warm-up's deployment, hidden but kept: Begin reuses each
@@ -1293,7 +1294,8 @@ export class Renderer implements CollisionWorld {
     this.objectStates.set(object.id, signature);
     this.objectVisuals.get(object.id)?.destroy();
     this.objectVisuals.delete(object.id);
-    if (object.stage === 2) return true;
+    if (object.stage === 2 && !object.lining) return true;
+    if (object.lining && object.stage > 0) return this.buildBrokenLining(object);
     const previousBatch = this.batchGroup;
     this.batchGroup = this.worldBatch(this.coverBatch, b.x, b.z);
     const root = this.joint(object.id, this.mapRoot);
@@ -1816,6 +1818,41 @@ export class Renderer implements CollisionWorld {
     this.batchGroup = previousBatch;
     return true;
   }
+  // Polish D3 PR 1: a damaged trench lining splinters and leans over the
+  // floor; one blown out with its backing lies wrecked at the foot
+  // (src/revetment-damage.ts). Lining never collides, so neither does this.
+  private buildBrokenBoard(board: { x: number; z: number }) {
+    const previousBatch = this.batchGroup;
+    this.batchGroup = this.worldBatch(this.boardBatch, board.x, board.z);
+    const root = this.joint("broken duckboard", this.mapRoot);
+    for (const piece of brokenDuckboard(board, (x, z) => groundHeight(x, z, this.map))) {
+      const e = this.cube(piece.name, piece.x, piece.y, piece.z, piece.w, piece.h, piece.d, piece.tint, false, root);
+      e.setLocalEulerAngles(piece.rx, piece.ry, piece.rz);
+      e.render!.castShadows = false;
+    }
+    this.batchGroup = previousBatch;
+    return root;
+  }
+  private buildBrokenLining(object: Destructible) {
+    const b = object.original, previousBatch = this.batchGroup;
+    this.batchGroup = this.worldBatch(this.coverBatch, b.x, b.z);
+    const root = this.joint(object.id, this.mapRoot);
+    const floorSide = baseGroundHeight(b.x - 0.3, b.z, this.map) < baseGroundHeight(b.x + 0.3, b.z, this.map) ? -1 : 1;
+    const style = this.map.backdrop ? revetmentStyle(Number(object.id.split("-")[1]), b.x, factionFor(this.map, "blue")) : "timber";
+    const footX = b.x + floorSide * (b.w / 2 + 0.3);
+    const panel = { x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, base: b.baseY ?? 0, floorSide, style, seed: panelSeed(object.id),
+      floor: groundHeight(footX, b.z, this.map) } as const;
+    for (const piece of object.stage === 1 ? damagedRevetment(panel) : wreckedRevetment(panel)) {
+      const e = this.cube(piece.name, piece.x, piece.y, piece.z, piece.w, piece.h, piece.d, piece.tint, false, root);
+      e.setLocalEulerAngles(piece.rx, piece.ry, piece.rz);
+      if (piece.name.endsWith("revetment") && style !== "timber") e.render!.material = this.revetmentMaterial(style);
+      // Floor litter is too thin to cast a shadow worth its draw.
+      if (piece.h < 0.13 || piece.w < 0.13 && piece.h < 0.2) e.render!.castShadows = false;
+    }
+    this.objectVisuals.set(object.id, root);
+    this.batchGroup = previousBatch;
+    return true;
+  }
   updateWorld(change: DestructionChange) {
     this.worldChanged = true;
     if (change.geometry !== false) invalidateCoverLookup(this.map);
@@ -1875,8 +1912,11 @@ export class Renderer implements CollisionWorld {
     if (change.crater) {
       for (const board of this.boardVisuals) {
         const enabled = intactBoard(board, this.map);
-        if (board.root.enabled !== enabled) {
+        if (board.root.enabled !== enabled || (!enabled && Math.hypot(board.x - change.at.x, board.z - change.at.z) < change.crater.radius + 1.5)) {
           board.root.enabled = enabled;
+          // A blown board lies broken on the ground that's left (D3 PR 1).
+          board.broken?.destroy();
+          board.broken = enabled ? undefined : this.buildBrokenBoard(board);
           this.queueWorldBatch(this.worldBatch(this.boardBatch, board.x, board.z));
         }
       }
