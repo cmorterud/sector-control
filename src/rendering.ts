@@ -35,7 +35,7 @@ import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdrop
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
 import {movementWeight,advanceMovementWeight,type MovementWeight} from "./movement-weight";
-import {footRules,footCycle,gaitFrequency,updateFootContact,type FootContact} from "./foot-placement";
+import {footRules,footCycle,gaitFrequency,updateFootContact,strideDip,advanceStandTurn,type FootContact,type StandTurn} from "./foot-placement";
 import {gripHandGeometry, type HandPose} from "./hand-geometry";
 import {viewCuffParts} from "./soldier-kit";
 import {modelSurfaceAtlas,modelAtlasSize,modelUV,modelSurfaceFor,type ModelSurface} from "./model-surfaces";
@@ -171,6 +171,10 @@ export function soldierCadence(always: boolean, dx: number, dy: number, dz: numb
 // Objective beacons outside Domination keep their bright signal colours.
 const beaconColors: Record<FlagState, string> = { neutral: "#d4c699", blue: "#46a9d8", red: "#de6e5f", contested: "#edc76d" };
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+// Scratch for leg IK, reused for every soldier each frame (no garbage per leg).
+const footResults:(ReturnType<typeof updateFootContact>)[]=[null,null];
+const legInverse=new pc.Mat4(),legTarget=new pc.Vec3(),legDirection=new pc.Vec3(),legBend=new pc.Vec3(),legScratch=new pc.Vec3(),legKnee=new pc.Vec3();
+const legUpper=new pc.Quat(),legLower=new pc.Quat(),legInvert=new pc.Quat(),legFoot=new pc.Quat();
 const supportUpperLength = armLengths.upper;
 const supportForearmLength = armLengths.forearm;
 // What a soldier's built model depends on, to match warm-up soldiers to a match's.
@@ -191,6 +195,14 @@ type SoldierRig = {
   feetActive?: boolean;
   weight?: MovementWeight;
   feet?: (FootContact|undefined)[];
+  // Game yaw the lower body and boots face, standing-turn state, hip sink for
+  // the stride, and the eased lean into a sprinting turn (src/foot-placement.ts).
+  facing?: number;
+  standTurn?: StandTurn;
+  strideDip?: number;
+  heading?: number;
+  turnLean?: number;
+  still?: boolean;
   design?: ReturnType<typeof weaponDesign>;
   // Shown, and pulled up over the face, while a gas mask goes on (src/gas.ts).
   gasMask?: pc.Entity;
@@ -4126,35 +4138,46 @@ export class Renderer implements CollisionWorld {
     if (gesture) this.poseGestureWrist(rig, gesture);
   }
   private plantFeet(p:Soldier,rig:SoldierRig,dt:number,tick:number,teleported:boolean) {
-    const root=this.people[p.id],distance=root.getPosition().distance(this.camera.getPosition());
-    const active=p.id === this.localPlayerId||distance<(rig.feetActive?footRules.far:footRules.near);
-    if(!active||p.hp<=0||p.mantle||p.hop||p.fall||teleported||Math.abs(supportHeight(root.getPosition().x,root.getPosition().z,this.map,root.getPosition().y+.23)-root.getPosition().y)>.34){
-      rig.feetActive=false;rig.feet=undefined;return;
-    }
-    rig.feetActive=true;rig.feet??=[];
-    const rootY=root.getPosition().y,revision=this.map.destruction?.revision??0;
-    const contacts=rig.legs.map((leg,i)=>updateFootContact(rig.feet![i],{
-      x:root.getPosition().x,z:root.getPosition().z,rootY,yaw:p.yaw,phase:rig.phase+i*Math.PI,
-      motion:rig.motion,sprint:rig.sprint,crouch:rig.crouch,forward:rig.forward,sideways:rig.sideways,side:i?1:-1,revision,dt,
-    },this.map));
-    const low=Math.min(0,...contacts.map(c=>c?c.contact.y-footRules.sole-rootY:0));
-    const position=rig.body.getLocalPosition();
-    rig.body.setLocalPosition(position.x,position.y-rig.motion*(.08+.025*rig.sprint)+Math.max(-.08,low*.35),position.z);
-    const inverse=rig.hips.getWorldTransform().clone().invert();
+    const root=this.people[p.id],at=root.getPosition(),distance=at.distance(this.camera.getPosition());
+    if(p.hp<=0||p.mantle||p.hop||p.fall||teleported){rig.feetActive=false;rig.feet=undefined;return;}
+    // Near soldiers fit each boot to the terrain; past that range the same
+    // planted-foot gait runs on flat ground at the root, which costs no terrain
+    // samples but still keeps every visible boot from skating.
+    const near=(p.id === this.localPlayerId||distance<(rig.feetActive?footRules.far:footRules.near))
+      &&Math.abs(supportHeight(at.x,at.z,this.map,at.y+.23)-at.y)<=.34;
+    if(near!==rig.feetActive)rig.feet=undefined;
+    rig.feetActive=near;rig.feet??=[];
+    const rootY=at.y,revision=this.map.destruction?.revision??0,facing=rig.facing??p.yaw;
     for(let i=0;i<2;i++){
-      const result=contacts[i];if(!result){rig.feet[i]=undefined;continue;}
-      rig.feet[i]=result.contact;
-      const leg=rig.legs[i],hip=leg.hip.getLocalPosition(),target=inverse.transformPoint(new pc.Vec3(result.contact.x,result.contact.y,result.contact.z));
-      const direction=target.clone().sub(hip),distance=Math.max(.06,Math.min(direction.length(),footRules.thigh+footRules.calf-.0005));direction.normalize();
-      const bend=new pc.Vec3(0,0,-1);bend.sub(direction.clone().mulScalar(bend.dot(direction))).normalize();
+      const other=rig.feet[1-i];
+      const result=updateFootContact(rig.feet[i],{
+        x:at.x,z:at.z,rootY,yaw:p.yaw,facing,phase:rig.phase+i*Math.PI,cadence:rig.style.cadence,
+        motion:rig.motion,sprint:rig.sprint,crouch:rig.crouch,forward:rig.forward,sideways:rig.sideways,side:i?1:-1,revision,dt,still:rig.still,turnSign:rig.standTurn?.sign,turnTo:rig.standTurn?.turning?p.yaw:undefined,
+        mayStep:!other||(other.stance&&other.step===undefined),
+      },near?this.map:null);
+      footResults[i]=result;rig.feet[i]=result?.contact;
+    }
+    // Sink the hips just enough for the current stride to stay within reach.
+    const position=rig.body.getLocalPosition(),gait=footCycle(rig.phase,rig.motion,rig.sprint,rig.crouch,rig.style.cadence);
+    const hip=position.y-footRules.sole,dip=rig.motion<.06?0:strideDip(gait.stride,hip)-strideDip(0,hip);
+    rig.strideDip=(rig.strideDip??dip)+(dip-(rig.strideDip??dip))*(1-Math.exp(-10*dt));
+    let low=0;for(const r of footResults)if(r)low=Math.min(low,r.contact.y-footRules.sole-rootY);
+    rig.body.setLocalPosition(position.x,position.y-rig.strideDip-.02*rig.sprint*rig.motion+Math.max(-.08,low*.35),position.z);
+    const inverse=legInverse.copy(rig.hips.getWorldTransform()).invert();
+    for(let i=0;i<2;i++){
+      const result=footResults[i];if(!result)continue;
+      const leg=rig.legs[i],hip=leg.hip.getLocalPosition();
+      const target=inverse.transformPoint(legTarget.set(result.contact.x,result.contact.y,result.contact.z),legTarget);
+      const direction=legDirection.copy(target).sub(hip),distance=Math.max(.06,Math.min(direction.length(),footRules.thigh+footRules.calf-.0005));direction.normalize();
+      const bend=legBend.set(0,0,-1);bend.sub(legScratch.copy(direction).mulScalar(bend.dot(direction))).normalize();
       const along=(footRules.thigh**2-footRules.calf**2+distance**2)/(2*distance),height=Math.sqrt(Math.max(0,footRules.thigh**2-along**2));
-      const knee=hip.clone().add(direction.clone().mulScalar(along)).add(bend.mulScalar(height));
-      const upper=new pc.Quat().setFromDirections(pc.Vec3.DOWN,knee.clone().sub(hip).normalize());
-      const end=hip.clone().add(direction.clone().mulScalar(distance));
-      const lower=new pc.Quat().setFromDirections(pc.Vec3.DOWN,end.sub(knee).normalize());
-      leg.hip.setLocalRotation(upper);leg.knee.setLocalRotation(upper.clone().invert().mul(lower));
-      const foot=new pc.Quat().setFromEulerAngles(result.pitch*180/Math.PI,-result.contact.yaw*180/Math.PI,result.roll*180/Math.PI);
-      leg.ankle.setLocalRotation(leg.knee.getRotation().clone().invert().mul(foot));
+      const knee=legKnee.copy(hip).add(legScratch.copy(direction).mulScalar(along)).add(bend.mulScalar(height));
+      const upper=legUpper.setFromDirections(pc.Vec3.DOWN,legScratch.copy(knee).sub(hip).normalize());
+      const end=legScratch.copy(hip).add(direction.mulScalar(distance));
+      const lower=legLower.setFromDirections(pc.Vec3.DOWN,end.sub(knee).normalize());
+      leg.hip.setLocalRotation(upper);leg.knee.setLocalRotation(legInvert.copy(upper).invert().mul(lower));
+      const foot=legFoot.setFromEulerAngles(result.pitch*180/Math.PI,-result.contact.yaw*180/Math.PI,result.roll*180/Math.PI);
+      leg.ankle.setLocalRotation(legInvert.copy(leg.knee.getRotation()).invert().mul(foot));
     }
   }
   private animateSoldier(
@@ -4235,16 +4258,27 @@ export class Renderer implements CollisionWorld {
         (Math.cos(rig.phase * 2) - 1) * 0.022 * rig.motion,
       weight.forward.value*.003,
     );
+    // A runner banks into a curve like a cyclist, by the turn's sideways pull
+    // (atan(v·ω/g)), scaled down and capped so it reads without toppling.
+    const heading = speed > 1 ? Math.atan2(dx, -dz) : rig.heading ?? p.yaw;
+    const headingRate = rig.heading === undefined || distance >= 2 ? 0 : Math.atan2(Math.sin(heading - rig.heading), Math.cos(heading - rig.heading)) / Math.max(dt, 0.001);
+    rig.heading = heading;
+    rig.still = speed < .3;
+    const leanTarget0 = rig.alive && speed > 3 ? Math.max(-11, Math.min(11, Math.atan(speed * headingRate / 9.81) * 180 / Math.PI * .55)) * Math.min(1, (speed - 3) / 2.5) : 0;
+    rig.turnLean = (rig.turnLean ?? 0) + (leanTarget0 - (rig.turnLean ?? 0)) * (1 - Math.exp(-6 * dt));
     rig.body.setLocalEulerAngles(
       -forward * rig.motion * (2 + 8 * rig.sprint) - 8 * rig.crouch + weight.forward.value,
       0,
-      -sideways * rig.motion * 4 + weight.side.value + weight.turn.value*.15,
+      -sideways * rig.motion * 4 + weight.side.value + weight.turn.value*.15 - rig.turnLean,
     );
-    rig.hips.setLocalEulerAngles(
-      0,
-      -Math.atan2(sideways, Math.abs(forward) + 0.001) * 40 * rig.motion + weight.turn.value*1.5,
-      0,
-    );
+    // Standing, the legs keep facing where the boots are planted until the aim
+    // has turned past about 35 degrees, then step round after it.
+    rig.standTurn ??= { legYaw: p.yaw, turning: false };
+    advanceStandTurn(rig.standTurn, p.yaw, rig.motion < .06 && speed < .2 && rig.alive, dt);
+    const standTwist = Math.atan2(Math.sin(rig.standTurn.legYaw - p.yaw), Math.cos(rig.standTurn.legYaw - p.yaw));
+    const hipsYaw = -Math.atan2(sideways, Math.abs(forward) + 0.001) * 40 * rig.motion + weight.turn.value*1.5 - standTwist * 180 / Math.PI;
+    rig.facing = p.yaw - hipsYaw * Math.PI / 180;
+    rig.hips.setLocalEulerAngles(0, hipsYaw, 0);
     // The torso takes part of the aim pitch, so a soldier firing uphill leans
     // back and one firing down into a trench bends over it. The rifle keeps the
     // exact aim; the lean eases out for reloads, throws, melee and climbing.

@@ -1647,6 +1647,11 @@ try {
       renderer.remember(game);advanceReview(12);
       return row.map(q=>({id:q.id,faction:q.faction,loadout:q.loadout,weapon:q.weaponId}));
     },
+    // Drive one soldier by a script of the review tick (others stand idle and
+    // face where they are), to film gait and turns from the player's view.
+    drive:(id:number,script:(tick:number,soldier:Soldier)=>Partial<Command>)=>{
+      reviewManual=true;game.commandOverride=(_,q)=>q.id===id?{...idle(),yaw:q.yaw,...script(game.tick,q)}:{...idle(),yaw:q.yaw};
+    },
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
     trainingRoute:()=>({point:training && trainingCue(training,game)?.at,yaw}),
     advance:advanceReview,
