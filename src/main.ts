@@ -35,6 +35,7 @@ import { runSliced, WorkCancelled } from "./sliced-work";
 import { ambientArtilleryExplosionProfile, artilleryExplosionProfile, grenadeExplosionProfile } from "./destruction";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
+import { nearestDrop } from "./weapon-drops";
 import { equipLoadout, switchWeapon, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
 import { battlefieldCard } from "./battlefield-info";
 import { loadControls, saveControls, keyLabel, SprintInput, type ControlAction } from "./controls";
@@ -1297,6 +1298,13 @@ function hud(now: number) {
   }
   const pickup = !gun && !nearby && !placement && p.hp > 0 && p.flameKit === undefined && nearestFlame(game,p);
   if (pickup) staged.capture = `<small>${keyLabel(settings.bindings.interact)} · EXCHANGE PRIMARY FOR FLAME KIT · ${(pickup.fuel/30).toFixed(1)}s FUEL</small>`;
+  // A weapon on the ground within reach: take it in place of the primary.
+  const ground = !gun && !nearby && !placement && !pickup && !crewTank(game, p) ? nearestDrop(game, p) : undefined;
+  if (ground) {
+    const carried = p.inventory?.primary.id ?? p.weaponId ?? "";
+    const rounds = ground.weapon.ammo + ground.weapon.reserve;
+    staged.capture = `<small><b>${keyLabel(settings.bindings.interact)} · TAKE ${ground.weapon.id.toUpperCase()}</b> · ${rounds ? `${ground.weapon.ammo} + ${ground.weapon.reserve} ROUNDS` : "EMPTY"} · DROPS YOUR ${carried.toUpperCase()}</small>`;
+  }
   if (!gun && p.weapon === "machineGun" && p.hp > 0) {
     staged.ammo = staged.ammo.replace("<small>AUTO · HOLD TO FIRE / BRACE FOR ACCURACY</small>",
       `<small>${p.barrel.overheated ? `BARREL OVERHEATED · COOLING ${ventSeconds(p.barrel).toFixed(1)}s` : "AUTO · HOLD TO FIRE / BRACE FOR ACCURACY"}</small>${heatGauge(p.barrel)}`);
@@ -1307,7 +1315,7 @@ function hud(now: number) {
     staged.ammo = tankPanel(game, p, { interact: useKey, forward: key("forward"), backward: key("backward"), left: key("left"), right: key("right") }) +
       (gasMap(game.map) ? `<small>${gasStatus(game, p, keyLabel(settings.bindings.mask))}</small>` : "");
     staged.capture = "";
-  } else if (!gun && !nearby && !placement && !pickup && !canDropFlame && p.hp > 0 && game.tanks.list.length) {
+  } else if (!gun && !nearby && !placement && !pickup && !ground && !canDropFlame && p.hp > 0 && game.tanks.list.length) {
     const prompt = tankPrompt(game, p, useKey);
     if (prompt) staged.capture = prompt;
   }
@@ -1325,6 +1333,7 @@ function hud(now: number) {
     antiTank: p.loadout === "antiTank" && p.equippedSlot !== "sidearm",
     emplacement: placement ? "preview" : !setsUpKit(p) || p.emplacementLost ? undefined : game.emplacements.has(p.id) ? "placed" : "carry",
     mortar: p.loadout === "mortar",
+    pickup: ground ? ground.weapon.id : undefined,
   });
   if (!gun && !crewed && p.weapon === "flamethrower") staged.ammo = `<small>WEX-INSPIRED FLAME KIT · ${flameRules.range}m</small><strong>${(p.ammo/30).toFixed(1)}<em>s FUEL</em></strong><small>${p.ammo > 0 ? "HOLD FIRE" : "OUT OF FUEL"} · ${keyLabel(settings.bindings.sidearm)} PISTOL</small>`;
   el("suppression").style.opacity =
@@ -1781,6 +1790,15 @@ try {
     manual:()=>{reviewManual=true;},
     // The live local soldier, to stage a pose (a reload, a weapon) for a capture.
     local:()=>game.localPlayer,
+    // Kill a soldier by a shot from a point (default: the player), to watch
+    // its weapon fall (src/weapon-drops.ts). Returns the live drop list.
+    kill:(id:number,from?:{x:number;y:number;z:number},kind:"bullet"|"grenade"="bullet")=>{
+      const p=game.localPlayer,q=game.players[id];
+      (game as unknown as {damage:(v:Soldier,n:number,s:number,t:Soldier["team"],d:{kind:string;weapon:string;from:{x:number;y:number;z:number}})=>void})
+        .damage(q,1000,p.id,p.team,{kind,weapon:"review",from:from??{x:p.x,y:p.y+1.6,z:p.z}});
+      return game.weaponDrops.list;
+    },
+    drops:()=>game.weaponDrops.list,
     // Stand a row of one side's soldiers in front of the player, facing it, to
     // look at their uniforms (?factions= picks the armies). Slot `loadouts`
     // cycles through the kits; nobody moves or fires.
