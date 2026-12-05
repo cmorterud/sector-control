@@ -20,6 +20,7 @@ import { respectTarget } from "./bot-engage";
 import { advanceMortars, createMortarState, mortarMap, operateMortar, type MortarState } from "./mortar";
 import { floodAt, rainPace, supportsRain } from "./weather";
 import { advanceTanks, bulletOnTank, createTanks, crewOnRespawn, crewTank, explosionOnTanks, keepClearOfTanks, leave as leaveTank, operateTank, rayTanks, tankBotCommand, tankInteraction, type TankEvent, type TankState } from "./tanks";
+import { createWeaponDrops, dropOnDeath, advanceWeaponDrops, pickUpWeapon, wakeWeaponDrops, type WeaponDropState } from "./weapon-drops";
 import { createFlames, pickupFlame, canDropEmptyFlame, dropFlame, advanceFlames, fireFlame, evadeFlame, type FlameState } from "./flamethrower";
 import { grenadeLook } from "./grenade-look";
 import { advancePeriscope, breakMirror, mirrorOnPath, periscopeEye, periscopeLift, periscopeRaised, periscopeRules, type PeriscopeState } from "./periscope";
@@ -421,6 +422,10 @@ export interface Soldier extends Vec {
   pendingLoadout?: Loadout;
   equippedSlot?: WeaponSlot;
   inventory?: Record<WeaponSlot, WeaponState>;
+  // The weapon in hand fell at death (src/weapon-drops.ts): draw the body without it.
+  weaponDropped?: boolean;
+  // Carrying a weapon taken from the ground; the next life brings the chosen kit's own.
+  scavenged?: boolean;
   commandInteractHeld?: boolean;
   aimMotion?: {tick:number;from:number;to:number;duration:number};
   aimSince?: number;
@@ -753,6 +758,8 @@ export type Event = { id: number; tick: number } & (
       action: "boltOpen" | "boltClose" | "clip" | "holster" | "draw" | "magazineOut" | "magazineIn" | "rack" | "cylinderOpen" | "cylinderClose" | "cartridges";
     }
   | { type:"flamePickup"|"flameDrop";actor:number;kit:number;fuel:number }
+  | { type:"weaponDrop";actor:number;weaponId:string }
+  | { type:"weaponPickup";actor:number;weaponId:string;ammo:number;reserve:number;owner:number }
   | { type:"flame";actor:number;from:V3;to:V3;fuel:number;impact:boolean }
   | { type: "damage"; actor: number; source: number; amount?:number; at?:V3; from?:V3; kind?:DamageDetails["kind"]; weapon?:string }
   | { type: "death"; actor: number; report?:DeathReport; killer?: number }
@@ -1028,6 +1035,7 @@ export class Game {
   commandOverride?: (game: Game, soldier: Soldier) => Command;
   artilleryAudit = freshArtilleryAudit();
   flames: FlameState = {kits:[]};
+  weaponDrops: WeaponDropState = createWeaponDrops();
   emplacements = new Map<number, Emplacement>();
   mortars: MortarState = createMortarState();
   // Tanks, when the briefing turns them on (src/tanks.ts).
@@ -1261,6 +1269,7 @@ export class Game {
       flareState: this.flares,
       bursts: this.bursts,
       flames: this.flames,
+      weaponDrops: this.weaponDrops,
       emplacements: [...this.emplacements.values()],
       mortars: this.mortars,
       artilleryAudit: this.artilleryAudit,
@@ -1281,6 +1290,9 @@ export class Game {
   }
   emit(e: EventInput) {
     this.events.push({ ...e, id: ++this.sequence, tick: this.tick } as Event);
+    // Bursts throw the weapons lying near them (src/weapon-drops.ts).
+    if ((e.type === "grenadeExplosion" || e.type === "artilleryImpact") && this.weaponDrops.list.length)
+      wakeWeaponDrops(this, e.at, e.radius * 1.25, e.type === "artilleryImpact" ? 7 : 5);
   }
   selectLoadout(p: Soldier, loadout: Loadout) {
     if (!loadoutIds.includes(loadout) || (loadout === "mortar" && !mortarMap(this.map)) || (loadout === "periscope" && !factions[p.faction ?? "british"].periscope)) return;
@@ -1299,7 +1311,7 @@ export class Game {
     p.emplacementLost = false;
     p.packedEmplacement = undefined;
     dropFlame(this,p); p.burnUntil=0; p.flameThreatUntil=0;
-    const retainedPrimary = p.pendingLoadout === p.loadout ? p.inventory?.primary : undefined;
+    const retainedPrimary = p.pendingLoadout === p.loadout && !p.scavenged ? p.inventory?.primary : undefined;
     const legacyWeapon = p.inventory && p.inventory[p.equippedSlot ?? "primary"].kind !== p.weapon ? p.weapon : undefined;
     p.faction = factionFor(this.map, p.team);
     equipLoadout(p, p.pendingLoadout ?? (this.humanPlayerIds.includes(p.id) ? "rifleman" : rosterLoadout(p.teamIndex, this.teamSize, p.weapon, this.tanks.enabled, mortarMap(this.map))), kitFor(this.map));
@@ -1515,7 +1527,7 @@ export class Game {
         else operateGun(this, p, gun, c);
         continue;
       }
-      if (interact && !gunAction && !tankAction) pickupFlame(this,p);
+      if (interact && !gunAction && !tankAction && !pickupFlame(this,p)) pickUpWeapon(this,p);
       if (c.loadout) this.selectLoadout(p, c.loadout);
       const switched = c.equip ? switchWeapon(p, c.equip, this.tick) : false;
       if(switched)this.emit({type:"weaponAction",actor:p.id,action:"holster",weaponId:p.weaponChange?.fromId});
@@ -1671,6 +1683,7 @@ export class Game {
           this.tick >= gun.nextShot && this.tick >= p.staggerUntil && barrelReady(gun.barrel)) this.fire(p, gun, playerIds.includes(p.id));
     }
     advanceFlames(this,(p,n,source,team)=>this.damage(p,n,source,team,{kind:"burn",weapon:"Flamethrower burn",from:p.burnFrom}));
+    advanceWeaponDrops(this);
     this.advanceProjectiles();
     this.advanceGrenades();
     advanceBoundary(this);
@@ -2173,6 +2186,9 @@ export class Game {
     this.emit({ type: "damage", actor: victim.id, source,amount:actual,at:{x:victim.x,y:victim.y,z:victim.z},kind:wound.kind,weapon:wound.weapon,from:wound.from });
     if (!victim.hp) {
       dismount(this, victim);
+      // Before the flame kit drops and gives back the rifle it replaced.
+      if (wound.kind !== "redeploy") dropOnDeath(this, victim, { from: wound.from, kind: wound.kind });
+      else victim.weaponDropped = false;
       leaveTank(this, victim);
       dropFlame(this,victim);
       cancelMelee(this, victim);
