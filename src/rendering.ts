@@ -46,6 +46,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { deathImpulse, deathStyle, deathStyleRules, deathStyleTicks, type DeathCause, type DeathStyle } from "./death-style";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
@@ -251,6 +252,8 @@ type SoldierRig = {
   // Died beyond ragdoll range: the rig itself falls and lies there.
   downAtRange?: boolean;
   settled?: boolean;
+  // How this soldier goes down (src/death-style.ts), picked at death.
+  deathStyle?: DeathStyle;
   // Which of the army's faces (soldier-kit.ts) is merged into this rig's torso.
   look?: number;
   forward: number;
@@ -326,6 +329,8 @@ export class Renderer implements CollisionWorld {
   private get localPlayerId() { return this.activeGame?.localPlayerId ?? 0; }
   private activeGame?: Game;
   private deathHits = new Map<number, pc.Vec3>();
+  // The last hits on each soldier, to pick how he falls if they kill him.
+  private deathCauses = new Map<number, DeathCause & { ticks: number[] }>();
   rings: pc.Entity[] = [];
   // Capture the flag's stands, drop points and flags, in their own module.
   private ctfMarkers = new CtfMarkers(this);
@@ -5046,9 +5051,10 @@ export class Renderer implements CollisionWorld {
     if (rig.settled) return;
     const hit = this.deathHits.get(p.id);
     const local = hit ? this.people[p.id].getRotation().clone().invert().transformVector(hit) : pc.Vec3.ZERO;
-    const fall = deathFall(lieDown ? age : Math.min(age, deathFallRules.fallTicks), local);
-    rig.body.setLocalPosition(0, 0.94 - fall.drop, 0);
-    rig.body.setLocalEulerAngles(fall.pitch, 0, fall.roll);
+    const style = rig.deathStyle ?? "fall";
+    const fall = deathFall(lieDown ? age : Math.min(age, deathStyleTicks[style].fall), local, style);
+    rig.body.setLocalPosition(0, 0.94 - fall.drop, fall.back);
+    rig.body.setLocalEulerAngles(fall.pitch, fall.yaw, fall.roll);
     rig.hips.setLocalEulerAngles(0, 0, 0);
     rig.upper.setLocalEulerAngles(fall.slump, fall.twist, 0);
     for (const leg of rig.legs) {
@@ -5078,7 +5084,9 @@ export class Renderer implements CollisionWorld {
     }
     const pending = { rig, blasts: [] as { at: pc.Vec3; radius: number; power: number }[] };
     this.pendingCasualties.set(p.id, pending);
-    const impulse = this.deathHits.get(p.id)?.clone();
+    const hit = this.deathHits.get(p.id);
+    const shove = hit ? deathImpulse(rig.deathStyle ?? "fall", hit, p.yaw) : undefined;
+    const impulse = shove ? new pc.Vec3(shove.x, shove.y, shove.z) : undefined;
     const game = this.activeGame;
     this.visualWork.set(`casualty:${p.id}`, { kind: "casualty", ready: () => rig.fallReady !== false, run: () => {
       this.pendingCasualties.delete(p.id);
@@ -5364,7 +5372,7 @@ export class Renderer implements CollisionWorld {
       this.casualtyTemplates.clear();
     }
     const keptRoots = new Set([...kept.values()].map((v) => v.root));
-    this.activeGame = g; this.deathHits.clear();
+    this.activeGame = g; this.deathHits.clear(); this.deathCauses?.clear();
     for (const key of Object.keys(
       this.soldierStats,
     ) as (keyof typeof this.soldierStats)[])
@@ -6089,7 +6097,7 @@ export class Renderer implements CollisionWorld {
         if (e.getLocalScale().x !== 1) e.setLocalScale(1, 1, 1);
         rig.deathAt = null;
         rig.remnantCreated = false;
-        rig.fallReady = undefined; rig.downAtRange = false; rig.settled = false;
+        rig.fallReady = undefined; rig.downAtRange = false; rig.settled = false; rig.deathStyle = undefined;
         this.visualWork.delete(`casualty:${p.id}`);
         this.pendingCasualties.delete(p.id);
         this.animateSoldier(visible, x, z, owed, tick, gesture);
@@ -6099,6 +6107,7 @@ export class Renderer implements CollisionWorld {
       } else {
         if (rig.deathAt === null) {
           rig.deathAt = tick;
+          rig.deathStyle ??= deathStyle(this.deathCauses?.get(p.id));
           this.soldierStats.collapses++;
         }
         rig.alive = false;
@@ -6601,7 +6610,17 @@ export class Renderer implements CollisionWorld {
         this.flameScorches.set(key,{entity:mark,life:12});
       }
     }
-    if (e.type === "respawn") this.deathHits.delete(e.actor);
+    if (e.type === "respawn") { this.deathHits.delete(e.actor); this.deathCauses?.delete(e.actor); }
+    if (e.type === "damage" && this.activeGame) {
+      const g = this.activeGame, victim = g.players[e.actor], shooter = g.players[e.source];
+      const ticks = (this.deathCauses?.get(e.actor)?.ticks ?? []).filter(t => g.tick - t <= deathStyleRules.burstTicks);
+      if (e.kind === "bullet" || e.kind === undefined) ticks.push(g.tick);
+      (this.deathCauses ??= new Map()).set(e.actor, {
+        kind: e.kind, zone: e.zone, ticks, recentHits: ticks.length,
+        automatic: e.kind === "bullet" && shooter?.weapon === "machineGun",
+        amount: e.amount, hpBefore: (victim?.hp ?? 0) + (e.amount ?? 0),
+      });
+    }
     if (e.type === "damage" && this.activeGame) {
       const at = (id: number) => this.soldiers[id]?.standIn ? new pc.Vec3(this.activeGame!.players[id].x, this.activeGame!.players[id].y, this.activeGame!.players[id].z) : this.people[id]?.getPosition();
       const target = at(e.actor), source = at(e.source);
@@ -6610,6 +6629,7 @@ export class Renderer implements CollisionWorld {
     if (e.type === "death" && this.activeGame) {
       const p = this.activeGame.players[e.actor], rig = this.soldiers[e.actor], actor = this.people[e.actor];
       if (p && rig && actor && !rig.remnantCreated) {
+        rig.deathStyle = deathStyle(this.deathCauses?.get(e.actor));
         if (rig.standIn) { rig.standIn = false; rig.gait = undefined; rig.placed = undefined; actor.setPosition(p.x, p.y, p.z); }
         actor.setLocalScale(pc.Vec3.ONE);
         this.queueCasualty(p);

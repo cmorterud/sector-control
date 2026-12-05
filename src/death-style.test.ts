@@ -1,0 +1,61 @@
+import { expect, test } from "vitest";
+import { deathImpulse, deathPose, deathStyle, deathStyleTicks, type DeathStyle } from "./death-style";
+
+test("the way a soldier falls follows what killed him", () => {
+  expect(deathStyle(undefined)).toBe("fall");
+  expect(deathStyle({ kind: "bullet", zone: "chest", recentHits: 1 })).toBe("fall");
+  expect(deathStyle({ kind: "bullet", zone: "head", automatic: true })).toBe("crumple");
+  expect(deathStyle({ kind: "bullet", zone: "chest", automatic: true })).toBe("spin");
+  expect(deathStyle({ kind: "bullet", zone: "stomach", recentHits: 3 })).toBe("spin");
+  expect(deathStyle({ kind: "artillery" })).toBe("thrown");
+  expect(deathStyle({ kind: "grenade", zone: "head" })).toBe("thrown");
+  expect(deathStyle({ kind: "gas" })).toBe("sag");
+  expect(deathStyle({ kind: "bleed" })).toBe("sag");
+  // A wounded man finished by a light round goes down slowly.
+  expect(deathStyle({ kind: "bullet", zone: "legs", hpBefore: 18, amount: 18 })).toBe("sag");
+  expect(deathStyle({ kind: "collapse" })).toBe("crumple");
+});
+
+test("each death style goes down, is ready for the ragdoll on time, and a distant body lies flat", () => {
+  const styles: DeathStyle[] = ["fall", "crumple", "spin", "thrown", "sag"];
+  for (const style of styles) {
+    const { fall, lie } = deathStyleTicks[style];
+    const hit = { x: 2, z: 7 };
+    expect(deathPose(style, fall - 1, hit).fallen).toBe(false);
+    const down = deathPose(style, fall, hit);
+    expect(down.fallen).toBe(true);
+    expect(down.drop).toBeGreaterThan(.3);
+    const flat = deathPose(style, fall + lie, hit);
+    expect(flat.lying).toBe(true);
+    expect(Math.abs(flat.pitch)).toBeGreaterThan(70);
+    for (let age = 0; age <= fall + lie; age++)
+      for (const value of Object.values(deathPose(style, age, { x: 0, z: 0 })))
+        if (typeof value === "number") expect(Number.isFinite(value)).toBe(true);
+  }
+});
+
+test("styles read differently: a burst turns the body, a shell throws it back, a slow death kneels first", () => {
+  const right = { x: 5, z: 3 };
+  expect(Math.abs(deathPose("spin", deathStyleTicks.spin.fall, right).yaw)).toBeGreaterThan(90);
+  expect(deathPose("fall", 16, right).yaw).toBe(0);
+  // Thrown: off the ground early, then well back along the blast.
+  expect(deathPose("thrown", 2, { x: 0, z: 7 }).drop).toBeLessThan(0);
+  expect(deathPose("thrown", deathStyleTicks.thrown.fall, { x: 0, z: 7 }).back).toBeGreaterThan(.5);
+  // Sag: kneeling with the body still upright halfway through.
+  const kneeling = deathPose("sag", deathStyleTicks.sag.fall * .55, right);
+  expect(kneeling.knee).toBeLessThan(-90);
+  expect(Math.abs(kneeling.pitch)).toBeLessThan(15);
+  // Crumple: drops in place, deeper than the default fall, and never moves back.
+  const crumple = deathPose("crumple", deathStyleTicks.crumple.fall, { x: 0, z: 7 });
+  expect(crumple.back).toBe(0);
+  expect(crumple.drop).toBeGreaterThan(deathPose("fall", 16, { x: 0, z: 7 }).drop);
+});
+
+test("the ragdoll takes over with a shove that suits the fall", () => {
+  const hit = { x: 0, y: 0, z: 7 };
+  expect(deathImpulse("thrown", hit, 0).z).toBeGreaterThan(7);
+  expect(deathImpulse("thrown", hit, 0).y).toBeGreaterThan(0);
+  expect(Math.abs(deathImpulse("crumple", hit, 0).z)).toBeLessThan(3);
+  expect(Math.abs(deathImpulse("spin", hit, 0).x)).toBeGreaterThan(2);
+  expect(deathImpulse("fall", hit, 0)).toEqual(hit);
+});
