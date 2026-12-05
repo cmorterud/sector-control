@@ -4,9 +4,11 @@ on:
   workflow_run:
     workflows: ["Build, test, render and publish"]
     types: [completed]
-  # Only the trusted base-branch workflow runs for cleanup. Never check out PR code here.
-  pull_request_target:
-    types: [closed]
+  # Weekly sweep for previews of PRs closed without merging (main's own
+  # publication already prunes merged ones). GitHub blocks pull_request_target
+  # in public repositories by default since 2026-12-02, so it is not used.
+  schedule:
+    - cron: "23 9 * * 1"
   workflow_dispatch:
     inputs:
       run_id:
@@ -22,12 +24,10 @@ env:
 jobs:
   publish:
     # Skip without taking a runner or the publication queue when:
-    # - CI was cancelled: a newer push superseded it, and that run publishes;
-    # - a PR was merged: main's own publication prunes its preview.
+    # - CI was cancelled: a newer push superseded it, and that run publishes.
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.event.workflow_run.conclusion != 'cancelled' &&
-      !(github.event_name == 'pull_request_target' && github.event.pull_request.merged)
+      github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     # Serialize snapshot writes and deployment, then release the queue while
