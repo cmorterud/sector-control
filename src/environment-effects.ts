@@ -3,7 +3,9 @@ import type { V3 } from "./simulation";
 export const treeFallTime = 0.95;
 export const treeSettleTime = 0.3;
 export const maxFallingTrees = 8;
-export const maxDebris = 192;
+// The renderer draws debris from instanced pools (src/debris-field.ts); this
+// is how many pieces can be in flight or lying about at once.
+export const maxDebris = 600;
 
 // Accelerate under the tree's weight, then rebound once without penetrating soil.
 export function treeFallPose(age: number) {
@@ -20,7 +22,7 @@ export function treeFallPose(age: number) {
   };
 }
 
-export type DebrisKind = "earth" | "wood" | "leaf" | "stone";
+export type DebrisKind = "earth" | "chalk" | "sand" | "wood" | "leaf" | "stone" | "brick" | "concrete" | "metal";
 export type Debris = {
   at: V3;
   velocity: V3;
@@ -55,7 +57,15 @@ export function debrisPiece(at: V3, kind: DebrisKind, seed: number): Debris {
       z: random() * 360 - 180,
     },
     size:
-      kind === "stone"
+      kind === "brick"
+        ? {
+            x: 0.14 + random() * 0.1,
+            y: 0.06 + random() * 0.03,
+            z: 0.07 + random() * 0.04,
+          }
+        : kind === "metal"
+          ? { x: 0.08 + random() * 0.1, y: 0.012, z: 0.05 + random() * 0.06 }
+          : kind === "stone" || kind === "concrete"
         ? {
             x: 0.22 + random() * 0.3,
             y: 0.18 + random() * 0.2,
@@ -81,23 +91,31 @@ export function debrisPiece(at: V3, kind: DebrisKind, seed: number): Debris {
   };
 }
 
+// Leaves, shards and bricks settle on their broad face.
+const flatPieces = new Set<DebrisKind>(["leaf", "metal", "brick"]);
+// How far a piece's centre sits above the surface it rests or lands on.
+export function debrisRadius(piece: Debris) {
+  return piece.resting && piece.kind === "wood"
+    ? Math.max(piece.size.x, piece.size.z) / 2
+    : piece.resting && flatPieces.has(piece.kind)
+      ? piece.size.y / 2
+      : Math.max(piece.size.x, piece.size.y, piece.size.z) / 2;
+}
+
 export function advanceDebris(
   piece: Debris,
   dt: number,
-  ground: (x: number, z: number) => number,
+  // The surface under a point; y is the piece's height, so floors and rubble
+  // above it are ignored and those below it catch it.
+  ground: (x: number, z: number, y?: number) => number,
 ) {
   const steps = Math.max(1, Math.ceil(Math.min(0.1, dt) / (1 / 120)));
   const h = Math.min(0.1, Math.max(0, dt)) / steps;
   if (dt <= 0) return Math.max(0, Math.min(1, (piece.life - piece.age) / 0.45));
   for (let i = 0; i < steps; i++) {
-    const radius =
-      piece.resting && piece.kind === "wood"
-        ? Math.max(piece.size.x, piece.size.z) / 2
-        : piece.resting && piece.kind === "leaf"
-          ? piece.size.y / 2
-          : Math.max(piece.size.x, piece.size.y, piece.size.z) / 2;
+    const radius = debrisRadius(piece);
     piece.age += h;
-    const floor = ground(piece.at.x, piece.at.z) + radius;
+    const floor = ground(piece.at.x, piece.at.z, piece.at.y) + radius;
     if (piece.resting && piece.at.y > floor + 0.03) piece.resting = false;
     if (piece.resting) {
       piece.at.y = floor;
@@ -109,7 +127,7 @@ export function advanceDebris(
     piece.velocity.y -= (piece.kind === "leaf" ? 3.2 : 10) * h;
     const x = piece.at.x + piece.velocity.x * h,
       z = piece.at.z + piece.velocity.z * h;
-    const nextFloor = ground(x, z) + radius;
+    const nextFloor = ground(x, z, piece.at.y) + radius;
     if (nextFloor > piece.at.y + 0.06) {
       piece.velocity.x *= -0.25;
       piece.velocity.z *= -0.25;
@@ -118,7 +136,7 @@ export function advanceDebris(
       piece.at.z = z;
     }
     piece.at.y += piece.velocity.y * h;
-    const surface = ground(piece.at.x, piece.at.z) + radius;
+    const surface = ground(piece.at.x, piece.at.z, piece.at.y) + radius;
     if (piece.at.y <= surface) {
       piece.at.y = surface;
       piece.velocity.y =
@@ -136,11 +154,11 @@ export function advanceDebris(
           piece.rotation.x = 90;
           piece.rotation.z = 0;
           piece.at.y =
-            ground(piece.at.x, piece.at.z) +
+            ground(piece.at.x, piece.at.z, piece.at.y) +
             Math.max(piece.size.x, piece.size.z) / 2;
-        } else if (piece.kind === "leaf") {
+        } else if (flatPieces.has(piece.kind)) {
           piece.rotation.x = piece.rotation.z = 0;
-          piece.at.y = ground(piece.at.x, piece.at.z) + piece.size.y / 2;
+          piece.at.y = ground(piece.at.x, piece.at.z, piece.at.y) + piece.size.y / 2;
         }
       }
     }

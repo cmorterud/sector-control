@@ -10,6 +10,7 @@ import {
   maxFallingTrees,
 } from "./environment-effects";
 import { Renderer } from "./rendering";
+import { DebrisField } from "./debris-field";
 import { runtimeMap, type Destructible } from "./destruction";
 import { industrialMap } from "./map";
 
@@ -61,7 +62,7 @@ type Harness = {
   objectVisuals: Map<string, Entity>;
   objectStates: Map<string, string>;
   fallingTrees: { root: Entity; pivot: Entity; age: number; landed: boolean }[];
-  fragments: { entity: Entity; state: ReturnType<typeof debrisPiece> }[];
+  debris: DebrisField;
   cube: Renderer["cube"];
   startTreeFall(o: Destructible): void;
   drawEnvironmentEffects(dt: number): void;
@@ -80,7 +81,7 @@ function harness() {
   r.objectVisuals = new Map();
   r.objectStates = new Map();
   r.fallingTrees = [];
-  r.fragments = [];
+  r.debris = new DebrisField();
   r.cube = (name, x, y, z, w, h, d, _color, _solid, parent) => {
     const e = new Entity(name);
     (parent ?? r.app.root).addChild(e);
@@ -162,14 +163,14 @@ it("rotates real scene transforms toward the final log and retires old standing 
     expect(top.y).toBeCloseTo(2.5);
     r.drawEnvironmentEffects(treeSettleTime + 0.001);
     expect(r.fallingTrees).toHaveLength(0);
-    expect(r.fragments.length).toBeGreaterThan(0);
+    expect(r.debris.pieces.length).toBeGreaterThan(0);
     r.clearEnvironmentEffects();
-    expect(r.fragments).toHaveLength(0);
+    expect(r.debris.pieces).toHaveLength(0);
     r.app.root.destroy();
   }
 });
 
-it("caps transient tree and fragment entities and clears them on restart", () => {
+it("caps falling trees and debris pieces and clears them on restart", () => {
   const r = harness();
   for (let i = 0; i < maxFallingTrees + 4; i++) {
     const id = `tree-${i}`,
@@ -187,7 +188,7 @@ it("caps transient tree and fragment entities and clears them on restart", () =>
   }
   expect(r.fallingTrees).toHaveLength(maxFallingTrees);
   r.spawnDebris({ x: 0, y: 1, z: 0 }, "wood", maxDebris + 20, 1);
-  expect(r.fragments).toHaveLength(maxDebris);
+  expect(r.debris.pieces).toHaveLength(maxDebris);
   r.clearEnvironmentEffects();
   expect(r.fallingTrees).toHaveLength(0);
   expect(r.app.root.children).toHaveLength(0);

@@ -86,11 +86,13 @@ import {
   treeFallPose,
   maxFallingTrees,
   maxDebris,
-  debrisPiece,
-  advanceDebris,
-  type Debris,
   type DebrisKind,
 } from "./environment-effects";
+import { DebrisField, debrisRules } from "./debris-field";
+import { DebrisView } from "./debris-view";
+// Metres from the camera within which a bullet strike puffs, and leaves chips.
+export const impactRules = { puffs: 90, chips: 45 };
+import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface } from "./impact-surface";
 import { RainView } from "./rain-view";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
@@ -285,7 +287,9 @@ export class Renderer implements CollisionWorld {
   private objectiveTerrainRevision = -1;
   effects: { e: pc.Entity; life: number }[] = [];
   private fallingTrees: FallingTree[] = [];
-  private fragments: { entity: pc.Entity; state: Debris }[] = [];
+  // Flying and fallen chips, drawn instanced (src/debris-view.ts).
+  private debris = new DebrisField(maxDebris);
+  private debrisView?: DebrisView;
   materials = new Map<string, pc.StandardMaterial>();
   private architecturalModels?: Map<string,{surface:ArchitectureSurface;meshKey:string}[]>;
   private coastalSea?: {water:pc.StandardMaterial;foam:pc.StandardMaterial;time:number;pending:number};
@@ -906,9 +910,8 @@ export class Renderer implements CollisionWorld {
   }
   private clearEnvironmentEffects() {
     for (const fall of this.fallingTrees) fall.pivot.destroy();
-    for (const fragment of this.fragments) fragment.entity.destroy();
     this.fallingTrees = [];
-    this.fragments = [];
+    this.debris.clear();
   }
   private finishTreeFall(fall: FallingTree) {
     for (const render of [
@@ -964,51 +967,14 @@ export class Renderer implements CollisionWorld {
     seed: number,
     smallChips = false,
   ) {
-    const previousBatch = this.batchGroup;
-    this.batchGroup = -1;
-    for (let i = 0; i < count; i++) {
-      if (this.fragments.length >= maxDebris)
-        this.fragments.shift()!.entity.destroy();
-      const state = debrisPiece(at, kind, seed * 31 + i);
-      if (kind === "earth" && count >= 12) {
-        state.velocity.y *= 1.45;
-        state.life = 3;
-      }
-      if (smallChips) {
-        for (const axis of ["x", "y", "z"] as const) {
-          state.size[axis] *= 0.3;
-          state.velocity[axis] *= 0.6;
-        }
-        state.life = 1.4;
-      }
-      const entity = this.cube(
-        `${kind} fragment`,
-        at.x,
-        at.y,
-        at.z,
-        state.size.x,
-        state.size.y,
-        state.size.z,
-        kind === "leaf"
-          ? i % 2
-            ? "#687447"
-            : "#82814d"
-          : kind === "stone"
-            ? i % 2
-              ? "#9a8e7c"
-              : "#756a5e"
-            : kind === "wood"
-              ? i % 2
-                ? "#9b8054"
-                : "#685039"
-              : "#67513a",
-        false,
-        this.app.root,
-      );
-      if (smallChips || kind === "leaf") entity.render!.castShadows = false;
-      this.fragments.push({ entity, state });
-    }
-    this.batchGroup = previousBatch;
+    this.debris.spawn(at, kind, count, seed,
+      smallChips ? { scale: 0.3, speed: 0.6, litter: debrisRules.chipLitter }
+        // A crater's spray goes higher than a wall's crumbs.
+        : kind === "earth" || kind === "chalk" || kind === "sand" ? { lift: count >= 12 ? 2.2 : 0 } : {});
+  }
+  // The clods a blast throws from this map's ground.
+  private groundDebris(): DebrisKind {
+    return impactDebris(groundMaterial(this.map)) ?? "earth";
   }
   private drawEnvironmentEffects(dt: number) {
     const sea=this.coastalSea;
@@ -1048,34 +1014,18 @@ export class Renderer implements CollisionWorld {
           z: log?.z ?? b.z,
           y: groundHeight(log?.x ?? b.x, log?.z ?? b.z, this.map) + 0.15,
         };
-        this.spawnDebris(at, "earth", 8, b.x * 7 + b.z);
+        this.spawnDebris(at, this.groundDebris(), 8, b.x * 7 + b.z);
         this.spawnDebris(at, "wood", 6, b.z * 9);
         if (fall.crown)
           this.spawnDebris({ ...at, y: at.y + 0.8 }, "leaf", 10, b.x);
       }
       if (pose.finished) this.finishTreeFall(fall);
     }
-    this.fragments = this.fragments.filter(({ entity, state }) => {
-      const fade = advanceDebris(state, dt, (x, z) =>
-        groundHeight(x, z, this.map),
-      );
-      if (fade <= 0) {
-        entity.destroy();
-        return false;
-      }
-      entity.setPosition(state.at.x, state.at.y, state.at.z);
-      entity.setEulerAngles(
-        state.rotation.x,
-        state.rotation.y,
-        state.rotation.z,
-      );
-      entity.setLocalScale(
-        state.size.x * fade,
-        state.size.y * fade,
-        state.size.z * fade,
-      );
-      return true;
-    });
+    const destruction = this.map.destruction, debrisStart = battlePerformance.begin();
+    this.debris.advance(dt, (x, z, y) => y === undefined ? groundHeight(x, z, this.map) : supportHeight(x, z, this.map, y + 0.3), destruction?.revision ?? 0);
+    if (!this.debrisView && this.app.graphicsDevice) this.debrisView = new DebrisView(this.app, this.app.root, maxDebris);
+    this.debrisView?.draw(this.debris);
+    battlePerformance.end("debris", debrisStart);
   }
   private buildDestructible(object: Destructible) {
     const b = object.original;
@@ -5142,6 +5092,13 @@ export class Renderer implements CollisionWorld {
       return [...this.materials].find(([, material]) => material === cloth)?.[0] ?? null;
     });
   }
+  // Render review: throw a handful of debris of each kind from a point, and
+  // report how many pieces the field holds and the view last drew.
+  get debrisDrawn() { return this.debrisView?.stats.pieces ?? 0; }
+  reviewDebris(at: V3, kinds: DebrisKind[], count: number) {
+    kinds.forEach((kind, i) => this.spawnDebris({ ...at, x: at.x + (i - (kinds.length - 1) / 2) * 0.9 }, kind, count, 11 + i));
+    return { pieces: this.debris.pieces.length };
+  }
   remember(g: Game) {
     this.previousShells = new Map(
       g.artillery.shells.map((s) => [s.id, { x: s.x, y: s.y, z: s.z }]),
@@ -6244,7 +6201,7 @@ export class Renderer implements CollisionWorld {
         const b = this.map.destruction!.objects[id].original;
         this.spawnDebris(
           { x: b.x, y: (b.baseY ?? 0) + b.h * 0.55, z: b.z },
-          b.kind === "wood" ? "wood" : "stone",
+          impactDebris(boxMaterial(b, this.map)) ?? "stone",
           8,
           e.id + i * 41,
         );
@@ -6252,14 +6209,14 @@ export class Renderer implements CollisionWorld {
       // Dust and grit warn that unsupported kit pieces are about to give way.
       for (const [i, id] of (e.change.failing ?? []).slice(0, 4).entries()) {
         const b = this.map.destruction!.objects[id]?.original;
-        if (b) this.spawnDebris({ x: b.x, y: (b.baseY ?? 0) + b.h * 0.2, z: b.z }, "stone", 3, e.id + i * 53, true);
+        if (b) this.spawnDebris({ x: b.x, y: (b.baseY ?? 0) + b.h * 0.2, z: b.z }, impactDebris(boxMaterial(b, this.map)) ?? "stone", 3, e.id + i * 53, true);
       }
       if (e.change.kind === "rifle") {
         this.spawnDebris(e.change.at, "wood", 2, e.id, true);
       } else if (e.change.kind === "collapse") {
-        this.spawnDebris(e.change.at, "stone", 10, e.id);
+        this.spawnDebris(e.change.at, impactDebris(boxMaterial({ kind: "masonry", x: 0, z: 0, w: 0, d: 0, h: 0 }, this.map)) ?? "stone", 10, e.id);
       } else {
-        this.spawnDebris(e.change.at, "earth", e.change.crater ? 18 : 6, e.id);
+        this.spawnDebris(e.change.at, this.groundDebris(), e.change.crater ? 18 : 6, e.id);
         const changed = e.change.objects.map(
           (o) => this.map.destruction!.objects[o.id],
         );
@@ -6331,18 +6288,26 @@ export class Renderer implements CollisionWorld {
       return;
     }
     if (e.type !== "impact") return;
-    const p = e.at;
-    const v = this.cube(
-      "spark",
-      p.x,
-      p.y,
-      p.z,
-      0.15,
-      0.15,
-      0.15,
-      e.hit ? "#ef8060" : "#ffe4a0",
-    );
-    this.effects.push({ e: v, life: 0.15 });
+    this.impactEffect(e);
+  }
+  // A round striking something: dust in that surface's colour thrown back
+  // toward the shooter, a spark off metal, and a chip or two that stays.
+  // Pooled throughout (WeaponFx particles, the debris field); nothing is
+  // created per round. Strikes too far off to see are skipped.
+  private impactEffect(e: Extract<Event, { type: "impact" }>) {
+    const at = e.at, eye = this.camera.getPosition();
+    const distance = Math.hypot(at.x - eye.x, at.y - eye.y, at.z - eye.z);
+    if (distance > impactRules.puffs) return;
+    const material = impactSurface(this.map, at, { soldier: e.target !== null, tank: e.tank !== undefined });
+    const shooter = this.activeGame?.players[e.actor];
+    const toward = shooter ? { x: shooter.x - at.x, y: shooter.y + 1.4 - at.y, z: shooter.z - at.z } : { x: eye.x - at.x, y: eye.y - at.y, z: eye.z - at.z };
+    this.fx().impact(at, material, toward, e.projectile * 3.7 + e.actor);
+    const chips = impactStyles[material].chips, kind = impactDebris(material);
+    if (kind && chips && distance < impactRules.chips) {
+      const n = Math.hypot(toward.x, toward.y, toward.z) || 1;
+      this.debris.spawn({ x: at.x + toward.x / n * 0.05, y: at.y + toward.y / n * 0.05, z: at.z + toward.z / n * 0.05 }, kind, chips, e.projectile * 13 + e.actor,
+        { scale: kind === "wood" ? 0.35 : 0.25, speed: 0.55, toward, litter: debrisRules.chipLitter });
+    }
   }
   private fx() {
     const key = `${this.map.id}|${!!this.map.night}|${this.quality}`;
