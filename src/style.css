@@ -255,6 +255,8 @@ nav {
 #capture:empty {
   display: none;
 }
+/* A context action in the prompt (taking up a weapon), bold gold like the controls strip. */
+#capture b { color: #f3d49a; font-weight: 700; }
 .field-notices {
   position: absolute;
   z-index: 9;

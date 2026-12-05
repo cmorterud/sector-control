@@ -53,6 +53,8 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { droppedKitBoxes, droppedKitFor, settledPieces, settledRules, type DroppedKit } from "./settled-casualties";
+import { rearFigures, rearPose, rearRules, rearVisible, type RearFigure } from "./rear-figures";
 import { deathImpulse, deathStyle, deathStyleRules, deathStyleTicks, type DeathCause, type DeathStyle } from "./death-style";
 import { idleFidget, idleRules, wallBeside } from "./idle-life";
 import { mantleKind, mantlePose } from "./mantle-pose";
@@ -111,6 +113,7 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { gallipoliDressed, gallipoliDressingBoxes, hollyOakMesh, hollyOakParts } from "./gallipoli-dressing";
 import { FortDustView } from "./fort-dust-view";
 import { fortSiegeOn, siegeMarks, thumpShake } from "./fort-siege";
 import { HeatSeaView } from "./heat-sea-view";
@@ -148,9 +151,10 @@ import { crownLevel, treeHasCrown } from "./vegetation";
 import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
 import { GroundScatterView } from "./scatter-render";
+import { dropFrame, type DroppedWeapon, type DropPoints } from "./weapon-drops";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
 import { SkyLifeView } from "./sky-life-view";
-import { centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
+import { phaseOf, centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
 import { hillHeight, baseGroundHeight,
   playArea,
   trenchGround,
@@ -470,13 +474,22 @@ export class Renderer implements CollisionWorld {
     x: number;
     z: number;
     age: number;
+    // For settling it when its time is up (src/settled-casualties.ts).
+    settle?: { key: string; seed: number; helmet: string; pelvis: number; torso: number };
   }[] = [];
+  // Bodies frozen where they lay, drawn as stand-in instances, and the
+  // helmets and rifles left on the ground (one merged mesh).
+  private settled: { key: string; torso: pc.Mat4; left: pc.Mat4; right: pc.Mat4 }[] = [];
+  private droppedKit: DroppedKit[] = [];
+  private droppedKitEntity?: pc.Entity;
+  private droppedKitDirty = false;
   soldierStats = {
     collapses: 0,
     remnants: 0,
     expired: 0,
     evicted: 0,
     peakRemnants: 0,
+    settled: 0,
   };
   private mapBatch = -1;
   private actorBatch = -1;
@@ -1526,6 +1539,22 @@ export class Renderer implements CollisionWorld {
               ["crown", 0.7],
             );
           }
+      } else if (b.kind === "brush" && gallipoliDressed(this.map)) {
+        // Holly-oak scrub (polish E5): a few shapes, lobes swaying.
+        // One mesh per bush, so it costs one draw before batching.
+        const bush = hollyOakMesh(hollyOakParts(b, base, h, seed, object.stage), { x: b.x, y: base, z: b.z }, h * 1.1, phaseOf);
+        const mesh = new pc.Mesh(this.app.graphicsDevice);
+        mesh.setPositions(bush.positions);
+        mesh.setNormals(bush.normals);
+        mesh.setColors(bush.colors);
+        mesh.setIndices(bush.indices);
+        mesh.setVertexStream(windSemantic, bush.sway, 4);
+        mesh.update(pc.PRIMITIVE_TRIANGLES);
+        const scrub = this.joint("holly oak scrub", root, b.x, base, b.z);
+        scrub.addComponent("render", {
+          meshInstances: [new pc.MeshInstance(mesh, this.windMaterial(this.paintedMaterial(), "scrub", "holly oak"), scrub)],
+          castShadows: true, receiveShadows: true, batchGroupId: this.batchGroup,
+        });
       } else if (b.kind === "brush") {
         if (b.h < 0.6)
           for (let i = 0; i < 4; i++) {
@@ -2757,7 +2786,7 @@ export class Renderer implements CollisionWorld {
   private buildTrenchDressing() {
     const device = this.app.graphicsDevice, root = this.joint("trench dressing", this.mapRoot);
     const props = trenchProps(this.map, brazierSites(this.map));
-    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...scalingLadders(this.map), ...dugouts(this.map).flatMap(dugoutBoxes)]);
+    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...scalingLadders(this.map), ...dugouts(this.map).flatMap(dugoutBoxes), ...gallipoliDressingBoxes(this.map)]);
     const shapes = new pc.Mesh(device);
     if (solids.indices.length) {
       shapes.setPositions(solids.positions);
@@ -4591,6 +4620,27 @@ export class Renderer implements CollisionWorld {
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
+  // Cosmetic sentries and a ration party behind each line (src/rear-figures.ts),
+  // as stand-in instances, only far from the eye and clear of any enemy.
+  private rearPlan?: { map: string; figures: RearFigure[] };
+  private drawRearFigures(g: Game, eye: { x: number; z: number }) {
+    if (!this.distantSoldiers) return;
+    if (this.rearPlan?.map !== this.map.id) this.rearPlan = { map: this.map.id, figures: rearFigures(this.map) };
+    if (!this.rearPlan.figures.length) return;
+    const seconds = g.tick / 30;
+    for (const team of ["blue", "red"] as const) {
+      const key = this.distantSoldiers.anyKey(`${team}|`);
+      if (!key) continue;
+      const enemies = g.players.filter((q) => q.team !== team && q.hp > 0);
+      for (const f of this.rearPlan.figures) {
+        if (f.team !== team) continue;
+        const pose = rearPose(f, seconds);
+        if (!rearVisible(pose, eye, enemies)) continue;
+        const swing = Math.sin(pose.phase) * standInRules.swing * .55 * pose.walking;
+        this.distantSoldiers.add(key, pose.x, groundHeight(pose.x, pose.z, this.map), pose.z, -pose.yaw * 180 / Math.PI, swing, 0, crouchRules.drop);
+      }
+    }
+  }
   // A soldier at ease fidgets now and then, and a bot waiting beside a
   // trench wall leans on it (src/idle-life.ts). Runs before the feet are
   // planted, so the legs bend to suit the shifted body.
@@ -5647,8 +5697,53 @@ export class Renderer implements CollisionWorld {
       bindings.set(leg.hip, `${side} thigh`); bindings.set(leg.knee, `${side} calf`); bindings.set(leg.ankle, `${side} foot`);
     }
     const wrist = rig.arms[1].elbow.getWorldTransform().transformPoint(new pc.Vec3(0, -armLengths.forearm, 0));
-    parts.push({ name: "weapon", position: rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, -0.03, -0.2)), rotation: rig.rifle.getRotation().clone(), mass: 4, shape: "box", size: new pc.Vec3(0.045, 0.07, 0.7), parent: "right forearm", anchor: wrist, axis: rig.rifle.getWorldTransform().transformVector(pc.Vec3.FORWARD).normalize(), swing: 65, twist: 55 });
+    if (rig.rifle.enabled) parts.push({ name: "weapon", position: rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, -0.03, -0.2)), rotation: rig.rifle.getRotation().clone(), mass: 4, shape: "box", size: new pc.Vec3(0.045, 0.07, 0.7), parent: "right forearm", anchor: wrist, axis: rig.rifle.getWorldTransform().transformVector(pc.Vec3.FORWARD).normalize(), swing: 65, twist: 55 });
     return { parts, bindings, head: head.getPosition().clone(), up };
+  }
+  // A body whose ragdoll time is up stays where it lies as a settled body,
+  // if its kit has a stand-in; otherwise it leaves a helmet or rifle there.
+  private settleCasualty(c: (typeof this.casualties)[number]) {
+    const s = c.settle;
+    if (!s || s.pelvis < 0 || s.torso < 0) return;
+    c.ragdoll.read();
+    const bone = (i: number) => ({ position: c.ragdoll.positions[i].clone(), rotation: c.ragdoll.rotations[i].clone() });
+    const pelvis = bone(s.pelvis);
+    const at = { x: pelvis.position.x, y: pelvis.position.y, z: pelvis.position.z };
+    if (this.distantSoldiers?.has(s.key)) {
+      const pieces = settledPieces(pelvis, bone(s.torso), groundHeight(at.x, at.z, this.map), .08 + (s.seed % 7) * .03);
+      (this.settled ??= []).push({ key: s.key, ...pieces });
+      if (this.settled.length > settledRules.max) this.settled.shift();
+      this.soldierStats.settled++;
+      const kit = droppedKitFor(s.seed, at, s.helmet);
+      if (kit) this.dropKit(kit);
+    } else {
+      const kit = droppedKitFor(s.seed, at, s.helmet, true);
+      if (kit) this.dropKit(kit);
+    }
+  }
+  private dropKit(kit: DroppedKit) {
+    (this.droppedKit ??= []).push(kit);
+    if (this.droppedKit.length > settledRules.kit) this.droppedKit.shift();
+    this.droppedKitDirty = true;
+  }
+  // Settled bodies join this frame's stand-in instances; dropped kit is
+  // rebuilt only when it changes.
+  private drawSettled() {
+    if (this.distantSoldiers) for (const body of this.settled ?? []) this.distantSoldiers.addPosed(body.key, body.torso, body.left, body.right);
+    if (!this.droppedKitDirty || !this.app.graphicsDevice) return;
+    this.droppedKitDirty = false;
+    this.droppedKitEntity?.destroy();
+    this.droppedKitEntity = undefined;
+    if (!this.droppedKit?.length) return;
+    const data = backdropBoxMesh(droppedKitBoxes(this.droppedKit, (x, z) => groundHeight(x, z, this.map)));
+    const mesh = new pc.Mesh(this.app.graphicsDevice);
+    mesh.setPositions(data.positions); mesh.setNormals(data.normals); mesh.setColors(data.colors); mesh.setIndices(data.indices);
+    mesh.update(pc.PRIMITIVE_TRIANGLES);
+    const entity = this.joint("dropped kit", this.app.root);
+    const instance = new pc.MeshInstance(mesh, this.paintedMaterial(), entity);
+    instance.castShadow = false;
+    entity.addComponent("render", { meshInstances: [instance], castShadows: false });
+    this.droppedKitEntity = entity;
   }
   private releaseCasualty(c: (typeof this.casualties)[number]) {
     c.ragdoll.destroy(); c.entity.destroy();
@@ -5722,6 +5817,7 @@ export class Renderer implements CollisionWorld {
       return;
     if (this.casualties.length >= casualtyRules.max) {
       const old = this.casualties.shift()!;
+      this.settleCasualty(old);
       this.releaseCasualty(old);
       this.soldierStats.evicted++;
     }
@@ -5750,7 +5846,10 @@ export class Renderer implements CollisionWorld {
     skin.bones = bones; skin.rootBone = entity; instance.skinInstance = skin;
     instance.castShadow = false;
     entity.addComponent("render", { meshInstances: [instance] });
-    const corpse = { entity, mesh, skin, bones, ragdoll, x: p.x, z: p.z, age: 0 };
+    const part = (name: string) => pose.parts.findIndex((q) => q.name === name);
+    const settle = { key: `${p.team}|${this.actorKits?.get(p.id) ?? ""}`, seed: p.id * 7919 + (this.activeGame?.tick ?? 0), helmet: factions[p.faction ?? (p.team === "blue" ? "trainingBlue" : "trainingRed")].helmet,
+      pelvis: part("pelvis"), torso: part("torso") };
+    const corpse = { entity, mesh, skin, bones, ragdoll, x: p.x, z: p.z, age: 0, settle };
     this.casualties.push(corpse);
     this.soldierStats.remnants++;
     this.soldierStats.peakRemnants = Math.max(
@@ -5794,7 +5893,7 @@ export class Renderer implements CollisionWorld {
   private casualtyMesh(p: Soldier, pose = this.ragdollPose(p)) {
     this.casualtyTemplates ??= new Map();
     const look = this.soldiers[p.id]?.look;
-    const key = `${p.team}-${this.actorKits?.get(p.id) ?? `${p.faction}-${p.weapon}-${p.weaponId}`}${look === undefined ? "" : `-look${look}`}`;
+    const key = `${p.team}-${this.actorKits?.get(p.id) ?? `${p.faction}-${p.weapon}-${p.weaponId}`}${look === undefined ? "" : `-look${look}`}${this.soldiers[p.id]?.rifle.enabled === false ? "-bare" : ""}`;
     const existing = this.casualtyTemplates.get(key);
     if (existing) return existing;
     const positions: number[] = [],
@@ -5902,6 +6001,7 @@ export class Renderer implements CollisionWorld {
     this.casualties = this.casualties.filter((c) => {
       c.age += dt;
       if (c.age >= casualtyRules.lifetime) {
+        this.settleCasualty(c);
         this.releaseCasualty(c);
         this.soldierStats.expired++;
         return false;
@@ -5964,6 +6064,9 @@ export class Renderer implements CollisionWorld {
       this.releaseCasualty(c);
     }
     this.casualties = [];
+    this.settled = [];
+    this.droppedKit = [];
+    this.droppedKitDirty = true;
     this.ragdollPhysics?.destroy(); this.ragdollPhysics = undefined;
     // Soldiers from the shader warm-up whose kit this match deploys again.
     const standIns = this.standIns?.game !== g && this.standIns?.map === this.map.id ? this.standIns : undefined;
@@ -6015,6 +6118,7 @@ export class Renderer implements CollisionWorld {
     this.smokeVolumes.clear();
     for(const scorch of this.flameScorches.values())scorch.entity.destroy();this.flameScorches.clear();
     for(const marker of this.flamePickups.values())marker.destroy();this.flamePickups.clear();
+    for(const entity of this.droppedWeapons.values())entity.destroy();this.droppedWeapons.clear();
     this.people = [];
     this.actorKits.clear();
     this.rings = [];
@@ -6046,7 +6150,7 @@ export class Renderer implements CollisionWorld {
     });
     this.distantSoldiers?.destroy();
     this.distantSoldiers = this.app.graphicsDevice
-      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length)
+      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length + settledRules.max + rearRules.sentries * 2 + rearRules.party * 2)
       : undefined;
     this.ctfMarkers.reset(g);
     for (const s of g.scoring !== "eliminations" && g.scoring !== "ctf" ? g.sectors : []) {
@@ -6574,6 +6678,124 @@ export class Renderer implements CollisionWorld {
   private flameScorches = new Map<string,{entity:pc.Entity;life:number}>();
   private flamePickups = new Map<number,pc.Entity>();
   private actorKits = new Map<number,string>();
+  // Weapons lying on the battlefield (src/weapon-drops.ts): one entity per
+  // live drop, drawn from a per-weapon template of merged parts.
+  private droppedWeapons = new Map<number, pc.Entity>();
+  private weaponTemplates = new Map<string, { mesh: pc.Mesh; material: pc.Material }[]>();
+  // Merge a weapon's parts under `source` into one mesh per material, in the
+  // weapon's own frame. Transforms are chained from `source` down, so a hidden
+  // (zero-scaled) soldier still bakes correctly.
+  private bakeWeapon(source: pc.Entity, skip: Set<pc.GraphNode>) {
+    const groups = new Map<pc.Material, { positions: number[]; normals: number[]; uvs: number[]; indices: number[] }>();
+    const v = new pc.Vec3();
+    const visit = (node: pc.GraphNode, parent: pc.Mat4) => {
+      if (skip.has(node)) return;
+      const entity = node as pc.Entity;
+      if (entity.enabled === false || entity.tags?.has("wound-patch")) return;
+      const local = node === source ? new pc.Mat4() : new pc.Mat4().mul2(parent, node.getLocalTransform());
+      const scale = node.getLocalScale();
+      if (node !== source && (scale.x === 0 || scale.y === 0 || scale.z === 0)) return;
+      const normalMatrix = local.clone().invert().transpose();
+      for (const instance of entity.render?.enabled !== false ? entity.render?.meshInstances ?? [] : []) {
+        if (!instance.mesh || !instance.material) continue;
+        let group = groups.get(instance.material);
+        if (!group) groups.set(instance.material, group = { positions: [], normals: [], uvs: [], indices: [] });
+        const points: number[] = [], ns: number[] = [], is: number[] = [], uv: number[] = [];
+        instance.mesh.getPositions(points); instance.mesh.getNormals(ns); instance.mesh.getIndices(is); instance.mesh.getUvs(0, uv);
+        const base = group.positions.length / 3;
+        for (let i = 0; i < points.length; i += 3) {
+          local.transformPoint(v.set(points[i], points[i + 1], points[i + 2]), v); group.positions.push(v.x, v.y, v.z);
+          normalMatrix.transformVector(v.set(ns[i] ?? 0, ns[i + 1] ?? 1, ns[i + 2] ?? 0), v).normalize(); group.normals.push(v.x, v.y, v.z);
+          group.uvs.push(uv[(i / 3) * 2] ?? 0.5, uv[(i / 3) * 2 + 1] ?? 0.5);
+        }
+        for (const index of is) group.indices.push(index + base);
+      }
+      for (const child of node.children) visit(child, local);
+    };
+    visit(source, new pc.Mat4());
+    const out: { mesh: pc.Mesh; material: pc.Material }[] = [];
+    for (const [material, d] of groups) {
+      if (!d.indices.length) continue;
+      const mesh = new pc.Mesh(this.app.graphicsDevice);
+      mesh.setPositions(d.positions); mesh.setNormals(d.normals); mesh.setUvs(0, d.uvs); mesh.setIndices(d.indices);
+      mesh.setVertexStream(pc.SEMANTIC_TANGENT, pc.calculateTangents(d.positions, d.normals, d.uvs, d.indices).map(x => Number.isFinite(x) ? x : 0), 4);
+      mesh.update(pc.PRIMITIVE_TRIANGLES); mesh.incRefCount();
+      out.push({ mesh, material });
+    }
+    return out;
+  }
+  // The template for a dropped weapon: from the carrier's own model while it
+  // still holds that weapon, else built from the weapon's design.
+  private weaponTemplate(drop: DroppedWeapon) {
+    const key = `${drop.weapon.kind}|${drop.weapon.id}`;
+    const cached = this.weaponTemplates.get(key);
+    if (cached) return cached;
+    let template: { mesh: pc.Mesh; material: pc.Material }[] = [];
+    const rig = this.soldiers[drop.owner];
+    if (rig && this.actorKits.get(drop.owner)?.endsWith(`-${drop.weapon.kind}-${drop.weapon.id}`)) {
+      const skip = new Set<pc.GraphNode>([rig.supportHand, rig.reloadMagazine, rig.heldGrenade].filter(Boolean) as pc.GraphNode[]);
+      // Bake it whole: shown, and with its magazine in even if mid-reload.
+      const enabled = rig.rifle.enabled, magazine = rig.magazine.getLocalScale().clone();
+      rig.rifle.enabled = true; rig.magazine.setLocalScale(rig.magazineScale);
+      template = this.bakeWeapon(rig.rifle, skip);
+      rig.rifle.enabled = enabled; rig.magazine.setLocalScale(magazine);
+    }
+    if (!template.length) {
+      const design = weaponDesign({ weapon: drop.weapon.kind, weaponId: drop.weapon.id });
+      const temp = this.joint("weapon bake", this.app.root), group = this.batchGroup;
+      this.batchGroup = -1;
+      try {
+        if (design) for (const spec of [...design.parts, design.magazine]) {
+          const piece = this.riflePart(spec.name, ...spec.at, ...spec.size, spec.tint, temp, spec.shape);
+          if (spec.rotation) piece.setLocalEulerAngles(...spec.rotation);
+        } else {
+          this.cube("rifle", 0, 0, 0, 0.07, 0.1, 0.9, "#4b3a2a", false, temp);
+          this.cube("barrel", 0, 0.03, -0.55, 0.04, 0.04, 0.4, "#2c3331", false, temp);
+        }
+        template = this.bakeWeapon(temp, new Set());
+      } finally { temp.destroy(); this.batchGroup = group; }
+    }
+    // Only cache what can be drawn again: a template from the carrier counts.
+    if (template.length) this.weaponTemplates.set(key, template);
+    return template;
+  }
+  private drawDroppedWeapons(g: Game, alpha: number) {
+    const list = g.weaponDrops?.list ?? [];
+    if (!list.length && !this.droppedWeapons.size) return;
+    const live = new Set<number>();
+    const eye = this.camera.getPosition();
+    const m = new pc.Mat4(), q = new pc.Quat();
+    const points = [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }] as DropPoints;
+    for (const drop of list) {
+      live.add(drop.id);
+      let entity = this.droppedWeapons.get(drop.id);
+      if (!entity) {
+        const template = this.weaponTemplate(drop);
+        if (!template.length) continue;
+        entity = new pc.Entity(`dropped ${drop.weapon.id}`);
+        entity.addComponent("render", { meshInstances: template.map(t => new pc.MeshInstance(t.mesh, t.material, entity)), castShadows: true, receiveShadows: true });
+        this.app.root.addChild(entity);
+        this.droppedWeapons.set(drop.id, entity);
+      }
+      const c = drop.points[0];
+      const near = Math.hypot(c.x - eye.x, c.y - eye.y, c.z - eye.z) < 90;
+      entity.enabled = near;
+      if (!near) continue;
+      const t = drop.resting ? 1 : alpha;
+      for (let i = 0; i < 3; i++) {
+        const a = drop.previous[i], b = drop.points[i];
+        points[i].x = a.x + (b.x - a.x) * t; points[i].y = a.y + (b.y - a.y) * t; points[i].z = a.z + (b.z - a.z) * t;
+      }
+      const f = dropFrame(points, drop.local), d = m.data;
+      d[0] = f.x.x; d[1] = f.x.y; d[2] = f.x.z; d[3] = 0;
+      d[4] = f.y.x; d[5] = f.y.y; d[6] = f.y.z; d[7] = 0;
+      d[8] = f.z.x; d[9] = f.z.y; d[10] = f.z.z; d[11] = 0;
+      d[12] = f.origin.x; d[13] = f.origin.y; d[14] = f.origin.z; d[15] = 1;
+      entity.setPosition(f.origin.x, f.origin.y, f.origin.z);
+      entity.setRotation(q.setFromMat4(m));
+    }
+    for (const [id, entity] of this.droppedWeapons) if (!live.has(id)) { entity.destroy(); this.droppedWeapons.delete(id); }
+  }
   reviewCamera?: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } };
   draw(g: Game, alpha: number, dt: number, overview = false, predicted?: Soldier,
     salutes?: Snapshot["salutes"], rallies?: Snapshot["rallies"]) {
@@ -6604,6 +6826,7 @@ export class Renderer implements CollisionWorld {
     battlePerformance.end("batteries", batteryStart);
     if (g.tanks?.list.length || this.tankView)
       (this.tankView ??= new TankView(this.app, (...a) => this.cube(...a), (c) => this.material(c))).draw(g, alpha);
+    this.drawDroppedWeapons(g, alpha);
     for (const kit of g.flames?.kits ?? []) {
       let marker=this.flamePickups.get(kit.id);
       if(!marker) {
@@ -6722,6 +6945,8 @@ export class Renderer implements CollisionWorld {
           this.soldierStats.collapses++;
         }
         rig.alive = false;
+        // The weapon in hand fell on its own (src/weapon-drops.ts).
+        rig.rifle.enabled = !p.weaponDropped;
         if (!rig.remnantCreated) {
           e.setLocalScale(pc.Vec3.ONE);
           this.queueCasualty(p);
@@ -6733,8 +6958,10 @@ export class Renderer implements CollisionWorld {
         if (pending || down) this.poseDeathFall(p, rig, tick - rig.deathAt, down);
       }
     }
-    this.distantSoldiers?.end();
+    this.drawRearFigures(g, eye);
     this.drawCasualties(dt);
+    this.drawSettled();
+    this.distantSoldiers?.end();
     const objectiveRevision = g.map.destruction?.terrainRevision ?? 0;
     const positionObjectives =
       this.objectiveTerrainRevision !== objectiveRevision;
@@ -7255,9 +7482,15 @@ export class Renderer implements CollisionWorld {
       const target = at(e.actor), source = at(e.source);
       if (target && source) this.deathHits.set(e.actor, target.clone().sub(source).normalize().mulScalar(7));
     }
+    if (e.type === "weaponDrop" && this.activeGame) {
+      // Bake the weapon from its carrier's model now, while it is still held.
+      const drop = [...this.activeGame.weaponDrops.list].reverse().find(d => d.owner === e.actor);
+      if (drop) this.weaponTemplate(drop);
+    }
     if (e.type === "death" && this.activeGame) {
       const p = this.activeGame.players[e.actor], rig = this.soldiers[e.actor], actor = this.people[e.actor];
       if (p && rig && actor && !rig.remnantCreated) {
+        rig.rifle.enabled = !p.weaponDropped;
         rig.deathStyle = deathStyle(this.deathCauses?.get(e.actor));
         if (rig.standIn) { rig.standIn = false; rig.gait = undefined; rig.placed = undefined; actor.setPosition(p.x, p.y, p.z); }
         actor.setLocalScale(pc.Vec3.ONE);

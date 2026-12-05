@@ -65,7 +65,7 @@ export const driftSpeed = (s: number) => 0.15 + 2.2 * s;
 // w spare. It is copied as is when meshes are batched (the batcher keeps any
 // stream it does not transform), which is why the weight lives on the vertex
 // rather than coming from the model matrix: in a batch that matrix is identity.
-const phaseOf = (x: number, y: number, z: number) => {
+export const phaseOf = (x: number, y: number, z: number) => {
   const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
   return (s - Math.floor(s)) * Math.PI * 2;
 };

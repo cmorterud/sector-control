@@ -200,12 +200,30 @@ it("skins a live rig to physical ragdoll bones, bounds bodies, follows excavatio
   expect(r.casualties.every(c => c.mesh === first.mesh)).toBe(true);
   expect(r.soldierStats.peakRemnants).toBe(casualtyRules.max);
   expect(r.ragdollPhysics!.ragdolls.size).toBe(casualtyRules.max);
+  // The evicted first body had no stand-in kit to settle into: it left a
+  // helmet where it lay instead.
+  const lasting = r as unknown as { settled: { torso: pc.Mat4; left: pc.Mat4; right: pc.Mat4 }[]; droppedKit: unknown[]; distantSoldiers?: unknown; drawSettled(): void };
+  expect(lasting.droppedKit).toHaveLength(1);
+  // With the kit's stand-in baked, bodies whose time is up settle where they lie.
+  const posed = vi.fn();
+  lasting.distantSoldiers = { has: () => true, addPosed: posed };
   const final = vi.spyOn(r.casualties[0].mesh, "destroy");
   r.drawCasualties(30);
   expect(r.casualties).toHaveLength(0);
   expect(final).not.toHaveBeenCalled();
   expect(r.soldierStats.expired).toBe(casualtyRules.max);
   expect(r.ragdollPhysics!.ragdolls.size).toBe(0);
+  expect(lasting.settled).toHaveLength(casualtyRules.max);
+  lasting.drawSettled();
+  expect(posed).toHaveBeenCalledTimes(casualtyRules.max);
+  for (const body of lasting.settled)
+    for (const m of [body.torso, body.left, body.right]) {
+      expect([...m.data].every(Number.isFinite)).toBe(true);
+      // Where the body is (these were retained standing and expired at once).
+      expect(m.getTranslation().y).toBeLessThan(1.2);
+      expect(m.getTranslation().y).toBeGreaterThan(-2.5);
+    }
+  lasting.distantSoldiers = undefined;
   // First person scales the local world actor to zero. Death must capture its
   // full live pose once, then hide it again, without duplicating the body.
   r.activeGame = g; r.deathHits = new Map([[0, new pc.Vec3(5, 0, 0)]]);
