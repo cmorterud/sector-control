@@ -201,7 +201,7 @@ it("skins a live rig to physical ragdoll bones, bounds bodies, follows excavatio
   expect(r.soldierStats.peakRemnants).toBe(casualtyRules.max);
   expect(r.ragdollPhysics!.ragdolls.size).toBe(casualtyRules.max);
   // The evicted first body had no stand-in kit to settle into: it left a
-  // helmet or rifle where it lay instead.
+  // helmet where it lay instead.
   const lasting = r as unknown as { settled: { torso: pc.Mat4; left: pc.Mat4; right: pc.Mat4 }[]; droppedKit: unknown[]; distantSoldiers?: unknown; drawSettled(): void };
   expect(lasting.droppedKit).toHaveLength(1);
   // With the kit's stand-in baked, bodies whose time is up settle where they lie.

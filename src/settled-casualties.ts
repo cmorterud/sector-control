@@ -6,13 +6,14 @@ import type { BackdropBox } from "./backdrop";
 // frozen where it lies into a "settled" body drawn with its kit's stand-in
 // pieces (src/soldier-standins.ts), so it adds instances to draws that exist
 // anyway rather than draws of its own, and costs no physics. Some bodies
-// leave a helmet or rifle on the ground beside them, and a body that cannot
-// settle leaves one in its place, so fought-over ground keeps its history.
+// leave their helmet on the ground beside them, and a body that cannot
+// settle leaves one in its place (the rifle itself falls as a real dropped
+// weapon, src/weapon-drops.ts), so fought-over ground keeps its history.
 // No gore: bodies and kit only.
 export const settledRules = {
   // Settled bodies per map; the oldest goes when a new one arrives.
   max: 64,
-  // Dropped helmets and rifles per map, in one merged mesh.
+  // Dropped helmets per map, in one merged mesh.
   kit: 48,
   // Share of settled bodies that also leave a piece of kit beside them.
   kitShare: 0.35,
@@ -54,19 +55,17 @@ export function settledPieces(pelvis: BonePose, torso: BonePose, ground: number,
   return { torso: torsoMatrix, left: legs[0], right: legs[1] };
 }
 
-export type DroppedKit = { kind: "helmet" | "rifle"; x: number; y: number; z: number; yaw: number; tint: string };
+export type DroppedKit = { kind: "helmet"; x: number; y: number; z: number; yaw: number; tint: string };
 const hash = (n: number) => {
   const s = Math.sin(n * 91.345 + 4.17) * 43758.5453;
   return s - Math.floor(s);
 };
 // Whether a body (by a seed such as its soldier id and death tick) leaves
-// kit beside it, and what and where: a helmet rolled off or a rifle let go,
-// 0.5-1 m from the body.
+// its helmet beside it, and where: rolled off 0.5-1 m from the body.
 export function droppedKitFor(seed: number, at: { x: number; y: number; z: number }, helmet: string, always = false): DroppedKit | null {
   if (!always && hash(seed) >= settledRules.kitShare) return null;
   const angle = hash(seed + 1) * Math.PI * 2, reach = 0.5 + hash(seed + 2) * 0.5;
-  const kind = hash(seed + 3) < 0.5 ? "helmet" : "rifle";
-  return { kind, x: at.x + Math.sin(angle) * reach, y: at.y, z: at.z - Math.cos(angle) * reach, yaw: hash(seed + 4) * Math.PI * 2, tint: kind === "helmet" ? helmet : "#4a3a28" };
+  return { kind: "helmet", x: at.x + Math.sin(angle) * reach, y: at.y, z: at.z - Math.cos(angle) * reach, yaw: hash(seed + 4) * Math.PI * 2, tint: helmet };
 }
 
 // Boxes for the dropped kit's merged mesh. `ground` gives the terrain height.
@@ -74,16 +73,9 @@ export function droppedKitBoxes(items: DroppedKit[], ground: (x: number, z: numb
   const boxes: BackdropBox[] = [];
   for (const item of items) {
     const y = ground(item.x, item.z);
-    if (item.kind === "helmet") {
-      // Upturned or on its side: a squat dome with a brim.
-      boxes.push({ x: item.x, y: y + 0.01, z: item.z, w: 0.3, h: 0.13, d: 0.32, yaw: item.yaw, color: item.tint, shape: "crown" });
-      boxes.push({ x: item.x, y: y + 0.005, z: item.z, w: 0.36, h: 0.02, d: 0.38, yaw: item.yaw, color: item.tint });
-    } else {
-      // Stock and barrel lying flat, the metal a shade darker.
-      boxes.push({ x: item.x, y: y + 0.01, z: item.z, w: 0.07, h: 0.06, d: 0.7, yaw: item.yaw, color: item.tint });
-      const fx = Math.sin(item.yaw) * 0.55, fz = Math.cos(item.yaw) * 0.55;
-      boxes.push({ x: item.x + fx, y: y + 0.015, z: item.z + fz, w: 0.035, h: 0.035, d: 0.42, yaw: item.yaw, color: "#2f3230" });
-    }
+    // Upturned or on its side: a squat dome with a brim.
+    boxes.push({ x: item.x, y: y + 0.01, z: item.z, w: 0.3, h: 0.13, d: 0.32, yaw: item.yaw, color: item.tint, shape: "crown" });
+    boxes.push({ x: item.x, y: y + 0.005, z: item.z, w: 0.36, h: 0.02, d: 0.38, yaw: item.yaw, color: item.tint });
   }
   return boxes;
 }

@@ -21,7 +21,7 @@ test("a settled body lies face down along its spine, legs trailing, so the held 
   expect([...upright.torso.data].every(Number.isFinite)).toBe(true);
 });
 
-test("some bodies leave a helmet or rifle beside them; a body that can't settle always does", () => {
+test("some bodies leave their helmet beside them; a body that can't settle always does", () => {
   let left = 0;
   for (let seed = 0; seed < 1000; seed++) {
     const kit = droppedKitFor(seed, { x: 0, y: 0, z: 0 }, "#4e5d53");
@@ -33,7 +33,7 @@ test("some bodies leave a helmet or rifle beside them; a body that can't settle 
   }
   expect(left / 1000).toBeCloseTo(settledRules.kitShare, 1);
   expect(droppedKitFor(3, { x: 0, y: 0, z: 0 }, "#4e5d53", true)).not.toBeNull();
-  const boxes = droppedKitBoxes([{ kind: "helmet", x: 1, y: 0, z: 2, yaw: 0, tint: "#4e5d53" }, { kind: "rifle", x: 0, y: 0, z: 0, yaw: 1, tint: "#4a3a28" }], () => .5);
-  expect(boxes).toHaveLength(4);
+  const boxes = droppedKitBoxes([{ kind: "helmet", x: 1, y: 0, z: 2, yaw: 0, tint: "#4e5d53" }], () => .5);
+  expect(boxes).toHaveLength(2);
   expect(boxes.every((b) => b.y >= .5 && b.y < .6)).toBe(true);
 });
