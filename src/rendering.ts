@@ -15,9 +15,12 @@ import { hullSkin, ringBands } from "./zeppelin-geometry";
 import { hullRadius } from "./zeppelin-map";
 import { qualityProfiles, type Quality } from "./graphics-quality";
 import { lookFor, type MapLook } from "./map-look";
+import { matchLight, skyRebakeDegrees } from "./match-light";
+import { gatherMud, mudCover, mudLook } from "./uniform-mud";
+import { fireLook } from "./timber-fire";
 import { fortVault, fortVaultHeight, inFortRect, type FortRect } from "./fort-vaux-map";
 import { skyCubemapFacesWork } from "./sky";
-import { shadeArchitecture } from "./room-light";
+import { breaches, breachKey, shadeArchitecture } from "./room-light";
 import type {DeathView} from "./combat-feedback";
 import { architecturePixels, architecturalTextures, cisternWaterNormals, type ArchitecturalTexture } from "./architecture-surfaces";
 import { coastalGeometry, coastalGrass, coastalWaterNormals, coastalRules } from "./coastal-scenery";
@@ -34,6 +37,7 @@ import { GasView } from "./gas-view";
 import { maskProgress } from "./gas";
 import { craterPonds, noMansLandDebris, wireBeltGeometry, type WireCache } from "./no-mans-land";
 import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
+import { brokenDuckboard, damagedRevetment, panelSeed, wreckedRevetment } from "./revetment-damage";
 import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdropScenery, distantFlares, distantFlashes, flarePosition, flareTicks } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
@@ -50,6 +54,7 @@ import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
 import { droppedKitBoxes, droppedKitFor, settledPieces, settledRules, type DroppedKit } from "./settled-casualties";
+import { rearFigures, rearPose, rearRules, rearVisible, type RearFigure } from "./rear-figures";
 import { deathImpulse, deathStyle, deathStyleRules, deathStyleTicks, type DeathCause, type DeathStyle } from "./death-style";
 import { idleFidget, idleRules, wallBeside } from "./idle-life";
 import { mantleKind, mantlePose } from "./mantle-pose";
@@ -108,6 +113,8 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { FortDustView } from "./fort-dust-view";
+import { fortSiegeOn, siegeMarks, thumpShake } from "./fort-siege";
 import { HeatSeaView } from "./heat-sea-view";
 import { heatAndSeaOn } from "./heat-and-sea";
 import { duckboardTracks, pillboxConcrete, pillboxScars, worldTrackBoxes, ypresDressed, type TrackSegment } from "./ypres-dressing";
@@ -144,8 +151,9 @@ import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
 import { GroundScatterView } from "./scatter-render";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
+import { SkyLifeView } from "./sky-life-view";
 import { centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
-import { hillHeight,
+import { hillHeight, baseGroundHeight,
   playArea,
   trenchGround,
   industrialMap,
@@ -201,6 +209,9 @@ const footResults:(ReturnType<typeof updateFootContact>)[]=[null,null];
 const legInverse=new pc.Mat4(),legTarget=new pc.Vec3(),legDirection=new pc.Vec3(),legBend=new pc.Vec3(),legScratch=new pc.Vec3(),legKnee=new pc.Vec3();
 const legUpper=new pc.Quat(),legLower=new pc.Quat(),legInvert=new pc.Quat(),legFoot=new pc.Quat();
 const supportUpperLength = armLengths.upper;
+// Rooms baked again after a breach: wait this long after the last hit on
+// the building, then rebuild this many of its pieces per frame.
+export const relightRules = { settleTicks: 30, perFrame: 12 };
 // Where the free hand presses a wound, in the upper body's space (reused).
 const woundPress = new pc.Vec3();
 const supportForearmLength = armLengths.forearm;
@@ -237,6 +248,11 @@ type SoldierRig = {
   // Dark patches for wounds (src/hit-reaction.ts), hidden until used; which
   // marks they show, and the eased weight of the hand pressed to a wound.
   woundPatches?: { part: pc.Entity; scale: pc.Vec3 }[];
+  // Mud climbing each leg (src/uniform-mud.ts): shin and thigh patches per
+  // leg, the level reached and the level last drawn.
+  mudPatches?: { part: pc.Entity; scale: pc.Vec3; bottom: number; height: number; thigh: boolean }[];
+  mudLevel?: number;
+  mudShown?: number;
   woundsShown?: number;
   woundHand?: number;
   design?: ReturnType<typeof weaponDesign>;
@@ -338,6 +354,26 @@ export class Renderer implements CollisionWorld {
   private weaponFx?: WeaponFx;
   private battleFxView?: BattleFx;
   private battleFxKey = "";
+  // Aircraft, crows and rats (src/sky-life.ts); ?skyLife=0 turns them off.
+  private skyLifeView?: SkyLifeView;
+  private skyLifeKey = "";
+  private skyLifeSoldiers: { x: number; y: number; z: number }[] = [];
+  skyLifeOn = true;
+  // Room light through breaches (polish D8): each kit piece's baked-light
+  // model key, meshes of superseded bakes (freed after the next batch
+  // flush), buildings waiting to be baked again and when, and the pieces
+  // queued to be rebuilt a few per frame.
+  private pieceModelKeys?: Map<string, string>;
+  private retiredMeshes?: string[];
+  private relightDue = new Map<string, number>();
+  private relightQueue: string[] = [];
+  // Kit pieces baked again for a breach, for the render review.
+  roomRelights = 0;
+  private fireSites: { id: number; x: number; y: number; z: number; flame: number; smoke: number; embers: number }[] = [];
+  // Render review: hold the sky at this many seconds of match time.
+  skyLifeTime?: number;
+  // A flock of crows put up, for its caw (main.ts plays it).
+  onCrowFlush?: (at: V3) => void;
   private weaponFxKey = "";
   private frameDt = 1 / 60;
   private fpMuzzle?: { at: V3; dir: V3 };
@@ -349,7 +385,7 @@ export class Renderer implements CollisionWorld {
   // A living teammate the camera follows once the player is out of reinforcements.
   spectating:number|null=null;
   private boardBatch = -1;
-  private boardVisuals: { root: pc.Entity; x: number; z: number }[] = [];
+  private boardVisuals: { root: pc.Entity; x: number; z: number; broken?: pc.Entity }[] = [];
   people: pc.Entity[] = [];
   private soldiers: SoldierRig[] = [];
   // The shader warm-up's deployment, hidden but kept: Begin reuses each
@@ -503,6 +539,8 @@ export class Renderer implements CollisionWorld {
   gaitFlood?: number;
   // Rain over the maps that have weather, when the match turns it on (src/weather.ts).
   private rainView?: RainView;
+  private fortLamps: { pivot: pc.Entity; light: pc.LightComponent; intensity: number; seed: number }[] = [];
+  private fortDust?: FortDustView;
   private heatView?: HeatSeaView;
   // Distant soldiers drawn as instanced stand-ins.
   private distantSoldiers?: SoldierStandIns;
@@ -1023,12 +1061,17 @@ export class Renderer implements CollisionWorld {
     this.terrainBlocks = undefined;
     this.objectVisuals.clear();
     this.objectStates.clear();
+    this.relightDue.clear();
+    this.relightQueue = [];
     this.groundDecor = [];
     for (const mesh of this.waterMeshes) mesh.destroy();
     this.waterMeshes = [];
     this.boardVisuals = [];
     this.rainView?.destroy();
     this.rainView = undefined;
+    this.fortDust?.destroy();
+    this.fortDust = undefined;
+    this.fortLamps = [];
     this.heatView?.destroy();
     this.heatView = undefined;
     this.groundScatter?.destroy();
@@ -1250,6 +1293,9 @@ export class Renderer implements CollisionWorld {
   }
   private buildDestructible(object: Destructible) {
     const b = object.original;
+    // Kit pieces bake the room light, which their building's breaches change.
+    const building = b.architecture && !b.architecture.roofPitch && object.stage < 2 ? this.map.buildings?.find(x => x.kit && x.id === b.architecture!.building) : undefined;
+    const light = building ? breachKey(this.map.destruction, building) : 0;
     // Crowns thin before trunks break (crownLevel), so a torn crown rebuilds too.
     const crown = crownLevel(b, object);
     const signature = JSON.stringify([
@@ -1260,12 +1306,14 @@ export class Renderer implements CollisionWorld {
       b.h,
       b.d,
       b.treeStyle,
+      light,
     ]);
     if (this.objectStates.get(object.id) === signature) return false;
     this.objectStates.set(object.id, signature);
     this.objectVisuals.get(object.id)?.destroy();
     this.objectVisuals.delete(object.id);
-    if (object.stage === 2) return true;
+    if (object.stage === 2 && !object.lining) return true;
+    if (object.lining && object.stage > 0) return this.buildBrokenLining(object);
     const previousBatch = this.batchGroup;
     this.batchGroup = this.worldBatch(this.coverBatch, b.x, b.z);
     const root = this.joint(object.id, this.mapRoot);
@@ -1276,10 +1324,15 @@ export class Renderer implements CollisionWorld {
       const solid=this.cube("architectural collision",b.x,base+h/2,b.z,b.w,h,b.d,"#aa9680",true,root,pitch);
       solid.render!.enabled=false;
       // Kit-building pieces carry their own baked room light, so they don't share meshes.
-      const building=b.architecture&&!b.architecture.roofPitch?this.map.buildings?.find(x=>x.kit&&x.id===b.architecture!.building):undefined;
-      const shape={...b,h},key=architectureKey(shape,object.stage)+(building?"@"+b.id:"");
+      // The room light includes the building's breaches (src/room-light.ts):
+      // its key changes as they open, and the piece is baked again.
+      const shape={...b,h},key=architectureKey(shape,object.stage)+(building?"@"+b.id+(light?"#"+light:""):"");
       const models=this.architecturalModels??=new Map();
-      if(!models.has(key))models.set(key,(building?shadeArchitecture(architectureGeometry(shape,object.stage),b,h,building):architectureGeometry(shape,object.stage)).map(data=>{
+      // A piece baked again drops its previous light's meshes.
+      const pieceKeys=this.pieceModelKeys??=new Map(),previousKey=building?pieceKeys.get(object.id):undefined;
+      if(previousKey!==undefined&&previousKey!==key){for(const m of models.get(previousKey)??[])(this.retiredMeshes??=[]).push(m.meshKey);models.delete(previousKey);}
+      if(building)pieceKeys.set(object.id,key);
+      if(!models.has(key))models.set(key,(building?shadeArchitecture(architectureGeometry(shape,object.stage),b,h,building,light?breaches(this.map.destruction,building):[]):architectureGeometry(shape,object.stage)).map(data=>{
         const meshKey="architecture-"+key+"-"+data.surface;
         this.modelMesh(meshKey,()=>data);return {surface:data.surface,meshKey};
       }));
@@ -1783,6 +1836,41 @@ export class Renderer implements CollisionWorld {
     this.batchGroup = previousBatch;
     return true;
   }
+  // Polish D3 PR 1: a damaged trench lining splinters and leans over the
+  // floor; one blown out with its backing lies wrecked at the foot
+  // (src/revetment-damage.ts). Lining never collides, so neither does this.
+  private buildBrokenBoard(board: { x: number; z: number }) {
+    const previousBatch = this.batchGroup;
+    this.batchGroup = this.worldBatch(this.boardBatch, board.x, board.z);
+    const root = this.joint("broken duckboard", this.mapRoot);
+    for (const piece of brokenDuckboard(board, (x, z) => groundHeight(x, z, this.map))) {
+      const e = this.cube(piece.name, piece.x, piece.y, piece.z, piece.w, piece.h, piece.d, piece.tint, false, root);
+      e.setLocalEulerAngles(piece.rx, piece.ry, piece.rz);
+      e.render!.castShadows = false;
+    }
+    this.batchGroup = previousBatch;
+    return root;
+  }
+  private buildBrokenLining(object: Destructible) {
+    const b = object.original, previousBatch = this.batchGroup;
+    this.batchGroup = this.worldBatch(this.coverBatch, b.x, b.z);
+    const root = this.joint(object.id, this.mapRoot);
+    const floorSide = baseGroundHeight(b.x - 0.3, b.z, this.map) < baseGroundHeight(b.x + 0.3, b.z, this.map) ? -1 : 1;
+    const style = this.map.backdrop ? revetmentStyle(Number(object.id.split("-")[1]), b.x, factionFor(this.map, "blue")) : "timber";
+    const footX = b.x + floorSide * (b.w / 2 + 0.3);
+    const panel = { x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, base: b.baseY ?? 0, floorSide, style, seed: panelSeed(object.id),
+      floor: groundHeight(footX, b.z, this.map) } as const;
+    for (const piece of object.stage === 1 ? damagedRevetment(panel) : wreckedRevetment(panel)) {
+      const e = this.cube(piece.name, piece.x, piece.y, piece.z, piece.w, piece.h, piece.d, piece.tint, false, root);
+      e.setLocalEulerAngles(piece.rx, piece.ry, piece.rz);
+      if (piece.name.endsWith("revetment") && style !== "timber") e.render!.material = this.revetmentMaterial(style);
+      // Floor litter is too thin to cast a shadow worth its draw.
+      if (piece.h < 0.13 || piece.w < 0.13 && piece.h < 0.2) e.render!.castShadows = false;
+    }
+    this.objectVisuals.set(object.id, root);
+    this.batchGroup = previousBatch;
+    return true;
+  }
   updateWorld(change: DestructionChange) {
     this.worldChanged = true;
     if (change.geometry !== false) invalidateCoverLookup(this.map);
@@ -1820,6 +1908,7 @@ export class Renderer implements CollisionWorld {
       if (this.buildDestructible(object))
         this.queueWorldBatch(this.worldBatch(this.coverBatch, object.original.x, object.original.z));
     }
+    this.noteBreaches(change);
     for (const fall of this.fallingTrees) {
       if (fall.hidden) continue;
       const hide = (id: string) => {
@@ -1841,8 +1930,11 @@ export class Renderer implements CollisionWorld {
     if (change.crater) {
       for (const board of this.boardVisuals) {
         const enabled = intactBoard(board, this.map);
-        if (board.root.enabled !== enabled) {
+        if (board.root.enabled !== enabled || (!enabled && Math.hypot(board.x - change.at.x, board.z - change.at.z) < change.crater.radius + 1.5)) {
           board.root.enabled = enabled;
+          // A blown board lies broken on the ground that's left (D3 PR 1).
+          board.broken?.destroy();
+          board.broken = enabled ? undefined : this.buildBrokenBoard(board);
           this.queueWorldBatch(this.worldBatch(this.boardBatch, board.x, board.z));
         }
       }
@@ -1863,6 +1955,19 @@ export class Renderer implements CollisionWorld {
           if (decor.batched)
             this.queueWorldBatch(this.worldBatch(this.boardBatch, decor.x, decor.z));
         }
+  }
+  // Fort Vaux under siege (polish E6): lamps swing and flicker and dust falls
+  // from the vaults after each thump on the roof (src/fort-siege.ts).
+  private drawFortSiege(tick: number) {
+    const eye = this.camera.getPosition(), seconds = tick / 30;
+    for (const lamp of this.fortLamps) {
+      const at = lamp.pivot.getPosition(), shake = thumpShake(tick, { x: at.x, z: at.z });
+      // A pendulum kicked by the shake, with a slow idle drift.
+      const swing = shake * 14 + 0.6, phase = seconds * 2.6 + lamp.seed * 1.7;
+      lamp.pivot.setLocalEulerAngles(Math.sin(phase) * swing, 0, Math.cos(phase * 0.83) * swing * 0.7);
+      lamp.light.intensity = lamp.intensity * (1 - Math.min(0.6, shake * 0.9 * (0.5 + 0.5 * Math.sin(seconds * 41 + lamp.seed))));
+    }
+    (this.fortDust ??= new FortDustView(this.app, this.mapRoot, this.map)).draw(tick, eye, this.camera.right, this.camera.up);
   }
   // A new crater's spray reaches past the ground it cut: repaint those
   // patches from their kept geometry (no collider work), and start its scorch.
@@ -2038,6 +2143,20 @@ export class Renderer implements CollisionWorld {
   }
   private buildFort() {
     const fort = this.map.fort!;
+    this.fortLamps = [];
+    // Marks of the siege (polish E6): one vertex-coloured mesh.
+    const marks = backdropBoxMesh(siegeMarks(this.map));
+    if (marks.indices.length) {
+      const mesh = new pc.Mesh(this.app.graphicsDevice);
+      mesh.setPositions(marks.positions);
+      mesh.setNormals(marks.normals);
+      mesh.setColors(marks.colors);
+      mesh.setIndices(marks.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      const siege = this.joint("marks of the siege", this.mapRoot), instance = new pc.MeshInstance(mesh, this.paintedMaterial(), siege);
+      instance.castShadow = false;
+      siege.addComponent("render", { meshInstances: [instance], castShadows: false });
+    }
     const previous = this.batchGroup;
     this.fortRoof = this.joint("fort roof", this.mapRoot);
     const roof = this.fortRoof;
@@ -2147,10 +2266,13 @@ export class Renderer implements CollisionWorld {
       const light = fortLight("fort light", x, 2.47, z, tint, intensity, range);
       if (!fixture) return;
       const metal = "#3c3530";
-      this.cube("lantern base", 0, -.22, 0, .20, .075, .20, metal, false, light);
-      this.cube("lantern roof", 0, .14, 0, .22, .10, .22, metal, false, light);
-      this.cube("lantern hook", 0, .28, 0, .046, .22, .05, metal, false, light);
-      const glass = this.cube("lantern glass", 0, -.04, 0, .14, .31, .14, tint, false, light);
+      // The fixture hangs from its hook, so a thump overhead can swing it (polish E6).
+      const hang = this.joint("lantern pivot", light, 0, .38, 0);
+      this.fortLamps.push({ pivot: hang, light: light.light!, intensity, seed: this.fortLamps.length });
+      this.cube("lantern base", 0, -.6, 0, .20, .075, .20, metal, false, hang);
+      this.cube("lantern roof", 0, -.24, 0, .22, .10, .22, metal, false, hang);
+      this.cube("lantern hook", 0, -.1, 0, .046, .22, .05, metal, false, hang);
+      const glass = this.cube("lantern glass", 0, -.42, 0, .14, .31, .14, tint, false, hang);
       let glow = this.materials.get(`fort lantern ${tint}`);
       if (!glow) {
         glow = new pc.StandardMaterial(); glow.useLighting = false; glow.emissive = color(tint); glow.update();
@@ -2159,7 +2281,7 @@ export class Renderer implements CollisionWorld {
       glass.render!.material = glow;
       glass.render!.castShadows = false;
       for (const dx of [-.08, .08]) for (const dz of [-.08, .08])
-        this.cube("lantern frame", dx, -.04, dz, .018, .36, .018, metal, false, light);
+        this.cube("lantern frame", dx, -.42, dz, .018, .36, .018, metal, false, hang);
     };
     for (const [x, z] of [[-49, -.9], [-32, -3.7], [-25, 4.2], [-17, 1.3], [-5.7, 4.8], [-2.8, -5.7], [4.3, 5.6],
       [-30, -18], [-12, -16], [2.6, -14.5], [14, -16], [30, -19], [-29, 16.5], [29, 15], [46, 0]])
@@ -2987,6 +3109,35 @@ export class Renderer implements CollisionWorld {
     battlePerformance.count("sceneryBatches",this.dirtyWorldBatches.size);
     battlePerformance.end("sceneryBatch",start);
     this.dirtyWorldBatches.clear();
+    // Meshes of a room light baked again: nothing draws them any more.
+    for (const key of this.retiredMeshes?.splice(0) ?? []) { this.kitMeshes?.get(key)?.destroy(); this.kitMeshes?.delete(key); }
+  }
+  // A breach opened in a kit building: bake its rooms' light again once the
+  // shelling there pauses for a second, a few pieces a frame.
+  private noteBreaches(change: DestructionChange) {
+    const objects = this.map.destruction?.objects, tick = this.activeGame?.tick ?? 0;
+    if (!objects || !this.map.buildings?.some((b) => b.kit)) return;
+    for (const o of change.objects) {
+      const a = objects[o.id]?.original.architecture;
+      if (a && (a.part === "wall" || a.part === "roof" || a.part === "ceiling")) this.relightDue.set(a.building, tick + relightRules.settleTicks);
+    }
+  }
+  private relightRooms(tick: number) {
+    if (this.relightDue.size) for (const [id, due] of this.relightDue) {
+      if (tick < due) continue;
+      this.relightDue.delete(id);
+      for (const o of Object.values(this.map.destruction?.objects ?? {}))
+        if (o.stage < 2 && o.original.architecture?.building === id && !o.original.architecture.roofPitch && !this.relightQueue.includes(o.id)) this.relightQueue.push(o.id);
+    }
+    if (!this.relightQueue.length) return;
+    const start = battlePerformance.begin(), failing = this.map.destruction?.failing;
+    for (let n = 0; n < relightRules.perFrame && this.relightQueue.length; n++) {
+      const id = this.relightQueue.shift()!, object = this.map.destruction?.objects[id];
+      // Pieces falling or about to fall are the collapse view's.
+      if (!object || failing?.[id] !== undefined || this.kitCollapseView?.holds(id) || !this.objectVisuals.has(id)) continue;
+      if (this.buildDestructible(object)) { this.roomRelights++; this.queueWorldBatch(this.worldBatch(this.coverBatch, object.original.x, object.original.z)); }
+    }
+    battlePerformance.end("roomRelight", start);
   }
   private texture(
     name: string,
@@ -3187,12 +3338,55 @@ export class Renderer implements CollisionWorld {
     light.castShadows = look.sun.shadowStrength > 0;
     this.sun.setEulerAngles(90 - look.sun.elevation, look.sun.azimuth, 0);
     const skybox = this.app.scene.skybox, atlas = this.app.scene.envAtlas;
+    this.skyBake?.return(undefined);
+    this.skyBake = undefined;
     yield* this.buildSkySteps();
+    this.skyBakedSun = { elevation: look.sun.elevation, azimuth: look.sun.azimuth };
     if (skybox && skybox !== this.app.scene.skybox) skybox.destroy();
     if (atlas && atlas !== this.app.scene.envAtlas) atlas.destroy();
   }
-  private *buildSkySteps(): Work {
-    const up = this.sun.up, sun: [number, number, number] = [up.x, up.y, up.z], device = this.app.graphicsDevice;
+  // Light and weather over a match (src/match-light.ts): the sun's climb,
+  // showers opening and closing the distance, and a morning fog that thins
+  // over the opening minutes (MapLook.fogLift). The sky is baked again, a
+  // slice per frame, each time the sun has moved a few degrees.
+  matchLightTime?: number;
+  private skyBake?: Work;
+  private skyBakedSun?: { elevation: number; azimuth: number };
+  private sunColor = new pc.Color();
+  private applyMatchLight(g: Game, alpha: number) {
+    const seconds = this.matchLightTime ?? (g.tick + alpha) / 30, look = this.look;
+    if (!look.sunPath && !this.raining && !look.fogLift) return;
+    const dry = lookFor(this.map), light = matchLight(dry, seconds, this.raining ? look : undefined, this.raining ? rainIntensity(seconds) : 1);
+    const sun = this.sun.light!;
+    if (look.sunPath || this.raining) {
+      this.sun.setEulerAngles(90 - light.elevation, light.azimuth, 0);
+      sun.intensity = light.intensity;
+      sun.color = this.sunColor.set(light.color[0], light.color[1], light.color[2]);
+      sun.shadowIntensity = light.shadowStrength;
+    }
+    const lift = look.fogLift;
+    const t = lift ? (this.reviewCamera && this.matchLightTime === undefined ? 1 : Math.min(1, Math.max(0, seconds / lift.seconds))) : 1, k = t * t * (3 - 2 * t);
+    this.app.scene.fog.start = lift ? lift.start + (light.fogStart - lift.start) * k : light.fogStart;
+    this.app.scene.fog.end = lift ? lift.end + (light.fogEnd - lift.end) * k : light.fogEnd;
+    if (!look.sunPath) return;
+    const baked = this.skyBakedSun ??= { elevation: look.sun.elevation, azimuth: look.sun.azimuth };
+    if (!this.skyBake && Math.hypot(light.elevation - baked.elevation, light.azimuth - baked.azimuth) >= skyRebakeDegrees) {
+      this.skyBakedSun = { elevation: light.elevation, azimuth: light.azimuth };
+      const up = this.sun.up;
+      this.skyBake = this.rebakeSkyWork([up.x, up.y, up.z]);
+    }
+    if (this.skyBake && this.skyBake.next().done) this.skyBake = undefined;
+  }
+  private *rebakeSkyWork(sun: [number, number, number]): Work {
+    const start = battlePerformance.begin();
+    const skybox = this.app.scene.skybox, atlas = this.app.scene.envAtlas;
+    yield* this.buildSkySteps(sun, 8);
+    if (skybox && skybox !== this.app.scene.skybox) skybox.destroy();
+    if (atlas && atlas !== this.app.scene.envAtlas) atlas.destroy();
+    battlePerformance.end("skyRebake", start);
+  }
+  private *buildSkySteps(sunAt?: [number, number, number], rows = 32): Work {
+    const up = this.sun.up, sun: [number, number, number] = sunAt ?? [up.x, up.y, up.z], device = this.app.graphicsDevice;
     // Both cubemaps are stored dimmer by skyIntensity, which the scene restores.
     // The lighting copy is brighter by look.ambient, so shade isn't near black
     // while the visible sky keeps its colour.
@@ -3202,8 +3396,8 @@ export class Renderer implements CollisionWorld {
       addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE,
       levels: [faces],
     });
-    const skyFaces = yield* skyCubemapFacesWork(this.look, sun, 256, 1 / skyIntensity);
-    const lightingFaces = yield* skyCubemapFacesWork(this.look, sun, 64, this.look.ambient / skyIntensity);
+    const skyFaces = yield* skyCubemapFacesWork(this.look, sun, 256, 1 / skyIntensity, rows);
+    const lightingFaces = yield* skyCubemapFacesWork(this.look, sun, 64, this.look.ambient / skyIntensity, rows);
     this.app.scene.skybox = cubemap("generated sky", 256, skyFaces);
     this.app.scene.skyboxIntensity = skyIntensity;
     const lighting = cubemap("generated sky lighting", 64, lightingFaces);
@@ -3735,6 +3929,7 @@ export class Renderer implements CollisionWorld {
     blanket.setLocalEulerAngles(0, 0, 90);
     // ANZAC shirt sleeves are rolled above the elbow, and some men wear shorts.
     const anzac = p.faction === "anzac" && refined, shorts = anzac && anzacDress(look).shorts;
+    const mud = mudLook(this.map), mudPatches: NonNullable<SoldierRig["mudPatches"]> = [];
     const legs = [-1, 1].map((side) => {
       const hip = this.joint("hip", hips, side * 0.145);
       part("thigh", 0, shorts ? -0.15 : -0.21, 0, 0.225, shorts ? 0.32 : 0.46, 0.25, trousers, hip, "limb");
@@ -3745,6 +3940,16 @@ export class Renderer implements CollisionWorld {
       part("puttee", 0, -0.23, 0, 0.19, 0.29, 0.215, "#77715a", knee, "limb");
       const ankle = this.joint("ankle", knee, 0, -0.4);
       part("boot", 0, -0.04, -0.065, 0.205, 0.145, 0.32, leather, ankle);
+      if (mud) {
+        // Shin: boot top to knee. Thigh: its lower half (kneeling, wading).
+        for (const [parent, bottom, height, w, d, thigh] of [[knee, -0.4, 0.4, 0.21, 0.235, false], [hip, -0.42, 0.24, 0.245, 0.27, true]] as const) {
+          const patch = this.organic("mud", 0, bottom + height / 2, 0, w, height, d, mud.color, parent, "limb");
+          patch.tags.add("far-omit", "wound-patch");
+          const scale = patch.getLocalScale().clone();
+          patch.setLocalScale(0, 0, 0);
+          mudPatches.push({ part: patch, scale, bottom, height, thigh });
+        }
+      }
       return { hip, knee, ankle };
     });
     const arms = [-1, 1].map((side) => {
@@ -4138,6 +4343,7 @@ export class Renderer implements CollisionWorld {
     this.people.push(root);
     this.soldiers.push({
       woundPatches,
+      mudPatches,
       gasMask,
       maskShown: 0,
       body,
@@ -4172,7 +4378,7 @@ export class Renderer implements CollisionWorld {
     // the first-person rifle is cloned from.
     if (p.id !== this.localPlayerId) {
       const legJoints = legs.flatMap((leg) => [leg.hip, leg.knee, leg.ankle]), armJoints = arms.flatMap((arm) => [arm.shoulder, arm.elbow]);
-      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints, ...woundPatches.map(w => w.part)]));
+      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints, ...woundPatches.map(w => w.part), ...mudPatches.map(m => m.part)]));
     }
   }
   // A warm-up soldier put back as it would be built: at the player's spawn,
@@ -4186,9 +4392,11 @@ export class Renderer implements CollisionWorld {
     rig.magazine.setLocalScale(rig.magazineScale);
     rig.rifle.enabled = true;
     for (const patch of rig.woundPatches ?? []) { patch.part.reparent(rig.upper); patch.part.setLocalScale(0, 0, 0); }
+    for (const patch of rig.mudPatches ?? []) patch.part.setLocalScale(0, 0, 0);
     this.people.push(root);
     this.soldiers.push({
       woundPatches: rig.woundPatches,
+      mudPatches: rig.mudPatches,
       bounds: rig.bounds,
       gasMask: rig.gasMask, maskShown: 0, body: rig.body, design: rig.design, hips: rig.hips, upper: rig.upper,
       legs: rig.legs, arms: rig.arms, rifle: rig.rifle, supportHand: rig.supportHand, bolt: rig.bolt,
@@ -4393,6 +4601,27 @@ export class Renderer implements CollisionWorld {
     if (gesture.kind === "beckon") wrist.setFromEulerAngles(-18 - 58 * gesture.sweep, -20, -38);
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
+  }
+  // Cosmetic sentries and a ration party behind each line (src/rear-figures.ts),
+  // as stand-in instances, only far from the eye and clear of any enemy.
+  private rearPlan?: { map: string; figures: RearFigure[] };
+  private drawRearFigures(g: Game, eye: { x: number; z: number }) {
+    if (!this.distantSoldiers) return;
+    if (this.rearPlan?.map !== this.map.id) this.rearPlan = { map: this.map.id, figures: rearFigures(this.map) };
+    if (!this.rearPlan.figures.length) return;
+    const seconds = g.tick / 30;
+    for (const team of ["blue", "red"] as const) {
+      const key = this.distantSoldiers.anyKey(`${team}|`);
+      if (!key) continue;
+      const enemies = g.players.filter((q) => q.team !== team && q.hp > 0);
+      for (const f of this.rearPlan.figures) {
+        if (f.team !== team) continue;
+        const pose = rearPose(f, seconds);
+        if (!rearVisible(pose, eye, enemies)) continue;
+        const swing = Math.sin(pose.phase) * standInRules.swing * .55 * pose.walking;
+        this.distantSoldiers.add(key, pose.x, groundHeight(pose.x, pose.z, this.map), pose.z, -pose.yaw * 180 / Math.PI, swing, 0, crouchRules.drop);
+      }
+    }
   }
   // A soldier at ease fidgets now and then, and a bot waiting beside a
   // trench wall leans on it (src/idle-life.ts). Runs before the feet are
@@ -4736,6 +4965,24 @@ export class Renderer implements CollisionWorld {
     }
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
+  }
+  // Mud climbs a living soldier's legs; a fresh life starts clean.
+  private showMud(p: Soldier, rig: SoldierRig, dt: number, wade: number) {
+    const patches = rig.mudPatches;
+    if (!patches?.length) return;
+    if (p.hp <= 0) { rig.mudLevel = -1; return; }
+    const level = rig.mudLevel = gatherMud(Math.max(0, rig.mudLevel ?? 0), dt, this.map, rig.motion, wade, this.raining);
+    // Redrawn in steps, so most frames touch no transform.
+    const step = Math.floor(level * 40) / 40;
+    if (rig.mudShown === step) return;
+    rig.mudShown = step;
+    const cover = mudCover(step);
+    for (const patch of patches) {
+      const c = patch.thigh ? cover.thigh : cover.shin;
+      if (c <= 0) { patch.part.setLocalScale(0, 0, 0); continue; }
+      patch.part.setLocalPosition(0, patch.bottom + patch.height * c / 2, 0);
+      patch.part.setLocalScale(patch.scale.x, patch.scale.y * c, patch.scale.z);
+    }
   }
   // Climbing out or vaulting in first person: the rifle swings down out of
   // view and both hands come up to plant on the ledge either side of the eye,
@@ -5343,6 +5590,7 @@ export class Renderer implements CollisionWorld {
       && p.throwUntil <= tick && rig.sprint < .3 && !p.melee && !gesture && p.mountedGun === undefined && !periscopeLift(p) ? 1 : 0;
     rig.woundHand = (rig.woundHand ?? 0) + (handTarget - (rig.woundHand ?? 0)) * (1 - Math.exp(-6 * dt));
     this.showWounds(p, rig);
+    this.showMud(p, rig, dt, shape.wade);
     // Keep all actor renderers in their batches. Visibility is an animated
     // transform, using the ordinary bind pose captured before the first draw.
     rig.magazine.setLocalScale(
@@ -5883,7 +6131,7 @@ export class Renderer implements CollisionWorld {
     });
     this.distantSoldiers?.destroy();
     this.distantSoldiers = this.app.graphicsDevice
-      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length + settledRules.max)
+      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length + settledRules.max + rearRules.sentries * 2 + rearRules.party * 2)
       : undefined;
     this.ctfMarkers.reset(g);
     for (const s of g.scoring !== "eliminations" && g.scoring !== "ctf" ? g.sectors : []) {
@@ -5975,6 +6223,7 @@ export class Renderer implements CollisionWorld {
     yield "weapon effects";
     this.battle();
     yield "battle effects";
+    this.skyLife();
     this.scatterBudget = 60;
     try { this.draw(g, 1, 0, false); } finally { this.scatterBudget = 1.5; }
     const device = this.app.graphicsDevice;
@@ -6569,6 +6818,7 @@ export class Renderer implements CollisionWorld {
         if (pending || down) this.poseDeathFall(p, rig, tick - rig.deathAt, down);
       }
     }
+    this.drawRearFigures(g, eye);
     this.drawCasualties(dt);
     this.drawSettled();
     this.distantSoldiers?.end();
@@ -6695,7 +6945,8 @@ export class Renderer implements CollisionWorld {
     }
     // A near blast shakes the eye: a jolt of position and roll only, so the
     // centre of a first-person sight stays on the simulation's aim line.
-    const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0 : this.battleFxView?.core.tremor(pos) ?? 0;
+    const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0
+      : Math.max(this.battleFxView?.core.tremor(pos) ?? 0, this.map.fort ? thumpShake(g.tick + alpha, pos) * 0.3 : 0);
     if (tremor > 0.01) {
       const t = (g.tick + alpha) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
       this.camera.translateLocal(n(1) * tremor * 0.09, n(2) * tremor * 0.12, n(3) * tremor * 0.05);
@@ -6705,13 +6956,7 @@ export class Renderer implements CollisionWorld {
     this.camera.camera!.fov += ((crewed?65:p.hp<=0?70-15*(deathView?.zoom??0):70+((!gun && scoped(p)?scopeFov:!gun && periscopeRaised(p)?periscopeRules.fov:50)-70)*(gun ? Number(p.command.aim) : aimBlend(p,g.tick-1+alpha))) - this.camera.camera!.fov) * (1 - Math.exp(-16 * dt));
     this.camera.camera!.nearClip = firstPerson ? 0.04 : 0.08;
     if (this.fortRoof) this.fortRoof.enabled = !overview;
-    // A morning fog that thins over the opening minutes (MapLook.fogLift).
-    const lift = this.look.fogLift;
-    if (lift) {
-      const t = this.reviewCamera ? 1 : Math.min(1, Math.max(0, (g.tick + alpha) / 30 / lift.seconds)), k = t * t * (3 - 2 * t);
-      this.app.scene.fog.start = lift.start + (this.look.fog.start - lift.start) * k;
-      this.app.scene.fog.end = lift.end + (this.look.fog.end - lift.end) * k;
-    }
+    this.applyMatchLight(g, alpha);
     if (overview) {
       // Opt-in observer view for reviewing whole-map layouts and bot routes.
       this.camera.camera!.projection = pc.PROJECTION_ORTHOGRAPHIC;
@@ -6738,17 +6983,24 @@ export class Renderer implements CollisionWorld {
     this.drawArtillery(g, alpha);
     this.drawSmoke(g, alpha);
     this.drawEnvironmentEffects(dt);
+    if (this.relightDue.size || this.relightQueue.length) this.relightRooms(g.tick);
     if (this.map.destruction?.failing || this.kitCollapseView) {
       const collapseStart = battlePerformance.begin();
       this.kitCollapse.update(dt, g.tick, alpha);
       battlePerformance.end("kitCollapse", collapseStart);
     }
     this.drawBackdrop(g, alpha);
+    this.drawSkyLife(g, alpha, dt, overview);
     this.drawAtmosphere(g, alpha);
     if (this.raining && this.rainView && !overview) {
       const rainStart = battlePerformance.begin(), seconds = (g.tick + alpha) / 30;
       this.rainView.draw(this.camera.getPosition(), this.camera.right, this.camera.up, seconds, floodAt(g.tick + alpha - g.rainSince), rainIntensity(seconds), dt);
       battlePerformance.end("rain", rainStart);
+    }
+    if (fortSiegeOn(this.map) && !overview && this.app.graphicsDevice) {
+      const siegeStart = battlePerformance.begin();
+      this.drawFortSiege(g.tick + alpha);
+      battlePerformance.end("siege", siegeStart);
     }
     if (heatAndSeaOn(this.map) && !overview && this.app.graphicsDevice) {
       const heatStart = battlePerformance.begin();
@@ -6773,6 +7025,12 @@ export class Renderer implements CollisionWorld {
     });
     const effectStart = battlePerformance.begin();
     this.weaponFx?.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up);
+    if (g.fires.list.length) {
+      const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength), sites = this.fireSites;
+      sites.length = 0;
+      for (const f of g.fires.list) sites.push({ id: f.id, x: f.x, y: f.y, z: f.z, ...fireLook(f, g.tick) });
+      this.battle().core.timber(sites, dt, { x: wind.dir.x * pace, z: wind.dir.z * pace });
+    }
     if (this.battleFxView) {
       const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength);
       this.battleFxView.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up, { x: wind.dir.x * pace, z: wind.dir.z * pace });
@@ -7013,6 +7271,7 @@ export class Renderer implements CollisionWorld {
     // Far bursts still show, but a little smaller than their full look.
     const d = Math.hypot(at.x - eye.x, at.z - eye.z);
     this.battle().core.blast(at, kind, seed + this.blastSequence * 0.137, d > 220 ? 0.8 : 1);
+    if (kind !== "grenade" || d < 80) this.skyLifeView?.blast(at, (this.activeGame?.tick ?? 0) / 30);
   }
   // Period phosphorus tracers burn a warm red-orange for both sides; ball
   // rounds show only as a faint grey streak.
@@ -7272,6 +7531,48 @@ export class Renderer implements CollisionWorld {
     return this.battleFxView;
   }
   get battleEffects() { return this.battleFxView?.core.stats; }
+  // Render review: every soldier's legs muddied to `level` (0..1).
+  reviewMud(level: number) {
+    for (const rig of this.soldiers) { rig.mudLevel = level; rig.mudShown = undefined; }
+  }
+  reviewMatchLight(seconds: number | undefined, settle = false) {
+    this.matchLightTime = seconds;
+    // Finish a sky bake at once rather than over the next few seconds.
+    if (settle && this.skyBake) { finish(this.skyBake); this.skyBake = undefined; }
+    return { elevation: 90 - this.sun.getEulerAngles().x };
+  }
+  reviewSkyLife(seconds: number, blast?: V3) {
+    this.skyLifeTime = seconds;
+    const view = this.skyLife();
+    if (blast) view.blast(blast, seconds);
+    const y = (x: number, z: number) => groundHeight(x, z, this.map);
+    return { roosts: view.roosts.map((r) => ({ ...r, y: y(r.x, r.z) })), rats: view.rats.rats.map((r) => ({ x: r.x, z: r.z, y: y(r.x, r.z) })) };
+  }
+  get skyLifeStats() { return this.skyLifeView ? { ...this.skyLifeView.stats } : undefined; }
+  skyLife() {
+    const key = `${this.map.id}|${this.quality}`;
+    if (!this.skyLifeView || key !== this.skyLifeKey) {
+      this.skyLifeView?.destroy();
+      this.skyLifeView = new SkyLifeView(this.app, this.app.root, this.map, this.quality, (x, z) => groundHeight(x, z, this.map));
+      this.skyLifeView.onFlush = (at) => this.onCrowFlush?.(at);
+      this.skyLifeKey = key;
+    }
+    return this.skyLifeView;
+  }
+  private drawSkyLife(g: Game, alpha: number, dt: number, overview: boolean) {
+    if (!this.app.graphicsDevice || !this.skyLifeOn) return;
+    const start = battlePerformance.begin(), view = this.skyLife();
+    view.root.enabled = !overview;
+    if (!overview) {
+      const soldiers = this.skyLifeSoldiers;
+      soldiers.length = 0;
+      for (const p of g.players) if (p.hp > 0) soldiers.push(p);
+      const eye = this.camera.getPosition();
+      view.draw(dt, this.skyLifeTime ?? (g.tick + alpha) / 30, { x: eye.x, y: eye.y, z: eye.z }, soldiers);
+    }
+    battlePerformance.end("skyLife", start);
+    battlePerformance.gauge("skyLife", view.stats.boxes);
+  }
   get weaponEffects() { return this.weaponFx?.stats; }
   get batteries() { return this.batteryView?.stats; }
   // Water-jacketed guns steam; the Hotchkiss, Chauchat and rifles are air-cooled.

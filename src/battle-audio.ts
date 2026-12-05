@@ -94,8 +94,48 @@ export class BattleAudio {
       this.rainBed = { sources, gain, hiss };
     }
     const t = c.currentTime;
-    this.rainBed.gain.gain.setTargetAtTime(0.05 + 0.07 * level, t, 0.6);
+    this.rainBed.gain.gain.setTargetAtTime(0.015 + 0.105 * level, t, 0.6);
     this.rainBed.hiss.gain.setTargetAtTime(0.7 + 0.5 * level, t, 0.6);
+  }
+  // Aircraft overhead (src/sky-life.ts): the rough buzz of a rotary or
+  // inline engine, a sawtooth and its firing beat through a low-pass, with
+  // noise for the propeller wash. `level` 0..1 from distance, `pitch` the
+  // Doppler ratio. Outside the voice budget, like the rain.
+  private engineBed?: { oscillators: OscillatorNode[]; gain: GainNode; wash: GainNode };
+  aircraft(level: number, pitch = 1) {
+    const c = this.context, t = c.currentTime;
+    if (level < 0.004 && !this.engineBed) return;
+    if (!this.engineBed) {
+      const gain = c.createGain(), wash = c.createGain(), filter = c.createBiquadFilter();
+      gain.gain.value = 0;
+      filter.type = "lowpass";
+      filter.frequency.value = 520;
+      filter.Q.value = 0.9;
+      const oscillators = [74, 37, 111.5].map((frequency, i) => {
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = i === 1 ? "square" : "sawtooth";
+        o.frequency.value = frequency;
+        g.gain.value = [0.5, 0.25, 0.18][i];
+        o.connect(g).connect(filter);
+        o.start();
+        return o;
+      });
+      const noise = c.createBufferSource(), band = c.createBiquadFilter();
+      noise.buffer = this.noise;
+      noise.loop = true;
+      band.type = "bandpass";
+      band.frequency.value = 900;
+      band.Q.value = 0.7;
+      wash.gain.value = 0.25;
+      noise.connect(band).connect(wash).connect(gain);
+      noise.start(t, Math.random() * 7);
+      filter.connect(gain);
+      gain.connect(this.world);
+      this.engineBed = { oscillators: [...oscillators, noise as unknown as OscillatorNode], gain, wash };
+    }
+    const bed = this.engineBed;
+    bed.gain.gain.setTargetAtTime(Math.min(1, level) * 0.11, t, 0.4);
+    [74, 37, 111.5].forEach((f, i) => bed.oscillators[i].frequency.setTargetAtTime(f * pitch, t, 0.3));
   }
   // For effects synthesized elsewhere (src/charge-audio.ts): the spatial mix
   // bus, and whether the battle is running.
@@ -134,6 +174,7 @@ export class BattleAudio {
   }
   reset() {
     for (const stop of [...this.voices.keys()]) stop();
+    this.engineBed?.gain.gain.setValueAtTime(0, this.context.currentTime);
     this.stats = {
       stolen: 0,
       played: 0,

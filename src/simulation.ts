@@ -8,6 +8,7 @@ import { pitchedBoxRay } from "./box-geometry";
 import { NavigationEdges, type NavigationBounds } from "./navigation-edges";
 import { battlePerformance } from "./battle-performance";
 import { advanceBoundary, boundaryRules, type BoundaryWarning } from "./boundary";
+import { advanceFires, createFires, fireRules, igniteFromChange, type FireState } from "./timber-fire";
 import { advanceGas, botGasTarget, createGasState, escapeGas, requestGasStrike, resetGas, type GasEscape, type GasEvent, type GasMask, type GasState } from "./gas";
 import { reactToThreat, reactionCoverCommand, braceCommand, type CombatReaction, type CombatCover } from "./combat-reaction";
 import { weaponDesign } from "./weapon-design";
@@ -110,6 +111,7 @@ import {
   runtimeMap,
   runtimeSource,
   deformExplosion,
+  destructibles,
   damageVegetation,
   advanceStructuralFailures,
   grenadeExplosionProfile,
@@ -1028,6 +1030,8 @@ export class Game {
   commandOverride?: (game: Game, soldier: Soldier) => Command;
   artilleryAudit = freshArtilleryAudit();
   flames: FlameState = {kits:[]};
+  // Timber burning after flame or a shell (src/timber-fire.ts).
+  fires: FireState = createFires();
   emplacements = new Map<number, Emplacement>();
   mortars: MortarState = createMortarState();
   // Tanks, when the briefing turns them on (src/tanks.ts).
@@ -1082,6 +1086,13 @@ export class Game {
   reinforcements: ReinforcementState;
   // Attack and defend's phases and clock (src/offensive.ts).
   offensive?: OffensiveState;
+  // In big battles each bot decides on every other tick, half of them on
+  // odd ticks and half on even, and carries its last order in between
+  // (carryCommand). Bot decisions were about two thirds of a 64-a-side tick
+  // on Cody's M3 (2026-12-05), and the tick lands on every other 60 Hz frame.
+  botThinkStride = 1;
+  // The tick each bot last made its own decision, by soldier id.
+  private botThought = new Map<number, number>();
   constructor(
     public collision: CollisionWorld,
     public bots = true,
@@ -1127,6 +1138,7 @@ export class Game {
       ...botSettings,
     };
     this.teamSize = bots ? resolveTeamSize(this.map, options.teamSize) : 1;
+    this.botThinkStride = this.teamSize >= largeBattleTeamSize ? 2 : 1;
     this.sectors = this.map.sectors.map((s) => ({
       ...s,
       control: 0,
@@ -1445,6 +1457,18 @@ export class Game {
     }
     const failure = advanceStructuralFailures(this.map, this.tick);
     if (failure) this.structuralFailure(failure);
+    advanceFires(this.fires, this.tick, (f) => {
+      const objects = this.map.destruction?.objects, stages = new Map<string, number>();
+      if (!objects) return;
+      for (const o of destructibles(this.map.destruction!).all)
+        if (o.stage < 2 && Math.abs(o.original.x - f.x) < o.original.w / 2 + 2 && Math.abs(o.original.z - f.z) < o.original.d / 2 + 2) stages.set(o.id, o.stage);
+      const change = deformExplosion(this.map, f, timberFireBite, () => 1);
+      if (!change) return;
+      change.kind = "fire";
+      // Charring that breaks nothing changes no cover: skip the navigation work.
+      if (change.objects.every((o) => stages.get(o.id) === o.stage)) change.geometry = false;
+      this.applyDestruction(-1, change);
+    });
     advanceEmplacements(this);
     advanceMortars(this);
     for (const p of this.players) coolBarrel(p.barrel);
@@ -1488,7 +1512,10 @@ export class Game {
       else if (playerControlled) {
         // A missing update leaves the seat idle and preserves its last view and stance.
         p.command = input ?? { ...idle(), yaw: p.yaw, pitch: p.pitch, crouch: p.crouched, firstPerson: p.command.firstPerson };
-      } else p.command = this.commandOverride?.(this, p) ?? botCommand(this, p);
+      } else if (this.commandOverride) p.command = this.commandOverride(this, p);
+      else if (this.botThinkStride > 1 && (this.tick + p.id) % this.botThinkStride !== 0 && this.botThought.get(p.id) === this.tick - 1)
+        p.command = carryCommand(p.command, !(p.path.length === 1 && dist(p, p.path[0]) <= 0.6));
+      else { p.command = botCommand(this, p); this.botThought.set(p.id, this.tick); }
       const c = p.command;
       // No sights to the eye through a gas mask's eyepieces. A tank's main
       // gun is laid from inside the hull and fired by the right button, so a
@@ -2544,6 +2571,7 @@ export class Game {
     }
   }
   private applyDestruction(actor: number, change: DestructionChange) {
+    igniteFromChange(this.fires, this.map, change, this.tick);
     if (change.geometry === false) {
       // Cosmetic tree damage advances the global destruction revision, but does
       // not change walkability. Preserve a graph pending a local rebuild instead
@@ -2594,6 +2622,8 @@ export class Game {
     this.emit({ type: "destruction", actor, change });
   }
 }
+// A flaming site biting the timber it sits on and touches.
+const timberFireBite = { kind: "flame", radius: 0, damage: 0, structuralRadius: fireRules.reach, structuralDamage: fireRules.bite, craterRadius: 0, craterDepth: 0, terrainReach: 0 };
 // Each map owns a cached height-aware navigation graph.
 const navigation = new WeakMap<
   MapDefinition,
@@ -2978,6 +3008,16 @@ export function safeBotDestination(g: Game, p: Soldier): Vec | undefined {
     }
   }
   return dest;
+}
+// Team size from which bots think every other tick (Game.botThinkStride).
+export const largeBattleTeamSize = 48;
+// A bot's order carried into a tick it doesn't think on: keep moving, aiming,
+// holding the trigger and stance, but don't repeat one-shot presses.
+export function carryCommand(c: Command, keepMoving = true): Command {
+  const {artillery: _a, flare: _f, gasStrike: _g, grenade: _gr, smoke: _s, interact: _i, deployGun: _d, packGun: _p,
+    redeploy: _r, gasMask: _m, whistle: _w, equip: _e, loadout: _l, throwSpeed: _t, ...kept} = c;
+  // Arriving at the last point of its route, stand rather than step past it.
+  return keepMoving ? { ...kept, grenade: false } : { ...kept, grenade: false, x: 0, z: 0, sprint: false };
 }
 export function botCommand(g: Game, p: Soldier): Command {
   if (!battlePerformance.enabled) return zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p))));
