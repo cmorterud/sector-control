@@ -52,7 +52,7 @@ export const setPieces=[
   // whistles along the German line, and the storm troops going over behind
   // the creeping barrage (src/zero-hour.ts). Seen from behind the jump-off line.
   name:'zerohour',file:'zero-hour.gif',map:'spring-offensive',query:{tanks:'0'},
-  size:[640,360],fps:15,frames:120,ticks:2,warm:690,
+  size:[480,270],fps:15,frames:120,ticks:2,warm:690,
   shot:()=>({x:8,y:4.4,z:5,tx:-22,ty:0,tz:-3,fov:58,follow:{soldier:74,fixed:true}}),
  },
  {
