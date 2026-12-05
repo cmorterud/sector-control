@@ -30,7 +30,7 @@ import { BillboardBuffer } from "./billboards";
 import { GasView } from "./gas-view";
 import { maskProgress } from "./gas";
 import { craterPonds, noMansLandDebris, wireBeltGeometry, type WireCache } from "./no-mans-land";
-import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
+import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
 import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdropScenery, distantFlares, distantFlashes, flarePosition, flareTicks } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
@@ -47,6 +47,7 @@ import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
 import { droppedKitBoxes, droppedKitFor, settledPieces, settledRules, type DroppedKit } from "./settled-casualties";
+import { mantleKind, mantlePose } from "./mantle-pose";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
@@ -127,7 +128,7 @@ import {
 } from "./destruction";
 import { TerrainGeometryCache, terrainPatchKeys, type TerrainGeometry } from "./terrain-geometry";
 import { scarRubble } from "./terrain-relief";
-import { treeHasCrown } from "./vegetation";
+import { crownLevel, treeHasCrown } from "./vegetation";
 import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
 import { GroundScatterView } from "./scatter-render";
@@ -152,6 +153,7 @@ import {
   type V3,
   type Event,
   type Soldier,
+  type Mantle,
   type Team,
   projectileRange,
   mantleProgress,
@@ -1064,7 +1066,8 @@ export class Renderer implements CollisionWorld {
     if (!root) return;
     if (this.fallingTrees.length >= maxFallingTrees)
       this.finishTreeFall(this.fallingTrees[0]);
-    const stage = JSON.parse(this.objectStates.get(object.id) ?? "[0]")[0];
+    // The standing tree's last drawn state: [stage, crown level, ...].
+    const [stage, standingCrown] = JSON.parse(this.objectStates.get(object.id) ?? "[0,0]") as number[];
     const b = object.original,
       base = b.baseY ?? 0;
     // The falling tree is presentation only. Its old standing collider must
@@ -1089,13 +1092,27 @@ export class Renderer implements CollisionWorld {
       root,
       source: { ...b },
       height: b.h * (stage === 1 ? 0.6 : 1),
-      crown: stage === 0 && treeHasCrown(b),
+      crown: standingCrown > 0,
       log,
       pieces: [`log-${b.id}`, `stump-${b.id}`],
       axis: log ? new pc.Vec3(dz, 0, -dx).normalize() : new pc.Vec3(0, 0, 1),
       age: 0,
       landed: false,
     });
+  }
+  // A standing crown that thins or loses its top sheds leaves and twigs from
+  // where it hung. A tree that falls whole carries its crown down instead.
+  private shedCrown(object: Destructible) {
+    const b = object.original;
+    if (b.kind !== "tree" || object.stage === 2) return;
+    const drawn = this.objectStates.get(object.id);
+    const was = drawn ? (JSON.parse(drawn) as number[])[1] ?? 0 : 0;
+    const now = crownLevel(b, object);
+    if (now >= was) return;
+    const lost = was - now, seed = (forestVariant(object.id) * 97 + (object.hp | 0)) >>> 0;
+    const at = { x: b.x, y: (b.baseY ?? 0) + b.h * 0.72, z: b.z };
+    this.spawnDebris(at, "leaf", 7 * lost + 4, seed);
+    this.spawnDebris(at, "wood", 2 * lost + 1, seed + 13);
   }
   private spawnDebris(
     at: V3,
@@ -1176,8 +1193,11 @@ export class Renderer implements CollisionWorld {
   }
   private buildDestructible(object: Destructible) {
     const b = object.original;
+    // Crowns thin before trunks break (crownLevel), so a torn crown rebuilds too.
+    const crown = crownLevel(b, object);
     const signature = JSON.stringify([
       object.stage,
+      crown,
       b.baseY,
       b.w,
       b.h,
@@ -1264,8 +1284,11 @@ export class Renderer implements CollisionWorld {
           const variant = forestVariant(object.id);
           this.forestPart("tapered bark trunk", "trunk", variant, b.x, base, b.z, b.w, h, b.d, object.stage ? "#494136" : "#665746", root);
           this.forestPart("fine branching limbs", treeHasCrown(b) ? "limbs" : "deadLimbs", variant, b.x, base, b.z, h, h, h, "#62513f", root);
-          if (object.stage === 0 && treeHasCrown(b))
-            this.forestPart("ragged woodland crown", b.treeStyle === "pine" ? "pine" : "crown", variant, b.x, base, b.z, h, h, h, b.treeStyle === "pine" ? "#536047" : "#626d4f", root);
+          // A torn crown keeps its height but loses most of its spread and greens.
+          if (crown > 0) {
+            const spread = crown === 1 ? h * 0.55 : h;
+            this.forestPart("ragged woodland crown", b.treeStyle === "pine" ? "pine" : "crown", variant, b.x, base, b.z, spread, h, spread, crown === 1 ? "#6a6449" : b.treeStyle === "pine" ? "#536047" : "#626d4f", root);
+          }
           this.objectVisuals.set(object.id, root);
           this.batchGroup = previousBatch;
           return true;
@@ -1356,7 +1379,8 @@ export class Renderer implements CollisionWorld {
             );
           }
         }
-        if (object.stage === 0 && b.treeStyle === "pine") {
+        const style = crown === 1 ? "sparse" : b.treeStyle;
+        if (crown === 2 && b.treeStyle === "pine") {
           for (let i = 0; i < 4; i++) {
             const crown = primitive(
               "broken pine crown", "cone",
@@ -1370,7 +1394,7 @@ export class Renderer implements CollisionWorld {
             );
             crown.setLocalEulerAngles(0, seed + i * 53, i % 2 ? 4 : -3);
           }
-        } else if (object.stage === 0 && this.map.woodland && b.treeStyle === "sparse") {
+        } else if (crown > 0 && this.map.woodland && style === "sparse") {
           for (let i = 0; i < 5; i++)
             primitive(
               "torn woodland crown", "sphere",
@@ -1381,9 +1405,9 @@ export class Renderer implements CollisionWorld {
               i % 2 ? "#62674b" : "#4f5b42",
               ["crown", 0.7],
             );
-        } else if (object.stage === 0 && treeHasCrown(b))
-          for (let i = 0; i < (b.treeStyle === "sparse" ? 2 : 3); i++) {
-            const sparse = b.treeStyle === "sparse";
+        } else if (crown > 0)
+          for (let i = 0; i < (style === "sparse" ? 2 : 3); i++) {
+            const sparse = style === "sparse";
             primitive(
               "tree crown",
               "sphere",
@@ -1718,6 +1742,7 @@ export class Renderer implements CollisionWorld {
     }
     for (const changed of change.objects) {
       const object = this.map.destruction!.objects[changed.id];
+      this.shedCrown(object);
       if (this.buildDestructible(object))
         this.queueWorldBatch(this.worldBatch(this.coverBatch, object.original.x, object.original.z));
     }
@@ -2490,7 +2515,7 @@ export class Renderer implements CollisionWorld {
   private buildTrenchDressing() {
     const device = this.app.graphicsDevice, root = this.joint("trench dressing", this.mapRoot);
     const props = trenchProps(this.map, brazierSites(this.map));
-    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...dugouts(this.map).flatMap(dugoutBoxes)]);
+    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...scalingLadders(this.map), ...dugouts(this.map).flatMap(dugoutBoxes)]);
     const shapes = new pc.Mesh(device);
     if (solids.indices.length) {
       shapes.setPositions(solids.positions);
@@ -4219,6 +4244,42 @@ export class Renderer implements CollisionWorld {
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
+  // Over a parapet, sill or wall (src/mantle-pose.ts): both hands plant on
+  // the edge, the rifle laid across it under the left, and the body rolls
+  // over a raised knee. The sim's mantlePosition still moves the root.
+  private poseMantle(rig: SoldierRig, m: Mantle, tick: number) {
+    const pose = mantlePose(mantleKind(m), mantleProgress(m, tick), rig.style.side);
+    const w = pose.weight;
+    const mix = (from: pc.Quat, x: number, y: number, z: number) => new pc.Quat().slerp(from, new pc.Quat().setFromEulerAngles(x, y, z), w);
+    rig.body.setLocalPosition(rig.body.getLocalPosition().clone().lerp(rig.body.getLocalPosition(), new pc.Vec3(0, .94 - pose.drop, pose.ahead), w));
+    rig.body.setLocalRotation(mix(rig.body.getLocalRotation(), pose.pitch, pose.yaw, pose.roll));
+    rig.upper.setLocalRotation(mix(rig.upper.getLocalRotation(), pose.upper, 0, 0));
+    rig.hips.setLocalEulerAngles(0, 0, 0);
+    for (let i = 0; i < 2; i++) {
+      const leg = pose.legs[i];
+      rig.legs[i].hip.setLocalRotation(mix(rig.legs[i].hip.getLocalRotation(), leg.hip, 0, 0));
+      rig.legs[i].knee.setLocalRotation(mix(rig.legs[i].knee.getLocalRotation(), leg.knee, 0, 0));
+      rig.legs[i].ankle.setLocalRotation(mix(rig.legs[i].ankle.getLocalRotation(), leg.ankle, 0, 0));
+    }
+    const right = new pc.Vec3(Math.cos(m.yaw), 0, Math.sin(m.yaw));
+    const toUpper = rig.upper.getWorldTransform().clone().invert();
+    // Carried low in the left hand, then laid across the edge under it.
+    const carry = new pc.Vec3(weaponMount.x - .12, .2, weaponMount.z + .3), carryTilt = new pc.Quat().setFromEulerAngles(-40, 0, 25);
+    const grip = toUpper.transformPoint(new pc.Vec3(m.edge.x, m.edge.y + .05, m.edge.z).add(right.clone().mulScalar(-.32)));
+    // Barrel along the edge to the left, lying flat in the world.
+    const laidWorld = new pc.Quat().setFromEulerAngles(0, -m.yaw * 180 / Math.PI + 90, 0);
+    const laid = rig.upper.getRotation().clone().invert().mul(laidWorld);
+    const laidAt = grip.clone().sub(laid.transformVector(rig.supportHand.getLocalPosition()));
+    const carried = new pc.Quat().slerp(rig.rifle.getLocalRotation(), carryTilt, w);
+    rig.rifle.setLocalRotation(new pc.Quat().slerp(carried, laid, pose.left));
+    const carriedAt = rig.rifle.getLocalPosition().clone();
+    carriedAt.lerp(carriedAt, carry, w);
+    rig.rifle.setLocalPosition(carriedAt.lerp(carriedAt, laidAt, pose.left));
+    if (pose.right > 0) {
+      const hand = toUpper.transformPoint(new pc.Vec3(m.edge.x, m.edge.y + .04, m.edge.z).add(right.mulScalar(.3)));
+      this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm, pose.right);
+    }
+  }
   private attachSupportArm(rig: SoldierRig) {
     const hand = rig.rifle
       .getLocalTransform()
@@ -4722,47 +4783,7 @@ export class Renderer implements CollisionWorld {
         rig.legs[i].ankle.setLocalEulerAngles(squatAngle + 30 * tuck, 0, 0);
       }
     }
-    if (p.mantle) {
-      const m = p.mantle,
-        t = mantleProgress(m, tick),
-        up = m.to.y > m.from.y;
-      const effort = smooth(t / 0.2) * (1 - smooth((t - 0.82) / 0.18));
-      const tuck = up
-        ? smooth((t - 0.3) / 0.32) * (1 - smooth((t - 0.82) / 0.18))
-        : smooth(t / 0.2) * (1 - smooth((t - 0.45) / 0.4));
-      const mantleBlend=smooth(t/.16),fromPosition=rig.body.getLocalPosition().clone(),fromRotation=rig.body.getLocalRotation().clone();
-      rig.body.setLocalPosition(fromPosition.lerp(fromPosition,new pc.Vec3(0,0.94-0.12*effort,-.025*Math.sin(t*Math.PI)),mantleBlend));
-      rig.body.setLocalRotation(fromRotation.slerp(fromRotation,new pc.Quat().setFromEulerAngles(-(up?35:20)*effort,0,0),mantleBlend));
-      rig.upper.setLocalEulerAngles(10 * effort, 0, -5 * effort);
-      rig.hips.setLocalEulerAngles(0, 0, 0);
-      for (let i = 0; i < 2; i++) {
-        const hip = (i === 0 ? 90 : 100) * tuck + 25 * effort * (1 - tuck);
-        const knee = (i === 0 ? -130 : -140) * tuck - 50 * effort * (1 - tuck);
-        for(const [joint,angle] of [[rig.legs[i].hip,hip],[rig.legs[i].knee,knee],[rig.legs[i].ankle,35*effort-hip-knee]] as const)
-          joint.setLocalRotation(new pc.Quat().slerp(joint.getLocalRotation(),new pc.Quat().setFromEulerAngles(angle,0,0),mantleBlend));
-      }
-      // Keep the rifle in the left hand; the free right hand braces against the ledge.
-      rig.rifle.setLocalPosition(
-        weaponMount.x - 0.12 * effort,
-        0.36 - 0.18 * effort,
-        weaponMount.z + 0.3 * effort,
-      );
-      rig.rifle.setLocalEulerAngles(-40 * effort, 0, 25 * effort);
-      const contact = up
-        ? smooth((t - 0.16) / 0.18) * (1 - smooth((t - 0.5) / 0.14))
-        : smooth((t - 0.42) / 0.16) * (1 - smooth((t - 0.75) / 0.12));
-      const worldHand = new pc.Vec3(
-        m.edge.x + Math.cos(m.yaw) * 0.32,
-        m.edge.y + 0.04,
-        m.edge.z + Math.sin(m.yaw) * 0.32,
-      );
-      const hand = rig.upper
-        .getWorldTransform()
-        .clone()
-        .invert()
-        .transformPoint(worldHand);
-      this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm, contact);
-    }
+    if (p.mantle) this.poseMantle(rig, p.mantle, tick);
     if (this.map.terrain && !p.mantle) {
       const trigger = rig.rifle
         .getLocalTransform()

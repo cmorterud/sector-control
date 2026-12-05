@@ -317,7 +317,7 @@ it("thrusts and butt-strikes with both wrists on the weapon, then restores the p
   }
 });
 
-it("braces the free hand on the bank, keeps the support hand on the rifle, and clears the bank with tucked feet", () => {
+it("plants both hands on the bank, keeps the support hand on the rifle laid along it, and clears the bank with tucked feet", () => {
   const game = new Game(
     new TestCollision(trenchMap),
     false,
@@ -350,11 +350,13 @@ it("braces the free hand on the bank, keeps the support hand on the rifle, and c
         .getWorldTransform()
         .transformPoint(new Vec3(0, -armLengths.forearm, 0));
       const ledge = new Vec3(
-        m.edge.x + Math.cos(m.yaw) * 0.32,
+        m.edge.x + Math.cos(m.yaw) * 0.3,
         m.edge.y + 0.04,
-        m.edge.z + Math.sin(m.yaw) * 0.32,
+        m.edge.z + Math.sin(m.yaw) * 0.3,
       );
       expect(wrist.distance(ledge)).toBeLessThan(0.01);
+      // Both hands plant: the left holds the rifle laid along the edge.
+      expect(supportWrist.distance(new Vec3(m.edge.x - Math.cos(m.yaw) * 0.32, m.edge.y + 0.05, m.edge.z - Math.sin(m.yaw) * 0.32))).toBeLessThan(0.05);
     } else {
       for (const leg of rig.legs)
         expect(leg.ankle.getPosition().y - 0.07).toBeGreaterThan(m.to.y - 0.01);
