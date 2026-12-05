@@ -126,7 +126,7 @@ import {
 } from "./destruction";
 import { TerrainGeometryCache, terrainPatchKeys, type TerrainGeometry } from "./terrain-geometry";
 import { scarRubble } from "./terrain-relief";
-import { treeHasCrown } from "./vegetation";
+import { crownLevel, treeHasCrown } from "./vegetation";
 import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
 import { GroundScatterView } from "./scatter-render";
@@ -1054,7 +1054,8 @@ export class Renderer implements CollisionWorld {
     if (!root) return;
     if (this.fallingTrees.length >= maxFallingTrees)
       this.finishTreeFall(this.fallingTrees[0]);
-    const stage = JSON.parse(this.objectStates.get(object.id) ?? "[0]")[0];
+    // The standing tree's last drawn state: [stage, crown level, ...].
+    const [stage, standingCrown] = JSON.parse(this.objectStates.get(object.id) ?? "[0,0]") as number[];
     const b = object.original,
       base = b.baseY ?? 0;
     // The falling tree is presentation only. Its old standing collider must
@@ -1079,13 +1080,27 @@ export class Renderer implements CollisionWorld {
       root,
       source: { ...b },
       height: b.h * (stage === 1 ? 0.6 : 1),
-      crown: stage === 0 && treeHasCrown(b),
+      crown: standingCrown > 0,
       log,
       pieces: [`log-${b.id}`, `stump-${b.id}`],
       axis: log ? new pc.Vec3(dz, 0, -dx).normalize() : new pc.Vec3(0, 0, 1),
       age: 0,
       landed: false,
     });
+  }
+  // A standing crown that thins or loses its top sheds leaves and twigs from
+  // where it hung. A tree that falls whole carries its crown down instead.
+  private shedCrown(object: Destructible) {
+    const b = object.original;
+    if (b.kind !== "tree" || object.stage === 2) return;
+    const drawn = this.objectStates.get(object.id);
+    const was = drawn ? (JSON.parse(drawn) as number[])[1] ?? 0 : 0;
+    const now = crownLevel(b, object);
+    if (now >= was) return;
+    const lost = was - now, seed = (forestVariant(object.id) * 97 + (object.hp | 0)) >>> 0;
+    const at = { x: b.x, y: (b.baseY ?? 0) + b.h * 0.72, z: b.z };
+    this.spawnDebris(at, "leaf", 7 * lost + 4, seed);
+    this.spawnDebris(at, "wood", 2 * lost + 1, seed + 13);
   }
   private spawnDebris(
     at: V3,
@@ -1166,8 +1181,11 @@ export class Renderer implements CollisionWorld {
   }
   private buildDestructible(object: Destructible) {
     const b = object.original;
+    // Crowns thin before trunks break (crownLevel), so a torn crown rebuilds too.
+    const crown = crownLevel(b, object);
     const signature = JSON.stringify([
       object.stage,
+      crown,
       b.baseY,
       b.w,
       b.h,
@@ -1254,8 +1272,11 @@ export class Renderer implements CollisionWorld {
           const variant = forestVariant(object.id);
           this.forestPart("tapered bark trunk", "trunk", variant, b.x, base, b.z, b.w, h, b.d, object.stage ? "#494136" : "#665746", root);
           this.forestPart("fine branching limbs", treeHasCrown(b) ? "limbs" : "deadLimbs", variant, b.x, base, b.z, h, h, h, "#62513f", root);
-          if (object.stage === 0 && treeHasCrown(b))
-            this.forestPart("ragged woodland crown", b.treeStyle === "pine" ? "pine" : "crown", variant, b.x, base, b.z, h, h, h, b.treeStyle === "pine" ? "#536047" : "#626d4f", root);
+          // A torn crown keeps its height but loses most of its spread and greens.
+          if (crown > 0) {
+            const spread = crown === 1 ? h * 0.55 : h;
+            this.forestPart("ragged woodland crown", b.treeStyle === "pine" ? "pine" : "crown", variant, b.x, base, b.z, spread, h, spread, crown === 1 ? "#6a6449" : b.treeStyle === "pine" ? "#536047" : "#626d4f", root);
+          }
           this.objectVisuals.set(object.id, root);
           this.batchGroup = previousBatch;
           return true;
@@ -1346,7 +1367,8 @@ export class Renderer implements CollisionWorld {
             );
           }
         }
-        if (object.stage === 0 && b.treeStyle === "pine") {
+        const style = crown === 1 ? "sparse" : b.treeStyle;
+        if (crown === 2 && b.treeStyle === "pine") {
           for (let i = 0; i < 4; i++) {
             const crown = primitive(
               "broken pine crown", "cone",
@@ -1360,7 +1382,7 @@ export class Renderer implements CollisionWorld {
             );
             crown.setLocalEulerAngles(0, seed + i * 53, i % 2 ? 4 : -3);
           }
-        } else if (object.stage === 0 && this.map.woodland && b.treeStyle === "sparse") {
+        } else if (crown > 0 && this.map.woodland && style === "sparse") {
           for (let i = 0; i < 5; i++)
             primitive(
               "torn woodland crown", "sphere",
@@ -1371,9 +1393,9 @@ export class Renderer implements CollisionWorld {
               i % 2 ? "#62674b" : "#4f5b42",
               ["crown", 0.7],
             );
-        } else if (object.stage === 0 && treeHasCrown(b))
-          for (let i = 0; i < (b.treeStyle === "sparse" ? 2 : 3); i++) {
-            const sparse = b.treeStyle === "sparse";
+        } else if (crown > 0)
+          for (let i = 0; i < (style === "sparse" ? 2 : 3); i++) {
+            const sparse = style === "sparse";
             primitive(
               "tree crown",
               "sphere",
@@ -1708,6 +1730,7 @@ export class Renderer implements CollisionWorld {
     }
     for (const changed of change.objects) {
       const object = this.map.destruction!.objects[changed.id];
+      this.shedCrown(object);
       if (this.buildDestructible(object))
         this.queueWorldBatch(this.worldBatch(this.coverBatch, object.original.x, object.original.z));
     }

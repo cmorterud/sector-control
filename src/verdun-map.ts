@@ -81,6 +81,8 @@ for(const r of terrain.rectangles) for(let row=0;row<depth;row++) for(let col=0;
   if(Math.abs(col+.5-width/2-r.x)<r.w/2 && Math.abs(row+.5-depth/2-r.z)<r.d/2)
     heights[row*width+col]=r.h;
 
+// Overlapping drumfire craters laid over no man's land after the spaced scars.
+export const verdunCraterRules={drumfire:44};
 export const verdunMap:MapDefinition={
  id:"verdun", name:"Verdun sector",width,depth,navSpacing:4,scoring:"domination",
  playArea:{width:playWidth,depth:playDepth}, boundary:{warningTicks:5*30,wireDepth:3}, backdrop:true,
@@ -168,6 +170,31 @@ for (const [x,z] of [[-24,-3],[24,3],[-23,21],[24,-23],[0,-21],[3,22]])
   if(!clear(x,z,r))continue;
   terrain.shellScars!.push({x,z,radiusX:r,radiusZ:r*(.82+(i%3)*.08),depth:.55+(i%3)*.15,rotation:i*.9,irregularity:.16,phase:i*1.7});
   n++;
+ }
+ // Then the drumfire itself: shell holes on shell holes, thickest in the
+ // middle of no man's land and thinning toward each line. These may cut into
+ // older scars (only no two share a centre) and into the thin edges of the
+ // woods, but still keep off flags, cover, trenches and the wire.
+ const overlapping=(x:number,z:number,r:number)=>{
+  if(Math.abs(x)>50||Math.abs(z)>56)return false;
+  for(let a=0;a<8;a++){
+   const px=x+Math.cos(a*Math.PI/4)*r,pz=z+Math.sin(a*Math.PI/4)*r;
+   if(woodlandDensity(verdunWoodland,px,pz)>=.25)return false;
+  }
+  if(verdunMap.sectors.some(f=>Math.hypot(f.x-x,f.z-z)<r+8))return false;
+  if(boxes.some(b=>Math.abs(b.x-x)<b.w/2+r+1.2&&Math.abs(b.z-z)<b.d/2+r+1.2))return false;
+  if([...terrain.rectangles,...terrain.ramps].some(q=>Math.abs(q.x-x)<q.w/2+r+3&&Math.abs(q.z-z)<q.d/2+r+3))return false;
+  return terrain.shellScars!.every(s=>Math.hypot(s.x-x,s.z-z)>Math.max(s.radiusX,s.radiusZ)*.6+r*.6);
+ };
+ let drum=0;
+ for(let i=0;i<1600&&drum<verdunCraterRules.drumfire;i++){
+  const u=(i*0.569840)%1,v=(i*0.236068+.31)%1,keep=(i*0.414214+.17)%1;
+  const x=(u-.5)*100,z=(v-.5)*112;
+  if(keep>Math.exp(-Math.abs(x)/30))continue;
+  const r=1.7+(i%5)*.4;
+  if(!overlapping(x,z,r))continue;
+  terrain.shellScars!.push({x,z,radiusX:r,radiusZ:r*(.8+(i%4)*.06),depth:.4+(i%3)*.14,rotation:i*1.3,irregularity:.2,phase:i*2.3});
+  drum++;
  }
 }
 terrain.banks=buildTrenchBanks(verdunMap);
