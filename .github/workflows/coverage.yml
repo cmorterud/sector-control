@@ -4,9 +4,14 @@ name: Test coverage
 # never gates a PR: V8 coverage makes the heavy bot-battle tests about four
 # times slower on runners, so the suite runs here in more shards with a longer
 # budget. CI's own test shards remain the pass/fail check.
+#
+# It runs once a day rather than on every push to main: its seven jobs (about
+# 28 runner-minutes) used to start at the same moment as main's own test and
+# map-render jobs and hold the free runners they and PR previews wait for.
+# The badge updates with the next main publication after the daily run.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "17 11 * * *"
   workflow_dispatch:
   # Also check changes to the coverage setup itself.
   pull_request:
