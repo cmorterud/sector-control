@@ -120,7 +120,7 @@ try {
    report.briefing=await client.evaluate(`(${checkBriefing})(${JSON.stringify(map)},${JSON.stringify(pickerMaps)},${!!published})`);
    if(map==='fort-vaux')await client.evaluate(`(()=>{
     const card=document.querySelector('[data-battlefield="fort-vaux"]');
-    const brief=document.querySelector('#menu .panel > p');
+    const brief=document.querySelector('#menu .briefing-hero p, #menu .panel > p');
     if(!card.textContent.includes('6v6')||!card.textContent.includes('Verdun · 1916')||!brief?.textContent.includes('6v6'))
      throw Error('Fort Vaux card or briefing differs from the 6v6 default');
    })()`);
