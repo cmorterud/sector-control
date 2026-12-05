@@ -100,6 +100,8 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { HeatSeaView } from "./heat-sea-view";
+import { heatAndSeaOn } from "./heat-and-sea";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
 import { duckboards, intactBoard } from "./battlefield";
@@ -446,6 +448,7 @@ export class Renderer implements CollisionWorld {
   gaitFlood?: number;
   // Rain over the maps that have weather, when the match turns it on (src/weather.ts).
   private rainView?: RainView;
+  private heatView?: HeatSeaView;
   // Distant soldiers drawn as instanced stand-ins.
   private distantSoldiers?: SoldierStandIns;
   // Near-camera grass, stones, brass and litter (src/ground-scatter.ts).
@@ -965,6 +968,8 @@ export class Renderer implements CollisionWorld {
     this.boardVisuals = [];
     this.rainView?.destroy();
     this.rainView = undefined;
+    this.heatView?.destroy();
+    this.heatView = undefined;
     this.groundScatter?.destroy();
     this.groundScatter = undefined;
     this.mapRoot.destroy();
@@ -3052,6 +3057,7 @@ export class Renderer implements CollisionWorld {
     if (this.backdrop) this.backdrop.life.enabled = quality !== "low";
     if (this.atmosphere) this.atmosphere.root.enabled = quality !== "low";
     this.rainView?.setQuality(quality);
+    this.heatView?.setQuality(quality);
     const profile = qualityProfiles[quality], light = this.sun.light!, look = this.look;
     light.numCascades = profile.cascades;
     light.cascadeDistribution = 0.6;
@@ -6289,6 +6295,12 @@ export class Renderer implements CollisionWorld {
       const rainStart = battlePerformance.begin(), seconds = (g.tick + alpha) / 30;
       this.rainView.draw(this.camera.getPosition(), this.camera.right, this.camera.up, seconds, floodAt(g.tick + alpha - g.rainSince), rainIntensity(seconds), dt);
       battlePerformance.end("rain", rainStart);
+    }
+    if (heatAndSeaOn(this.map) && !overview && this.app.graphicsDevice) {
+      const heatStart = battlePerformance.begin();
+      (this.heatView ??= new HeatSeaView(this.app, this.mapRoot, this.map, this.quality))
+        .draw(this.camera.getPosition(), this.camera.right, this.camera.up, this.camera.forward, (g.tick + alpha) / 30, this.look.sky.glow);
+      battlePerformance.end("heat", heatStart);
     }
     this.drawGroundScatter(overview);
     if (g.gas.clouds.length || this.gasView) (this.gasView ??= this.createGasView()).draw(g, alpha, this.camera.getPosition(), this.quality);

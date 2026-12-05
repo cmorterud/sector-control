@@ -75,14 +75,14 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
     vignette: 0.34, exposure: 1.1, ambient: 1.8, farClip: 440,
     atmosphere: { fieldMist: 0.26, trenchMist: 0.2, fieldWidth: 140 },
   },
-  // A hot August evening at Anzac: a low sun over the sea behind the
-  // attackers, dry dust haze over the scrub and long shadows up the gullies.
+  // Midday in August at Anzac: a hard, high sun bleaching the scrub and the
+  // sandstone, short black shadows, a pale sky and glare off the sea.
   gallipoli: {
-    sun: { color: "#ffd9a8", intensity: 1.7, elevation: 24, azimuth: -80, shadowStrength: 0.85 },
-    sky: { zenith: "#5f86b4", horizon: "#d9cfb6", ground: "#6a624e", clouds: 0.2, cloud: "#f3e6cf", glow: "#ffd49a" },
+    sun: { color: "#fff0d4", intensity: 2.05, elevation: 64, azimuth: -60, shadowStrength: 0.92 },
+    sky: { zenith: "#6d93c2", horizon: "#e8dfc8", ground: "#7a6f56", clouds: 0.1, cloud: "#f6eedd", glow: "#fff2d2" },
     fog: { start: 70, end: 340 },
-    grade: { brightness: 0, contrast: 1.05, saturation: 0.95, tint: "#fff4e4" },
-    vignette: 0.28, exposure: 1.02, ambient: 1.4, farClip: 440,
+    grade: { brightness: 0.02, contrast: 1.1, saturation: 0.86, tint: "#fff6e6" },
+    vignette: 0.22, exposure: 1.06, ambient: 1.3, farClip: 440,
   },
   // Overcast late morning; green-grey haze between the trees.
   verdun: {
