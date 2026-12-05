@@ -1,3 +1,4 @@
+import { insigniaParts, viewInsignia } from "./career-insignia";
 import { emplacementRules, emplacementView, mountedGun, type Placement } from "./emplacements";
 import { mortarAim, mortarSpread, mortarTargetBlocked, tubeElevation } from "./mortar";
 import { isMortarWeapon } from "./mortar-stats";
@@ -4383,6 +4384,13 @@ export class Renderer implements CollisionWorld {
       for (const arm of arms) for (const cuff of viewCuffParts(player.faction, factions[player.faction].shirt, looksFor(player.faction)[source.look ?? 0].skin)) {
         const e = this.organic(cuff.name, cuff.at[0], -armLengths.forearm + cuff.at[1], cuff.at[2], ...cuff.size, cuff.tint, arm.elbow, cuff.shape, modelSurfaceFor(cuff.name));
         if (cuff.rotation) e.setLocalEulerAngles(...cuff.rotation);
+      }
+    // Service insignia the career has earned (src/career-insignia.ts).
+    // Only the left (support) forearm is in view.
+    if (player && this.activeGame?.map.id !== "training")
+      for (const mark of insigniaParts(viewInsignia, player.faction === "anzac" ? { x: 0.065, z: 0.075 } : undefined)) {
+        const e = this.organic(mark.name, mark.at[0], -armLengths.forearm + mark.at[1], mark.at[2], ...mark.size, mark.tint, arms[0].elbow, mark.shape, modelSurfaceFor(mark.name));
+        if (mark.rotation) e.setLocalEulerAngles(...mark.rotation);
       }
     // These moving meshes are independent of the world actor batches.
     for (const component of root.findComponents("render") as pc.RenderComponent[]) {
