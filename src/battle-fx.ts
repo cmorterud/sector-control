@@ -647,10 +647,11 @@ export class BattleFx {
       const texture = new pc.Texture(device, { name: "battle effects atlas", width: size, height: size, format: pc.PIXELFORMAT_RGBA8, mipmaps: true,
         minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR, addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE });
       const ctx = typeof document === "undefined" ? null : Object.assign(document.createElement("canvas"), { width: size, height: size }).getContext("2d");
+      // Upload the canvas itself: reading its pixels back (getImageData)
+      // waits on the GPU and froze the first shot for ~400 ms on an M3.
       if (ctx) {
         draw(ctx, size);
-        (texture.lock() as Uint8Array).set(ctx.getImageData(0, 0, size, size).data);
-        texture.unlock();
+        texture.setSource(ctx.canvas);
       }
       this.textures.push(texture);
       return texture;

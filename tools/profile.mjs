@@ -25,6 +25,8 @@
 //   --uncapped         turn off vsync and the frame-rate limit, to see headroom past the display rate
 //   --compare <dir|summary.json>   add a before/after table against an earlier run
 //   --no-build         reuse dist-profile/ from the last run
+//   --rush             click Begin the moment it is enabled, before the briefing's
+//                      warm-up (route graph, shaders) finishes: the worst case
 //   --headless         no window, software GPU (SwiftShader): only for testing this tool
 //   CHROME_PATH=...    another Chrome or Chromium
 import {createServer} from 'node:http';
@@ -41,7 +43,7 @@ const argv=process.argv.slice(2);
 const option=(name,fallback)=>{const i=argv.indexOf(name);if(i<0)return fallback;const v=argv[i+1];if(v===undefined||v.startsWith('--'))throw Error(`${name} needs a value`);return v;};
 const flag=name=>argv.includes(name);
 if(flag('--help')||flag('-h')){console.log((await readFile(new URL(import.meta.url),'utf8')).split('\n').filter(l=>l.startsWith('//')).map(l=>l.slice(3)).join('\n'));process.exit(0);}
-const headless=flag('--headless'),uncapped=flag('--uncapped');
+const headless=flag('--headless'),uncapped=flag('--uncapped'),rush=flag('--rush');
 const seconds=Number(option('--seconds',60)),traceSeconds=Math.min(Number(option('--trace',15)),seconds);
 const quality=option('--quality','high');
 const [width,height]=option('--size','1600x900').split('x').map(Number);
@@ -126,7 +128,7 @@ function traceBusy(gz){
   const busy=new Map();let dropped=0,presented=0,first=Infinity,last=-Infinity;
   for(const e of events){
    if(e.ph==='X'&&e.dur&&/toplevel/.test(e.cat)){first=Math.min(first,e.ts);last=Math.max(last,e.ts+e.dur);const k=`${e.pid}:${e.tid}`;(busy.get(k)??busy.set(k,[]).get(k)).push([e.ts,e.ts+e.dur]);}
-   if(e.name==='PipelineReporter'&&e.ph==='b'){const s=e.args?.chrome_frame_reporter?.state;if(s==='STATE_DROPPED')dropped++;else if(s==='STATE_PRESENTED_ALL'||s==='STATE_PRESENTED_PARTIAL')presented++;}
+   if(e.name==='PipelineReporter'&&e.ph==='b'){const s=(e.args?.frame_reporter??e.args?.chrome_frame_reporter)?.state;if(s==='STATE_DROPPED')dropped++;else if(s==='STATE_PRESENTED_ALL'||s==='STATE_PRESENTED_PARTIAL')presented++;}
   }
   const result={};
   for(const [k,spans] of busy){
@@ -163,6 +165,9 @@ async function run(s){
  await page.send('Page.navigate',{url:base+'?'+q});
  await until(`document.querySelector('#primary')?.disabled===false`,300000);
  const readyMs=Date.now()-navStart;
+ // A player reads the briefing while it warms up; wait for that unless --rush.
+ let warmUpMs=null;
+ if(!rush){try{await until('window.sectorProfile?.warmedUp()',headless?600000:60000);warmUpMs=Date.now()-navStart;}catch{log(`${s.key}: warm-up did not finish; clicking Begin anyway`);}}
  const loadLong=await evaluate('window.__profileLong');
  await writeFile(join(dir,'load.json'),JSON.stringify({readyMs,...loadLong},null,1));
  const info=await evaluate('window.sectorProfile.info()');
@@ -175,7 +180,7 @@ async function run(s){
  if(traceSeconds>0){await delay(traceSeconds*1000);await evaluate(`window.sectorProfile.mark('trace end')`);traceGz=await endTrace(join(dir,'trace.json.gz'));}
  const left=seconds*1000-(Date.now()-clickAt);if(left>0)await delay(left);
  const scene=await evaluate('window.sectorProfile.started()?window.sectorProfile.scene():null');
- const {columns,rows,marks}=await evaluate('window.sectorProfile.stop()');
+ const {columns,rows,marks,shaders}=await evaluate('window.sectorProfile.stop()');
  const perf=await evaluate('window.sectorProfile.perf()');
  const playLong=await evaluate('window.__profileLong');
  const metrics=Object.fromEntries((await page.send('Performance.getMetrics')).metrics.map(m=>[m.name,m.value]));
@@ -190,9 +195,9 @@ async function run(s){
  const linked=play.length?play.at(-1)[c.shadersLinked]-play[0][c.shadersLinked]:0;
  const stages=Object.fromEntries(Object.entries(perf.stages??{}).map(([k,v])=>[k,{mean:r1(v.averageMs),p95:r1(v.p95Ms),max:r1(v.maxMs)}]));
  const result={key:s.key,map:s.map,teamSize:scene?Math.round(scene.soldiers/2):s.teamSize,webgl:info,
-  load:{beginReadyMs:readyMs,longTasks:loadLong.tasks.length,longTaskMs:Math.round(loadLong.tasks.reduce((a,t)=>a+t.ms,0)),longestTaskMs:Math.round(Math.max(0,...loadLong.tasks.map(t=>t.ms))),clickToFirstTickMs:r1(perf.startToFirstTickMs)},
+  load:{beginReadyMs:readyMs,warmUpDoneMs:warmUpMs,longTasks:loadLong.tasks.length,longTaskMs:Math.round(loadLong.tasks.reduce((a,t)=>a+t.ms,0)),longestTaskMs:Math.round(Math.max(0,...loadLong.tasks.map(t=>t.ms))),clickToFirstTickMs:r1(perf.startToFirstTickMs)},
   all:frameStats(play,columns),opening:traceSeconds>0?frameStats(play.filter(r=>r[c.t]<cut),columns):null,steady:frameStats(play.filter(r=>r[c.t]>=(traceSeconds>0?cut:t0+10000)),columns),
-  worstFrames:stalls,shaderPrograms:{linkedDuringPlay:linked,compileMs:r1(play.length?play.at(-1)[c.shaderCompileMs]-play[0][c.shaderCompileMs]:0)},
+  worstFrames:stalls,shaderPrograms:{createdDuringPlay:(shaders??[]).map(x=>({atSecond:r1((x.t-t0)/1000),name:x.name})),linkedDuringPlay:linked,compileMs:r1(play.length?play.at(-1)[c.shaderCompileMs]-play[0][c.shaderCompileMs]:0)},
   memory:{vramMB:r1(play.at(-1)?.[c.vramMB]),jsHeapMB:{start:r1(play[0]?.[c.heapMB]),end:r1(play.at(-1)?.[c.heapMB])},domNodes:metrics.Nodes},
   playLongTasks:{count:playLong.tasks.length,totalMs:Math.round(playLong.tasks.reduce((a,t)=>a+t.ms,0)),worstLoAF:playLong.frames.sort((a,b)=>b.ms-a.ms).slice(0,3)},
   cpuStages:stages,events:perf.counters,scene,trace:traceGz?{seconds:traceSeconds,...traceBusy(traceGz)}:null,errors:[...new Set(errors)].slice(0,10)};
@@ -231,8 +236,8 @@ function markdown(results,before){
   for(const [k,v] of Object.entries(r.cpuStages))L.push(`- game ${k}: ${v.mean} / ${v.p95} / ${v.max}`);
   if(r.profilerCounters&&r.all)for(const [k,v] of Object.entries(r.all.engine))if(v)L.push(`- engine ${k}: ${v.mean} / ${v.p95} / ${v.max}`);
   L.push('',`Worst frames: ${r.worstFrames.map(f=>`${f.frameMs} ms at ${f.atSecond} s`).join(', ')}.`,
-   `Load: Begin ready after ${(r.load.beginReadyMs/1000).toFixed(1)} s with ${r.load.longTasks} long tasks (${r.load.longTaskMs} ms total, longest ${r.load.longestTaskMs} ms); Begin to first tick ${fmt(r.load.clickToFirstTickMs)} ms.`,
-   `Shaders linked during play: ${r.shaderPrograms.linkedDuringPlay} (${r.shaderPrograms.compileMs} ms). GPU memory ${fmt(r.memory.vramMB)} MB; JS heap ${fmt(r.memory.jsHeapMB.start)} → ${fmt(r.memory.jsHeapMB.end)} MB.`,
+   `Load: Begin ready after ${(r.load.beginReadyMs/1000).toFixed(1)} s${r.load.warmUpDoneMs?`, warm-up done at ${(r.load.warmUpDoneMs/1000).toFixed(1)} s`:rush?' (--rush: Begin clicked before the warm-up)':''} with ${r.load.longTasks} long tasks (${r.load.longTaskMs} ms total, longest ${r.load.longestTaskMs} ms); Begin to first tick ${fmt(r.load.clickToFirstTickMs)} ms.`,
+   `Shaders linked during play: ${r.shaderPrograms.linkedDuringPlay} (${r.shaderPrograms.compileMs} ms)${r.shaderPrograms.createdDuringPlay.length?`; first needed in battle: ${r.shaderPrograms.createdDuringPlay.slice(0,12).map(x=>`${x.name} at ${x.atSecond} s`).join(', ')}`:''}. GPU memory ${fmt(r.memory.vramMB)} MB; JS heap ${fmt(r.memory.jsHeapMB.start)} → ${fmt(r.memory.jsHeapMB.end)} MB.`,
    `Long tasks during play: ${r.playLongTasks.count} (${r.playLongTasks.totalMs} ms).${r.playLongTasks.worstLoAF[0]?` Worst long frame ${Math.round(r.playLongTasks.worstLoAF[0].ms)} ms: ${r.playLongTasks.worstLoAF[0].scripts.map(s=>`${s.ms} ms ${s.invoker} ${s.source}`).join('; ')||'no script attribution'}.`:''}`);
   if(r.trace?.busyPercent)L.push(`Trace (${r.trace.tracedSeconds} s): ${Object.entries(r.trace.busyPercent).map(([k,v])=>`${k} busy ${v}%`).join(', ')}; frames presented ${r.trace.framesPresented}, dropped ${r.trace.framesDropped}.`);
   if(r.errors.length)L.push('',`Page errors: ${r.errors.map(e=>'`'+String(e).split('\n')[0].slice(0,160)+'`').join(', ')}`);
@@ -253,7 +258,7 @@ try{
 }
 const ok=results.filter(r=>!r.failed);
 await writeFile(join(out,'system.json'),JSON.stringify(system,null,1));
-await writeFile(join(out,'summary.json'),JSON.stringify({system,options:{seconds,traceSeconds,quality,uncapped,headless,window:[width,height]},results},null,1));
+await writeFile(join(out,'summary.json'),JSON.stringify({system,options:{seconds,traceSeconds,quality,uncapped,headless,rush,window:[width,height]},results},null,1));
 await writeFile(join(out,'summary.md'),markdown(ok,before)+results.filter(r=>r.failed).map(r=>`\n## ${r.key}: FAILED\n\n${r.failed}\n`).join(''));
 let zip=`${out}.zip`;
 try{execFileSync('zip',['-qr',zip,basename(out)],{cwd:dirname(out)});}
