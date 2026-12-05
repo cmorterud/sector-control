@@ -120,6 +120,7 @@ import { scarRubble } from "./terrain-relief";
 import { treeHasCrown } from "./vegetation";
 import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
+import { GroundScatterView } from "./scatter-render";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
 import { hillHeight,
   playArea,
@@ -393,6 +394,12 @@ export class Renderer implements CollisionWorld {
   private rainView?: RainView;
   // Distant soldiers drawn as instanced stand-ins.
   private distantSoldiers?: SoldierStandIns;
+  // Near-camera grass, stones, brass and litter (src/ground-scatter.ts).
+  private groundScatter?: GroundScatterView;
+  // Milliseconds a frame may spend placing scatter; the shader warm-up fills
+  // the whole ring at once.
+  private scatterBudget = 1.5;
+  groundScatterOn = true;
   private raining = false;
   private dryPonds?: pc.MeshInstance;
   private groundDecor: {
@@ -828,6 +835,8 @@ export class Renderer implements CollisionWorld {
     this.boardVisuals = [];
     this.rainView?.destroy();
     this.rainView = undefined;
+    this.groundScatter?.destroy();
+    this.groundScatter = undefined;
     this.mapRoot.destroy();
     this.dirtyWorldBatches?.clear();
     this.sceneryBatches?.clear();
@@ -1601,6 +1610,7 @@ export class Renderer implements CollisionWorld {
     if (change.wire?.length) this.buildWireBelts(change.at);
     // Overlapping blasts share one rebuild per patch; see flushTerrainWork.
     for (const key of change.patches) this.terrainWork.add(key);
+    this.groundScatter?.invalidate(change.patches);
     for (const changed of change.objects) {
       const object = this.map.destruction!.objects[changed.id];
       if (this.buildDestructible(object))
@@ -5100,7 +5110,8 @@ export class Renderer implements CollisionWorld {
     const position = this.camera.getPosition().clone(), rotation = this.camera.getRotation().clone();
     const projection = main.projection, orthoHeight = main.orthoHeight, nearClip = main.nearClip, fov = main.fov;
     this.reset(g);
-    this.draw(g, 1, 0, false);
+    this.scatterBudget = 60;
+    try { this.draw(g, 1, 0, false); } finally { this.scatterBudget = 1.5; }
     const device = this.app.graphicsDevice;
     const color = new pc.Texture(device, { width: 4, height: 4, format: pc.PIXELFORMAT_RGBA8, mipmaps: false });
     const target = new pc.RenderTarget({ colorBuffer: color, depth: true });
@@ -5821,6 +5832,7 @@ export class Renderer implements CollisionWorld {
       this.rainView.draw(this.camera.getPosition(), this.camera.right, this.camera.up, seconds, floodAt(g.tick + alpha - g.rainSince), rainIntensity(seconds), dt);
       battlePerformance.end("rain", rainStart);
     }
+    this.drawGroundScatter(overview);
     if (g.gas.clouds.length || this.gasView) (this.gasView ??= this.createGasView()).draw(g, alpha, this.camera.getPosition(), this.quality);
     if (this.map.night) this.drawNight(g, alpha);
     this.drawWeaponHeat(g, dt);
@@ -5838,6 +5850,34 @@ export class Renderer implements CollisionWorld {
     const effectStart = battlePerformance.begin();
     this.weaponFx?.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up);
     battlePerformance.end("weaponEffects", effectStart);
+  }
+  private drawGroundScatter(overview: boolean) {
+    if (!this.app.graphicsDevice || !this.groundScatterOn) return;
+    const start = battlePerformance.begin();
+    let view = this.groundScatter;
+    if (!view || view.map !== this.map || view.quality !== this.quality) {
+      view?.destroy();
+      view = this.groundScatter = new GroundScatterView(this.app, this.app.root, this.map, this.quality, this.scatterMaterial());
+    }
+    view.root.enabled = !overview;
+    if (!overview) {
+      const eye = this.camera.getPosition();
+      view.update(eye.x, eye.y, eye.z, this.scatterBudget);
+    }
+    battlePerformance.end("groundScatter", start);
+    battlePerformance.gauge("groundScatter", view.drawn());
+  }
+  private scatterMaterial() {
+    let m = this.materials.get("ground scatter");
+    if (!m) {
+      const material = new pc.StandardMaterial();
+      material.diffuseVertexColor = true;
+      material.gloss = 0.12;
+      material.cull = pc.CULLFACE_NONE;
+      material.update();
+      this.materials.set("ground scatter", (m = material));
+    }
+    return m;
   }
   // Hot light machine guns in other soldiers' hands shimmer and smoke too.
   private drawWeaponHeat(g: Game, dt: number) {
