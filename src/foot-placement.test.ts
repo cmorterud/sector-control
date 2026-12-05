@@ -1,6 +1,6 @@
 import {test,expect} from 'vitest';
 import * as pc from 'playcanvas';
-import {footCycle,footSupport,updateFootContact} from './foot-placement';
+import {footCycle,footSupport,updateFootContact,advanceStandTurn,strideDip} from './foot-placement';
 import {modelScene} from '../tools/model-scene';
 import {industrialMap,groundHeight,type MapDefinition} from './map';
 import {idle} from './simulation';
@@ -82,4 +82,84 @@ test('actual stance boots stay anchored across repeated forward, backward and si
    expect(held).toBeGreaterThan(10);
   }
  }finally{destroy();}
+});
+
+// Walks the real rig along a speed profile and measures how far each boot
+// moves while the gait says it is planted (slip), plus standing steps taken.
+type Leg={speed:number;heading:number;yaw:number;sprint?:boolean;crouch?:boolean};
+function walk(profile:Leg[],far:boolean){
+ const {r,p,destroy}=modelScene();
+ try{
+  r.map={...flat,width:400,depth:400};
+  if(far){p.id=5;r.people[5]=r.people[0];r.soldiers[5]=r.soldiers[0];}
+  const rig=r.soldiers[0],last:any[]=[];let x=0,z=0,slip=0,travel=0,steps=0;
+  profile.forEach((s,i)=>{
+   x+=Math.sin(s.heading)*s.speed/60;z-=Math.cos(s.heading)*s.speed/60;travel+=s.speed/60;
+   Object.assign(p,{yaw:s.yaw,crouched:!!s.crouch,command:{...idle(),sprint:!!s.sprint,crouch:!!s.crouch}});
+   r.people[0].setPosition(x,0,z);r.people[0].setEulerAngles(0,-s.yaw*180/Math.PI,0);r.camera.setPosition(x,1.6,z+(far?60:0));
+   r.animateSoldier(p,x,z,1/60,100+i/2);
+   for(let j=0;j<2;j++){
+    const c=rig.feet[j],a=rig.legs[j].ankle.getPosition().clone();
+    if(i>30&&c.stance&&last[j]?.stance)slip+=Math.hypot(a.x-last[j].a.x,a.z-last[j].a.z);
+    if(c.step!==undefined&&last[j]?.step===undefined)steps++;
+    last[j]={a,stance:c.stance,step:c.step};
+   }
+  });
+  return {slip,travel,steps,rig:{feet:rig.feet.map((f:any)=>({...f})),roll:rig.body.getLocalEulerAngles().z,hips:rig.hips.getLocalEulerAngles().y,feetActive:rig.feetActive}};
+ }finally{destroy();}
+}
+const frames=(n:number,f:(i:number)=>Leg)=>Array.from({length:n},(_,i)=>f(i));
+
+test.each([false,true])('planted boots hold still at every speed, strafing, crouched and backing (far=%s)',far=>{
+ for(const leg of [{speed:1,heading:0,yaw:0},{speed:2.25,heading:0,yaw:0,crouch:true},{speed:4.5,heading:0,yaw:0},{speed:7,heading:0,yaw:0,sprint:true},
+  {speed:4.5,heading:Math.PI/2,yaw:0},{speed:4.5,heading:Math.PI,yaw:0}]){
+  const run=walk(frames(240,()=>leg),far);
+  expect(run.rig.feetActive).toBe(!far);
+  // Under 1 cm of slip per metre walked (it was 13 cm near and over 1 m far).
+  expect(run.slip/run.travel).toBeLessThan(.01);
+ }
+ const accel=walk(frames(240,i=>({speed:Math.min(7,i/30),heading:0,yaw:0,sprint:i>120})),far);
+ expect(accel.slip/accel.travel).toBeLessThan(.01);
+});
+
+test('stopping takes at most one settle step per foot and leaves both boots under the hips',()=>{
+ const run=walk(frames(240,i=>({speed:i<120?4.5:4.5*.872**(i-120),heading:0,yaw:0})),false);
+ expect(run.steps).toBeGreaterThan(0);expect(run.steps).toBeLessThanOrEqual(2);
+ const [left,right]=run.rig.feet;
+ expect(Math.hypot(right.x-left.x,right.z-left.z)).toBeCloseTo(.29,1);
+ expect(left.stance&&right.stance).toBe(true);
+});
+
+test('small aim turns keep the boots planted; past 35 degrees the soldier steps round',()=>{
+ const small=walk(frames(120,i=>({speed:0,heading:0,yaw:i<30?0:.45})),false);
+ expect(small.steps).toBe(0);expect(small.rig.feet.every((f:any)=>Math.abs(f.yaw)<1e-6)).toBe(true);
+ expect(small.rig.hips).toBeCloseTo(.45*180/Math.PI,0);
+ const quarter=walk(frames(150,i=>({speed:0,heading:0,yaw:i<30?0:Math.min(1,(i-30)/20)*Math.PI/2})),false);
+ expect(quarter.steps).toBeGreaterThanOrEqual(2);expect(quarter.steps).toBeLessThanOrEqual(3);
+ for(const f of quarter.rig.feet)expect(f.yaw).toBeCloseTo(Math.PI/2,2);
+ // A flick round takes several steps, both boots turning the same way.
+ const flick=walk(frames(180,i=>({speed:0,heading:0,yaw:i<30?0:Math.PI})),false);
+ expect(flick.steps).toBeGreaterThanOrEqual(4);
+ for(const f of flick.rig.feet)expect(Math.abs(Math.cos(f.yaw)+1)).toBeLessThan(1e-3);
+});
+
+test('a sprinter banks into a turn and runs upright on the straight',()=>{
+ const straight=walk(frames(180,()=>({speed:7,heading:0,yaw:0,sprint:true})),false);
+ expect(Math.abs(straight.rig.roll)).toBeLessThan(.5);
+ // Heading increases clockwise (a right turn); the body rolls right (negative z).
+ const right=walk(frames(180,i=>({speed:7,heading:i/60,yaw:i/60,sprint:true})),false);
+ const left=walk(frames(180,i=>({speed:7,heading:-i/60,yaw:-i/60,sprint:true})),false);
+ expect(right.rig.roll).toBeLessThan(-6);expect(left.rig.roll).toBeGreaterThan(6);
+ expect(Math.abs(right.rig.roll)).toBeLessThanOrEqual(11.5);
+});
+
+test('stand turn holds the legs, then follows the aim and never twists past 60 degrees',()=>{
+ const s={legYaw:0,turning:false};
+ advanceStandTurn(s,.5,true,1/60);expect(s.legYaw).toBe(0);
+ advanceStandTurn(s,.7,true,1/60);expect(s.turning).toBe(true);expect(s.legYaw).toBeGreaterThan(0);
+ for(let i=0;i<60;i++)advanceStandTurn(s,.7,true,1/60);
+ expect(s.legYaw).toBeCloseTo(.7,1);expect(s.turning).toBe(false);
+ advanceStandTurn(s,.7+Math.PI*.9,true,1/60);expect(Math.abs(s.legYaw-(.7+Math.PI*.9))).toBeLessThanOrEqual(Math.PI/3+1e-9);
+ advanceStandTurn(s,2,false,1/60);expect(s.legYaw).toBe(2);
+ expect(strideDip(0,.8)).toBeCloseTo(.0005,3);expect(strideDip(.65,.8)).toBeGreaterThan(.06);
 });

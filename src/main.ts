@@ -1,3 +1,4 @@
+import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
@@ -1657,6 +1658,11 @@ try {
       yaw=heading;pitch=tilt;renderer.remember(game);advanceReview(6);
       return {x:p.x,z:p.z,y:p.y};
     },
+    // Drive one soldier by a script of the review tick (others stand idle and
+    // face where they are), to film gait and turns from the player's view.
+    drive:(id:number,script:(tick:number,soldier:Soldier)=>Partial<Command>)=>{
+      reviewManual=true;game.commandOverride=(_,q)=>q.id===id?{...idle(),yaw:q.yaw,...script(game.tick,q)}:{...idle(),yaw:q.yaw};
+    },
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
     trainingRoute:()=>({point:training && trainingCue(training,game)?.at,yaw}),
     advance:advanceReview,
@@ -1758,6 +1764,17 @@ try {
       yaw=p.yaw;pitch=p.pitch;p.command={...idle(),firstPerson:false};
       renderer.remember(game);advanceReview(2);
       return {flag:f.id,state:f.state,carrier:f.carrier};
+    },
+    // Debris: throw each kind a few metres in front of the player (first person,
+    // nobody moving), then let it land, to check colours and litter.
+    debris:(kinds:DebrisKind[]=["earth","chalk","sand","stone","brick","concrete","wood","leaf","metal"],count=12,distance=4)=>{
+      reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;
+      game.commandOverride=(_,q)=>({...idle(),yaw:q.yaw});
+      const p=game.localPlayer;Object.assign(p,{protectedUntil:Infinity});pitch=p.pitch=-0.35;yaw=p.yaw;
+      const x=p.x+Math.sin(p.yaw)*distance,z=p.z-Math.cos(p.yaw)*distance;
+      const result=renderer.reviewDebris({x,y:groundHeight(x,z,game.map)+1.2,z},kinds,count);
+      advanceReview(45);
+      return {...result,drawn:renderer.debrisDrawn};
     },
     survey:(firstPerson:boolean,detail?:string)=>{
       const poses:Record<string,[number,number,number,number]>={training:[0,66,0,47],industrial:[-18,3,0,0],trenches:[-10,-16,8,-8],"night-raid":[-10,-16,8,-8],verdun:[-10,-18,8,0],"spring-offensive":[-30,-4,0,0],gallipoli:[-80,0,-40,8],village:[-23,-30,0,-15],headland:[-35,-4,5,-9],"fort-vaux":[-6.4,5.6,5,-3]};

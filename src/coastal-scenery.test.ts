@@ -5,6 +5,7 @@ import {headlandMap} from "./headland-map";
 import {coastDistance,groundHeight,industrialMap} from "./map";
 import {Renderer} from "./rendering";
 import {runtimeMap} from "./destruction";
+import {DebrisField} from "./debris-field";
 
 it("builds deterministic finite low sea cliffs and feathered wash outside the playable edge",()=>{
   const before=JSON.stringify(headlandMap.boxes),geometry=coastalGeometry(headlandMap);
@@ -52,7 +53,7 @@ it("keeps coastal grass low, bounded, on land and away from entrances, roads and
 it("uses two merged coast meshes and shared grass buffers without adding colliders or per-clump updates",()=>{
   const device=new pc.NullGraphicsDevice(),root=new pc.Entity("coast test"),made:pc.Entity[]=[],solids:boolean[]=[];
   const r=Object.create(Renderer.prototype) as any;
-  Object.assign(r,{app:{root,graphicsDevice:device},map:runtimeMap(headlandMap),mapRoot:root,materials:new Map(),textures:new Map(),kitMeshes:new Map(),groundDecor:[],boardBatch:3,batchGroup:7,fallingTrees:[],fragments:[]});
+  Object.assign(r,{app:{root,graphicsDevice:device},map:runtimeMap(headlandMap),mapRoot:root,materials:new Map(),textures:new Map(),kitMeshes:new Map(),groundDecor:[],boardBatch:3,batchGroup:7,fallingTrees:[],debris:new DebrisField()});
   r.cube=(name:string,x:number,y:number,z:number,w:number,h:number,d:number,_tint:string,solid=false,parent=root)=>{
     const e=new pc.Entity(name);parent.addChild(e);e.setLocalPosition(x,y,z);e.setLocalScale(w,h,d);
     Object.assign(e,{render:{meshInstances:[],enabled:true}});made.push(e);solids.push(solid);return e;

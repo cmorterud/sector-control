@@ -6,6 +6,7 @@ import * as pc from "playcanvas";
 import { FxQuads } from "./fx-quads";
 import { drawFlameJet, flameVisual, type FlameJet } from "./flame-visual";
 import { drawFlashAtlas, drawSmokeAtlas, flashColor, flashFrames, flashLayers, hash, muzzleProfile, smokeFrames, type FlashLayer, type MuzzleProfile } from "./muzzle-blast";
+import { impactStyles, type ImpactMaterial } from "./impact-surface";
 import type { Event, V3 } from "./simulation";
 import type { WeaponKind } from "./weapons";
 
@@ -71,7 +72,7 @@ export class WeaponFx {
   private random = Math.random;
   private textures: pc.Texture[] = [];
   readonly root: pc.Entity;
-  stats = { shots: 0, peakParticles: 0, peakFlashQuads: 0 };
+  stats = { shots: 0, impacts: 0, peakParticles: 0, peakFlashQuads: 0 };
   constructor(
     private app: pc.AppBase,
     private ground: (x: number, z: number) => number,
@@ -177,6 +178,28 @@ export class WeaponFx {
     if (profile.dust) this.dust(s, profile, dir);
     if (profile.brass) this.eject(s, profile, dir);
     this.light(s.at, profile);
+  }
+  // A round striking a surface: a puff in the surface's own colour thrown
+  // back toward the shooter, and a spark off metal and concrete.
+  impact(at: V3, material: ImpactMaterial, toward: V3, seed: number) {
+    const style = impactStyles[material], back = unit(toward), r = (salt: number) => hash(seed, salt);
+    this.stats.impacts++;
+    const puffs = this.sparse ? Math.ceil(style.puffs / 2) : style.puffs;
+    for (let i = 0; i < puffs; i++) {
+      const push = style.speed * (0.6 + r(i * 7 + 1) * 0.8), shade = 0.9 + r(i * 7 + 2) * 0.2;
+      this.particle({
+        x: at.x + back.x * 0.06, y: at.y + back.y * 0.06, z: at.z + back.z * 0.06,
+        vx: back.x * push + (r(i * 7 + 3) - 0.5) * 0.8, vy: back.y * push + style.rise * (0.6 + r(i * 7 + 4) * 0.8), vz: back.z * push + (r(i * 7 + 5) - 0.5) * 0.8,
+        life: style.life * (0.75 + r(i * 7 + 6) * 0.5), size: style.size, grow: style.grow,
+        frame: smokeFrames.puff[(seed + i) % smokeFrames.puff.length], roll: r(i * 7 + 7) * Math.PI * 2, spin: r(i * 7 + 8) - 0.5,
+        r: style.color[0] * shade, g: style.color[1] * shade, b: style.color[2] * shade, alpha: style.alpha, drag: 2.6, lift: style.lift,
+      });
+    }
+    if (style.spark && r(90) < (material === "metal" ? 1 : 0.35)) {
+      if (this.flashes.length >= weaponFxLimits.flashes) this.flashes.shift();
+      const layer: FlashLayer = { kind: "glow", frame: flashFrames.spark, offset: 0, width: 0.24, height: 0.24, roll: r(91) * Math.PI * 2, warmth: 0.15, intensity: 1.3 };
+      this.flashes.push({ at: { ...at }, dir: back, layers: [layer], age: 0, life: 0.06, scale: 1, fresh: true });
+    }
   }
   flame(e: Extract<Event, { type: "flame" }>, near: boolean) {
     let jet = this.flames.get(e.actor);
