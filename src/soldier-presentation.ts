@@ -1,3 +1,4 @@
+import { deathPose, deathStyleTicks, type DeathStyle } from "./death-style";
 import { weaponDesign } from "./weapon-design";
 import { weaponProfile } from "./weapons";
 import type { Soldier } from "./simulation";
@@ -118,24 +119,6 @@ export function throwBody(p: Soldier, tick: number) {
 // the body drops and twists away from the hit. `hit` is the killing round's
 // direction in the soldier's own space (+z is backwards). Past `fallTicks`
 // a soldier too far away for a ragdoll keeps going down until it lies flat.
-export const deathFallRules = { fallTicks: 16, lieTicks: 14 };
-export function deathFall(age: number, hit: { x: number; z: number }) {
-  const t = clamp(age / deathFallRules.fallTicks), b = ease(t);
-  const lie = ease((age - deathFallRules.fallTicks) / deathFallRules.lieTicks);
-  const length = Math.hypot(hit.x, hit.z);
-  // No known shooter: slump forward.
-  const back = length > .1 ? hit.z / length : -.6, side = length > .1 ? hit.x / length : 0;
-  const pitchSign = back >= 0 ? 1 : -1;
-  return {
-    fallen: t >= 1, lying: lie >= 1,
-    drop: .42 * b + .3 * lie,
-    pitch: pitchSign * (10 + 25 * Math.abs(back)) * b + pitchSign * 50 * lie,
-    roll: -side * 18 * b,
-    twist: side * 22 * b,
-    slump: -14 * b * (1 - lie),
-    hip: 55 * b * (1 - lie) + 15 * lie,
-    knee: -100 * b * (1 - lie) - 20 * lie,
-    ankle: 45 * b * (1 - lie),
-    arm: b,
-  };
-}
+// Each death style (src/death-style.ts) has its own timing and shape.
+export const deathFallRules = { fallTicks: deathStyleTicks.fall.fall, lieTicks: deathStyleTicks.fall.lie };
+export const deathFall = (age: number, hit: { x: number; z: number }, style: DeathStyle = "fall") => deathPose(style, age, hit);

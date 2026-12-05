@@ -1,3 +1,5 @@
+import type { DamageKind } from "./combat-history";
+import type { HitZone } from "./weapon-stats";
 import { crownLevel } from "./vegetation";
 import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
@@ -76,6 +78,8 @@ import { calloutText } from "./squads";
 import { chargePromptReady, whistleNotice, whistleReadyIn } from "./charge";
 import { playChargeYell, playWhistle } from "./charge-audio";
 import { BattleAudio } from "./battle-audio";
+import { aircraftAt, aircraftDrone, type Aircraft } from "./sky-life";
+import { burnable, igniteFromChange } from "./timber-fire";
 import { smokeRules } from "./smoke";
 import { BattlefieldFeedback } from "./battlefield";
 import { weaponAim } from "./recoil";
@@ -259,6 +263,7 @@ const tacticalMap = new ArtilleryMap(
 let artilleryNotice = "",
   artilleryNoticeUntil = 0;
 let audio: BattleAudio | undefined;
+const skyPlanes: Aircraft[] = [];
 const battlefield = new BattlefieldFeedback((cue) => audio?.play(cue));
 let audioVolume = 0.65;
 let cameraReactions = true;
@@ -1726,6 +1731,10 @@ function frame(now: number) {
       audio?.muffle(battlefield.state(game.tick).muffle);
       if (game.map.fort) audio?.fortRoom(fortAcoustics(game.map.fort, p));
       if (game.rain && game.tick % 15 === 0) audio?.rain(true, rainIntensity(game.tick / 30));
+      if (game.tick % 3 === 0 && renderer.skyLifeOn) {
+        const drone = aircraftDrone(aircraftAt(game.map, game.tick / 30, skyPlanes), { x: p.x, y: p.y + eyeHeightOf(p), z: p.z });
+        audio?.aircraft(drone.level, drone.pitch);
+      }
       gasAudio.volume(audioVolume);
       gasAudio.update(game.localPlayer.hp > 0 && masked(game.localPlayer, game.tick));
       accumulator += dt;
@@ -1842,6 +1851,21 @@ try {
     drive:(id:number,script:(tick:number,soldier:Soldier)=>Partial<Command>)=>{
       reviewManual=true;game.commandOverride=(_,q)=>q.id===id?{...idle(),yaw:q.yaw,...script(game.tick,q)}:{...idle(),yaw:q.yaw};
     },
+    // Kill soldiers in place, each by a given cause (src/death-style.ts), to
+    // film the death styles: [id, kind, zone?, automatic?] per soldier.
+    // The killing round comes from the player.
+    deaths:(list:[number,string,string?,boolean?][])=>{
+      reviewManual=true;
+      for(const [id,kind,zone,automatic] of list){
+        const q=game.players[id];if(!q||q.hp<=0)continue;
+        const amount=q.hp;Object.assign(q,{hp:0,mode:"Respawn",respawnAt:game.tick+100000});
+        const weapon=game.localPlayer.weapon;if(automatic)game.localPlayer.weapon="machineGun";
+        handle({id:-1,tick:game.tick,type:"damage",actor:id,source:0,amount,kind:kind as DamageKind,...(zone?{zone:zone as HitZone}:{})});
+        game.localPlayer.weapon=weapon;
+        handle({id:-1,tick:game.tick,type:"death",actor:id});
+      }
+      return advanceReview(1);
+    },
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
     trainingRoute:()=>({point:training && trainingCue(training,game)?.at,yaw}),
     // Open the course debrief as if a timed run had just finished in `ticks`.
@@ -1957,6 +1981,25 @@ try {
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
     },
+    // Mud on every soldier's legs (0..1), and the match light at a moment of
+    // match time (the sun's climb, Ypres showers; undefined releases it).
+    // Set the nearest timber to the player alight (src/timber-fire.ts) and
+    // run the fire for `ticks`; reports the sites and the timber's state.
+    fire:(ticks=60,count=1)=>{
+      reviewManual=true;const p=game.localPlayer,objects=game.map.destruction?.objects??{};
+      const wood=Object.values(objects).filter(o=>burnable(o.original)&&o.stage<2).sort((a,b)=>Math.hypot(a.original.x-p.x,a.original.z-p.z)-Math.hypot(b.original.x-p.x,b.original.z-p.z)).slice(0,count);
+      igniteFromChange(game.fires,game.map,{kind:"flame",objects:wood.map(o=>({id:o.id,hp:o.hp,stage:o.stage}))} as never,game.tick);
+      advanceReview(ticks);
+      return {fires:game.fires.list.map(f=>({...f})),wood:wood.map(o=>({id:o.id,hp:o.hp,stage:o.stage,x:o.original.x,z:o.original.z,y:o.original.baseY??0}))};
+    },
+    mud:(level:number)=>{reviewManual=true;renderer.reviewMud(level);advanceReview(2);},
+    sun:(seconds?:number)=>{reviewManual=true;renderer.reviewMatchLight(seconds);advanceReview(1);const sun=renderer.reviewMatchLight(seconds,true);advanceReview(1);return sun;},
+    // Aircraft, crows and rats (src/sky-life.ts) at a moment of match time,
+    // optionally with a burst at `blast` to put the crows up.
+    skyLife:(seconds:number,blast?:{x:number;y:number;z:number})=>{
+      reviewManual=true;const placed=renderer.reviewSkyLife(seconds,blast);advanceReview(2);
+      return {...placed,planes:aircraftAt(game.map,seconds),stats:renderer.skyLifeStats};
+    },
     // Torn crowns: a pinpoint blast in each of the nearest crowned trees takes
     // them past crownThinAt but not to a snapped trunk, so they shed and thin.
     crowns:(count=8,damage=50)=>{
@@ -2001,6 +2044,19 @@ try {
       const parts=chosen.parts.map(id=>game.map.destruction!.objects[id]?.original).filter(b=>!!b);
       const at={x:parts.reduce((n,b)=>n+b.x,0)/parts.length,z:parts.reduce((n,b)=>n+b.z,0)/parts.length};
       return {building:target.id,wing:chosen.id,at,failing:Object.keys(game.map.destruction?.failing??{}).length};
+    },
+    // Blow `count` ground-floor outer walls (not bearing ones) out of a kit
+    // building with pinpoint blasts, so daylight comes in (polish D8);
+    // returns the building's centre and floor height to look from.
+    breach:(building?:string,count=3,stage:1|2=2)=>{
+      reviewManual=true;
+      const target=game.map.buildings?.find(b=>b.kit&&(building===undefined||b.id===building));
+      if(!target?.kit)throw Error("No kit building on this operation");
+      const pin={...artilleryExplosionProfile,damage:0,structuralDamage:stage===2?300:30,structuralRadius:0.05,craterRadius:0,craterDepth:0,terrainReach:0};
+      const walls=Object.values(game.map.destruction!.objects).filter(o=>o.stage<stage&&o.original.architecture?.building===target.id&&o.original.architecture.part==="wall"&&o.original.architecture.exterior!==undefined&&o.original.architecture.level===0&&!o.original.architecture.bearing&&!target.kit!.wings.some(w=>w.bearing.includes(o.id))).slice(0,count);
+      for(const o of walls){const b=o.original;game.explode({x:b.x,y:(b.baseY??0)+b.h/2,z:b.z},-1,null,pin);}
+      advanceReview(45);
+      return {building:target.id,relit:renderer.roomRelights,x:target.x,z:target.z,y:target.baseY,w:target.w,d:target.d,walls:walls.map(o=>({id:o.id,stage:o.stage,x:o.original.x,z:o.original.z}))};
     },
     survey:(firstPerson:boolean,detail?:string)=>{
       const poses:Record<string,[number,number,number,number]>={training:[0,66,0,47],industrial:[-18,3,0,0],trenches:[-10,-16,8,-8],"night-raid":[-10,-16,8,-8],verdun:[-10,-18,8,0],"spring-offensive":[-30,-4,0,0],gallipoli:[-80,0,-40,8],village:[-23,-30,0,-15],headland:[-35,-4,5,-9],"fort-vaux":[-6.4,5.6,5,-3]};
@@ -2190,6 +2246,15 @@ try {
   if (activeQuality() !== builtQuality) renderer.setQuality(activeQuality());
   // ?scatter=0 leaves out the near-camera ground scatter, for before/after looks and frame times.
   if (params.get("scatter") === "0") renderer.groundScatterOn = false;
+  if (params.get("skyLife") === "0") renderer.skyLifeOn = false;
+  // Crows put up by a shell or a man: a burst of caws from the flock.
+  renderer.onCrowFlush = (at) => {
+    if (!started || !audio) return;
+    const p = game.localPlayer, distance = Math.hypot(at.x - p.x, at.y - p.y, at.z - p.z);
+    if (distance > 160) return;
+    for (let k = 0; k < 3; k++)
+      audio.play({ kind: "crow", at, volume: 0.08 - k * 0.015, distance, seed: game.tick + k * 17, delay: k * 0.28 + (game.tick % 7) * 0.02 });
+  };
   // The co-op smoke check runs two clients on a software GPU. Keep the normal
   // input, network and HUD frame loop, with GPU submission covered by render review.
   if (coopSmoke) renderer.app.autoRender = false;

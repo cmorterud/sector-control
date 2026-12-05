@@ -1,0 +1,184 @@
+import type { HitZone } from "./weapon-stats";
+
+// How a soldier goes down, picked from what killed him (polish A2 PR 2).
+// Presentation only: the simulation has already decided he is dead, and the
+// ragdoll still takes over once the fall has played. No gore: the styles
+// differ only in how the body moves.
+//
+//   fall     the default: knees give and the body drops away from the round
+//   crumple  a head hit: everything lets go at once and he drops in place
+//   spin     a machine-gun burst or several rounds at once: turned by the hits
+//   thrown   a shell or grenade: lifted off his feet and thrown back
+//   sag      gas, fire, or a wounded man finished slowly: to his knees, then over
+export type DeathStyle = "fall" | "crumple" | "spin" | "thrown" | "sag";
+
+// What the renderer saw of the last hits on this soldier before he died.
+export type DeathCause = {
+  kind?: string;
+  zone?: HitZone;
+  // The killing weapon is an automatic (a machine gun or flamethrower burst).
+  automatic?: boolean;
+  // Rounds that struck him in the last half second, the killing one included.
+  recentHits?: number;
+  // Health he had before the killing hit, and its damage.
+  hpBefore?: number;
+  amount?: number;
+};
+
+export const deathStyleRules = {
+  // A finishing hit this small on a man already this hurt is a slow death.
+  slowHp: 35,
+  slowAmount: 20,
+  // Rounds inside the burst window that make a spin.
+  burstHits: 2,
+  burstTicks: 15,
+};
+
+export function deathStyle(cause: DeathCause | undefined): DeathStyle {
+  if (!cause) return "fall";
+  switch (cause.kind) {
+    case "grenade":
+    case "artillery":
+      return "thrown";
+    case "gas":
+    case "burn":
+    case "flame":
+    case "bleed":
+      return "sag";
+    case "collapse":
+    case "fall":
+      return "crumple";
+  }
+  if (cause.zone === "head") return "crumple";
+  if (cause.automatic || (cause.recentHits ?? 1) >= deathStyleRules.burstHits) return "spin";
+  if ((cause.hpBefore ?? 100) <= deathStyleRules.slowHp && (cause.amount ?? 100) <= deathStyleRules.slowAmount) return "sag";
+  return "fall";
+}
+
+// Ticks until the ragdoll may take over (fall) and, for a body beyond
+// ragdoll range, the further ticks until it lies flat (lie).
+export const deathStyleTicks: Record<DeathStyle, { fall: number; lie: number }> = {
+  fall: { fall: 16, lie: 14 },
+  crumple: { fall: 12, lie: 12 },
+  spin: { fall: 20, lie: 14 },
+  thrown: { fall: 9, lie: 10 },
+  sag: { fall: 34, lie: 18 },
+};
+
+export type DeathPose = {
+  fallen: boolean;
+  lying: boolean;
+  // Body (pelvis) offsets: metres down, metres along the soldier's own +z
+  // (backwards), and degrees: pitch (+ is back), roll, yaw (turn about up).
+  drop: number;
+  back: number;
+  pitch: number;
+  roll: number;
+  yaw: number;
+  // Upper body twist and slump (degrees), leg joints (degrees), and how far
+  // the arms have let go of the aim (0..1).
+  twist: number;
+  slump: number;
+  hip: number;
+  knee: number;
+  ankle: number;
+  arm: number;
+};
+
+const clamp = (v: number) => Math.max(0, Math.min(1, v));
+const ease = (v: number) => {
+  v = clamp(v);
+  return v * v * (3 - 2 * v);
+};
+
+// `hit` is the killing round's direction in the soldier's own space (+z is
+// backwards, away from a shooter in front). Without one the body slumps forward.
+export function deathPose(style: DeathStyle, age: number, hit: { x: number; z: number }): DeathPose {
+  const ticks = deathStyleTicks[style];
+  const t = clamp(age / ticks.fall), b = ease(t);
+  const lie = ease((age - ticks.fall) / ticks.lie);
+  const length = Math.hypot(hit.x, hit.z);
+  const back = length > .1 ? hit.z / length : -.6, side = length > .1 ? hit.x / length : 0;
+  const pitchSign = back >= 0 ? 1 : -1;
+  const sideSign = side >= 0 ? 1 : -1;
+  const base = { fallen: t >= 1, lying: lie >= 1 };
+  switch (style) {
+    case "crumple":
+      // Straight down onto the knees and folded, then over on the face.
+      return {
+        ...base,
+        drop: .58 * b + .2 * lie, back: 0,
+        pitch: -12 * b - 66 * lie, roll: -side * 6 * b, yaw: 0,
+        twist: side * 8 * b, slump: -30 * b * (1 - lie),
+        hip: 80 * b * (1 - lie) + 10 * lie, knee: -135 * b * (1 - lie) - 10 * lie,
+        ankle: 55 * b * (1 - lie), arm: ease(t * 2.5),
+      };
+    case "spin": {
+      // The burst turns him toward the struck side as the knees give.
+      const turn = ease(t / .7);
+      return {
+        ...base,
+        drop: .36 * b + .36 * lie, back: .12 * back * b,
+        pitch: pitchSign * (6 + 14 * Math.abs(back)) * b + pitchSign * 56 * lie,
+        roll: -sideSign * 14 * b, yaw: sideSign * 115 * turn,
+        twist: sideSign * 30 * turn * (1 - lie), slump: -10 * b * (1 - lie),
+        hip: 45 * b * (1 - lie) + 12 * lie, knee: -80 * b * (1 - lie) - 15 * lie,
+        ankle: 35 * b * (1 - lie), arm: ease(t * 1.6),
+      };
+    }
+    case "thrown": {
+      // Off the feet: a short rise and a fast backward throw away from the burst.
+      const rise = Math.sin(Math.PI * clamp(t / .8));
+      return {
+        ...base,
+        drop: -.16 * rise + .62 * b + .1 * lie, back: (.75 * b + .2 * lie) * pitchSign,
+        pitch: pitchSign * (62 * b + 26 * lie), roll: -side * 10 * b, yaw: 0,
+        twist: side * 14 * b, slump: 10 * b * (1 - lie),
+        hip: -10 * b + 20 * b * (1 - lie), knee: -25 * b * (1 - lie),
+        ankle: 10 * b, arm: ease(t * 3),
+      };
+    }
+    case "sag": {
+      // To the knees first, upright and doubled over, then forward onto the face.
+      const kneel = ease(t / .55), over = ease((t - .55) / .45);
+      return {
+        ...base,
+        drop: .44 * kneel + .22 * over + .14 * lie, back: 0,
+        pitch: -8 * kneel - 42 * over - 34 * lie, roll: 0, yaw: 0,
+        twist: side * 6 * kneel, slump: -26 * kneel * (1 - lie),
+        hip: (12 * kneel + 50 * over) * (1 - lie) + 8 * lie, knee: (-105 * kneel - 20 * over) * (1 - lie) - 10 * lie,
+        ankle: 40 * kneel * (1 - lie), arm: ease(t * 1.2),
+      };
+    }
+    default:
+      return {
+        ...base,
+        drop: .42 * b + .3 * lie, back: 0,
+        pitch: pitchSign * (10 + 25 * Math.abs(back)) * b + pitchSign * 50 * lie,
+        roll: -side * 18 * b, yaw: 0,
+        twist: side * 22 * b,
+        slump: -14 * b * (1 - lie),
+        hip: 55 * b * (1 - lie) + 15 * lie,
+        knee: -100 * b * (1 - lie) - 20 * lie,
+        ankle: 45 * b * (1 - lie),
+        arm: b,
+      };
+  }
+}
+
+// How hard the ragdoll is shoved when it takes over: a thrown body keeps
+// flying, a spun one keeps turning (a sideways push), a crumpled or sagging
+// one has little left to give.
+export function deathImpulse(style: DeathStyle, impulse: { x: number; y: number; z: number }, yaw: number) {
+  const right = { x: Math.cos(yaw), z: Math.sin(yaw) };
+  switch (style) {
+    case "thrown": return { x: impulse.x * 1.6, y: Math.max(impulse.y, 0) + 3, z: impulse.z * 1.6 };
+    case "spin": {
+      const across = impulse.x * right.x + impulse.z * right.z >= 0 ? 1 : -1;
+      return { x: impulse.x * .8 + right.x * across * 3, y: impulse.y, z: impulse.z * .8 + right.z * across * 3 };
+    }
+    case "crumple": return { x: impulse.x * .25, y: impulse.y, z: impulse.z * .25 };
+    case "sag": return { x: impulse.x * .2, y: impulse.y, z: impulse.z * .2 };
+    default: return impulse;
+  }
+}
