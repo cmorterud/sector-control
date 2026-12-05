@@ -1483,7 +1483,7 @@ export class Game {
         p.command = input ?? { ...idle(), yaw: p.yaw, pitch: p.pitch, crouch: p.crouched, firstPerson: p.command.firstPerson };
       } else if (this.commandOverride) p.command = this.commandOverride(this, p);
       else if (this.botThinkStride > 1 && (this.tick + p.id) % this.botThinkStride !== 0 && this.botThought.get(p.id) === this.tick - 1)
-        p.command = carryCommand(p.command, p.path.length > 0 && dist(p, p.path[0]) > 0.6);
+        p.command = carryCommand(p.command, !(p.path.length === 1 && dist(p, p.path[0]) <= 0.6));
       else { p.command = botCommand(this, p); this.botThought.set(p.id, this.tick); }
       const c = p.command;
       // No sights to the eye through a gas mask's eyepieces. A tank's main
@@ -2981,7 +2981,7 @@ export const largeBattleTeamSize = 48;
 export function carryCommand(c: Command, keepMoving = true): Command {
   const {artillery: _a, flare: _f, gasStrike: _g, grenade: _gr, smoke: _s, interact: _i, deployGun: _d, packGun: _p,
     redeploy: _r, gasMask: _m, whistle: _w, equip: _e, loadout: _l, throwSpeed: _t, ...kept} = c;
-  // Near a waypoint or with no route left, stand rather than step past it.
+  // Arriving at the last point of its route, stand rather than step past it.
   return keepMoving ? { ...kept, grenade: false } : { ...kept, grenade: false, x: 0, z: 0, sprint: false };
 }
 export function botCommand(g: Game, p: Soldier): Command {
