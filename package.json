@@ -13,6 +13,7 @@
     "test:pages": "node --test tools/pages-preview.test.mjs tools/visual-comparison.test.mjs tools/coverage-badge.test.mjs tools/build-env.test.mjs",
     "coverage": "vitest run --coverage",
     "test:coop-browser": "node tools/coop-browser.mjs",
+    "media": "node tools/readme-media.mjs",
     "dev:coop": "wrangler dev --local --config worker/wrangler.jsonc --ip 127.0.0.1 --port 8787",
     "check:coop": "tsc --noEmit -p worker/tsconfig.json"
   },

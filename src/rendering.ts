@@ -285,6 +285,9 @@ export class Renderer implements CollisionWorld {
   private fpMuzzle?: { at: V3; dir: V3 };
   private heatGlowMaterial?: pc.StandardMaterial;
   deathView:DeathView|null=null;
+  // README set pieces (tools/readme-media.mjs): a free camera, in world
+  // metres, that replaces the player's view; the first-person rig is hidden.
+  filmCamera:{x:number;y:number;z:number;tx:number;ty:number;tz:number;fov:number}|null=null;
   // A living teammate the camera follows once the player is out of reinforcements.
   spectating:number|null=null;
   private boardBatch = -1;
@@ -5957,6 +5960,15 @@ export class Renderer implements CollisionWorld {
     this.drawFirstPerson(visualWeapon(p,g.tick-1+alpha), g.tick - 1 + alpha, dt, gestureFor(p, g.tick - 1 + alpha));
     if (this.firstPersonRig && ((scoped(p) && sighted(p,g.tick,true)) || periscopeRaised(p))) this.firstPersonRig.root.enabled = false;
     if (this.firstPersonRig && (overview || gun || crewed)) this.firstPersonRig.root.enabled = false;
+    const film = overview ? null : this.filmCamera;
+    if (film) {
+      this.camera.camera!.projection = pc.PROJECTION_PERSPECTIVE;
+      this.camera.setPosition(film.x, film.y, film.z);
+      this.camera.lookAt(film.tx, film.ty, film.tz);
+      this.camera.camera!.fov = film.fov;
+      this.camera.camera!.nearClip = 0.08;
+      if (this.firstPersonRig) this.firstPersonRig.root.enabled = false;
+    }
     if (firstPerson) this.people[this.localPlayerId].setLocalScale(pc.Vec3.ZERO);
     this.drawProjectiles(g, alpha);
     this.drawGrenades(g, alpha);

@@ -33,6 +33,22 @@ node tools/map-previews.mjs dist public/previews
 
 Each map opens at `quality=high` with the fixed opening seed, runs a short battle and is captured in third person with the HUD hidden, at 1280×720 downscaled to a 640×360 JPEG. Name maps after the output folder to render only those, for example `node tools/map-previews.mjs dist public/previews verdun village`. The per-map camera and timing live in `previewShots` at the top of the script. It runs under SwiftShader, which is slow (about a minute a map); `CHROME_PATH` can point at a Chrome with a GPU.
 
+## README media
+
+The README's hero GIF and set pieces in `docs/media/` are filmed from seeded battles by `tools/readme-media.mjs`. Each set piece in `tools/readme-set-pieces.mjs` names a map, a seed, how long to run before filming, optional setup through `sectorRenderReview` hooks (a fire mission, a collapse, a flare, the flood), and a camera for `sectorRenderReview.film()`, which replaces the player's view with a free camera and runs the battle a fixed number of ticks between frames. Frames come straight from the canvas, so the HUD never shows, and the result does not depend on how fast the GPU is. ffmpeg turns the frames into a GIF with one palette per piece.
+
+```sh
+npm run build -- --base /sector-control/
+npm run media                         # every set piece into docs/media
+npm run media -- collapse flares      # only these
+npm run media -- --keyframes=5 rain   # five frames as PNGs in playtest-artifacts/readme-media, to frame a shot
+npm run media -- --gpu                # use this machine's GPU instead of SwiftShader
+```
+
+Under SwiftShader a 640×360 frame takes about three seconds, so a piece takes three to five minutes. Keep cameras still where you can: a GIF stores only the pixels that change, so a moving camera costs two to three times the bytes. The script warns when a GIF passes its budget (3.5 MB by default).
+
+**README media** in Actions runs the same script, one job per set piece, on demand (name pieces to render only those) and whenever a release is published. It commits changed files to a `readme-media/<run>` branch and opens a pull request. Creating that pull request needs **Settings › Actions › General › Allow GitHub Actions to create and approve pull requests**; without it the run pushes the branch and links it in its summary. Pull requests opened by the workflow's token don't start the CI workflow, so close and reopen one, or push to it, if checks are wanted.
+
 ## Nightly and on-demand audits
 
 **Battlefield audits** runs on `main` nightly at 08:23 UTC. Use **Run workflow** in Actions for an on-demand run. The `audit-ai`, `audit-maps` and `audit-performance` artifacts contain JSON reports and any failure logs. They cover squad behavior and reactions, objective routes and structural collapse, and CPU timings for simulated battles, terrain updates and scenery rebuilds. The audit groups are independent of the PR gate, and their reported timings are diagnostic without a timing threshold. Run a group locally after `npm ci` with `node tools/run-battlefield-audits.mjs ai`, `maps` or `performance` as the last argument.
