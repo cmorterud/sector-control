@@ -1,7 +1,6 @@
 import { expect, it } from "vitest";
 import {
   Entity,
-  StandardMaterial,
   calculateNormals,
   calculateTangents,
 } from "playcanvas";
@@ -10,7 +9,6 @@ import {
   surfacePixels,
   dustPixels,
   overcastPixels,
-  maxBlastClouds,
 } from "./battlefield-look";
 import { terrainGeometry } from "./terrain-geometry";
 import { runtimeMap } from "./destruction";
@@ -92,48 +90,14 @@ it("gives ground and vertical trench faces finite texture coordinates/tangents a
     before.positions,
   );
 });
-it("keeps dust cards facing the camera at any roll, caps overlapping blasts and releases expired effects", () => {
-  type Harness = {
-    app: { root: Entity };
-    camera: Entity;
-    blasts: unknown[];
-    blastSequence: number;
-    joint(name: string, parent: Entity): Entity;
-    dustMaterial(): StandardMaterial;
-    blastEffect(
-      at: { x: number; y: number; z: number },
-      radius: number,
-      power?: number,
-    ): void;
-    drawBlasts(dt: number): void;
-    faceCamera(e: Entity, roll: number): void;
-  };
+it("keeps dust cards facing the camera at any roll", () => {
+  type Harness = { camera: Entity; faceCamera(e: Entity, roll: number): void };
   const r = Object.create(Renderer.prototype) as Harness;
-  r.app = { root: new Entity("test") };
   r.camera = new Entity("camera");
   r.camera.setEulerAngles(-20, 47, 0);
-  r.blasts = [];
-  r.blastSequence = 0;
-  r.dustMaterial = () => new StandardMaterial();
-  r.joint = (name, parent) => {
-    const e = new Entity(name);
-    e.addComponent = () => null as never;
-    parent.addChild(e);
-    return e;
-  };
   const card = new Entity("card");
   for (const roll of [0, 37, 90, 180, 270]) {
     r.faceCamera(card, roll);
     expect(Math.abs(card.up.dot(r.camera.forward))).toBeCloseTo(1, 5);
   }
-  for (let i = 0; i < 25; i++) r.blastEffect({ x: 0, y: 0, z: 0 }, 12, 1.7);
-  expect(r.blasts).toHaveLength(maxBlastClouds);
-  expect(r.app.root.children).toHaveLength(maxBlastClouds);
-  r.drawBlasts(0.7);
-  expect(
-    r.app.root.children.every((e) => Number.isFinite(e.getPosition().length())),
-  ).toBe(true);
-  r.drawBlasts(10);
-  expect(r.blasts).toHaveLength(0);
-  expect(r.app.root.children).toHaveLength(0);
 });

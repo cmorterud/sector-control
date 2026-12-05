@@ -82,7 +82,6 @@ import {
   lookNoise,
   surfacePixels,
   dustPixels,
-  maxBlastClouds,
   type SurfaceKind,
 } from "./battlefield-look";
 import { blastPlume } from "./blast-plume";
@@ -105,8 +104,9 @@ import { duckboards, intactBoard } from "./battlefield";
 import { crouchRules } from "./crouch";
 import { weaponAim, recoilPulse, recoilFeel, feelFor, recoilBuzz } from "./recoil";
 import { WeaponFx } from "./weapon-fx";
+import { BattleFx, blastKind, earthTint, type BlastKind } from "./battle-fx";
 import { BatteryView } from "./battery-render";
-import { tankGunMuzzle, tracerRound } from "./muzzle-blast";
+import { tankGunMuzzle, tracerEvery, tracerRound } from "./muzzle-blast";
 import { heatRules } from "./weapon-heat";
 import { firstPersonView, sighted, sightHeight, scopeFov, viewWeaponPosition, weaponPullback, barrelEnd, viewDirection } from "./player-view";
 import { smokeRules, smokeDensity } from "./smoke";
@@ -295,6 +295,8 @@ export class Renderer implements CollisionWorld {
   cameraReaction = { pitch: 0, yaw: 0, roll: 0 };
   // Muzzle blast, smoke, heat and brass (src/weapon-fx.ts), rebuilt with the map's look.
   private weaponFx?: WeaponFx;
+  private battleFxView?: BattleFx;
+  private battleFxKey = "";
   private weaponFxKey = "";
   private frameDt = 1 / 60;
   private fpMuzzle?: { at: V3; dir: V3 };
@@ -418,17 +420,6 @@ export class Renderer implements CollisionWorld {
     { root: pc.Entity; material: pc.StandardMaterial }
   >();
   private previousShells = new Map<number, V3>();
-  private blasts: {
-    root: pc.Entity;
-    age: number;
-    radius: number;
-    power: number;
-    seed: number;
-    flash: pc.Entity;
-    wave: pc.Entity;
-    smoke: pc.Entity[];
-    materials: pc.StandardMaterial[];
-  }[] = [];
   private mapRoot!: pc.Entity;
   // Built the first time a gas shell cloud is drawn.
   private gasView?: GasView;
@@ -5340,13 +5331,9 @@ export class Renderer implements CollisionWorld {
     this.blastSequence = 0;
     this.cameraReaction = { pitch: 0, yaw: 0, roll: 0 };
     this.weaponFx?.clear();
+    this.battleFxView?.core.clear();
     this.deathView=null;
     this.previousGrenades.clear();
-    for (const blast of this.blasts) {
-      blast.root.destroy();
-      for (const material of blast.materials) material.destroy();
-    }
-    this.blasts = [];
     for (const smoke of this.smokeVolumes.values()) {
       smoke.root.destroy();
       smoke.material.destroy();
@@ -5819,6 +5806,9 @@ export class Renderer implements CollisionWorld {
       const speed = Math.hypot(bomb.vx, bomb.vy, bomb.vz) || 1;
       entity.lookAt(bomb.x + bomb.vx / speed, bomb.y + bomb.vy / speed, bomb.z + bomb.vz / speed);
       entity.rotateLocal(-90, 0, 0);
+      // A fuse sputtering after dark, a faint wisp by day.
+      const tail = entity.getPosition();
+      this.battle().core.trail({ x: tail.x - bomb.vx / speed * 0.2, y: tail.y - bomb.vy / speed * 0.2, z: tail.z - bomb.vz / speed * 0.2 }, bomb.id * 31 + g.tick * 7 + alpha);
     }
   }
 
@@ -6163,6 +6153,14 @@ export class Renderer implements CollisionWorld {
         this.camera.rotateLocal(0, 0, kick * feel.roll * buzz);
       }
     }
+    // A near blast shakes the eye: a jolt of position and roll only, so the
+    // centre of a first-person sight stays on the simulation's aim line.
+    const tremor = overview || this.reviewCamera ? 0 : this.battleFxView?.core.tremor(pos) ?? 0;
+    if (tremor > 0.01) {
+      const t = (g.tick + alpha) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
+      this.camera.translateLocal(n(1) * tremor * 0.09, n(2) * tremor * 0.12, n(3) * tremor * 0.05);
+      this.camera.rotateLocal(0, 0, n(4) * tremor * 1.6);
+    }
     this.camera.camera!.projection = pc.PROJECTION_PERSPECTIVE;
     this.camera.camera!.fov += ((crewed?65:p.hp<=0?70-15*(deathView?.zoom??0):70+((!gun && scoped(p)?scopeFov:!gun && periscopeRaised(p)?periscopeRules.fov:50)-70)*(gun ? Number(p.command.aim) : aimBlend(p,g.tick-1+alpha))) - this.camera.camera!.fov) * (1 - Math.exp(-16 * dt));
     this.camera.camera!.nearClip = firstPerson ? 0.04 : 0.08;
@@ -6190,7 +6188,6 @@ export class Renderer implements CollisionWorld {
     this.drawGrenades(g, alpha);
     this.drawArtillery(g, alpha);
     this.drawSmoke(g, alpha);
-    this.drawBlasts(dt);
     this.drawEnvironmentEffects(dt);
     if (this.map.destruction?.failing || this.kitCollapseView) {
       const collapseStart = battlePerformance.begin();
@@ -6221,6 +6218,10 @@ export class Renderer implements CollisionWorld {
     });
     const effectStart = battlePerformance.begin();
     this.weaponFx?.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up);
+    if (this.battleFxView) {
+      const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength);
+      this.battleFxView.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up, { x: wind.dir.x * pace, z: wind.dir.z * pace });
+    }
     battlePerformance.end("weaponEffects", effectStart);
   }
   private drawGroundScatter(overview: boolean) {
@@ -6438,118 +6439,25 @@ export class Renderer implements CollisionWorld {
         entity.destroy();
         this.shells.delete(id);
       }
+    // Shells in flight: a dark body and a faint hot streak, from the pool.
     for (const shell of g.artillery.shells) {
-      let root = this.shells.get(shell.id);
-      if (!root) {
-        root = this.shellModel(this.joint("incoming artillery shell", this.app.root));
-        this.shells.set(shell.id, root);
-      }
       const previous = this.previousShells.get(shell.id) ?? shell;
       const x = previous.x + (shell.x - previous.x) * alpha,
         y = previous.y + (shell.y - previous.y) * alpha,
         z = previous.z + (shell.z - previous.z) * alpha;
-      root.setPosition(x, y, z);
-      root.lookAt(x + shell.vx, y + shell.vy, z + shell.vz);
+      const speed = Math.hypot(shell.vx, shell.vy, shell.vz) || 1;
+      this.battle().core.streaks.push({ x, y, z, dx: shell.vx / speed, dy: shell.vy / speed, dz: shell.vz / speed, length: 3, kind: "shell" });
     }
   }
-  private blastEffect(at: V3, radius: number, power = 1, scale = 1) {
-    if (this.blasts.length >= maxBlastClouds) {
-      const oldest = this.blasts.shift()!;
-      oldest.root.destroy();
-      for (const m of oldest.materials) m.destroy();
-    }
-    const root = this.joint("explosion dust", this.app.root);
-    root.setPosition(at.x, at.y, at.z);
-    root.setLocalScale(scale, scale, scale);
-    const material = (hex: string, emissive = false) => {
-      const m = new pc.StandardMaterial();
-      m.diffuse = color(hex);
-      m.opacity = 0.7;
-      m.blendType = pc.BLEND_NORMAL;
-      m.depthWrite = false;
-      if (emissive) {
-        m.emissive = color(hex);
-        m.useLighting = false;
-      }
-      m.update();
-      return m;
-    };
-    const materials = [
-      material("#ffc46a", true),
-      material("#c9ad79", true),
-      this.dustMaterial("#776d5e"),
-      this.dustMaterial("#9a9387"),
-    ];
-    const particle = (
-      name: string,
-      type: "sphere" | "cylinder" | "plane",
-      m: pc.StandardMaterial,
-    ) => {
-      const e = this.joint(name, root);
-      e.addComponent("render", {
-        type,
-        material: m,
-        castShadows: false,
-        receiveShadows: false,
-      });
-      return e;
-    };
-    const flash = particle("blast flash", "sphere", materials[0]);
-    const wave = particle("blast radius", "cylinder", materials[1]);
-    const smoke = Array.from({ length: 14 }, (_, i) => {
-      const e = particle("blast dust", "plane", materials[i < 3 ? 2 : 3]);
-      const angle = (i / 9) * Math.PI * 2;
-      e.setLocalPosition(Math.sin(angle) * 0.3, 0.1, Math.cos(angle) * 0.3);
-      return e;
-    });
-    this.blasts.push({
-      root,
-      age: 0,
-      radius,
-      power,
-      seed: ++this.blastSequence,
-      flash,
-      wave,
-      smoke,
-      materials,
-    });
-    this.drawBlasts(0);
-  }
-  private drawBlasts(dt: number) {
-    // Shell dust drifts downwind at the wind's pace, never quite still.
-    const wind = this.wind, pace = 0.1 + 0.9 * driftSpeed(wind.strength) * 0.5;
-    const drift = { x: wind.dir.x * pace, z: wind.dir.z * pace };
-    this.blasts = this.blasts.filter((blast) => {
-      blast.age += dt;
-      const t = blast.age;
-      const life = 4.5 * blast.power;
-      if (t >= life) {
-        blast.root.destroy();
-        for (const material of blast.materials) material.destroy();
-        return false;
-      }
-      blast.flash.enabled = t < 0.13;
-      const flashSize = (0.4 + t * 12) * blast.power;
-      blast.flash.setLocalScale(flashSize, flashSize, flashSize);
-      blast.materials[0].opacity = Math.max(0, 0.95 * (1 - t / 0.13));
-      blast.wave.enabled = t < 0.3;
-      const diameter = blast.radius * 2 * Math.min(1, t / 0.4);
-      blast.wave.setLocalPosition(0, 0.04, 0);
-      blast.wave.setLocalScale(diameter, 0.035, diameter);
-      blast.materials[1].opacity = Math.max(0, 0.08 * (1 - t / 0.3));
-      blast.materials[2].opacity =
-        Math.min(1.15, t * 12) * Math.max(0, 1 - t / 2.1);
-      blast.materials[3].opacity =
-        Math.min(0.95, t * 5) * (1 - t / life) ** 1.3;
-      for (let i = 0; i < blast.smoke.length; i++) {
-        const plume = blastPlume(t, i, blast.power, blast.seed, drift);
-        blast.smoke[i].setLocalPosition(plume.x, plume.y, plume.z);
-        this.faceCamera(blast.smoke[i], plume.roll);
-        blast.smoke[i].setLocalScale(plume.size, 1, plume.height);
-      }
-      for (const material of blast.materials) material.update();
-      return true;
-    });
+  // Every burst, from a grenade to a heavy shell, is drawn from the pooled
+  // battle effects (src/battle-fx.ts): flash, fireball, earth column, ejecta,
+  // ground surge, clods and hanging smoke. Nothing is created per blast.
+  private blastEffect(at: V3, _radius: number, kind: BlastKind, seed: number) {
+    this.blastSequence++;
+    const eye = this.camera.getPosition();
+    // Far bursts still show, but a little smaller than their full look.
+    const d = Math.hypot(at.x - eye.x, at.z - eye.z);
+    this.battle().core.blast(at, kind, seed + this.blastSequence * 0.137, d > 220 ? 0.8 : 1);
   }
   // Period phosphorus tracers burn a warm red-orange for both sides; ball
   // rounds show only as a faint grey streak.
@@ -6567,55 +6475,29 @@ export class Renderer implements CollisionWorld {
     }
     return this.materials.get(key)!;
   }
+  // Rounds in flight, written as streaks into the pooled battle effects:
+  // machine-gun tracers burn red-orange with a soft halo; ball rounds are a
+  // faint grey line that only shows close, and snaps past the eye on a near
+  // miss. Nothing is created per round.
   private drawProjectiles(g: Game, alpha: number) {
-    const active = new Set(g.projectiles.map((p) => p.id));
-    for (const [id, entity] of this.projectiles)
-      if (!active.has(id)) {
-        entity.destroy();
-        this.projectiles.delete(id);
-      }
+    if (!g.projectiles.length) return;
+    const core = this.battle().core, eye = this.camera.getPosition();
     for (const p of g.projectiles) {
-      let entity = this.projectiles.get(p.id);
-      if (!entity) {
-        entity = this.joint("projectile", this.app.root);
-        const tracer = this.cube(
-          "tracer",
-          0,
-          0,
-          0.6,
-          0.11,
-          0.11,
-          1.2,
-          "#ffffff",
-          false,
-          entity,
-        );
-        const lit = tracerRound(p);
-        tracer.render!.material = this.tracerMaterial(lit ? "tracer" : "ball");
-        tracer.render!.castShadows = false;
-        tracer.render!.receiveShadows = false;
-        entity.tags.add(lit ? "tracer" : "ball");
-        this.projectiles.set(p.id, entity);
-      }
       const previous = this.previousProjectiles.get(p.id) ?? p;
       const x = previous.x + (p.x - previous.x) * alpha;
       const y = previous.y + (p.y - previous.y) * alpha;
       const z = previous.z + (p.z - previous.z) * alpha;
-      entity.setPosition(x, y, z);
-      entity.lookAt(x + p.vx, y + p.vy, z + p.vz);
-      const trailLength = Math.min(
-        1.2,
-        Math.max(
-          0.12,
-          projectileRange -
-            p.remaining -
-            (Math.hypot(p.vx, p.vy, p.vz) / 30) * (1 - alpha),
-        ),
-      );
-      const tracer = entity.children[0], lit = entity.tags.has("tracer");
-      const length = lit ? trailLength : Math.min(0.45, trailLength), width = lit ? 0.085 : 0.028;
-      tracer.setLocalScale(width, width, length);
-      tracer.setLocalPosition(0, 0, length / 2);
+      const speed = Math.hypot(p.vx, p.vy, p.vz) || 1, dx = p.vx / speed, dy = p.vy / speed, dz = p.vz / speed;
+      const travelled = projectileRange - p.remaining - (speed / 30) * (1 - alpha);
+      const lit = tracerRound(p);
+      // Closest approach of the last tick's path to the eye.
+      const ex = eye.x - x, ey = eye.y - y, ez = eye.z - z, along = ex * dx + ey * dy + ez * dz;
+      const back = Math.max(-speed / 30, Math.min(0, along));
+      const miss = Math.hypot(ex - dx * back, ey - dy * back, ez - dz * back);
+      const snap = !lit && p.actor !== this.localPlayerId && miss < 2.2 && along < 0;
+      const length = Math.max(0.12, Math.min(lit ? 5 : snap ? 3.5 : 1.2, travelled));
+      if (!lit && !snap && Math.hypot(ex, ey, ez) > 60) continue;
+      core.streaks.push({ x, y, z, dx, dy, dz, length, kind: lit ? "tracer" : snap ? "snap" : "ball" });
     }
   }
   effect(e: Event) {
@@ -6723,12 +6605,11 @@ export class Renderer implements CollisionWorld {
       // A fresh crater smoulders for a while; the oldest wisp is reused.
       const smoulder = this.atmosphere?.smoulders.reduce((a, b) => (a.bornAt <= b.bornAt ? a : b));
       if (smoulder) Object.assign(smoulder, { at: { ...e.at }, bornAt: e.tick });
-      const scale = e.ambient ? 2 : 1;
-      this.blastEffect(e.at, e.radius / scale, 1.7, scale);
+      this.blastEffect(e.at, e.radius, blastKind(e), e.shell * 7.31 + e.at.x);
       return;
     }
     if (e.type === "grenadeExplosion") {
-      this.blastEffect(e.at, e.radius);
+      this.blastEffect(e.at, e.radius, blastKind(e), e.grenade * 3.17 + e.at.z);
       return;
     }
     if (e.type === "fire") {
@@ -6740,6 +6621,16 @@ export class Renderer implements CollisionWorld {
       const d = { x: e.to.x - e.at.x, y: e.to.y - e.at.y, z: e.to.z - e.at.z }, n = Math.hypot(d.x, d.y, d.z) || 1;
       const dir = { x: d.x / n, y: d.y / n, z: d.z / n }, flat = Math.hypot(dir.x, dir.z) || 1;
       this.fx().shot({ at: e.at, dir, right: { x: -dir.z / flat, y: 0, z: dir.x / flat }, weaponId: tankGunMuzzle, mounted: true, heat: 0, seed: e.tank * 13.7 + e.at.x, near: false });
+      this.battle().core.groundBlast(e.at, dir, 1, e.tank * 13.7 + e.at.x);
+      return;
+    }
+    // Plate pierced: a flash inside; knocked out: it blows and burns; crippled: it smokes.
+    if (e.type === "tank" && (e.phase === "pierced" || e.phase === "knockedOut" || e.phase === "immobilized")) {
+      const t = this.activeGame?.tanks.list.find(o => o.id === e.tank), hull = t ? { x: t.x, y: t.y, z: t.z } : e.at;
+      const seed = e.tank * 31.7 + (this.activeGame?.tick ?? 0);
+      if (e.phase === "pierced") this.battle().core.pierce(e.at, hull, seed);
+      else if (e.phase === "knockedOut") this.battle().core.wreck(hull, seed);
+      else this.battle().core.smoulder(hull, seed);
       return;
     }
     if (e.type === "overheat") {
@@ -6763,7 +6654,8 @@ export class Renderer implements CollisionWorld {
     const material = impactSurface(this.map, at, { soldier: e.target !== null, tank: e.tank !== undefined });
     const shooter = this.activeGame?.players[e.actor];
     const toward = shooter ? { x: shooter.x - at.x, y: shooter.y + 1.4 - at.y, z: shooter.z - at.z } : { x: eye.x - at.x, y: eye.y - at.y, z: eye.z - at.z };
-    this.fx().impact(at, material, toward, e.projectile * 3.7 + e.actor);
+    const tracer = shooter?.weapon === "machineGun" && e.projectile % tracerEvery === 0;
+    this.battle().core.strike(at, material, toward, e.projectile * 3.7 + e.actor, distance, { tracer, tank: e.tank !== undefined });
     const chips = impactStyles[material].chips, kind = impactDebris(material);
     if (kind && chips && distance < impactRules.chips) {
       const n = Math.hypot(toward.x, toward.y, toward.z) || 1;
@@ -6780,6 +6672,16 @@ export class Renderer implements CollisionWorld {
     }
     return this.weaponFx;
   }
+  battle() {
+    const key = `${this.map.id}|${!!this.map.night}|${this.quality}`;
+    if (!this.battleFxView || key !== this.battleFxKey) {
+      this.battleFxView?.destroy();
+      this.battleFxView = new BattleFx(this.app, (x, z) => groundHeight(x, z, this.map), { night: !!this.map.night, quality: this.quality, earth: earthTint(groundMaterial(this.map)) });
+      this.battleFxKey = key;
+    }
+    return this.battleFxView;
+  }
+  get battleEffects() { return this.battleFxView?.core.stats; }
   get weaponEffects() { return this.weaponFx?.stats; }
   get batteries() { return this.batteryView?.stats; }
   // Water-jacketed guns steam; the Hotchkiss, Chauchat and rifles are air-cooled.

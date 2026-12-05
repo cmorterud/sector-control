@@ -69,7 +69,7 @@ export function hash(seed: number, salt = 0) {
 
 // The atlas both effect materials use: a 4 × 4 grid.
 export const flashFrames = { blast: [0, 1, 2, 3, 4, 5, 6, 7, 14, 15], jet: [8, 9, 10, 11], glow: 12, spark: 13 };
-export const smokeFrames = { puff: [0, 1, 2, 3, 4, 5], wisp: [6, 7], brass: 8, steam: [9, 10, 11] };
+export const smokeFrames = { puff: [0, 1, 2, 3, 4, 5], wisp: [6, 7], brass: 8, steam: [9, 10, 11], streak: 12, clod: 13, splash: 14, dense: 15 };
 
 export interface Petal { angle: number; length: number; width: number; bend: number }
 // One front-flash shape: a handful of ragged tongues at uneven angles around
@@ -279,6 +279,42 @@ export function drawSmokeAtlas(ctx: CanvasRenderingContext2D, size: number) {
     ctx.fill();
     ctx.fillStyle = "rgba(120,120,120,1)";
     ctx.fillRect(ox + cell * 0.04, y - h * 0.58, cell * 0.05, h * 1.16);
+  });
+  // A streak of thrown earth or a passing round, seen side-on: u runs along
+  // it, thin and ragged at the tail (u = 0), fat and solid at the head.
+  clipped(smokeFrames.streak, (ox, oy) => {
+    const y = oy + cell / 2;
+    for (let i = 0; i < 14; i++) {
+      const t = i / 13, x = ox + cell * (0.06 + t * 0.84);
+      const wobble = (hash(5, 400 + i) - 0.5) * cell * 0.08 * (1 - t);
+      blob(x, y + wobble, cell * (0.05 + t * 0.12) * (0.7 + hash(5, 420 + i) * 0.5), 0.35 + t * 0.55);
+    }
+  });
+  // A clod of earth or a shell body: a hard-edged, irregular lump.
+  clipped(smokeFrames.clod, (ox, oy) => {
+    const cx = ox + cell / 2, cy = oy + cell / 2;
+    ctx.fillStyle = "rgba(255,255,255,1)";
+    ctx.beginPath();
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2, r = cell * (0.28 + hash(6, 440 + i) * 0.16);
+      if (i === 0) ctx.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); else ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+  });
+  // A column of water thrown up by a round: a ragged spout with a crown.
+  clipped(smokeFrames.splash, (ox, oy) => {
+    for (let i = 0; i < 16; i++) {
+      const t = i / 15, spread = (hash(7, 460 + i) - 0.5) * cell * 0.5 * t;
+      blob(ox + cell / 2 + spread, oy + cell * (0.92 - t * 0.8), cell * (0.08 + t * 0.07), 0.55 - t * 0.2);
+    }
+  });
+  // A dense, dark-cored billow for the column of a shell burst.
+  clipped(smokeFrames.dense, (ox, oy) => {
+    for (let i = 0; i < 22; i++) {
+      const a = hash(8, 480 + i) * Math.PI * 2, d = cell * 0.27 * Math.sqrt(hash(8, 500 + i));
+      blob(ox + cell / 2 + Math.cos(a) * d, oy + cell / 2 + Math.sin(a) * d * 0.9, cell * (0.07 + hash(8, 520 + i) * 0.12), 0.5);
+    }
   });
 }
 
