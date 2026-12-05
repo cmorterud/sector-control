@@ -1,5 +1,6 @@
 import type { RiflePart, RifleShape } from "./rifle-geometry";
 import type { WeaponKind } from "./weapons";
+import type { ClipLoading } from "./rifle-reload";
 
 type V = [number, number, number];
 export type ReloadStyle = "clip" | "tube" | "pan" | "belt" | "crescent" | "box" | "revolver";
@@ -11,6 +12,8 @@ export interface WeaponDesign {
   viewParts?: RiflePart[];
   magazine: RiflePart;
   reload: ReloadStyle;
+  // How a bolt-action rifle's rounds go in (see rifle-reload.ts).
+  clip?: ClipLoading;
   muzzle: number;
   front: number;
   rear: number;
@@ -134,7 +137,7 @@ function rifle(family: string, carbine = false): WeaponDesign {
   return {
     family: carbine ? `${family}Carbine` : family, kind: "serviceRifle", parts, viewParts, actionParts: rifleAction(!smle, grip),
     magazine: box("weapon magazine", [0, smle ? -.115 : berthier ? -.12 : -.08, .09], [smle ? .09 : .067, smle ? .13 : berthier ? .15 : .025, smle ? .18 : .13]),
-    reload: lebel ? "tube" : "clip", muzzle, front: muzzle + .055, rear: smle ? -.17 : -.13,
+    reload: lebel ? "tube" : "clip", ...(lebel ? {} : { clip: smle ? "charger" as const : berthier ? "enbloc" as const : "stripper" as const }), muzzle, front: muzzle + .055, rear: smle ? -.17 : -.13,
     feed: lebel ? [-.045, .09, -.015] : [.015, .15, .035], grip: [-.035, -.06, -.17],
     actionOrigin: [.05, .045, .13], boltGrip: grip, lift: smle ? 55 : 75, travel: smle ? .1 : .14,
     soundPitch: (smle ? 1.12 : berthier ? 1.03 : lebel ? .9 : mauser ? 1.01 : .97) + (carbine ? .05 : 0),
@@ -168,7 +171,7 @@ function tankgewehr(): WeaponDesign {
   return {
     family: "tankgewehr", kind: "serviceRifle", parts, viewParts: [], actionParts: rifleAction(true, grip),
     magazine: round("weapon magazine", [0, .06, .03], [.03, .13, .03], "edge"),
-    reload: "clip", muzzle, front: muzzle + .07, rear: -.13,
+    reload: "clip", clip: "single", muzzle, front: muzzle + .07, rear: -.13,
     feed: [.02, .15, .03], grip: [-.035, -.07, -.3],
     actionOrigin: [.05, .05, .13], boltGrip: grip, lift: 80, travel: .16,
     soundPitch: .62,
