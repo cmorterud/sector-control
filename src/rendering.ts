@@ -44,6 +44,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
 import { bayonetMount, weaponDesign } from "./weapon-design";
@@ -181,6 +182,8 @@ const footResults:(ReturnType<typeof updateFootContact>)[]=[null,null];
 const legInverse=new pc.Mat4(),legTarget=new pc.Vec3(),legDirection=new pc.Vec3(),legBend=new pc.Vec3(),legScratch=new pc.Vec3(),legKnee=new pc.Vec3();
 const legUpper=new pc.Quat(),legLower=new pc.Quat(),legInvert=new pc.Quat(),legFoot=new pc.Quat();
 const supportUpperLength = armLengths.upper;
+// Where the free hand presses a wound, in the upper body's space (reused).
+const woundPress = new pc.Vec3();
 const supportForearmLength = armLengths.forearm;
 // What a soldier's built model depends on, to match warm-up soldiers to a match's.
 // ANZAC soldiers differ by hat and by shorts, which follow their face.
@@ -212,6 +215,11 @@ type SoldierRig = {
   // was taken, and the eased wade/mud/slope shape the gait is using.
   ground?: GroundGait & { x: number; z: number };
   groundShape?: GaitShape;
+  // Dark patches for wounds (src/hit-reaction.ts), hidden until used; which
+  // marks they show, and the eased weight of the hand pressed to a wound.
+  woundPatches?: { part: pc.Entity; scale: pc.Vec3 }[];
+  woundsShown?: number;
+  woundHand?: number;
   design?: ReturnType<typeof weaponDesign>;
   // Shown, and pulled up over the face, while a gas mask goes on (src/gas.ts).
   gasMask?: pc.Entity;
@@ -3774,8 +3782,18 @@ export class Renderer implements CollisionWorld {
       part("mask eyepiece", side * .056, .69, -.168, .072, .026, .072, "#aab6ae", gasMask, "disc").setLocalEulerAngles(90, 0, 0);
     part("mask filter tin", 0, .535, -.2, .088, .12, .088, "#474c3c", gasMask, "limb").setLocalEulerAngles(32, 0, 0);
     gasMask.setLocalScale(0, 0, 0);
+    // Wounds darken the cloth: a patch per mark, moved onto the wound and shown
+    // only once there is one. Each stays its own bone in the actor batch.
+    const woundPatches = Array.from({ length: 3 }, () => {
+      const part = this.organic("wound patch", 0, .3, -.17, .11, .12, .05, "#2a221c", upper, "soft");
+      part.tags.add("far-omit", "wound-patch");
+      const scale = part.getLocalScale().clone();
+      part.setLocalScale(0, 0, 0);
+      return { part, scale };
+    });
     this.people.push(root);
     this.soldiers.push({
+      woundPatches,
       gasMask,
       maskShown: 0,
       body,
@@ -3810,7 +3828,7 @@ export class Renderer implements CollisionWorld {
     // the first-person rifle is cloned from.
     if (p.id !== this.localPlayerId) {
       const legJoints = legs.flatMap((leg) => [leg.hip, leg.knee, leg.ankle]), armJoints = arms.flatMap((arm) => [arm.shoulder, arm.elbow]);
-      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints]));
+      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints, ...woundPatches.map(w => w.part)]));
     }
   }
   // A warm-up soldier put back as it would be built: at the player's spawn,
@@ -3823,8 +3841,10 @@ export class Renderer implements CollisionWorld {
     rig.heldGrenade?.setLocalScale(0, 0, 0);
     rig.magazine.setLocalScale(rig.magazineScale);
     rig.rifle.enabled = true;
+    for (const patch of rig.woundPatches ?? []) { patch.part.reparent(rig.upper); patch.part.setLocalScale(0, 0, 0); }
     this.people.push(root);
     this.soldiers.push({
+      woundPatches: rig.woundPatches,
       bounds: rig.bounds,
       gasMask: rig.gasMask, maskShown: 0, body: rig.body, design: rig.design, hips: rig.hips, upper: rig.upper,
       legs: rig.legs, arms: rig.arms, rifle: rig.rifle, supportHand: rig.supportHand, bolt: rig.bolt,
@@ -4134,13 +4154,15 @@ export class Renderer implements CollisionWorld {
     const feel = feelFor(p) ?? recoilFeel.rifle, kick = recoilPulse(p, tick);
     const buzz = feel.buzz ? recoilBuzz(p.recoilShots, p.id) : 1;
     const hipBob=!p.command.sprint&&!p.melee&&!loading&&!throwing?(1-rig.ads)*(Math.cos(source.phase*2)-1)*source.motion*.004:0;
+    // Badly wounded, the rifle heaves with slow, heavy breaths (never in the sights).
+    const heave=(1-rig.ads)*woundedPosture(p).weight*Math.sin(tick/30*Math.PI*2*.42)*.011;
     rig.rifle.setLocalPosition(
       position.x + sway + lower * 0.06 + sprint * (0.07 + Math.sin(source.phase) * 0.012) - charge.ready * 0.045 + charge.side * 0.016 - lift * .12,
-      position.y + hipBob - change.lower*.55 - lower * 0.12 - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
+      position.y + hipBob + heave - change.lower*.55 - lower * 0.12 - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
       position.z + change.lower*.22 + sprint * 0.05 + kick * feel.push - (melee?.thrust ?? 0) * 0.18 - charge.ready * 0.04 + charge.bob * 0.008,
     );
     rig.rifle.setLocalEulerAngles(
-      -30*change.lower -24 * lower - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
+      -30*change.lower + heave * 160 -24 * lower - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
       10 * lower + charge.side + kick * feel.buzz * buzz * 0.9,
       20*change.lower -28 * lower - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
     );
@@ -4209,6 +4231,25 @@ export class Renderer implements CollisionWorld {
     }
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
+  }
+  // Moves the dark patches onto the soldier's wounds when they change.
+  private showWounds(p: Soldier, rig: SoldierRig) {
+    const marks = p.woundMarks ?? [], patches = rig.woundPatches;
+    if (!patches) return;
+    let key = marks.length;
+    for (const m of marks) key = key * 31 + (["chest", "stomach", "arms", "head", "legs"].indexOf(m.zone) * 4 + (m.side > 0 ? 2 : 0) + (m.front ? 1 : 0));
+    if (rig.woundsShown === key) return;
+    rig.woundsShown = key;
+    patches.forEach((patch, i) => {
+      const mark: WoundMark | undefined = marks[i];
+      if (!mark) { patch.part.setLocalScale(0, 0, 0); return; }
+      const place = markPlacement(mark);
+      const parent = place.joint === "leg" ? rig.legs[mark.side < 0 ? 0 : 1].hip : rig.upper;
+      if (patch.part.parent !== parent) patch.part.reparent(parent);
+      patch.part.setLocalPosition(place.x, place.y, place.z);
+      patch.part.setLocalEulerAngles(0, 0, place.roll);
+      patch.part.setLocalScale(patch.scale);
+    });
   }
   // Samples the ground every few tens of centimetres of travel and eases the
   // gait toward what it asks for. Stand-ins and soldiers out of view never get
@@ -4696,6 +4737,40 @@ export class Renderer implements CollisionWorld {
       const {brace, side} = combatReactionPose(p, tick);
       rig.upper.rotateLocal(12 * brace, 0, side * 5 * brace);
     }
+    // Hit: the chest turns away from the round, the body stumbles from it, a
+    // leg buckles or a blast knocks the soldier back into a crouch. The feet
+    // stay planted (plantFeet below bends the knees to suit).
+    const wounded = p.hp > 0 && !p.mantle && !p.hop && !p.fall ? woundedPosture(p) : null;
+    if (wounded) {
+      const flinch = hitFlinch(p.lastHit, tick);
+      if (flinch.drop || flinch.twist || flinch.pitch) {
+        const at = rig.body.getLocalPosition();
+        rig.body.setLocalPosition(at.x, at.y - flinch.drop, at.z);
+        rig.body.rotateLocal(flinch.pitch, 0, -flinch.roll);
+        rig.upper.rotateLocal(flinch.upper, flinch.twist, 0);
+      }
+    }
+    // Badly hurt: hunched over the wound, and a limp on a wounded leg, the
+    // body dropping onto it each time it takes the weight.
+    if (wounded?.weight) {
+      const w = wounded.weight;
+      rig.body.rotateLocal(-5 * w, 0, 0);
+      rig.upper.rotateLocal(-4 * w, wounded.side * 5 * w, 0);
+      if (wounded.limp && rig.motion > .06) {
+        const leg = footCycle(rig.phase + (wounded.limp < 0 ? 0 : Math.PI), rig.motion, rig.sprint, rig.crouch, cadence, shape.wade, shape.mud);
+        if (leg.stance) {
+          const load = Math.sin(Math.min(1, leg.cycle / leg.duty) * Math.PI) * w * Math.min(1, rig.motion * 2);
+          const at = rig.body.getLocalPosition();
+          rig.body.setLocalPosition(at.x, at.y - .05 * load, at.z);
+          rig.body.rotateLocal(0, 0, -wounded.limp * 5 * load);
+        }
+      }
+    }
+    // The free hand goes to the wound while the rifle isn't in use.
+    const handTarget = wounded?.weight && wounded.zone && !(wounded.zone === "arms" && wounded.side < 0) && !ready && !reloading
+      && p.throwUntil <= tick && rig.sprint < .3 && !p.melee && !gesture && p.mountedGun === undefined && !periscopeLift(p) ? 1 : 0;
+    rig.woundHand = (rig.woundHand ?? 0) + (handTarget - (rig.woundHand ?? 0)) * (1 - Math.exp(-6 * dt));
+    this.showWounds(p, rig);
     // Keep all actor renderers in their batches. Visibility is an animated
     // transform, using the ordinary bind pose captured before the first draw.
     rig.magazine.setLocalScale(
@@ -4745,6 +4820,12 @@ export class Renderer implements CollisionWorld {
     this.attachSupportArm(rig);
     if (raisedBy > 0.01) this.poseArm(rig, 0, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -0.62, -0.02)), supportUpperLength, supportForearmLength);
     else this.alignGripHand(rig,p,tick);
+    if (wounded && rig.woundHand > .01) {
+      const side = wounded.side, zone = wounded.zone;
+      const press = zone === "chest" ? woundPress.set(side * .1, .32, -.21)
+        : zone === "arms" ? woundPress.set(.25, .34, -.08) : zone === "legs" ? woundPress.set(side * .15, -.08, -.17) : woundPress.set(side * .09, .1, -.22);
+      this.poseArm(rig, 0, press, supportUpperLength, supportForearmLength, rig.woundHand);
+    }
     if (gesture) this.poseGestureWrist(rig, gesture);
   }
   private ragdollPose(p: Soldier) {
@@ -4934,7 +5015,8 @@ export class Renderer implements CollisionWorld {
     ) as pc.RenderComponent[]) {
       if (
         !component.entity.enabled ||
-        component.entity === this.soldiers[p.id].reloadMagazine
+        component.entity === this.soldiers[p.id].reloadMagazine ||
+        component.entity.tags.has("wound-patch")
       )
         continue;
       let carried: pc.GraphNode | null = component.entity;
