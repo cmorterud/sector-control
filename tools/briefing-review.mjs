@@ -10,9 +10,10 @@ export function checkBriefing(map, maps, newer = false) {
       !picker || !(armory.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING))
     throw Error('The briefing needs an Armory link above the map picker');
   const expected = ['rifleman', 'marksman', map === 'gallipoli' ? 'periscope' : 'support', 'emplacement'];
-  // The training camp, and builds published before the loadout screen, pick the kit from a dropdown.
-  const dropdown = map === 'training' ? document.getElementById('training-loadout') : document.querySelector('select#loadout');
-  if (dropdown || map === 'training') {
+  // Builds published before the loadout screen pick the kit from a dropdown.
+  const screenId = map === 'training' ? 'training-loadout' : 'loadout';
+  const dropdown = document.querySelector(`select#${screenId}`);
+  if (dropdown) {
     const select = dropdown;
     if (!select || select.disabled) throw Error(`${map} loadout selector is missing or disabled`);
     for (const value of expected) {
@@ -21,7 +22,7 @@ export function checkBriefing(map, maps, newer = false) {
     }
   } else {
     // The loadout screen: one radio per kit, each with its detail panel.
-    const screen = document.getElementById('loadout');
+    const screen = document.getElementById(screenId);
     const radios = [...(screen?.querySelectorAll('input[name="loadout"]') ?? [])];
     if (!screen || !radios.length || screen.classList.contains('disabled')) throw Error(`${map} loadout screen is missing or disabled`);
     for (const value of expected) {

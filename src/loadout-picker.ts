@@ -5,7 +5,7 @@
 // onchange), so the briefing, the co-op lobby and the rematch screen drive it
 // the same way.
 import "./loadout-picker.css";
-import { equipLoadout, factionFor, factions, kitFor, type FactionId, type Loadout } from "./loadouts";
+import { equipLoadout, factionFor, factions, kitFor, type FactionId, type Kit, type Loadout } from "./loadouts";
 import type { MapDefinition } from "./map";
 import type { Soldier } from "./simulation";
 import { weaponProfile, equippedStats, type WeaponKind } from "./weapons";
@@ -123,9 +123,9 @@ export function issuedKits(map: Pick<MapDefinition, "id" | "artillery">, faction
 }
 
 /** Everything the screen says about one kit, read from the game's own data. */
-export function kitDetail(map: MapDefinition, loadout: Loadout, tanksOn = true, faction = factionFor(map, "blue")): KitDetail {
+export function kitDetail(map: MapDefinition, loadout: Loadout, tanksOn = true, faction = factionFor(map, "blue"), kit: Kit = kitFor(map)): KitDetail {
   const soldier = { faction } as Soldier;
-  equipLoadout(soldier, loadout, kitFor(map));
+  equipLoadout(soldier, loadout, kit);
   const inventory = soldier.inventory!;
   const primary = carried(inventory.primary.kind, inventory.primary.id), sidearm = carried(inventory.sidearm.kind, inventory.sidearm.id);
   const setUp = loadout === "emplacement" || loadout === "mortar";
@@ -168,7 +168,7 @@ export function kitDetail(map: MapDefinition, loadout: Loadout, tanksOn = true, 
 
 const escape = (s: string) => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 // Small line drawings for what has no game model on the screen.
-export function itemIcon(icon: Item["icon"] | "emplacement" | "mortar", grenade?: GrenadeLook) {
+export function itemIcon(icon: Item["icon"] | "emplacement" | "mortar" | "rifle", grenade?: GrenadeLook) {
   const body = grenade?.body ?? "#4a5a34", fuse = grenade?.fuse ?? "#e6c06b";
   const svg = (inner: string, view = "0 0 48 48") => `<svg viewBox="${view}" aria-hidden="true" focusable="false">${inner}</svg>`;
   switch (icon) {
@@ -182,6 +182,8 @@ export function itemIcon(icon: Item["icon"] | "emplacement" | "mortar", grenade?
       return svg(`<path d="M10 20c0-8 28-8 28 0v8c0 9-8 14-14 14s-14-5-14-14z" fill="#6c705e"/><circle cx="18" cy="24" r="5" fill="#1b2422" stroke="#c9c39e" stroke-width="2"/><circle cx="30" cy="24" r="5" fill="#1b2422" stroke="#c9c39e" stroke-width="2"/><rect x="20" y="34" width="8" height="10" rx="2" fill="#3c4238"/>`);
     case "blade":
       return svg(`<path d="M6 30L36 22l6 1-6 3L8 32z" fill="#b9c0bb"/><rect x="34" y="18" width="3" height="12" fill="#6d7570"/><rect x="37" y="22" width="9" height="4" rx="1" fill="#6b4a2a"/>`);
+    case "rifle":
+      return svg(`<path d="M4 30l26-6h50l2 4H40l-8 4-24 6z" fill="#6b4a2a"/><rect x="34" y="20" width="50" height="4" fill="#4a5452"/><rect x="40" y="16" width="16" height="6" fill="#4a5452"/><rect x="46" y="28" width="8" height="12" fill="#3d4644"/>`, "0 0 90 48");
     case "pistol":
       return svg(`<path d="M8 16h32v8H22l-3 14h-8l3-14H8z" fill="#55605d"/><rect x="8" y="14" width="30" height="3" fill="#7c8783"/>`);
     case "emplacement":
@@ -197,7 +199,7 @@ function bars(stats: Stat[]) {
 function picture(w: CarriedWeapon, size: "large" | "thumb" | "item") {
   // One scale per size, so a pistol looks small beside a rifle; the equipment list draws the sidearm on its own scale.
   const url = size === "large" ? weaponPicture(w.kind, w.id, 560, 190, 1.3) : size === "item" ? weaponPicture(w.kind, w.id, 80, 50, .38) : weaponPicture(w.kind, w.id, 150, 44, 1.4);
-  return url ? `<img src="${url}" alt="${escape(w.id)}" draggable="false">` : itemIcon("pistol");
+  return url ? `<img src="${url}" alt="${escape(w.id)}" draggable="false">` : itemIcon(w.kind === "pistol" ? "pistol" : "rifle");
 }
 
 export function detailMarkup(kit: KitDetail, faction: FactionId) {
@@ -228,7 +230,11 @@ if (typeof window !== "undefined") window.addEventListener("keydown", (event) =>
   picker.choose(kit.value);
 });
 
-export interface LoadoutPickerOptions { map: MapDefinition; chosen: Loadout; caption: string; tanksOn: boolean; faction?: FactionId }
+export interface LoadoutPickerOptions {
+  map: MapDefinition; chosen: Loadout; caption: string; tanksOn: boolean; faction?: FactionId;
+  /** The training camp's own screen: its id, the kits it lends, the rifle it issues, and a plain heading. */
+  id?: string; kits?: Loadout[]; kit?: Kit; heading?: string;
+}
 /** The loadout screen, with the old dropdown's interface: value, disabled, onchange. */
 export class LoadoutPicker {
   readonly element: HTMLElement;
@@ -241,10 +247,11 @@ export class LoadoutPicker {
   constructor(private setup: LoadoutPickerOptions) {
     this.faction = setup.faction ?? factionFor(setup.map, "blue");
     this.tanksOn = setup.tanksOn;
-    this.kits = issuedKits(setup.map, this.faction);
+    this.kits = (setup.kits ?? issuedKits(setup.map, this.faction)).filter(id => issuedKits(setup.map, this.faction).includes(id));
     const el = this.element = document.createElement("section");
-    el.className = "loadout-screen"; el.id = "loadout"; el.setAttribute("aria-labelledby", "loadout-title");
-    el.innerHTML = `<div class="loadout-head"><h2 id="loadout-title" class="step-head"><span class="step" aria-hidden="true"></span> Choose your kit</h2><small>${escape(factions[this.faction].name)} · ${escape(setup.caption)}</small></div>
+    const id = setup.id ?? "loadout";
+    el.className = "loadout-screen"; el.id = id; el.setAttribute("aria-labelledby", `${id}-title`);
+    el.innerHTML = `<div class="loadout-head"><h2 id="${id}-title" class="step-head">${setup.heading ? escape(setup.heading) : `<span class="step" aria-hidden="true"></span> Choose your kit`}</h2><small>${escape(factions[this.faction].name)} · ${escape(setup.caption)}</small></div>
       <div class="loadout-body"><div class="kit-list" role="radiogroup" aria-label="Kit">${this.kits.map((id, i) => this.tile(id, i)).join("")}</div>
       <article class="kit-detail" aria-live="polite"></article></div>`;
     for (const input of Array.from(el.querySelectorAll<HTMLInputElement>('input[name="loadout"]')))
@@ -262,7 +269,7 @@ export class LoadoutPicker {
   }
   private detail(id: Loadout) {
     let d = this.details.get(id);
-    if (!d) this.details.set(id, d = kitDetail(this.setup.map, id, this.tanksOn, this.faction));
+    if (!d) this.details.set(id, d = kitDetail(this.setup.map, id, this.tanksOn, this.faction, this.setup.kit ?? kitFor(this.setup.map)));
     return d;
   }
   private tile(id: Loadout, index: number) {

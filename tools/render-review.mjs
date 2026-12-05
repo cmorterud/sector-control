@@ -349,7 +349,8 @@ try {
    const b=window.sectorRenderReview,check=(ok,text)=>{if(!ok)throw Error(text);};
    const key=(code,type='keydown')=>window.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true}));
    const press=code=>{key(code);key(code,'keyup');};
-   const select=(id,value)=>{const el=document.getElementById(id);check(!!el,'Missing '+id);el.value=String(value);el.dispatchEvent(new Event('change',{bubbles:true}));};
+   // A loadout screen picks with radios; the rest are dropdowns.
+   const select=(id,value)=>{const el=document.getElementById(id);check(!!el,'Missing '+id);const radio=el.querySelector('input[type=radio][value="'+value+'"]');if(radio){radio.checked=true;radio.dispatchEvent(new Event('change',{bubbles:true}));return;}el.value=String(value);el.dispatchEvent(new Event('change',{bubbles:true}));};
    b.manual();b.training(0);
    const before=b.state().player;
    const prompt=document.getElementById('training-action'),marker=document.getElementById('training-marker');
@@ -481,7 +482,7 @@ try {
    const press=key=>{window.dispatchEvent(new KeyboardEvent('keydown',{code:key,bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{code:key,bubbles:true}));};
    const click=(button,type='mousedown')=>window.dispatchEvent(new MouseEvent(type,{button,bubbles:true}));
    const expect=(ok,message)=>{if(!ok)throw Error(message);};
-   const select=(id,value)=>{const el=document.getElementById(id);el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
+   const select=(id,value)=>{const el=document.getElementById(id);const radio=el.querySelector('input[type=radio][value="'+value+'"]');if(radio){radio.checked=true;radio.dispatchEvent(new Event('change',{bubbles:true}));return;}el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
    if(code==='preview'){
     press('KeyQ');press('Escape');
     expect(b.state().paused,'Could not open training armory');

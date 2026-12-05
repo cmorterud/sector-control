@@ -66,3 +66,7 @@
 }
 .loadout-screen small { letter-spacing: 0; line-height: 1.4; }
 .loadout-head small { letter-spacing: .08em; }
+/* Inside the training camp's menu, whose labels are form rows. */
+.training-menu .loadout-screen { margin: 12px 0 10px; }
+.training-menu .kit-tile { display: grid; justify-content: stretch; gap: 0; margin: 0; font-size: inherit; }
+.training-menu .loadout-screen small { display: block; }
