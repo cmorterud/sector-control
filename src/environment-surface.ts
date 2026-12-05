@@ -1,5 +1,6 @@
 import { finish, type Work } from "./sliced-work";
 import { lookNoise } from "./battlefield-look";
+import { craterMarkRules } from "./crater-marks";
 
 const fract = (n: number) => n - Math.floor(n);
 const hash = (x: number, y: number, p: number) =>
@@ -83,10 +84,16 @@ export const earthDiffusePS = `${earthSampling}
 uniform vec3 material_diffuse;
 uniform sampler2D chalkDiffuse;
 uniform float chalkLine;
+uniform vec4 freshCraters[${craterMarkRules.freshSlots}];
 void getAlbedo() {
   vec3 painted = {STD_DIFFUSE_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, {STD_TEXTURE_BIAS})).rgb;
   vec3 soil = earthAlbedo();
-  float chalky = 1.0 - smoothstep(chalkLine - 0.15, chalkLine + 0.15, vPositionW.y + (texture2DBias(earthDiffuse, vPositionW.xz * 0.21, 0.0).r - 0.5) * 0.5);
+  float clumps = texture2DBias(earthDiffuse, vPositionW.xz * 0.21, 0.0).r;
+  float chalky = 1.0 - smoothstep(chalkLine - 0.15, chalkLine + 0.15, vPositionW.y + (clumps - 0.5) * 0.5);
+  // Vertex alpha above 1 is chalk thrown out of a crater (src/crater-marks.ts),
+  // broken into clods by the same noise.
+  float spray = smoothstep(clumps * 0.6 + 0.2, clumps * 0.6 + 0.45, vVertexColor.a - 1.0);
+  chalky = max(chalky, spray);
   if (chalky > 0.0) {
     vec3 w = earthWeights();
     vec3 p = vPositionW * 0.625;
@@ -95,15 +102,27 @@ void getAlbedo() {
     soil = mix(soil, chalk, chalky);
   }
   vec3 detail = mix(vec3(1.0), soil / vec3(0.50, 0.42, 0.30), 0.38);
-  float exposed = max(vVertexColor.a, smoothstep(0.35, 0.8, 1.0 - abs(dVertexNormalW.y)));
-  dAlbedo = material_diffuse * vVertexColor.rgb * mix(painted * detail, soil, exposed);
+  float cover = clamp(vVertexColor.a, 0.0, 1.0);
+  // Thrown earth lies in clods at its fringe rather than as a smooth wash.
+  cover = cover >= 0.999 ? 1.0 : smoothstep(clumps * 0.5, clumps * 0.5 + 0.5, cover);
+  float exposed = max(cover, smoothstep(0.35, 0.8, 1.0 - abs(dVertexNormalW.y)));
+  // A crater's first minute: a black scorch that fades into the darker
+  // earth already painted in the vertex colours.
+  float burn = 0.0;
+  for (int i = 0; i < ${craterMarkRules.freshSlots}; i++) {
+    vec4 c = freshCraters[i];
+    if (c.w <= 0.0) continue;
+    float d = length(vPositionW.xz - c.xy) / c.z + (clumps - 0.5) * 0.6;
+    burn = max(burn, c.w * (1.0 - smoothstep(0.3, 1.25, d)));
+  }
+  dAlbedo = material_diffuse * vVertexColor.rgb * mix(painted * detail, soil, exposed) * (1.0 - 0.85 * burn);
 }
 `;
 export const earthGlossPS = `
 uniform float material_gloss;
 void getGlossiness() {
   float oldGloss = texture2DBias({STD_GLOSS_TEXTURE_NAME}, {STD_GLOSS_TEXTURE_UV}, {STD_TEXTURE_BIAS}).r;
-  float exposed = max(vVertexColor.a, smoothstep(0.35, 0.8, 1.0 - abs(dVertexNormalW.y)));
+  float exposed = max(clamp(vVertexColor.a, 0.0, 1.0), smoothstep(0.35, 0.8, 1.0 - abs(dVertexNormalW.y)));
   dGlossiness = material_gloss * mix(oldGloss, earthGlossiness, exposed) + 0.0000001;
 }
 `;
@@ -115,7 +134,7 @@ float earthGlossiness;
 uniform float material_bumpiness;
 void getNormal() {
   vec3 broad = {STD_NORMAL_TEXTURE_DECODE}(texture2DBias({STD_NORMAL_TEXTURE_NAME}, {STD_NORMAL_TEXTURE_UV}, {STD_TEXTURE_BIAS}));
-  vec3 n = normalize(dTBN * mix(vec3(0.0, 0.0, 1.0), broad, material_bumpiness * (1.0-vVertexColor.a)));
+  vec3 n = normalize(dTBN * mix(vec3(0.0, 0.0, 1.0), broad, material_bumpiness * (1.0-clamp(vVertexColor.a, 0.0, 1.0))));
   vec3 p = vPositionW * 0.625;
   vec3 w = pow(abs(dVertexNormalW), vec3(4.0));
   w /= max(dot(w, vec3(1.0)), 0.0001);

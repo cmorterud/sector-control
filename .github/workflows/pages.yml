@@ -60,6 +60,9 @@ jobs:
       url: ${{ steps.context.outputs.url }}
       reason: ${{ steps.context.outputs.reason }}
       cleanup: ${{ steps.context.outputs.cleanup }}
+      already: ${{ steps.context.outputs.already }}
+      # Other PRs' ready previews this publication carried along (JSON list).
+      batch: ${{ steps.stage.outputs.batch }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -101,7 +104,10 @@ jobs:
           path: playtest-artifacts/pages-coverage
           run-id: ${{ steps.coverage.outputs.run }}
           github-token: ${{ github.token }}
-      - name: Preserve production and other previews; prune closed PRs
+      # Also carries every other open PR's ready preview, so a backlog of
+      # previews clears in one publication instead of one runner wait each.
+      - name: Preserve production and other previews; prune closed PRs; carry ready previews
+        id: stage
         if: steps.context.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -203,7 +209,8 @@ jobs:
 
   report:
     needs: [publish, verify]
-    if: always() && needs.publish.outputs.pr != ''
+    # "already": an earlier publication carried this exact build and reported it.
+    if: always() && needs.publish.outputs.pr != '' && needs.publish.outputs.already != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     # Not in the pages-publication queue: there it waited behind every
@@ -237,3 +244,87 @@ jobs:
           PUBLISH_RESULT: ${{ needs.publish.result }}
           VERIFY_RESULT: ${{ needs.verify.result == 'success' && 'success' || 'failure' }}
         run: node tools/pages-preview.mjs report
+
+  # The same deployed checks as "verify", for each preview this publication
+  # carried along, in parallel. Read-only and secret-free like "verify": a pass
+  # leaves a marker artifact that "report-batch" turns into preview-ready.
+  verify-batch:
+    needs: publish
+    if: needs.publish.result == 'success' && needs.publish.outputs.batch != '' && needs.publish.outputs.batch != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.publish.outputs.batch) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - name: Verify published revision and every asset
+        env:
+          REVIEW_BASE_URL: ${{ matrix.url }}
+          EXPECTED_HEAD_SHA: ${{ matrix.head }}
+          EXPECTED_PR_NUMBER: ${{ matrix.pr }}
+          EXPECTED_CI_RUN: ${{ matrix.run }}
+          EXPECTED_CI_ATTEMPT: ${{ matrix.attempt }}
+        run: node tools/pages-preview.mjs verify
+      - name: Play the deployed build in Chrome
+        env:
+          REVIEW_BASE_URL: ${{ matrix.url }}
+          EXPECTED_HEAD_SHA: ${{ matrix.head }}
+          EXPECTED_CI_RUN: ${{ matrix.run }}
+          EXPECTED_CI_ATTEMPT: ${{ matrix.attempt }}
+        run: node tools/render-review.mjs industrial dist playtest-artifacts/deployed-browser
+      - name: Mark this preview verified
+        env:
+          PR: ${{ matrix.pr }}
+        run: mkdir -p batch-verified && echo ok > "batch-verified/pr-$PR"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: batch-verified-${{ matrix.pr }}
+          path: batch-verified/
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: deployed-browser-pr-${{ matrix.pr }}
+          path: playtest-artifacts/deployed-browser/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  report-batch:
+    needs: [publish, verify-batch]
+    if: always() && needs.publish.result == 'success' && needs.publish.outputs.batch != '' && needs.publish.outputs.batch != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - name: Collect which carried previews passed
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: batch-verified-*
+          path: playtest-artifacts/batch-verified
+          merge-multiple: true
+      - name: Update each carried PR's preview link and preview-ready status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ needs.publish.outputs.batch }}
+        run: node tools/pages-preview.mjs report-batch
