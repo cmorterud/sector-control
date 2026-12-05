@@ -164,7 +164,7 @@ jobs:
   # combat checks.
   verify:
     needs: publish
-    if: needs.publish.result == 'success' && needs.publish.outputs.publish == 'true'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -250,7 +250,7 @@ jobs:
   # leaves a marker artifact that "report-batch" turns into preview-ready.
   verify-batch:
     needs: publish
-    if: needs.publish.result == 'success' && needs.publish.outputs.batch != '' && needs.publish.outputs.batch != '[]'
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.batch != '' && needs.publish.outputs.batch != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:

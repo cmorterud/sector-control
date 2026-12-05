@@ -64,7 +64,7 @@ jobs:
   # run, its PR and head, and waits for it to finish, exactly as for any other.
   request-publication:
     needs: build
-    if: github.actor == 'github-actions[bot]'
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.actor == 'github-actions[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:

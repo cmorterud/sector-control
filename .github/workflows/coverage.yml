@@ -66,6 +66,8 @@ jobs:
   merge:
     name: Merge coverage and write badge
     needs: tests
+    # A failed shard leaves partial coverage, so the badge waits for all three.
+    if: ${{ !cancelled() && needs.tests.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

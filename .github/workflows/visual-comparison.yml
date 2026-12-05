@@ -91,6 +91,7 @@ jobs:
 
   compare:
     needs: builds
+    if: ${{ !cancelled() && needs.builds.result == 'success' }}
     runs-on: ubuntu-latest
     # Each revision captures every detail view; Verdun has eleven.
     timeout-minutes: ${{ matrix.map == 'verdun' && 18 || 12 }}
