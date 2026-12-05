@@ -1,3 +1,4 @@
+import { crownLevel } from "./vegetation";
 import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
@@ -1846,6 +1847,16 @@ try {
       const result=renderer.reviewDebris({x,y:groundHeight(x,z,game.map)+1.2,z},kinds,count);
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
+    },
+    // Torn crowns: a pinpoint blast in each of the nearest crowned trees takes
+    // them past crownThinAt but not to a snapped trunk, so they shed and thin.
+    crowns:(count=8,damage=50)=>{
+      reviewManual=true;const p=game.localPlayer,pin={...artilleryExplosionProfile,damage:0,structuralDamage:damage,structuralRadius:0.05,craterRadius:0,craterDepth:0,terrainReach:0};
+      const trees=Object.values(game.map.destruction?.objects??{}).filter(o=>crownLevel(o.original,o)===2)
+        .sort((a,b)=>Math.hypot(a.original.x-p.x,a.original.z-p.z)-Math.hypot(b.original.x-p.x,b.original.z-p.z)).slice(0,count);
+      for(const o of trees){const b=o.original;game.explode({x:b.x,y:(b.baseY??0)+b.h/2,z:b.z},-1,null,pin);}
+      advanceReview(2);
+      return trees.map(o=>({id:o.id,x:o.original.x,z:o.original.z,h:o.original.h,hp:o.hp,crown:crownLevel(o.original,o)}));
     },
     // Visible shadow casters grouped by name, for shadow-budget checks.
     shadowCasters:(culled=false)=>renderer.shadowCasters(culled),
