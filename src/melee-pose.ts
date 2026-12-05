@@ -40,7 +40,7 @@ export function meleeBody(a: MeleeAttack, tick: number): MeleeBody {
     return {
       ahead: -.06 * gather + .3 * drive, drop: .02 * gather + .1 * drive,
       lean: -3 * gather + 16 * drive, twist: 10 * gather - 6 * drive,
-      reach: -.08 * gather + .16 * drive, rifleYaw: 0, riflePitch: 0, rifleLift: 0,
+      reach: -.04 * gather + .05 * drive, rifleYaw: 0, riflePitch: 0, rifleLift: 0,
     };
   // Butt-stroke: wind right, drive through, follow through left, recover.
   const through = ease((age - (hit - 3)) / 5) * (1 - ease((age - hit - 4) / Math.max(1, end - hit - 4)));

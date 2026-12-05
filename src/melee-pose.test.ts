@@ -15,7 +15,7 @@ test("a bayonet thrust gathers back, then lunges forward and down over the front
   expect(struck.ahead).toBeGreaterThan(.25);
   expect(struck.drop).toBeGreaterThan(.07);
   expect(struck.lean).toBeGreaterThan(12);
-  expect(struck.reach).toBeGreaterThan(.12);
+  expect(struck.reach).toBeGreaterThan(.03);
   const done = meleeBody(a, a.endTick);
   expect(Math.abs(done.ahead)).toBeLessThan(.02);
   expect(meleeBody(a, a.startTick).ahead).toBe(0);
