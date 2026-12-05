@@ -4,7 +4,7 @@ import {mkdtemp, mkdir, writeFile, readFile, rm, symlink, link} from 'node:fs/pr
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {basePath, safePath, staticFiles, gitHash, stamp, validateBuild, isCurrentPR, replaceBuild, verifyPublished, readPublishedManifest, awaitPublishedManifest, resolveContext, stageSite, reportPreview, coverageBadge, coverageBadgePath} from './pages-preview.mjs';
+import {basePath, safePath, staticFiles, gitHash, stamp, validateBuild, isCurrentPR, replaceBuild, verifyPublished, readPublishedManifest, awaitPublishedManifest, resolveContext, stageSite, reportPreview, reportBatch, readyPreviews, coverageBadge, coverageBadgePath} from './pages-preview.mjs';
 
 const repository = 'cmorterud/sector-control', head = 'a'.repeat(40), source = 'b'.repeat(40);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -198,6 +198,7 @@ test('trusted publisher carries production and siblings through a PR update, pru
         if (path === 'git/ref/heads/pages-content') data = {object: {sha: source}};
         else if (path === `git/commits/${source}`) data = {tree: {sha: head}};
         else if (path === `git/trees/${head}?recursive=1`) data = {truncated: false, tree: [...existing].map(([path, bytes]) => ({path, type: 'blob', mode: '100644', size: bytes.length, sha: gitHash(bytes)}))};
+        else if (path.startsWith('pulls?')) data = [];
         else if (path.startsWith('pulls/')) data = {number: Number(path.split('/')[1]), state: path === 'pulls/41' ? 'closed' : 'open', head: {sha: head, repo: {full_name: repository}}, base: {ref: 'main', repo: {full_name: repository}}};
         else if (path.startsWith('git/blobs/')) data = {encoding: 'base64', content: blobs.get(path.slice('git/blobs/'.length)).toString('base64')};
         else if (path === 'git/blobs') data = {sha: gitHash(Buffer.from(body.content, 'base64'))};
@@ -259,6 +260,7 @@ test('publication resolver refuses failed, stale, fork and wrong-workflow runs b
         const requests = [], before = [...(scenario.before ?? [])];
         globalThis.fetch = async (url, options) => {
           const path = String(url).split(`/repos/${repository}/`)[1]; requests.push(path);
+          if (path === 'git/ref/heads/pages-content') return new Response('', {status: 404});
           return new Response(JSON.stringify(path === 'actions/runs/123' ? before.shift() ?? scenario.run : path === 'pulls/42' ? scenario.pr : {}));
         };
         await resolveContext({poll: async () => {}});
@@ -381,6 +383,7 @@ test('a production publication carries its coverage badge, or keeps the live one
           else if (path === 'git/ref/heads/main') data = {object: {sha: head}};
           else if (path === `git/commits/${source}`) data = {tree: {sha: head}};
           else if (path === `git/trees/${head}?recursive=1`) data = {truncated: false, tree: [...existing].map(([path, bytes]) => ({path, type: 'blob', mode: '100644', size: bytes.length, sha: gitHash(bytes)}))};
+          else if (path.startsWith('pulls?')) data = [];
           else if (path.startsWith('pulls/')) data = {number: 7, state: 'open', head: {sha: head, repo: {full_name: repository}}, base: {ref: 'main', repo: {full_name: repository}}};
           else if (path.startsWith('git/blobs/')) data = {encoding: 'base64', content: blobs.get(path.slice('git/blobs/'.length)).toString('base64')};
           else if (path === 'git/blobs') data = {sha: gitHash(Buffer.from(body.content, 'base64'))};
@@ -399,4 +402,176 @@ test('a production publication carries its coverage badge, or keeps the live one
       }
     });
   }
+});
+
+// Fake API for one open PR 42 publishing while PRs 43, 44 and 45 are open.
+function batchAPI({existing, runs, writes = [], blobs = new Map()}) {
+  const open = number => ({number, state: 'open', head: {sha: String(number).padStart(2, '0').repeat(20), repo: {full_name: repository}}, base: {ref: 'main', repo: {full_name: repository}}});
+  for (const bytes of existing.values()) blobs.set(gitHash(bytes), bytes);
+  return async (url, options = {}) => {
+    const path = String(url).split(`/repos/${repository}/`)[1], body = options.body && JSON.parse(options.body);
+    if (options.method && options.method !== 'GET') writes.push({path, method: options.method, body});
+    let data;
+    if (path === 'git/ref/heads/pages-content') data = {object: {sha: source}};
+    else if (path === `git/commits/${source}`) data = {tree: {sha: head}};
+    else if (path === `git/trees/${head}?recursive=1`) data = {truncated: false, tree: [...existing].map(([path, bytes]) => ({path, type: 'blob', mode: '100644', size: bytes.length, sha: gitHash(bytes)}))};
+    else if (path.startsWith('pulls?')) data = [{...open(42), head: {sha: head, repo: {full_name: repository}}}, open(43), open(44),
+      {...open(45), head: {...open(45).head, repo: {full_name: 'someone/fork'}}}];
+    else if (path === 'pulls/42') data = {...open(42), head: {sha: head, repo: {full_name: repository}}};
+    else if (path.startsWith('pulls/')) data = open(Number(path.split('/')[1]));
+    else if (path.startsWith('actions/workflows/preview.yml/runs')) data = {workflow_runs: runs};
+    else if (path.startsWith('git/blobs/')) data = {encoding: 'base64', content: blobs.get(path.slice('git/blobs/'.length)).toString('base64')};
+    else if (path === 'git/blobs') data = {sha: gitHash(Buffer.from(body.content, 'base64'))};
+    else if (path === 'git/trees' || path === 'git/commits') data = {sha: head};
+    else if (path === 'git/refs/heads/pages-content') data = {};
+    else if (path.startsWith('statuses/')) data = {};
+    else throw Error(`Unexpected API request: ${options.method} ${path}`);
+    return new Response(JSON.stringify(data));
+  };
+}
+const previewRun = (pr, id, extra = {}) => ({id, run_attempt: 1, head_sha: String(pr).padStart(2, '0').repeat(20), path: '.github/workflows/preview.yml',
+  event: 'pull_request', conclusion: 'success', head_repository: {full_name: repository}, ...extra});
+
+test('a publication carries every other ready preview, skipping staged, unbuilt, failed and fork PRs', async () => {
+  await temporary(async root => {
+    const cwd = process.cwd(), oldFetch = globalThis.fetch;
+    const envKeys = ['GITHUB_REPOSITORY', 'GH_TOKEN', 'GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT', 'PAGES_SITE_URL'];
+    const env = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+    // PR 43 already holds its newest preview; PR 44 has a newer one waiting.
+    const staged43 = {version: 1, repository, head: '43'.repeat(20), source, pr: 43, run: 700, attempt: 1, base: '/sector-control/pr-preview/pr-43/', files: {}};
+    const existing = new Map([['index.html', Buffer.from('production')], ['pr-preview/pr-43/index.html', Buffer.from('43')],
+      ['pr-preview/pr-43/revision.json', Buffer.from(JSON.stringify(staged43))]]);
+    const runs = [previewRun(43, 700), previewRun(44, 800), previewRun(44, 801, {conclusion: 'failure'}), previewRun(44, 799), previewRun(45, 900, {head_repository: {full_name: 'someone/fork'}})];
+    const writes = [], downloads = [];
+    try {
+      process.chdir(root); Object.assign(process.env, {GITHUB_REPOSITORY: repository, GH_TOKEN: 'fake-test-token', GITHUB_STEP_SUMMARY: join(root, 'summary.md'),
+        GITHUB_OUTPUT: join(root, 'output.txt'), PAGES_SITE_URL: 'https://example.com/sector-control/'});
+      await mkdir('playtest-artifacts/pages-incoming', {recursive: true});
+      await writeFile('playtest-artifacts/pages-incoming/index.html', '<script src="/sector-control/pr-preview/pr-42/assets/a.js"></script>');
+      const own = Object.fromEntries([...await staticFiles('playtest-artifacts/pages-incoming')].map(([path, file]) => [path, hash(file.bytes)]));
+      await writeFile('playtest-artifacts/pages-incoming/revision.json', JSON.stringify({...manifest(), files: own}));
+      await writeFile('playtest-artifacts/pages-context.json', JSON.stringify({...context(), cleanup: false}));
+      globalThis.fetch = batchAPI({existing, runs, writes});
+      const download = async (entry, dir) => {
+        downloads.push(entry.run);
+        await mkdir(dir, {recursive: true});
+        await writeFile(join(dir, 'index.html'), `<script src="/sector-control/pr-preview/pr-${entry.pr}/assets/b.js"></script>`);
+        const files = Object.fromEntries([...await staticFiles(dir)].map(([path, file]) => [path, hash(file.bytes)]));
+        await writeFile(join(dir, 'revision.json'), JSON.stringify({version: 1, repository, head: entry.head, source, pr: entry.pr, run: entry.run, attempt: entry.attempt, base: `/sector-control/pr-preview/pr-${entry.pr}/`, files}));
+      };
+      await stageSite({download});
+      assert.deepEqual(downloads, [800]);
+      const batch = JSON.parse(await readFile('playtest-artifacts/pages-batch.json', 'utf8'));
+      assert.deepEqual(batch, [{pr: 44, head: '44'.repeat(20), run: 800, attempt: 1, url: 'https://example.com/sector-control/pr-preview/pr-44/'}]);
+      assert.match(await readFile('playtest-artifacts/pages-site/pr-preview/pr-44/index.html', 'utf8'), /pr-44/);
+      assert.equal(await readFile('playtest-artifacts/pages-site/pr-preview/pr-43/index.html', 'utf8'), '43');
+      assert.match(await readFile('playtest-artifacts/pages-site/pr-preview/pr-42/index.html', 'utf8'), /pr-42/);
+      assert.match(writes.find(w => w.path === 'git/commits').body.message, /with PRs #44$/);
+      assert.deepEqual(writes.filter(w => w.path.startsWith('statuses/')).map(w => [w.path, w.body.state]), [[`statuses/${'44'.repeat(20)}`, 'pending']]);
+      assert.match(await readFile('output.txt', 'utf8'), /^batch=\[\{"pr":44/m);
+    } finally {
+      globalThis.fetch = oldFetch; process.chdir(cwd);
+      for (const key of envKeys) if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+    }
+  });
+});
+
+test('cleanup carries nothing, and a carried build stamped for another run is left to its own publication', async () => {
+  await temporary(async root => {
+    const cwd = process.cwd(), oldFetch = globalThis.fetch;
+    const envKeys = ['GITHUB_REPOSITORY', 'GH_TOKEN', 'GITHUB_STEP_SUMMARY', 'PAGES_SITE_URL'];
+    const env = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
+    const existing = () => new Map([['index.html', Buffer.from('production')]]);
+    try {
+      process.chdir(root); Object.assign(process.env, {GITHUB_REPOSITORY: repository, GH_TOKEN: 'fake-test-token', GITHUB_STEP_SUMMARY: join(root, 'summary.md'), PAGES_SITE_URL: 'https://example.com/sector-control/'});
+      await mkdir('playtest-artifacts', {recursive: true});
+      await writeFile('playtest-artifacts/pages-context.json', JSON.stringify({repository, pr: 0, head: '', run: 0, attempt: 0, cleanup: true}));
+      globalThis.fetch = batchAPI({existing: existing(), runs: [previewRun(44, 800)]});
+      await stageSite({download: async () => { throw Error('no download expected'); }});
+      assert.deepEqual(JSON.parse(await readFile('playtest-artifacts/pages-batch.json', 'utf8')), []);
+      assert.deepEqual((await readyPreviews(new Map(), repository, 42)).map(entry => entry.pr), [44]);
+      // Production publication; PR 44's artifact claims a different run than the one listed.
+      await mkdir('playtest-artifacts/pages-incoming', {recursive: true});
+      await writeFile('playtest-artifacts/pages-incoming/index.html', '<script src="/sector-control/assets/a.js"></script>');
+      const own = Object.fromEntries([...await staticFiles('playtest-artifacts/pages-incoming')].map(([path, file]) => [path, hash(file.bytes)]));
+      await writeFile('playtest-artifacts/pages-incoming/revision.json', JSON.stringify({...manifest(), pr: 0, base: '/sector-control/', files: own}));
+      await writeFile('playtest-artifacts/pages-context.json', JSON.stringify({...context(), pr: 0, cleanup: false}));
+      const api = batchAPI({existing: existing(), runs: [previewRun(44, 800)]});
+      globalThis.fetch = async (url, options) => String(url).endsWith('git/ref/heads/main') ? Response.json({object: {sha: head}}) : api(url, options);
+      await stageSite({download: async (entry, dir) => {
+        await mkdir(dir, {recursive: true});
+        await writeFile(join(dir, 'index.html'), '<script src="/sector-control/pr-preview/pr-44/assets/b.js"></script>');
+        const files = Object.fromEntries([...await staticFiles(dir)].map(([path, file]) => [path, hash(file.bytes)]));
+        await writeFile(join(dir, 'revision.json'), JSON.stringify({version: 1, repository, head: entry.head, source, pr: 44, run: 9999, attempt: 1, base: '/sector-control/pr-preview/pr-44/', files}));
+      }});
+      assert.deepEqual(JSON.parse(await readFile('playtest-artifacts/pages-batch.json', 'utf8')), []);
+      await assert.rejects(readFile('playtest-artifacts/pages-site/pr-preview/pr-44/index.html'), /ENOENT/);
+      assert.equal(await readFile('playtest-artifacts/pages-site/index.html', 'utf8'), '<script src="/sector-control/assets/a.js"></script>');
+    } finally {
+      globalThis.fetch = oldFetch; process.chdir(cwd);
+      for (const key of envKeys) if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+    }
+  });
+});
+
+test('a batch report marks each carried preview by its own browser check', async () => {
+  await temporary(async root => {
+    const oldFetch = globalThis.fetch, statuses = [];
+    await mkdir(join(root, 'verified'), {recursive: true});
+    await writeFile(join(root, 'verified', 'pr-44'), 'ok');
+    const entry = pr => ({pr, head: String(pr).repeat(20), run: 800 + pr, attempt: 1, url: `https://example.com/sector-control/pr-preview/pr-${pr}/`});
+    globalThis.fetch = async (url, options = {}) => {
+      const path = String(url).split(`/repos/${repository}/`)[1], pr = Number(/^(?:pulls|issues)\/(\d+)/.exec(path)?.[1] ?? /pr-(\d+)/.exec(path)?.[1]);
+      if (path.startsWith('pulls/')) return Response.json({state: 'open', head: {sha: String(pr).repeat(20), repo: {full_name: repository}}, base: {ref: 'main', repo: {full_name: repository}}});
+      if (path.startsWith('contents/')) return Response.json({encoding: 'base64', content: Buffer.from(JSON.stringify({head: String(pr).repeat(20), run: 800 + pr, attempt: 1})).toString('base64')});
+      if (path.startsWith('statuses/')) { statuses.push([path.slice(9, 11), JSON.parse(options.body).state]); return Response.json({}); }
+      if (path.startsWith('issues/')) return Response.json([]);
+      throw Error('Unexpected test request ' + path);
+    };
+    const settings = {GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: '456', GH_TOKEN: 'fake-test-token', PAGES_SITE_URL: 'https://example.com/sector-control/'};
+    const oldEnv = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+    Object.assign(process.env, settings);
+    try {
+      await reportBatch({...process.env, BATCH: JSON.stringify([entry(44), entry(46)])}, join(root, 'verified'));
+      assert.deepEqual(statuses, [['44', 'success'], ['46', 'failure']]);
+    } finally {
+      globalThis.fetch = oldFetch;
+      for (const [key, value] of Object.entries(oldEnv)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+});
+
+test('a PR run whose exact build an earlier publication carried and checked is not published or reported again', async () => {
+  await temporary(async root => {
+    const cwd = process.cwd(), oldFetch = globalThis.fetch;
+    const keys = ['GITHUB_REPOSITORY', 'GH_TOKEN', 'GITHUB_EVENT_PATH', 'GITHUB_OUTPUT', 'PAGES_SITE_URL', 'GITHUB_RUN_ID'];
+    const env = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    try {
+      process.chdir(root); Object.assign(process.env, {GITHUB_REPOSITORY: repository, GH_TOKEN: 'fake-test-token', GITHUB_EVENT_PATH: join(root, 'event.json'),
+        GITHUB_OUTPUT: join(root, 'output.txt'), PAGES_SITE_URL: 'https://example.com/sector-control/', GITHUB_RUN_ID: '456'});
+      await writeFile('event.json', JSON.stringify({workflow_run: {id: 123}}));
+      for (const [attempt, carried, already] of [[1, 'success', true], [1, 'pending', true], [1, 'failure', false], [2, 'success', false]]) {
+        const revision = Buffer.from(JSON.stringify({...manifest(), attempt}));
+        const api = batchAPI({existing: new Map([['index.html', Buffer.from('production')], ['pr-preview/pr-42/revision.json', revision]]), runs: []});
+        const requests = [];
+        globalThis.fetch = async (url, options = {}) => {
+          const path = String(url).split(`/repos/${repository}/`)[1]; requests.push(path);
+          if (path === 'actions/runs/123') return Response.json({id: 123, run_attempt: 1, status: 'completed', head_sha: head, path: '.github/workflows/preview.yml',
+            head_repository: {full_name: repository}, event: 'pull_request', conclusion: 'success', pull_requests: [{number: 42}]});
+          if (path.startsWith('statuses/')) return Response.json({});
+          if (path.startsWith(`commits/${head}/statuses`)) return Response.json([{context: 'preview-ready', state: carried}, {context: 'preview-ready', state: 'pending'}]);
+          return api(url, options);
+        };
+        await resolveContext({poll: async () => {}});
+        const result = JSON.parse(await readFile('playtest-artifacts/pages-context.json', 'utf8'));
+        // Attempt 1 staged and passed (or still being checked) is left alone; a failed
+        // check, or a different staged attempt, publishes this run again.
+        assert.equal(result.already, already); assert.equal(result.publish, !already);
+        assert.equal(requests.some(path => path.startsWith('statuses/')), !already);
+      }
+    } finally {
+      globalThis.fetch = oldFetch; process.chdir(cwd);
+      for (const key of keys) if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+    }
+  });
 });

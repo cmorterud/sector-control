@@ -1,5 +1,5 @@
 import {test,expect} from "vitest";
-import {verdunMap} from "./verdun-map";
+import {verdunMap,fleuryRuins} from "./verdun-map";
 import {Game,TestCollision,pathfind,botCommand,idle} from "./simulation";
 import {groundHeight, walkSegment, blocked} from "./map";
 import { buildVerdunForest, woodlandDensity, verdunFlankX } from "./verdun-forest";
@@ -164,5 +164,28 @@ test("rear ramps are walkable and trench floors protect below the banks",()=>{
   expect(groundHeight(verdunFlankX(side*51),0,verdunMap)).toBeLessThan(.1);
   expect(groundHeight(verdunFlankX(side*48),15,verdunMap)).toBeGreaterThan(2);
   expect(walkSegment({x:verdunFlankX(side*60),z:0},{x:verdunFlankX(side*51),z:0},verdunMap)).toBe(true);
+ }
+});
+
+test("lays Fleury out as a rubble field of low wall stumps around its flag", () => {
+ const flag=verdunMap.sectors.find(s=>s.id==="A")!;
+ expect(fleuryRuins.length).toBeGreaterThanOrEqual(40);
+ expect(fleuryRuins.filter(b=>b.kind==="rubble").length).toBeGreaterThanOrEqual(5);
+ expect(fleuryRuins.filter(b=>b.id!.includes("well"))).toHaveLength(4);
+ const trees=verdunMap.vegetation!.filter(b=>b.kind==="tree"), t=verdunMap.terrain!;
+ for(const b of fleuryRuins){
+  // Knee-high: low enough to vault, high enough to crouch behind.
+  expect(b.h).toBeLessThanOrEqual(.95);
+  expect(Math.hypot(b.x-flag.x,b.z-flag.z)).toBeGreaterThanOrEqual(8);
+  expect(Number.isFinite(b.baseY)).toBe(true);
+  for(const tr of trees) expect(Math.abs(tr.x-b.x)>=(tr.w+b.w)/2||Math.abs(tr.z-b.z)>=(tr.d+b.d)/2).toBe(true);
+  for(const q of [...t.rectangles,...t.ramps]) expect(Math.abs(q.x-b.x)>=(q.w+b.w)/2+2||Math.abs(q.z-b.z)>=(q.d+b.d)/2+2).toBe(true);
+ }
+ for(const side of [-1,1]) expect(pathfind(verdunMap.spawn[side<0?"blue":"red"],flag,verdunMap).length).toBeGreaterThan(0);
+ // From every side, the walk into the flag ring finds a way through the ruins.
+ for(let a=0;a<8;a++){
+  const from={x:flag.x+Math.cos(a*Math.PI/4)*22,z:flag.z+Math.sin(a*Math.PI/4)*22};
+  if(blocked(from.x,from.z,.4,verdunMap))continue;
+  expect(pathfind(from,flag,verdunMap).length, `from ${a}`).toBeGreaterThan(0);
  }
 });

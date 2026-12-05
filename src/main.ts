@@ -25,10 +25,12 @@ import {bindTrainingMenu,trainingCue,trainingHUD,trainingMenu,trainingPrompt} fr
 import {TrainingMarker} from "./training-markers";
 import {trainingStations} from "./training-map";
 import {markTrainingDone,shownHints,startsInTraining,trainingDone} from "./onboarding";
-import {formatTrialTime,medalFor,recordTrialTime,trialBoard,trialMedals} from "./training-trial";
+import {bestSplits,medalFor,recordTrialTime} from "./training-trial";
+import {onlineBoardHTML,trialResultHTML} from "./training-debrief";
+import {LeaderboardClient,cleanName,leaderboardPlayer,trainingCourseRevision,type BoardReply} from "./training-leaderboard";
 import { prepareNavigation, prepareNavigationWork } from "./simulation";
 import { runSliced, WorkCancelled } from "./sliced-work";
-import { artilleryExplosionProfile } from "./destruction";
+import { ambientArtilleryExplosionProfile, artilleryExplosionProfile } from "./destruction";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
 import { equipLoadout, factionOverride, factions, factionFor, kitFor, loadoutIds, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
@@ -279,6 +281,8 @@ const coopMode = coopRoom !== null;
 const coopHud = coopMode ? new CoopHud(el("hud")) : undefined;
 const loopback = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 const coopEndpoint = import.meta.env.VITE_COOP_URL || (loopback ? `http://${location.hostname}:8787` : undefined);
+// The shared Training Grounds board lives on the co-op Worker.
+const leaderboard = new LeaderboardClient(coopEndpoint);
 const coopReview = coopMode && loopback && params.has("coopReview");
 const coopSmoke = coopReview && params.get("coopReview") === "smoke";
 const bots = coopMode || params.get("bots") !== "0";
@@ -582,9 +586,10 @@ function start(arrival?: TrainingArrival) {
     ),
     12345,
     training ? undefined : { difficulty },
-    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn },
+    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn, zeroHour: params.get("zerohour") !== "0" },
   );
   game.selectLoadout(game.localPlayer, chosenLoadout);
+  if (training) training.bestSplits = bestSplits(browserStorage);
   training?.begin(game,arrival);
   countStart();
   presentMatch(operationStart, walkingKeys);
@@ -802,18 +807,17 @@ function showTrainingDebrief(session: TrainingSession) {
   const result = session.trialResult;
   session.trialResult = undefined;
   let trial = "";
+  const callsignKey = "sector-control-callsign";
   if (result !== undefined) {
-    let storage: Storage | undefined;
-    try { storage = localStorage; } catch { /* Storage can be blocked. */ }
-    const saved = recordTrialTime(result, storage), medal = medalFor(result);
-    const latest = saved.rank === undefined ? undefined : saved.times[saved.rank];
-    const rows = trialBoard(saved.times, latest);
-    trial = `<div class="training-trial-result">
-      <div class="training-medal ${medal?.id ?? "none"}"><b>${medal ? medal.label.toUpperCase() : "NO MEDAL"}</b><span>${formatTrialTime(result)}</span></div>
-      <p>${saved.best && saved.previousBest !== undefined ? `New best, ${formatTrialTime(saved.previousBest - result)} faster than before.` : saved.best ? "Your first timed course." : `Your best is ${formatTrialTime(saved.times[0].ticks)}.`}
-        <br><small>${trialMedals.map(m => `${m.label} ${formatTrialTime(m.ticks)}`).join(" · ")}</small></p>
-      <ol class="training-board" aria-label="Best course times on this device">${rows.map(r => `<li class="${r.latest ? "latest" : ""}${r.dev ? " dev" : ""}"><span>${r.label}</span><b>${formatTrialTime(r.ticks)}</b></li>`).join("")}</ol>
-    </div>`;
+    const previousSplits = bestSplits(browserStorage);
+    const saved = recordTrialTime(result.ticks, browserStorage, new Date(), result.splits);
+    let name = "";
+    try { name = browserStorage?.getItem(callsignKey) ?? ""; } catch { /* Storage can be blocked. */ }
+    trial = trialResultHTML(result, saved, previousSplits, leaderboard.available, name);
+    // A short bugle-like rise for a medal, a low note without one.
+    const medal = medalFor(result.ticks);
+    const notes = medal?.id === "gold" ? [523, 659, 784, 1047] : medal?.id === "silver" ? [523, 659, 784] : medal ? [523, 659] : [330];
+    notes.forEach((f, i) => setTimeout(() => sound(f, 0.16, 0.05), 350 + i * 140));
   }
   const overlay = el("menu");
   overlay.innerHTML = `<section class="panel training-debrief" aria-labelledby="training-debrief-title">
@@ -830,6 +834,23 @@ function showTrainingDebrief(session: TrainingSession) {
   overlay.classList.remove("hidden");
   el("training-debrief-title").focus();
   el("training-debrief-trial").onclick = () => { session.restartCourse(); start(); };
+  if (result !== undefined && leaderboard.available) {
+    const board = el("leaderboard-board"), form = el("leaderboard-form") as HTMLFormElement;
+    const input = el("leaderboard-name") as HTMLInputElement, post = el("leaderboard-post") as HTMLButtonElement;
+    const player = leaderboardPlayer(browserStorage);
+    const show = (reply: BoardReply) => { board.innerHTML = onlineBoardHTML(reply, cleanName(input.value)); };
+    const fail = (e: unknown) => { board.innerHTML = `<small class="leaderboard-error">${String(e instanceof Error ? e.message : e).replace(/[<>&]/g, "")}</small>`; };
+    leaderboard.top(player).then(show, () => fail("The leaderboard can't be reached right now."));
+    form.onsubmit = event => {
+      event.preventDefault();
+      const name = cleanName(input.value);
+      input.value = name;
+      try { browserStorage?.setItem(callsignKey, name); } catch { /* Storage can be blocked. */ }
+      post.disabled = true;post.textContent = "Posting…";
+      leaderboard.submit({ revision: trainingCourseRevision, player, name, ticks: result.ticks, splits: result.splits })
+        .then(reply => { show(reply); post.textContent = "Posted"; }, e => { fail(e); post.disabled = false; post.textContent = "Post this time"; });
+    };
+  }
   el("training-debrief-replay").onclick = () => { session.select(session.lesson, true); start(); };
   el("training-debrief-practice").onclick = () => { session.practice = true; session.select(0); start(); };
 }
@@ -856,7 +877,8 @@ function pause() {
     () => resume(),
     `<div class="pause-actions">
       <button class="secondary" id="redeploy" ${game.localPlayer.hp<=0 || !reinforcementsLeft(game,game.localPlayer.team) ? "disabled" : ""} title="Die now and redeploy at your team spawn in five seconds">Redeploy</button>
-      <button class="secondary" id="restart">Restart match</button>
+      <button class="secondary" id="restart">${training ? "Restart exercise" : "Restart match"}</button>
+      ${training ? `<button class="secondary" id="restart-trial">${training.trial ? "Restart timed course" : "Run the timed course"}</button>` : ""}
       <button class="secondary" id="select-map" aria-expanded="false" aria-controls="pause-map-picker">Select map</button>
     </div>
     <div id="pause-map-picker" class="pause-map-picker hidden">
@@ -866,6 +888,7 @@ function pause() {
   );
   el("redeploy").onclick = () => { pendingRedeploy = true; resume(true); };
   el("restart").onclick = () => {if(training)training.select(training.lesson,true);start();};
+  if (training) el("restart-trial").onclick = () => { training.restartCourse(); start(); };
   const selectMap = el("select-map");
   selectMap.onclick = () => {
     const expanded = !el("pause-map-picker").classList.toggle("hidden");
@@ -1006,6 +1029,13 @@ function handle(e: Event) {
   if (whistled) {
     callout = whistled;
     calloutUntil = performance.now() + 2600;
+  }
+  // Zero hour: whistles all along the line, a beat apart, then the roar of
+  // the men going over (wordless, as every call in the game).
+  if (e.type === "zeroHour" && e.phase === "whistle" && audio) {
+    const heard = e.at.filter((at) => dist(listener, at) < 160).sort((a, b) => dist(listener, a) - dist(listener, b));
+    heard.forEach((at, i) => window.setTimeout(() => audio && playWhistle(audio, at, 0.16 * Math.max(0.35, 1 - dist(listener, at) / 160)), 120 + i * 260 + (i % 2) * 90));
+    if (listener.team === e.team && heard.length) window.setTimeout(() => audio && playChargeYell(audio, heard[0], 8), 900);
   }
   if (e.type === "whistle" && audio && dist(listener, e.at) < 120) {
     playWhistle(audio, e.actor === game.localPlayerId ? null : e.at);
@@ -1586,8 +1616,11 @@ function stepSimulation() {
   game.step(input);
   // ?tank=1: begin in command of your side's tank.
   if (game.tick === 1 && params.get("tank") === "1" && !autoplay) takeCommand(game, game.localPlayer);
-  const finaleWasPassed = training?.finalePassed;
+  const finaleWasPassed = training?.finalePassed, clockWasRunning = training?.trial?.started;
   training?.observe(game,input);
+  // A start beep when the clock first runs, a click for each station split.
+  if (training?.trial?.started && !clockWasRunning) sound(880, 0.12, 0.05);
+  if (training?.splitAt !== undefined && training.nextStation !== null) sound(1175, 0.07, 0.04);
   battlePerformance.end("simulation",simStart);
   const player = game.localPlayer;
   if(training && game.events.some(e=>e.type==="respawn" && e.actor === game.localPlayerId)){
@@ -1812,7 +1845,7 @@ try {
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
     trainingRoute:()=>({point:training && trainingCue(training,game)?.at,yaw}),
     // Open the course debrief as if a timed run had just finished in `ticks`.
-    trainingDebrief:(ticks?:number)=>{if(!training)throw Error("Not a training operation");training.trialResult=ticks;showTrainingDebrief(training);},
+    trainingDebrief:(result?:{ticks:number;splits:number[]})=>{if(!training)throw Error("Not a training operation");training.trialResult=result;showTrainingDebrief(training);},
     advance:advanceReview,
     // Rain: show the water as it stands this many seconds into the downpour.
     flood:(seconds:number)=>{if(!game.rain)throw Error("No rain on this operation");game.rainSince=game.tick-Math.round(seconds*30);renderer.draw(game,1,0,false);return {tick:game.tick};},
@@ -1944,6 +1977,13 @@ try {
       advanceReview(2);
       const weapon=renderer.app.root.findByName("first-person weapon and arms") as Entity|null;
       for(const component of weapon?.findComponents("render")??[])component.enabled=!eye;
+    },
+    // Land a field-gun shell on the ground at x, z (polish D4: spray, fading
+    // scorch, rain filling the crater); returns the crater it cut.
+    shell:(x:number,z:number,heavy=false)=>{
+      game.explode({x,y:groundHeight(x,z,game.map)+0.1,z},-1,null,heavy?ambientArtilleryExplosionProfile:artilleryExplosionProfile);
+      advanceReview(2);
+      return game.map.destruction?.craters.at(-1)??null;
     },
     // Kit collapse: knock out one wing's bearing walls of a kit building (by
     // id, or the first) with pinpoint blasts, so the rest of the wing leans

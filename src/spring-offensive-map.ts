@@ -390,6 +390,10 @@ export const springOffensiveMap: MapDefinition = {
     pool: { perSoldier: 3, perPhase: 1 },
     clock: { start: 360, perPhase: 240 },
     defenderRespawn: 15,
+    // 21 March 1918 opened with Bruchmüller's short, crushing bombardment and
+    // a Feuerwalze the storm troops followed in: 25 s of shelling, then a
+    // barrage lifting 8 m every 6 s, and again onto the battle zone.
+    zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 6 } },
   },
   // The Mark IV and the A7V come up the open plain to the south, on the tank lane.
   tankDepot: { blue: { x: -130, z: 62 }, red: { x: 130, z: 62 } },

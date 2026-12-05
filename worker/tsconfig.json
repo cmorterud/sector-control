@@ -4,5 +4,5 @@
     "lib": ["ES2022", "DOM"],
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["./coop.ts"]
+  "include": ["./coop.ts", "./leaderboard.ts"]
 }
