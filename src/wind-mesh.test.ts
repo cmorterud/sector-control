@@ -24,5 +24,5 @@ test("every sway primitive carries the wind stream, also once statically batched
   const batches = (batcher as unknown as { getBatches: (id: number) => { meshInstance: pc.MeshInstance }[] }).getBatches(group);
   expect(batches.length).toBeGreaterThan(0);
   for (const batch of batches)
-    expect(batch.meshInstance.mesh.vertexBuffer!.format.elements.map((e) => e.name)).toContain(pc.SEMANTIC_ATTR12);
+    expect(batch.meshInstance.mesh!.vertexBuffer!.format.elements.map((e) => e.name)).toContain(pc.SEMANTIC_ATTR12);
 });
