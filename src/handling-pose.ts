@@ -1,6 +1,7 @@
 import type {Soldier} from './simulation';
 import {boltMotion} from './weapons';
 import {reloadMotion} from './soldier-presentation';
+import {clipBolt} from './rifle-reload';
 export type HandKey={t:number;p:{x:number;y:number;z:number};contact?:boolean};
 const clamp=(v:number,a=0,b=1)=>Math.max(a,Math.min(b,v));
 const ease=(v:number)=>{v=clamp(v);return v*v*(3-2*v);};
@@ -20,6 +21,10 @@ export function handlingPath(keys:HandKey[],time:number){
 }
 export function handlingWrist(p:Soldier,tick:number){
  const loading=reloadMotion(p,tick),cycling=boltMotion(p,tick);
+ if(loading?.clip){
+  const {fetch,push}=loading.clip,bolt=cycling?.reach??clipBolt(loading.plan!,loading.progress).reach;
+  return {pitch:-25*fetch-30*push,roll:-30*fetch,bolt};
+ }
  const t=loading?.progress??0;
  const fetch=loading?ease((t-.18)/.12)*(1-ease((t-.43)/.15)):0;
  const push=loading?Math.sin(Math.PI*clamp((t-.48)/.17)):0;

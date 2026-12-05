@@ -212,12 +212,16 @@ export const rainDirection = (() => {
 
 // Textures, as RGBA bytes so they build without a canvas.
 // The rain atlas: a soft streak (u runs along the fall) and a splash.
+// Three cells: a streak, a splash fleck and a ripple ring (flat on water).
 export function rainAtlasPixels(cell = 32) {
-  const width = cell * 2, out = new Uint8Array(width * cell * 4);
+  const width = cell * 3, out = new Uint8Array(width * cell * 4);
   for (let y = 0; y < cell; y++)
     for (let x = 0; x < width; x++) {
       const u = (x % cell + 0.5) / cell, v = (y + 0.5) / cell;
-      const alpha = x < cell
+      const ring = Math.hypot(u - 0.5, v - 0.5) * 2;
+      const alpha = x >= cell * 2
+        ? Math.exp(-(((ring - 0.82) / 0.09) ** 2)) + 0.35 * Math.exp(-(((ring - 0.55) / 0.07) ** 2))
+        : x < cell
         ? Math.sin(Math.PI * u) ** 0.8 * Math.exp(-(((v - 0.5) / 0.24) ** 2)) * (0.55 + 0.45 * u)
         : Math.exp(-(((u - 0.5) / 0.3) ** 2) - (((v - 0.62) / 0.22) ** 2)) * 0.9 + Math.exp(-(((u - 0.5) / 0.08) ** 2) - (((v - 0.3) / 0.2) ** 2)) * 0.6;
       out.set([255, 255, 255, Math.round(Math.min(1, alpha) * 255)], (y * width + x) * 4);
