@@ -31,6 +31,18 @@ Keep deployment tokens out of PR builds, do not introduce `pull_request_target` 
 
 For contributed models, textures, audio and other assets, record their source, author, license and any attribution requirements beside the assets. Confirm the owner is comfortable distributing them under this project's licensing before merging. Avoid unexplained binary replacements or large assets without a clear gameplay or visual benefit.
 
+### One-line GPU profile
+
+On a machine with Google Chrome and a real GPU, run:
+
+```sh
+npm run profile
+```
+
+It builds the game with PlayCanvas's profiler build into `dist-profile/`, opens a Chrome window on the GPU (fresh profile, nothing throttled), and plays Spring Offensive (64 a side), Verdun and Ypres at night hands-off for 60 seconds each from the Begin click. It writes `profiles/<date>-<os>/` and a zip of it: `summary.md` (FPS, frame-time percentiles, frames over 16.7/33 ms, worst stalls, GPU frame time from WebGL timer queries where Chrome offers them, draw calls, triangles, shadow draws, game and engine CPU stages, shader compiles, memory, map load time and long tasks, and a GPU-bound/CPU-bound verdict), `summary.json`, `system.json` (Chrome's GPU info), and per scenario `frames.csv`, `perf.json`, `load.json`, `end.jpg` and `trace.json.gz` (the opening 15 seconds; load it in DevTools > Performance). Leave the window in front and the machine plugged in while it runs (about four minutes).
+
+Useful options: `--map verdun@50,gallipoli`, `--seconds 90`, `--trace 0`, `--quality medium`, `--size 1280x720`, `--uncapped` (vsync off, to see headroom past the display rate), `--compare profiles/<earlier run>` (before/after table), `--no-build`. `npm run profile -- --help` lists them all. `CHROME_PATH` picks another Chrome; `--headless` uses the software renderer and only tests the tool.
+
 ### Spring Offensive desktop baseline
 
 On the same named desktop or laptop, use a hardware-accelerated browser at 1280×720 viewport, 100% zoom, and device pixel ratio 1. Record CPU, GPU, OS, browser version, display refresh rate and build SHA. Run plugged in, keep the tab in front, and use the same machine and settings for comparisons.
