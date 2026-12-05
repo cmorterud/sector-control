@@ -2046,7 +2046,11 @@ try {
     // Land a field-gun shell on the ground at x, z (polish D4: spray, fading
     // scorch, rain filling the crater); returns the crater it cut.
     shell:(x:number,z:number,heavy:boolean|"grenade"=false)=>{
-      game.explode({x,y:groundHeight(x,z,game.map)+0.1,z},-1,null,heavy==="grenade"?grenadeExplosionProfile:heavy?ambientArtilleryExplosionProfile:artilleryExplosionProfile);
+      const at={x,y:groundHeight(x,z,game.map)+0.1,z},profile=heavy==="grenade"?grenadeExplosionProfile:heavy?ambientArtilleryExplosionProfile:artilleryExplosionProfile;
+      game.explode(at,-1,null,profile);
+      // The burst itself, as the renderer sees a real one.
+      renderer.effect(heavy==="grenade"?{id:-1,tick:game.tick,type:"grenadeExplosion",actor:-1,grenade:900000+game.tick,at,radius:profile.radius,hits:[]}
+        :{id:-1,tick:game.tick,type:"artilleryImpact",actor:-1,mission:-1,shell:900000+game.tick,at,radius:profile.radius,hits:[],...(heavy?{ambient:true}:{})});
       advanceReview(2);
       return game.map.destruction?.craters.at(-1)??null;
     },
