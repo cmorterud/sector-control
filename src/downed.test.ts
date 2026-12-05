@@ -165,6 +165,23 @@ test("a bot goes to a downed comrade and bandages them, the player included", ()
   }
 });
 
+test("in big battles, where bots think every other tick, a helper's held Interact still carries", () => {
+  const g = game(true);
+  g.botThinkStride = 2;
+  const blue = g.players.filter((q) => q.team === "blue"), red = g.players.filter((q) => q.team === "red");
+  for (const q of red) { place(g, q, 200, 200); q.protectedUntil = Infinity; q.hp = 0; q.respawnAt = Infinity; }
+  for (const q of blue) { place(g, q, -40, 30); q.protectedUntil = Infinity; }
+  const p = g.players[1], helper = blue.find((q) => q.id !== 0 && q.id !== 1)!;
+  place(g, p, 0, 0); place(g, helper, -10, 3); p.protectedUntil = 0;
+  hurt(g, p, 100, red[0].id, "red", rifle());
+  let revived = false;
+  for (let i = 0; i < 30 * 20 && !revived; i++) {
+    g.step(idle());
+    revived = g.events.some((e) => e.type === "revived" && e.actor === p.id);
+  }
+  expect(revived).toBe(true);
+});
+
 test("a light wound can be dressed once a life by holding Interact", () => {
   const g = game(true), p = g.players[0];
   g.commandOverride = (_, q) => ({ ...idle(), yaw: q.yaw });

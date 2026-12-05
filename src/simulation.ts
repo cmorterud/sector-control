@@ -1107,6 +1107,13 @@ export class Game {
   wounds: boolean;
   // Stretcher parties out fetching casualties (src/stretcher.ts).
   stretchers: StretcherState = createStretchers();
+  // In big battles each bot decides on every other tick, half of them on
+  // odd ticks and half on even, and carries its last order in between
+  // (carryCommand). Bot decisions were about two thirds of a 64-a-side tick
+  // on Cody's M3 (2026-12-05), and the tick lands on every other 60 Hz frame.
+  botThinkStride = 1;
+  // The tick each bot last made its own decision, by soldier id.
+  private botThought = new Map<number, number>();
   constructor(
     public collision: CollisionWorld,
     public bots = true,
@@ -1155,6 +1162,7 @@ export class Game {
       ...botSettings,
     };
     this.teamSize = bots ? resolveTeamSize(this.map, options.teamSize) : 1;
+    this.botThinkStride = this.teamSize >= largeBattleTeamSize ? 2 : 1;
     this.sectors = this.map.sectors.map((s) => ({
       ...s,
       control: 0,
@@ -1548,11 +1556,19 @@ export class Game {
         p.suppression - suppressionRules.recoveryPerTick,
       );
       const crewed = crewTank(this, p);
+      let override: Command | undefined;
       if (crewed && !this.humanPlayerIds.includes(p.id)) p.command = tankBotCommand(this, p, crewed);
       else if (playerControlled) {
         // A missing update leaves the seat idle and preserves its last view and stance.
         p.command = input ?? { ...idle(), yaw: p.yaw, pitch: p.pitch, crouch: p.crouched, firstPerson: p.command.firstPerson };
-      } else p.command = this.commandOverride?.(this, p) ?? botCommand(this, p);
+      }
+      // An override that returns nothing leaves that soldier to its bot.
+      else if (this.commandOverride && (override = this.commandOverride(this, p))) p.command = override;
+      else if (this.botThinkStride > 1 && (this.tick + p.id) % this.botThinkStride !== 0 && this.botThought.get(p.id) === this.tick - 1)
+        // Bandaging and dressing (src/downed.ts) hold Interact, so it carries too.
+        p.command = { ...carryCommand(p.command, !(p.path.length === 1 && dist(p, p.path[0]) <= 0.6)),
+          ...(p.tending || p.dressing ? { interact: p.command.interact } : {}) };
+      else { p.command = botCommand(this, p); this.botThought.set(p.id, this.tick); }
       const c = p.command;
       // No sights to the eye through a gas mask's eyepieces. A tank's main
       // gun is laid from inside the hull and fired by the right button, so a
@@ -3073,6 +3089,16 @@ export function safeBotDestination(g: Game, p: Soldier): Vec | undefined {
     }
   }
   return dest;
+}
+// Team size from which bots think every other tick (Game.botThinkStride).
+export const largeBattleTeamSize = 48;
+// A bot's order carried into a tick it doesn't think on: keep moving, aiming,
+// holding the trigger and stance, but don't repeat one-shot presses.
+export function carryCommand(c: Command, keepMoving = true): Command {
+  const {artillery: _a, flare: _f, gasStrike: _g, grenade: _gr, smoke: _s, interact: _i, deployGun: _d, packGun: _p,
+    redeploy: _r, gasMask: _m, whistle: _w, equip: _e, loadout: _l, throwSpeed: _t, ...kept} = c;
+  // Arriving at the last point of its route, stand rather than step past it.
+  return keepMoving ? { ...kept, grenade: false } : { ...kept, grenade: false, x: 0, z: 0, sprint: false };
 }
 export function botCommand(g: Game, p: Soldier): Command {
   if (!battlePerformance.enabled) return pickBotCommand(g,p);
