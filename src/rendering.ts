@@ -46,6 +46,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { idleFidget, idleRules, wallBeside } from "./idle-life";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
@@ -251,6 +252,12 @@ type SoldierRig = {
   // Died beyond ragdoll range: the rig itself falls and lies there.
   downAtRange?: boolean;
   settled?: boolean;
+  // Idle life (src/idle-life.ts): when the soldier last stopped being at ease,
+  // the trench wall beside him (rechecked now and then) and the eased lean on it.
+  idleSince?: number;
+  wall?: { right: number; forward: number } | null;
+  wallCheckedAt?: number;
+  wallLean?: number;
   // Which of the army's faces (soldier-kit.ts) is merged into this rig's torso.
   look?: number;
   forward: number;
@@ -4209,6 +4216,68 @@ export class Renderer implements CollisionWorld {
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
+  // A soldier at ease fidgets now and then, and a bot waiting beside a
+  // trench wall leans on it (src/idle-life.ts). Runs before the feet are
+  // planted, so the legs bend to suit the shifted body.
+  private poseIdleLife(p: Soldier, rig: SoldierRig, tick: number, dt: number, atEase: boolean) {
+    const still = atEase && rig.alive && rig.motion < .05 && !p.mantle && !p.hop && !p.fall && !p.melee && p.throwUntil <= tick
+      && p.mountedGun === undefined && tick - p.lastShotAt > 45 && p.tank === undefined;
+    if (!still || rig.idleSince === undefined) rig.idleSince = tick;
+    const idle = (tick - (rig.idleSince ?? tick)) / 30;
+    // Lean on a wall: bots only (the player's own body follows his input).
+    let leanTarget = 0;
+    if (still && idle > 1.5 && p.id !== this.localPlayerId && !p.crouched && this.map.terrain) {
+      if (rig.wallCheckedAt === undefined || tick - rig.wallCheckedAt > idleRules.wallEvery * 30) {
+        rig.wallCheckedAt = tick;
+        rig.wall = wallBeside(p.x, p.z, p.y, p.yaw, (x, z) => groundHeight(x, z, this.map));
+      }
+      if (rig.wall) leanTarget = 1;
+    }
+    rig.wallLean = (rig.wallLean ?? 0) + (leanTarget - (rig.wallLean ?? 0)) * (1 - Math.exp(-2.5 * dt));
+    const lean = rig.wallLean;
+    if (lean > .01 && rig.wall) {
+      // Tilt toward the wall and settle a little against it.
+      const { right, forward } = rig.wall, at = rig.body.getLocalPosition();
+      rig.body.setLocalPosition(at.x + right * .1 * lean, at.y - .03 * lean, at.z - forward * .1 * lean);
+      rig.body.rotateLocal(-forward * 9 * lean, 0, -right * 8 * lean);
+      rig.upper.rotateLocal(-forward * 6 * lean, 0, 0);
+    }
+    const fidget = still ? idleFidget(p.id, idle) : null;
+    if (!fidget) return;
+    const w = fidget.weight, side = fidget.side;
+    const trigger = () => rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0, -.03, .14]) as [number, number, number]));
+    switch (fidget.kind) {
+      case "weight": {
+        const at = rig.body.getLocalPosition();
+        rig.body.setLocalPosition(at.x + side * .05 * w, at.y - .015 * w, at.z);
+        rig.body.rotateLocal(0, 0, -side * 3.5 * w);
+        rig.upper.rotateLocal(0, 0, side * 2.5 * w);
+        break;
+      }
+      case "glance":
+        rig.upper.rotateLocal(-3 * w, side * 38 * w, 0);
+        break;
+      case "helmet": {
+        // The right hand leaves the rifle to straighten the helmet brim.
+        const from = trigger(), brim = new pc.Vec3(.07, .66, -.12);
+        rig.upper.rotateLocal(4 * w, 0, 0);
+        this.poseArm(rig, 1, from.lerp(from, brim, w), armLengths.upper, armLengths.forearm);
+        break;
+      }
+      case "bolt": {
+        // Rifle rolled over toward the body to look at the action; the right
+        // hand works the bolt handle.
+        const at = rig.rifle.getLocalPosition();
+        rig.rifle.setLocalPosition(at.x - .06 * w, at.y + .08 * w, at.z - .05 * w);
+        rig.rifle.rotateLocal(12 * w, 0, 28 * w);
+        rig.upper.rotateLocal(6 * w, 0, 0);
+        const bolt = rig.rifle.getLocalTransform().transformPoint(rig.bolt.getLocalPosition());
+        const from = trigger();
+        this.poseArm(rig, 1, from.lerp(from, bolt, w), armLengths.upper, armLengths.forearm);
+        break;
+      }
+    }
+  }
   private attachSupportArm(rig: SoldierRig) {
     const hand = rig.rifle
       .getLocalTransform()
@@ -4992,6 +5061,7 @@ export class Renderer implements CollisionWorld {
       const hand = trigger.lerp(trigger, raised, lift);
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
     }
+    this.poseIdleLife(p, rig, tick, dt, !ready && !reloading && !loading && !cycling && !gesture && !raisedBy && !change.active && !wounded?.weight);
     this.plantFeet(p,rig,dt,tick,distance>=2);
     this.attachSupportArm(rig);
     if (raisedBy > 0.01) this.poseArm(rig, 0, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -0.62, -0.02)), supportUpperLength, supportForearmLength);
