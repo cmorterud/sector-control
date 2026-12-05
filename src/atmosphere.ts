@@ -1,4 +1,5 @@
 import { boundaryWireLayout } from "./boundary-wire";
+import { windStrength, type Wind } from "./wind";
 import { hillHeight, groundHeight, playArea, type MapDefinition, type Vec } from "./map";
 
 // Presentation-only atmosphere for maps whose look asks for it: drifting
@@ -74,10 +75,15 @@ export function clothGeometry(scraps: ReturnType<typeof clothScraps>) {
     const f = i * 8, b = f + 4;
     indices.push(f, f + 1, f + 2, f, f + 2, f + 3, b, b + 2, b + 1, b, b + 3, b + 2);
   });
-  const update = (seconds: number) => {
+  // With a wind (src/wind.ts) each scrap is blown out on the downwind side of
+  // its strand and flaps harder in a gust; with none it swings as before.
+  const update = (seconds: number, wind?: Wind) => {
     scraps.forEach((scrap, i) => {
       const along = [Math.cos(scrap.yaw), 0, -Math.sin(scrap.yaw)], out = [Math.sin(scrap.yaw), 0, Math.cos(scrap.yaw)];
-      const swing = ((Math.sin(seconds * 1.9 + i * 1.3) * 18 + Math.sin(seconds * 4.3 + i) * 5) * Math.PI) / 180;
+      const s = wind ? windStrength(wind, seconds, scrap.x, scrap.z) : 0.5;
+      const lift = wind ? (out[0] * wind.dir.x + out[2] * wind.dir.z) * Math.min(1, s) * 55 : 0;
+      const flap = 0.45 + 1.1 * s;
+      const swing = ((lift + (Math.sin(seconds * (1.4 + s) + i * 1.3) * 18 + Math.sin(seconds * (3.3 + 2 * s) + i) * 5) * flap) * Math.PI) / 180;
       const hang = [out[0] * Math.sin(swing) * 0.5, -Math.cos(swing) * 0.5, out[2] * Math.sin(swing) * 0.5];
       const normal = [out[0] * Math.cos(swing), Math.sin(swing), out[2] * Math.cos(swing)];
       const top = [scrap.x, scrap.y + 0.25, scrap.z];

@@ -123,6 +123,7 @@ import { treeHasCrown } from "./vegetation";
 import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
+import { centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
 import { hillHeight,
   playArea,
   trenchGround,
@@ -263,6 +264,14 @@ type FirstPersonRig = Pick<SoldierRig,
 > & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose };
 
 type EmplacementMesh = { root: pc.Entity; yaw: pc.Entity; barrel: pc.Entity; slide: pc.Entity; glow?: pc.Entity; name: string };
+// The vertex stream that carries each vertex's wind sway (src/wind.ts).
+const windSemantic = pc.SEMANTIC_ATTR12;
+// How far rising smoke leans downwind, per metre of rise, where it rises.
+const smokeLean = (wind: Wind, seconds: number, x: number, z: number) => 0.35 + 1.3 * windStrength(wind, seconds, x, z);
+const forestSway: Partial<Record<ForestShape, SwayKind>> = {
+  trunk: "tree", limbs: "tree", deadLimbs: "tree", crown: "crown", pine: "crown", fern: "scrub", grass: "grass",
+};
+
 export class Renderer implements CollisionWorld {
   app: pc.Application;
   camera: pc.Entity;
@@ -1093,6 +1102,7 @@ export class Renderer implements CollisionWorld {
         h: number,
         d: number,
         tint: string,
+        sway?: [SwayKind, number],
       ) => {
         const e = new pc.Entity(name);
         e.addComponent("render", {
@@ -1106,6 +1116,7 @@ export class Renderer implements CollisionWorld {
         e.setLocalPosition(x, y, z);
         e.setLocalScale(w, h, d);
         root.addChild(e);
+        if (sway && (type === "sphere" || type === "cone")) this.swayPrimitive(e, type, sway[0], sway[1], 1, tint);
         return e;
       };
       const seed = [...object.id].reduce((n, c) => n + c.charCodeAt(0), 0);
@@ -1229,6 +1240,7 @@ export class Renderer implements CollisionWorld {
               b.h * (.43 - i * .078), b.h * (i === 3 ? .24 : .3 - i * .045),
               b.h * (.38 - i * .065),
               i % 2 ? "#49523e" : "#555d45",
+              ["crown", 0.6],
             );
             crown.setLocalEulerAngles(0, seed + i * 53, i % 2 ? 4 : -3);
           }
@@ -1241,6 +1253,7 @@ export class Renderer implements CollisionWorld {
               b.z + Math.cos(seed + i * 2.4) * b.h * .10,
               b.h * .22, b.h * (.21 + (i % 2) * .05), b.h * .22,
               i % 2 ? "#62674b" : "#4f5b42",
+              ["crown", 0.7],
             );
         } else if (object.stage === 0 && treeHasCrown(b))
           for (let i = 0; i < (b.treeStyle === "sparse" ? 2 : 3); i++) {
@@ -1261,6 +1274,7 @@ export class Renderer implements CollisionWorld {
                 : i % 2
                   ? "#666b42"
                   : "#56613d",
+              ["crown", 0.7],
             );
           }
       } else if (b.kind === "brush") {
@@ -1279,6 +1293,7 @@ export class Renderer implements CollisionWorld {
               root,
             );
             blade.setLocalEulerAngles(i * 9, seed % 180, (i - 1.5) * 12);
+            this.swayPrimitive(blade, "box", "grass", 0, 0.6, i % 2 ? "#727448" : "#5d683e");
           }
         else
           for (let i = 0; i < 3; i++)
@@ -1292,6 +1307,7 @@ export class Renderer implements CollisionWorld {
               h,
               b.d * 0.8,
               object.stage ? "#777046" : i % 2 ? "#707446" : "#58633c",
+              ["scrub", 0.1],
             );
       } else if (b.kind === "stump")
         primitive(
@@ -2436,16 +2452,27 @@ export class Renderer implements CollisionWorld {
     const a = this.atmosphere;
     if (!a?.root.enabled) return;
     const tick = g.tick + alpha, t = tick / 30;
-    // Field banks drift along the front and wrap; trench banks only sway.
+    // Field banks drift downwind (src/wind.ts) and wrap within their field;
+    // trench banks only sway along the wind, held in by the trench walls.
     // A bank closer than 7 m is left out rather than filling the screen.
-    const eye = this.camera.getPosition(), span = playArea(this.map).depth + 30;
+    const eye = this.camera.getPosition(), span = playArea(this.map).depth + 30, width = this.look.atmosphere!.fieldWidth ?? 64;
+    const wind = this.wind, travel = t * driftSpeed(wind.strength) * 0.25;
+    const wrap = (v: number, size: number) => ((((v + size / 2) % size) + size) % size) - size / 2;
     const field = this.beginBillboards(a.fieldMist), trench = this.beginBillboards(a.trenchMist);
     a.banks.forEach((bank, i) => {
-      const z = bank.trench
-        ? bank.z + Math.sin(t * 0.2 + i) * 1.2
-        : ((((bank.z + span / 2 + t * bank.drift) % span) + span) % span) - span / 2;
-      if (Math.hypot(bank.x - eye.x, bank.y - eye.y, z - eye.z) > 7)
-        (bank.trench ? trench : field).add(bank.x, bank.y, z, bank.w, bank.h, (i * 23) % 9 - 4);
+      let x = bank.x, z = bank.z, y = bank.y;
+      if (bank.trench) {
+        const sway = Math.sin(t * 0.2 + i) * 1.2;
+        x += wind.dir.x * sway; z += wind.dir.z * sway;
+      } else {
+        // Each bank keeps its own pace; banks are a sheet's height off the hills.
+        const d = travel * (bank.drift / 0.4);
+        x = wrap(bank.x + wind.dir.x * d, width);
+        z = wrap(bank.z + wind.dir.z * d, span);
+        y += hillHeight(x, z, this.map) - hillHeight(bank.x, bank.z, this.map);
+      }
+      if (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > 7)
+        (bank.trench ? trench : field).add(x, y, z, bank.w, bank.h, (i * 23) % 9 - 4);
     });
     this.endBillboards(a.fieldMist);
     this.endBillboards(a.trenchMist);
@@ -2454,7 +2481,8 @@ export class Renderer implements CollisionWorld {
       const y = groundHeight(site.x, site.z, this.map) + 0.6;
       for (let i = 0; i < 6; i++) {
         const rise = (t * 0.09 + i / 6 + n * 0.37) % 1, size = 0.5 + rise * 1.9;
-        braziers.add(site.x + rise * 1.6 + Math.sin(t * 0.7 + i) * 0.15, y + rise * 6.5, site.z + Math.sin(i * 2.3 + n) * 0.2, size, size * 1.2, i * 41 + n * 17);
+        const lean = rise * smokeLean(wind, t, site.x, site.z) * 1.6, waver = Math.sin(t * 0.7 + i) * 0.15;
+        braziers.add(site.x + wind.dir.x * lean - wind.dir.z * waver, y + rise * 6.5, site.z + wind.dir.z * lean + wind.dir.x * waver + Math.sin(i * 2.3 + n) * 0.2, size, size * 1.2, i * 41 + n * 17);
       }
     });
     this.endBillboards(a.brazierSmoke);
@@ -2464,11 +2492,12 @@ export class Renderer implements CollisionWorld {
       if (!slot.at || life <= 0) continue;
       for (let i = 0; i < 5; i++) {
         const rise = (t * 0.07 + i / 5) % 1, size = 0.9 + rise * 3.4;
-        craters.add(slot.at.x + rise * 2.4, slot.at.y + 0.3 + rise * 7, slot.at.z + Math.sin(i * 1.9) * 0.4, size, size * 1.15, i * 53, life);
+        const lean = rise * smokeLean(wind, t, slot.at.x, slot.at.z) * 2.4;
+        craters.add(slot.at.x + wind.dir.x * lean, slot.at.y + 0.3 + rise * 7, slot.at.z + wind.dir.z * lean + Math.sin(i * 1.9) * 0.4, size, size * 1.15, i * 53, life);
       }
     }
     this.endBillboards(a.craterSmoke);
-    a.cloth.update(t);
+    a.cloth.update(t, wind);
     a.clothMesh.setPositions(a.cloth.positions);
     a.clothMesh.setNormals(a.cloth.normals);
     a.clothMesh.update(pc.PRIMITIVE_TRIANGLES, false);
@@ -2526,13 +2555,15 @@ export class Renderer implements CollisionWorld {
       balloon.setPosition(spec.x, spec.y + Math.sin(t * 0.31 + i * 2) * 1.4, spec.z);
       balloon.setEulerAngles(Math.sin(t * 0.23 + i) * 2, (spec.yaw * 180) / Math.PI + Math.sin(t * 0.07 + i) * 6, 0);
     });
-    const smoke = this.beginBillboards(b.smoke);
+    const smoke = this.beginBillboards(b.smoke), columnLean = 0.45 + 1.3 * this.wind.strength;
     for (const column of columns) {
       // Rise from the land the fire is on, which climbs toward the horizon.
       const base = backdropHeight(this.map, column.x, column.z);
       for (let i = 0; i < 12; i++) {
         const rise = (t * 0.035 + i / 12) % 1, size = (4 + rise * 16) * column.scale;
-        smoke.add(column.x + rise ** 1.4 * 16 * column.scale, base + rise * 40 * column.scale, column.z + Math.sin(i * 2.1) * 2, size, size * 1.1, i * 37);
+        // Columns past the edge bend downwind like the smoke on the field.
+        const bend = rise ** 1.4 * 16 * column.scale * columnLean;
+        smoke.add(column.x + bend * this.wind.dir.x, base + rise * 40 * column.scale, column.z + bend * this.wind.dir.z + Math.sin(i * 2.1) * 2, size, size * 1.1, i * 37);
       }
     }
     this.endBillboards(b.smoke);
@@ -2955,16 +2986,91 @@ export class Renderer implements CollisionWorld {
   ) {
     const entity = this.cube(name, x, y, z, w, h, d, tint, false, parent);
     const key = `forest-${shape}-${variant % 4}`;
+    // Standing plants sway in the map's wind (src/wind.ts); ground litter does not.
+    const sway = forestSway[shape];
     if (!this.kitMeshes.has(key)) {
       const data = forestGeometry(shape, variant), mesh = new pc.Mesh(this.app.graphicsDevice);
       mesh.setPositions(data.positions); mesh.setNormals(data.normals); mesh.setUvs(0, data.uvs);
       mesh.setIndices(data.indices);
       mesh.setVertexStream(pc.SEMANTIC_TANGENT, pc.calculateTangents(data.positions, data.normals, data.uvs, data.indices), 4);
+      if (sway) mesh.setVertexStream(windSemantic, rootedSway(data.positions, sway === "tree" ? 0 : 1), 4);
       mesh.update(pc.PRIMITIVE_TRIANGLES); mesh.incRefCount(); this.kitMeshes.set(key, mesh);
     }
     const bark = ["trunk", "limbs", "deadLimbs", "branch", "root"].includes(shape);
-    entity.render!.meshInstances = [new pc.MeshInstance(this.kitMeshes.get(key)!, bark ? this.surfaceMaterial("bark", tint) : this.material(tint), entity)];
+    const base = bark ? this.surfaceMaterial("bark", tint) : this.material(tint);
+    entity.render!.meshInstances = [new pc.MeshInstance(this.kitMeshes.get(key)!, sway ? this.windMaterial(base, sway, (bark ? "bark:" : "") + tint) : base, entity)];
     return entity;
+  }
+  // The map's wind, for the shader's uniforms and the smoke and mist on the CPU.
+  private windFor?: { id: string; fort: boolean; wind: Wind };
+  get wind(): Wind {
+    // Partial renderers in tests may have no map: still air.
+    if (!this.map) return { dir: { x: 1, z: 0 }, strength: 0, gust: 0 };
+    if (this.windFor?.id !== this.map.id || this.windFor.fort !== !!this.map.fort)
+      this.windFor = { id: this.map.id, fort: !!this.map.fort, wind: mapWind(this.map) };
+    return this.windFor.wind;
+  }
+  // Once a frame: every swaying material reads these from the device scope.
+  private setWindUniforms(seconds: number) {
+    const wind = this.wind, scope = this.app.graphicsDevice.scope;
+    this.windState[0] = wind.dir.x; this.windState[1] = wind.dir.z;
+    // Wrapped so the shader's sines keep their precision in a long match.
+    this.windState[2] = seconds % 3600; this.windState[3] = wind.strength;
+    this.windGust[0] = wind.gust;
+    scope.resolve("wind_state").setValue(this.windState);
+    scope.resolve("wind_gust").setValue(this.windGust);
+  }
+  private windState = new Float32Array(4);
+  private windGust = new Float32Array(4);
+  // A copy of a material whose vertices bend with the wind. The mesh must carry
+  // the sway stream (src/wind.ts); the cost is a few vertex instructions.
+  private windMaterial(base: pc.StandardMaterial, kind: SwayKind, key: string) {
+    const cacheKey = `wind:${kind}:${key}`;
+    if (!this.materials.has(cacheKey)) {
+      const m = base.clone(), amp = swayKinds[kind];
+      m.setAttribute("wind_sway", windSemantic);
+      m.getShaderChunks().set("transformVS", windTransformVS);
+      m.setParameter("wind_amp", [amp.bend, amp.flutter, amp.cloth]);
+      m.update();
+      this.materials.set(cacheKey, m);
+    }
+    return this.materials.get(cacheKey)! as pc.StandardMaterial;
+  }
+  // Unit sphere, cone or box like the engine's primitives, with the sway stream.
+  private windPrimitive(type: "sphere" | "cone" | "box", base: number, flutter: number) {
+    const key = `wind-${type}-${base}-${flutter}`;
+    if (!this.kitMeshes.has(key)) {
+      const geometry = type === "sphere" ? new pc.SphereGeometry() : type === "cone" ? new pc.ConeGeometry() : new pc.BoxGeometry();
+      const mesh = pc.Mesh.fromGeometry(this.app.graphicsDevice, geometry);
+      mesh.setVertexStream(windSemantic, centredSway(geometry.positions!, base, flutter), 4);
+      mesh.update(pc.PRIMITIVE_TRIANGLES); mesh.incRefCount(); this.kitMeshes.set(key, mesh);
+    }
+    return this.kitMeshes.get(key)!;
+  }
+  // Swap a plant primitive's mesh for its swaying twin, keeping its batch.
+  private swayPrimitive(e: pc.Entity, type: "sphere" | "cone" | "box", kind: SwayKind, base: number, flutter: number, tint: string) {
+    if (!e.render || !this.app.graphicsDevice) return e;
+    e.render.meshInstances = [new pc.MeshInstance(this.windPrimitive(type, base, flutter), this.windMaterial(this.material(tint), kind, tint), e)];
+    return e;
+  }
+  // The cloth on a flag pole: swaying outdoors, still in the fort.
+  flagMaterial(tint: string) {
+    const wind = this.wind;
+    return wind.strength > 0 ? this.windMaterial(this.material(tint), "flag", tint) : this.material(tint);
+  }
+  flagMesh(length: number, height: number, droop = flagDroop(this.wind)) {
+    const cloth = flagCloth(length, height, droop), mesh = new pc.Mesh(this.app.graphicsDevice);
+    mesh.setPositions(cloth.positions);
+    mesh.setNormals(cloth.normals);
+    mesh.setVertexStream(windSemantic, clothSway(cloth.positions, length), 4);
+    mesh.setIndices(cloth.indices);
+    mesh.update(pc.PRIMITIVE_TRIANGLES);
+    return mesh;
+  }
+  // Yaw (degrees) that turns a cloth running out along +x to fly downwind.
+  get downwindYaw() {
+    const { dir } = this.wind;
+    return (Math.atan2(-dir.z, dir.x) * 180) / Math.PI;
   }
   private modelMesh(key:string,build:()=>{positions:number[];normals:number[];indices:number[];uvs:number[];colors?:number[]}) {
     this.kitMeshes ??= new Map();
@@ -5057,18 +5163,16 @@ export class Renderer implements CollisionWorld {
         );
         // A hanging cloth instead of a board: limp under the fort's vaults,
         // lifted a little by the wind outdoors.
-        const cloth = flagCloth(1.3, 0.75 * flagScale, this.map.fort ? 56 : 34), clothMesh = new pc.Mesh(this.app.graphicsDevice);
-        clothMesh.setPositions(cloth.positions);
-        clothMesh.setNormals(cloth.normals);
-        clothMesh.setIndices(cloth.indices);
-        clothMesh.update(pc.PRIMITIVE_TRIANGLES);
+        // Outdoors it flies downwind and ripples in the map's wind (src/wind.ts).
+        const clothMesh = this.flagMesh(1.3, 0.75 * flagScale, this.map.fort ? 56 : flagDroop(this.wind));
         const flag = new pc.Entity("flag cloth");
         flag.addComponent("render", {
-          meshInstances: [new pc.MeshInstance(clothMesh, this.material(flagColor("neutral", this.map)), flag)],
+          meshInstances: [new pc.MeshInstance(clothMesh, this.flagMaterial(flagColor("neutral", this.map)), flag)],
           castShadows: false,
         });
         ring.addChild(flag);
         flag.setLocalPosition(0.035, 3.475 * flagScale, 0);
+        if (!this.map.fort) flag.setLocalEulerAngles(0, this.downwindYaw, 0);
       } else
         this.cube("beacon", 0, 1, 0, 0.25, 2, 0.25, "#d4c699", false, ring);
       this.rings.push(ring);
@@ -5123,7 +5227,7 @@ export class Renderer implements CollisionWorld {
   flagDyes() {
     return this.rings.map((ring) => {
       const cloth = (ring.findByName("flag cloth") as pc.Entity | null)?.render?.meshInstances[0]?.material;
-      return [...this.materials].find(([, material]) => material === cloth)?.[0] ?? null;
+      return [...this.materials].find(([, material]) => material === cloth)?.[0].replace(/^wind:flag:/, "") ?? null;
     });
   }
   // Render review: throw a handful of debris of each kind from a point, and
@@ -5521,6 +5625,7 @@ export class Renderer implements CollisionWorld {
     // One heavy job a frame. The frame a shell lands already carries the
     // crater's simulation, so it does neither; after that, terrain rebuilds and
     // visual work (mesh uploads, casualty setup) take turns.
+    this.setWindUniforms((g.tick + alpha) / 30);
     const impact = this.worldChanged;
     this.worldChanged = false;
     const terrainStart = battlePerformance.begin();
@@ -5687,7 +5792,7 @@ export class Renderer implements CollisionWorld {
         const e = child as pc.Entity;
         // A render component built from its own mesh instances ignores `material`,
         // so the cloth's instance is dyed directly.
-        if (e.name === "flag cloth") e.render!.meshInstances[0].material = this.material(c);
+        if (e.name === "flag cloth") e.render!.meshInstances[0].material = this.flagMaterial(c);
         else if (e.name !== "flagpole") e.render!.material = this.material(e.name === "boundary" ? ringColor : c);
         if (
           g.scoring === "domination" &&
@@ -5884,6 +5989,7 @@ export class Renderer implements CollisionWorld {
     }
   }
   private drawSmoke(g: Game, alpha: number) {
+    const wind = this.wind;
     const active = new Set(g.smokeClouds.map((s) => s.id));
     for (const [id, volume] of this.smokeVolumes)
       if (!active.has(id)) {
@@ -5919,10 +6025,13 @@ export class Renderer implements CollisionWorld {
         const puff = volume.root.children[i],
           angle = i * 2.4 + Math.sin(age * 0.25 + i) * 0.06;
         const ring = i < 3 ? 0 : 0.49;
+        // Higher puffs lean a little downwind, kept inside the cloud the
+        // rules use for sight, so the drift never shows false cover.
+        const rise = Math.sin(i * 1.7), lean = radius * 0.06 * Math.min(1, windStrength(wind, age, cloud.x, cloud.z)) * (rise + 1) * 0.5;
         puff.setLocalPosition(
-          Math.cos(angle) * radius * ring,
-          Math.sin(i * 1.7) * height * 0.16,
-          Math.sin(angle) * radius * ring,
+          Math.cos(angle) * radius * ring * (1 - 0.12 * ring) + wind.dir.x * lean,
+          rise * height * 0.16,
+          Math.sin(angle) * radius * ring * (1 - 0.12 * ring) + wind.dir.z * lean,
         );
         const swell = 1 + Math.sin(age * 0.8 + i) * 0.06;
         this.faceCamera(puff as pc.Entity, Math.sin(i * 2.4 + age * 0.15) * 9);
@@ -6091,6 +6200,9 @@ export class Renderer implements CollisionWorld {
     this.drawBlasts(0);
   }
   private drawBlasts(dt: number) {
+    // Shell dust drifts downwind at the wind's pace, never quite still.
+    const wind = this.wind, pace = 0.1 + 0.9 * driftSpeed(wind.strength) * 0.5;
+    const drift = { x: wind.dir.x * pace, z: wind.dir.z * pace };
     this.blasts = this.blasts.filter((blast) => {
       blast.age += dt;
       const t = blast.age;
@@ -6114,7 +6226,7 @@ export class Renderer implements CollisionWorld {
       blast.materials[3].opacity =
         Math.min(0.95, t * 5) * (1 - t / life) ** 1.3;
       for (let i = 0; i < blast.smoke.length; i++) {
-        const plume = blastPlume(t, i, blast.power, blast.seed);
+        const plume = blastPlume(t, i, blast.power, blast.seed, drift);
         blast.smoke[i].setLocalPosition(plume.x, plume.y, plume.z);
         this.faceCamera(blast.smoke[i], plume.roll);
         blast.smoke[i].setLocalScale(plume.size, 1, plume.height);
