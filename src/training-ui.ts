@@ -1,6 +1,7 @@
 import {strafeDistance,type TrainingSession} from "./training";
 import {formatDelta,formatTrialTime,nextMedal} from "./training-trial";
-import {demolitionMarks,movementMarks,trainingWire,wireMarks,trainingAid,trainingFinale,trainingForwardZ,trainingStations,trainingTank} from "./training-map";
+import {demolitionMarks,movementMarks,trainingWire,wireMarks,trainingAid,trainingFinale,trainingForwardZ,trainingStations,trainingTank,trainingMap} from "./training-map";
+import {LoadoutPicker} from "./loadout-picker";
 import {keyLabel,type ControlSettings,type ControlAction} from "./controls";
 import {dist,type Vec} from "./map";
 import {canDropEmptyFlame,flameRules} from "./flamethrower";
@@ -231,12 +232,22 @@ export function bindTrainingMenu(root: HTMLElement, session: TrainingSession, ac
   restart(): void;
 }) {
   const station = root.querySelector<HTMLSelectElement>("#training-station")!;
-  const loadout = root.querySelector<HTMLSelectElement>("#training-loadout")!;
   const faction = root.querySelector<HTMLSelectElement>("#training-faction")!;
   const free = root.querySelector<HTMLInputElement>("#training-free")!;
   station.onchange = () => { session.select(Number(station.value)); actions.changed(); };
-  loadout.onchange = () => { session.loadout = loadout.value as TrainingSession["loadout"]; actions.changed(); };
-  faction.onchange = () => { session.faction = faction.value as TrainingSession["faction"]; actions.changed(); };
+  // The same loadout screen as the battle briefing, for the kits the camp lends,
+  // in the chosen army's equipment.
+  const mountKits = () => {
+    const picker = new LoadoutPicker({
+      map: trainingMap, chosen: session.loadout, caption: "Used in free practice and the final exercise", tanksOn: false,
+      faction: session.faction, id: "training-loadout", heading: "Armory", kits: ["rifleman", "marksman", "support", "emplacement"],
+      kit: session.faction === "trainingBlue" ? "industrial" : "service",
+    });
+    root.querySelector("#training-kit-slot")?.replaceChildren(picker.element);
+    picker.onchange = () => { session.loadout = picker.value; actions.changed(); };
+  };
+  mountKits();
+  faction.onchange = () => { session.faction = faction.value as TrainingSession["faction"]; mountKits(); actions.changed(); };
   free.onchange = () => { session.practice = free.checked; actions.changed(); };
   root.querySelector("#training-refill")?.addEventListener("click", actions.refill);
   root.querySelector("#training-replay")?.addEventListener("click", () => {
@@ -249,8 +260,8 @@ export function trainingMenu(session:TrainingSession,started:boolean){
   return `<details class="training-settings" ${started?"open":""}><summary>Training menu · exercises & armory</summary><fieldset class="training-menu"><legend>Training setup</legend>
     <label><input id="training-free" type="checkbox" ${session.free?"checked":""}> Free practice</label>
     <label>Exercise <select id="training-station">${trainingStations.map((s,i)=>`<option value="${i}" ${i===session.lesson?"selected":""}>${i+1}. ${escape(s.name)}</option>`).join("")}</select></label>
-    <label>Armory <select id="training-loadout">${[["rifleman","Rifleman · standard rifle"],["marksman","Marksman · 4× scope"],["support","Support · carried machine gun"],["emplacement","Support · Emplacement kit"]].map(([id,name])=>`<option value="${id}" ${session.loadout===id?"selected":""}>${name}</option>`).join("")}</select></label>
     <label>Faction equipment <select id="training-faction">${[["british","Britain"],["french","France"],["german","Imperial Germany"],["trainingBlue","Industrial training kit"]].map(([id,name])=>`<option value="${id}" ${session.faction===id?"selected":""}>${name}</option>`).join("")}</select></label>
+    <div id="training-kit-slot"></div>
     <small>Guided drills issue the required kit. Select an exercise here to deploy directly. In Free Practice, numbered boards also let you switch exercises.</small>
     ${started?'<div class="training-actions"><button class="secondary" id="training-refill">Resupply & recharge artillery</button><button class="secondary" id="training-replay">Reset this exercise</button></div>':""}
   </fieldset></details>`;

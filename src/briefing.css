@@ -1,0 +1,141 @@
+/* The landing briefing and pause card: a hero over the battlefield's own
+   picture, then the steps to deploy, with the deploy bar always on screen. */
+#menu > .panel.briefing { position: relative; padding: 0; counter-reset: step; scroll-padding-bottom: 90px; background: #172626f2; border-top: 0; }
+.panel.briefing > :not(.briefing-hero, .deploy-bar) { margin-left: 36px; margin-right: 36px; }
+
+.briefing-hero { position: relative; padding: 34px 36px 26px; background: linear-gradient(90deg, #142222 18%, #142222d9 42%, #14222266 75%, #14222233), linear-gradient(0deg, #172626, transparent 45%), var(--hero) center 40% / cover no-repeat, #1b2d2d; border-top: 3px solid #c8ba8a; }
+.briefing-hero h1 { margin: 14px 0 12px; font-size: clamp(44px, 6vw, 76px); letter-spacing: -2.5px; text-shadow: 0 3px 24px #000a; }
+.briefing-hero > p { max-width: 860px; margin: 12px 0 0; font-size: 14px; line-height: 1.75; color: #c9d4cf; text-shadow: 0 1px 6px #000c; }
+.briefing-hero .eyebrow { font-size: 10px; letter-spacing: .3em; color: #d9cb9b; }
+.hero-facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.hero-facts li { padding: 5px 11px; background: #0d1919b3; border: 1px solid #c8ba8a55; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: #eadcae; backdrop-filter: blur(4px); }
+.hero-links { display: flex; gap: 8px; margin-top: 16px; }
+.hero-links a.armory-link { margin: 0; padding: 10px 16px; font-size: 11px; background: #0d1919b3; border: 1px solid #c8ba8a77; color: #eadcae; backdrop-filter: blur(4px); }
+.hero-links a.armory-link:hover { background: #c8ba8a; color: #142323; }
+.hero-links a.armory-link::after { content: " ↗"; }
+
+.panel.briefing .training-entry { margin-top: 22px; }
+.step-head { display: flex; align-items: center; gap: 12px; margin: 30px 0 12px; font-size: 20px; font-weight: 700; letter-spacing: -.2px; color: #edf0e7; }
+.step-head .step::before { counter-increment: step; content: counter(step); }
+.step-head .step { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: #c8ba8a; color: #142323; font-size: 14px; font-weight: 800; }
+.loadout-screen .step-head { margin: 0; }
+
+/* Battlefield cards: more to a row, less text, the picture first. */
+#menu .panel.briefing .map-choice { margin-top: 0; gap: 10px; }
+@media (min-width: 1100px) { #menu .panel.briefing .map-choice { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 1300px) { #menu .panel.briefing .map-choice { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+.panel.briefing .map-choice > * { border-color: #b5b39a33; transition: border-color .12s, transform .12s, box-shadow .12s; }
+.panel.briefing .map-choice > a:hover, .panel.briefing .map-choice > a:focus-visible { transform: translateY(-2px); box-shadow: 0 10px 24px #0007; }
+.panel.briefing .map-choice > [aria-current] { border-color: #f3d49a; box-shadow: 0 0 0 1px #f3d49a, 0 10px 24px #0007; }
+.panel.briefing .map-choice > [aria-current]::after { content: "SELECTED"; position: absolute; top: 8px; right: 8px; padding: 4px 9px; background: #f3d49a; color: #142323; font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+.panel.briefing .map-choice img { transition: filter .15s; filter: saturate(.85) brightness(.92); }
+.panel.briefing .map-choice > :is(a:hover, [aria-current]) img { filter: none; }
+.panel.briefing .map-choice strong { font-size: 14px; }
+.panel.briefing .map-choice p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.panel.briefing .mode-choice { margin-top: 10px; }
+
+/* Match settings: one card per switch, side by side. */
+.match-setup:has(> .match-options:empty) { display: none; }
+.match-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.match-options .loadout-choice { margin: 0; padding: 14px 16px; background: #1b2d2d; border: 1px solid #b5b39a33; }
+.match-options .loadout-choice label { font-weight: 700; }
+.match-options .loadout-choice input[type="checkbox"] { accent-color: #c8ba8a; width: 16px; height: 16px; vertical-align: -3px; margin-right: 6px; }
+.match-options .loadout-choice small { color: #9fb0a9; line-height: 1.5; letter-spacing: 0; font-size: 11px; }
+
+.panel.briefing > .brief { margin-top: 0; margin-bottom: 0; }
+.panel.briefing > .brief .step-head { margin-bottom: 14px; }
+
+.briefing-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; margin-top: 26px; padding-top: 16px; border-top: 1px solid #b5b39a22; }
+.briefing-settings #controls-settings { width: auto; margin: 0; padding: 10px 18px; font-size: 11px; }
+.briefing-settings .audio-settings { margin: 0; }
+
+/* Always in reach: what you are about to deploy as, and the button. */
+.deploy-bar { position: sticky; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 18px; margin-top: 18px; padding: 12px 36px; background: #101d1df5; border-top: 1px solid #c8ba8a66; box-shadow: 0 -12px 30px #0008; backdrop-filter: blur(6px); }
+.deploy-summary { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+.deploy-summary img { width: 110px; height: auto; filter: drop-shadow(0 2px 3px #000a); }
+.deploy-summary span { min-width: 0; }
+.deploy-summary small { display: block; font-size: 10px; letter-spacing: .18em; color: #c8ba8a; }
+.deploy-summary b { display: block; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deploy-bar #primary { width: auto; min-width: 300px; padding: 16px 24px; font-size: 14px; font-weight: 700; box-shadow: 0 0 0 1px #f3d49a55, 0 6px 18px #0006; }
+.deploy-bar #primary span { margin-left: 18px; }
+.panel.briefing > .fine { margin-top: 10px; margin-bottom: 14px; }
+
+@media (max-width: 760px) {
+  .panel.briefing > :not(.briefing-hero, .deploy-bar) { margin-left: 16px; margin-right: 16px; }
+  .briefing-hero { padding: 24px 16px 20px; }
+  .hero-links { position: static; margin-top: 14px; }
+  .deploy-bar { padding: 10px 16px; flex-wrap: wrap; }
+  .deploy-bar #primary { min-width: 0; width: 100%; }
+}
+/* The training camp keeps its own menu: folded sections styled as cards. */
+.panel.briefing > details { margin-top: 14px; background: #1b2d2d; border: 1px solid #b5b39a33; }
+.panel.briefing > details > summary { padding: 13px 16px; font-size: 15px; font-weight: 700; cursor: pointer; list-style-position: inside; }
+.panel.briefing > details[open] > summary { border-bottom: 1px solid #b5b39a22; }
+.panel.briefing > details > :not(summary) { margin: 12px 16px 16px; }
+.panel.briefing > details + details { margin-top: 8px; }
+
+/* Phones and touch tablets (src/device-gate.ts): the PC notice under the hero. */
+.phone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 18px; padding: 14px 18px; background: #3a2f17e6; border: 1px solid #e8c776; border-left: 4px solid #f3d49a; color: #f4ead0; }
+.phone-notice > div:first-child { flex: 1 1 320px; }
+.phone-notice b { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: #f3d49a; }
+.phone-notice p { margin: 6px 0 0; font-size: 13px; line-height: 1.55; color: #e9dfc4; }
+.phone-notice .device-gate-status:empty { display: none; }
+.phone-notice-actions { display: flex; align-items: center; gap: 14px; }
+.phone-notice-actions button { width: auto; padding: 12px 18px; }
+.phone-notice-actions .device-gate-anyway { padding: 12px 4px; color: #d6cba8; }
+
+/* Phone-sized screens: the briefing fills the screen and every step stacks. */
+@media (max-width: 700px) {
+  #menu.overlay { place-items: stretch; backdrop-filter: none; }
+  #menu > .panel.briefing { width: 100vw; max-width: none; max-height: 100dvh; height: 100dvh; border: 0; box-shadow: none; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .panel.briefing > :not(.briefing-hero, .deploy-bar) { margin-left: 14px; margin-right: 14px; }
+  .briefing-hero { padding: 18px 14px 18px; background-position: center, center, 60% 40%; }
+  .briefing-hero h1 { font-size: clamp(38px, 12vw, 54px); letter-spacing: -1.5px; margin: 10px 0; }
+  .briefing-hero > p { font-size: 13px; line-height: 1.6; }
+  .hero-facts li { font-size: 10px; padding: 4px 8px; }
+  .hero-links { position: static; margin-top: 12px; }
+  .step-head { font-size: 18px; margin: 24px 0 10px; }
+  .phone-notice { margin: 14px 14px 0; padding: 12px 14px; }
+  .phone-notice-actions { width: 100%; justify-content: space-between; }
+  /* Map cards: two to a row, picture and name only. */
+  #menu .panel.briefing .map-choice { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .panel.briefing .map-choice img { max-height: none; }
+  .panel.briefing .map-choice p, .panel.briefing .map-choice small { display: none; }
+  .panel.briefing .map-choice strong { margin: 6px 8px 0; font-size: 13px; }
+  .panel.briefing .map-choice > * { padding-bottom: 8px; }
+  .panel.briefing .map-choice .tank-badge, .panel.briefing .map-choice > [aria-current]::after { font-size: 9px; padding: 3px 6px; top: 6px; }
+  .panel.briefing .map-choice .tank-badge { left: 6px; }
+  .panel.briefing .map-choice > [aria-current]::after { right: 6px; }
+  .panel.briefing .map-choice > a:hover { transform: none; }
+  #menu .panel.briefing .mode-choice { grid-template-columns: 1fr; }
+  .match-options { grid-template-columns: 1fr; }
+  .panel.briefing > .brief p { font-size: 13px; line-height: 1.6; }
+  .briefing-settings { gap: 12px; }
+  .briefing-settings .audio-settings { gap: 12px 18px; }
+  .deploy-bar { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); gap: 10px; }
+  .deploy-summary img { width: 70px; }
+  .deploy-summary b { font-size: 14px; }
+  .deploy-bar #primary { min-width: 0; width: 100%; padding: 14px 16px; font-size: 12px; letter-spacing: 1.2px; }
+  .service-record { grid-template-columns: 1fr !important; }
+  .service-record > .the-war { grid-column: 1 !important; grid-row: auto !important; }
+}
+
+/* The reel of in-game clips beside the title (src/landing-clips.ts). */
+.briefing-hero:has(.clip-reel) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 46%); gap: 20px 32px; align-items: center; }
+.clip-reel { margin: 0; }
+.clip-frame { position: relative; aspect-ratio: 16 / 9; overflow: hidden; background: #0b1414; border: 1px solid #c8ba8a77; box-shadow: 0 18px 50px #000a; }
+.clip-frame video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.clip-tag { position: absolute; top: 10px; left: 10px; padding: 4px 8px; background: #0d1919cc; border-left: 3px solid #e2483a; color: #f4ead0; font-size: 10px; font-weight: 700; letter-spacing: .16em; }
+.clip-tag::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #e2483a; vertical-align: 1px; animation: clip-live 1.4s ease-in-out infinite alternate; }
+@keyframes clip-live { from { opacity: 1; } to { opacity: .3; } }
+.clip-play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; padding: 0; background: #0006; color: #f4ead0; font-size: 42px; text-align: center; }
+.clip-play[hidden] { display: none; }
+.clip-play:hover { background: #0004; }
+.clip-reel figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; font-size: 12px; color: #c9d4cf; text-shadow: 0 1px 4px #000; }
+.clip-dots { display: flex; gap: 6px; flex: none; }
+.clip-dots button { width: 22px; height: 6px; padding: 0; background: #ffffff33; border-radius: 3px; }
+.clip-dots button[aria-current] { background: #f3d49a; }
+@media (prefers-reduced-motion: reduce) { .clip-tag::before { animation: none; } }
+/* Narrow screens: the clip comes first, above the title. */
+@media (max-width: 1000px) { .briefing-hero:has(.clip-reel) { grid-template-columns: 1fr; } .briefing-hero .clip-reel { order: -1; } }
+@media (max-width: 700px) { .clip-dots button { width: 26px; height: 8px; } .clip-reel figcaption { font-size: 11px; } }

@@ -195,9 +195,9 @@ try {
   invite.searchParams.set("quality", "low");
   const second = await openBrowser(guestPort, "Guest", invite, guestLag);
   await second.evaluate(`(() => {
-    const kit = document.querySelector("#loadout");
-    kit.value = "marksman";
-    kit.dispatchEvent(new Event("change"));
+    const kit = document.querySelector('#loadout input[name="loadout"][value="marksman"]');
+    kit.checked = true;
+    kit.dispatchEvent(new Event("change", { bubbles: true }));
   })()`);
   await joinRound(second);
   const starting = await waitFor("two players and teammate markers", async () => {
@@ -306,7 +306,7 @@ try {
   assert.equal(results[0].tick, results[1].tick);
   assert.deepEqual(results[0].scores, results[1].scores);
   const pickKit = (browser, kit) => browser.evaluate(
-    `document.querySelector("#loadout").value = ${JSON.stringify(kit)}`);
+    `(() => { const input = document.querySelector('#loadout input[name="loadout"][value="${kit}"]'); input.checked = true; input.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   const ready = browser => browser.evaluate('document.querySelector("#primary:not(:disabled)")?.click()');
   await waitFor("both rematch scoreboards", async () =>
     (await text(first, "#coop-rematch-status"))?.includes("Both players") &&
@@ -330,7 +330,7 @@ try {
   await joinRound(second);
   await waitFor("the guest's final score and ready selection to survive reload", async () =>
     (await state(second))?.phase === "ended" && (await text(second, "#primary")) === "Cancel ready" &&
-      await second.evaluate('document.querySelector("#loadout").value') === "rifleman");
+      await second.evaluate('document.querySelector("#loadout input[name=loadout]:checked")?.value') === "rifleman");
   assert.deepEqual((await state(second)).scores, results[1].scores);
   await ready(first);
   const rematch = await waitFor("both players in a fresh round using their selected kits", async () => {
