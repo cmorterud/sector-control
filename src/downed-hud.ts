@@ -1,5 +1,7 @@
 import { bandageProgress, bleedLeft, casualtyInReach, downedRules } from "./downed";
 import { soldierName } from "./soldier-names";
+import { partyOf } from "./stretcher";
+import { dist } from "./map";
 import type { Game, Soldier } from "./simulation";
 
 const bar = (share: number) =>
@@ -19,6 +21,13 @@ export function careHud(g: Game, p: Soldier, use: string): string {
         : `${soldierName(tending, g.map).toUpperCase()} IS BANDAGING YOU${bar(bandageProgress(tending))}`
       : helper ? `${soldierName(helper, g.map).toUpperCase()} IS COMING FOR YOU` : "CRAWL TO COVER · PISTOL ONLY";
     const giving = p.downed.giveUp / downedRules.giveUpTicks;
+    const party = partyOf(g, p);
+    if (party) {
+      const lifted = party.liftedAt !== undefined;
+      return `<h2 class="downed-title">WOUNDED</h2><p>${lifted ? "On a stretcher to the aid post · bleeding stopped" : `Bleeding out in ${seconds}s`}</p>` +
+        `<small>${lifted ? `${Math.round(dist(p, party.aidPost))} m TO GO · BACK IN THE FIGHT WHEN YOU ARRIVE` : `STRETCHER BEARERS COMING · ${Math.round(dist(p, g.players[party.front]))} m`}</small>` +
+        `<small>HOLD ${use} · GIVE UP AND REDEPLOY</small>${giving > 0 ? bar(giving) : ""}`;
+    }
     return `<h2 class="downed-title">WOUNDED</h2><p>Bleeding out in ${seconds}s${tending ? " · bleeding stopped while tended" : ""}</p>` +
       `<small>${help}</small><small>HOLD ${use} · GIVE UP AND REDEPLOY</small>${giving > 0 ? bar(giving) : ""}`;
   }

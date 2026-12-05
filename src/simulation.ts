@@ -4,6 +4,7 @@ import { advanceEmplacements, checkEmplacementSupport, damageEmplacements, dismo
 import { damageAt, soldierHealth, type HitZone } from "./weapon-stats";
 import {rememberWound,reportDeath,type DamageDetails,type Wound,type DeathReport} from "./combat-history";
 import { recordHit, type HitRecord, type WoundMark } from "./hit-reaction";
+import { advanceStretchers, carried, createStretchers, stretcherBotCommand, stretcherRules, type StretcherEvent, type StretcherState } from "./stretcher";
 import { advanceDowned, downedBotCommand, downedRules, dressBotCommand, putDown, rescueBotCommand, restrainDowned, targetable, updateDressing, updateTending, woundsInstead, type Downed, type DownedEvent, type DownedFate, type Tending } from "./downed";
 import { pitchedBoxRay } from "./box-geometry";
 import { NavigationEdges, type NavigationBounds } from "./navigation-edges";
@@ -530,6 +531,8 @@ export interface Soldier extends Vec {
   // Bots: the casualty this one is sent to help, and where to drag them.
   rescueOf?: number;
   rescueDrag?: { goal?: Vec; until: number };
+  // Bearing a stretcher with a casualty on it (src/stretcher.ts).
+  carrying?: boolean;
 }
 export interface Sector extends Vec {
   name?: string;
@@ -767,6 +770,7 @@ export type Event = { id: number; tick: number } & (
   | { type: "damage"; actor: number; source: number; amount?:number; at?:V3; from?:V3; kind?:DamageDetails["kind"]; weapon?:string }
   | { type: "death"; actor: number; report?:DeathReport; killer?: number; fate?: DownedFate }
   | DownedEvent
+  | StretcherEvent
   | { type: "assist"; actor:number; target:number; damage:number }
   | { type: "respawn" | "reload"; actor: number }
   | { type: "hop"; actor: number; phase: "start" | "land"; at: V3 }
@@ -1023,7 +1027,7 @@ export function capture(
 // Shared by the authoritative step and the client replay of grounded input.
 export function advanceSoldierStride(g: Pick<Game, "tick" | "map" | "collision" | "rain" | "rainSince">, p: Soldier, c: Command, meleeSpeed?: number) {
   const len = Math.max(1, Math.hypot(c.x, c.z));
-  const stride = p.downed ? downedRules.crawlSpeed : p.tending?.dragging ? downedRules.dragSpeed :
+  const stride = p.downed ? downedRules.crawlSpeed : p.tending?.dragging ? downedRules.dragSpeed : p.carrying ? stretcherRules.carrySpeed :
     g.tick < p.staggerUntil ? 1.2 : meleeSpeed ?? (p.crouched ? crouchRules.speed : c.sprint && !c.aim ? 7 : 4.5);
   const muddy = g.rain ? stride * rainPace(p, g.map, floodAt(g.tick - g.rainSince)) : stride;
   const speed = inWire(p.x, p.z, g.map, p.team) ? Math.min(muddy, boundaryRules.wireSpeed) : muddy;
@@ -1094,6 +1098,8 @@ export class Game {
   // Attack and defend's phases and clock (src/offensive.ts).
   offensive?: OffensiveState;
   wounds: boolean;
+  // Stretcher parties out fetching casualties (src/stretcher.ts).
+  stretchers: StretcherState = createStretchers();
   constructor(
     public collision: CollisionWorld,
     public bots = true,
@@ -1382,6 +1388,7 @@ export class Game {
     p.downedThisLife = p.dressed = false;
     p.dressing = 0;
     p.rescueOf = p.rescueDrag = undefined;
+    p.carrying = false;
     p.duckUntil = 0;
     p.nextDuck = this.tick;
     p.nextNearMiss = this.tick;
@@ -1442,6 +1449,13 @@ export class Game {
     finally { this.dyingFate = undefined; }
   }
   private dyingFate?: DownedFate;
+  // Brought in by stretcher bearers: back in the fight from the aid post at
+  // once, without a death or a reinforcement.
+  evacuate(p: Soldier) {
+    if (!p.downed || p.hp <= 0) return;
+    p.downed = null;
+    this.respawn(p);
+  }
   step(human: Command) {
     // The browser and bot demos have always driven soldier zero through this entry point.
     this.advance(localPlayerIds, (id) => id === 0 ? human : undefined);
@@ -1523,6 +1537,8 @@ export class Game {
       let rescuing = false;
       if (p.downed) {
         if (restrainDowned(this, p, c)) { this.finishDowned(p, "gaveUp"); continue; }
+        // On a stretcher: carried, nothing else.
+        if (carried(this, p)) { c.x = c.z = 0; c.fire = c.aim = c.reload = false; }
         rescuing = true;
       } else if (updateTending(this, p, c)) rescuing = true;
       // Dropping the empty kit consumes this press, even beside another interactable.
@@ -1673,6 +1689,7 @@ export class Game {
         if (action) this.emit({ type: "weaponAction", actor: p.id, action:action === "clip" && weaponDesign(p)?.reload === "tube" ? "cartridges" : action, weaponId:p.weaponId });
       }
     }
+    advanceStretchers(this, (p) => this.evacuate(p));
     advanceDowned(this, (p, fate) => this.finishDowned(p, fate));
     for(const p of this.players){const action=reloadCue(p,this.tick);if(action)this.emit({type:"weaponAction",actor:p.id,action,weaponId:p.weaponId});}
     for (const p of this.players) advancePeriscope(this, p);
@@ -3032,7 +3049,7 @@ export function botCommand(g: Game, p: Soldier): Command {
 // dresses the wound.
 function pickBotCommand(g: Game, p: Soldier): Command {
   if (p.downed) return downedBotCommand(chooseBotCommand(g, p));
-  return rescueBotCommand(g, p, () => chooseBotCommand(g, p)) ?? dressBotCommand(g, p) ??
+  return stretcherBotCommand(g, p, () => chooseBotCommand(g, p)) ?? rescueBotCommand(g, p, () => chooseBotCommand(g, p)) ?? dressBotCommand(g, p) ??
     mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p)));
 }
 function chooseBotCommand(g: Game, p: Soldier): Command {

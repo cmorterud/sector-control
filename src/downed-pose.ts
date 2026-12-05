@@ -34,7 +34,14 @@ const ease = (v: number) => {
 // Lying on the back, propped up on the near elbow, one knee drawn up, the
 // pistol pointed past the feet (where the soldier faces). Crawling, the legs
 // push in turn. `fall` eases the drop in over the first half second.
-export function downedPose(p: Pick<Soldier, "downed" | "pitch" | "command" | "lastShotAt" | "id">, tick: number, crawl: number, dragged: boolean): RigPose {
+export function downedPose(p: Pick<Soldier, "downed" | "pitch" | "command" | "lastShotAt" | "id">, tick: number, crawl: number, dragged: boolean, stretcher?: number): RigPose {
+  // On a stretcher: flat on the back on the canvas, hands on the chest.
+  if (stretcher !== undefined) return {
+    bodyY: stretcher + 0.14, bodyPitch: 88, bodyRoll: 0, hipsPitch: 0, upperPitch: -8, upperTwist: 0,
+    legs: [{ hip: 0, knee: -4, ankle: -60 }, { hip: -2, knee: -8, ankle: -60 }],
+    hands: [{ x: -0.08, y: 0.18, z: -0.22 }, { x: 0.1, y: 0.12, z: -0.22 }],
+    weapon: "ground", weaponPitch: 0,
+  };
   const since = p.downed ? tick - p.downed.since : 30;
   const fall = ease(since / 14);
   const recline = 62 * fall;
@@ -62,6 +69,20 @@ export function downedPose(p: Pick<Soldier, "downed" | "pitch" | "command" | "la
     weaponPitch: -(recline - 16) * (ready ? 1 : 0.6) + (ready ? (p.pitch * 180) / Math.PI : -20),
   };
 }
+
+// A stretcher bearer: upright, arms down holding the poles, the front man's
+// hands behind him and the back man's in front.
+export function bearerPose(front: boolean): RigPose {
+  const z = front ? 0.22 : -0.28;
+  return {
+    bodyY: 0.94, bodyPitch: front ? 4 : -4, bodyRoll: 0, hipsPitch: front ? -4 : 4, upperPitch: front ? 0 : -6, upperTwist: 0,
+    legs: [{ hip: 0, knee: 0, ankle: 0 }, { hip: 0, knee: 0, ankle: 0 }],
+    hands: [{ x: -0.3, y: -0.35, z }, { x: 0.3, y: -0.35, z }],
+    weapon: "slung", weaponPitch: 0,
+  };
+}
+// Height of the stretcher's canvas while carried, above the ground.
+export const stretcherHeight = 0.62;
 
 // Dragging: stooped and backing away, both hands on the casualty's shoulder
 // straps. Bandaging: kneeling over them, hands working at the wound.

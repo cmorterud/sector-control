@@ -1741,6 +1741,26 @@ try {
       renderer.remember(game);advanceReview(30);
       return row.map(q=>({id:q.id,weapon:q.weapon,downed:!!q.downed,tending:q.tending?.dragging?"drag":q.tending?"bandage":""}));
     },
+    // A stretcher party crossing in front of the player, left to right
+    // (src/stretcher.ts); `waiting` leaves the casualty on the ground with the
+    // stretcher beside them and the bearers arriving.
+    stretcher:(distance=5,waiting=false)=>{
+      reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;
+      const p=game.localPlayer,h=p.yaw,t=game.tick;
+      const [q,front,back]=game.players.filter(o=>o.team==="blue"&&o.id!==0).slice(5,8);
+      if(!back)throw Error("Needs eight soldiers on the blue side");
+      const across={x:Math.cos(h),z:Math.sin(h)},ahead={x:Math.sin(h)*distance,z:-Math.cos(h)*distance};
+      const put=(o:Soldier,along:number)=>{const x=p.x+ahead.x+across.x*along,z=p.z+ahead.z+across.z*along;Object.assign(o,{x,z,y:groundHeight(x,z,game.map),vx:0,vz:0,hp:100,pitch:0,yaw:Math.atan2(across.x,-across.z),protectedUntil:Infinity,command:idle(),downed:null,tending:null,rescueOf:undefined,carrying:false});};
+      put(front,waiting?-0.6:1.05);put(back,waiting?-2.6:-1.05);put(q,0);
+      q.hp=20;q.downed={since:t-60,bleedUntil:t+1e6,wound:{kind:"bullet",weapon:"Rifle",source:-1,tick:t,damage:85},team:null,giveUp:0,rescuer:front.id};
+      if(q.inventory&&q.equippedSlot!=="sidearm")switchWeapon(q,"sidearm",t);
+      game.stretchers.parties=[{id:++game.stretchers.sequence,team:"blue",casualty:q.id,front:front.id,back:back.id,aidPost:{x:p.x+ahead.x+across.x*60,z:p.z+ahead.z+across.z*60},route:[],routeAt:Infinity,...(waiting?{}:{liftedAt:t-60})}];
+      game.stretchers.parties[0].route=[game.stretchers.parties[0].aidPost];
+      game.commandOverride=(_,o)=>o===front||o===back?undefined as unknown as Command:{...idle(),yaw:o.yaw};
+      Object.assign(p,{protectedUntil:Infinity});yaw=p.yaw;pitch=p.pitch=-0.12;
+      renderer.remember(game);advanceReview(waiting?4:20);
+      return {casualty:q.id,front:front.id,back:back.id};
+    },
     // Stand the player still at a point, looking along yaw/pitch (radians),
     // for close views of the ground (scatter, decals, puddles).
     stand:(x:number,z:number,heading:number,tilt=-0.25)=>{

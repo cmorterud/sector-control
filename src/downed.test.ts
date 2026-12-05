@@ -185,3 +185,57 @@ test("co-op guests see who is down and who is tending them", () => {
   expect(seen.downed).toBeTruthy();
   expect(rescuer.tending).toMatchObject({ target: 1, progress: 30 });
 });
+
+test("stretcher bearers fetch a casualty nobody else can reach and bring them in without a death", async () => {
+  const { stretcherRules } = await import("./stretcher");
+  const g = game(true);
+  const blue = g.players.filter((q) => q.team === "blue"), red = g.players.filter((q) => q.team === "red");
+  for (const q of red) { place(g, q, 200, 200); q.protectedUntil = Infinity; }
+  const p = blue[1];
+  place(g, p, 10, 0);
+  // Out of a lone helper's reach, inside the bearers'.
+  place(g, blue[2], 10 - 45, 2); place(g, blue[3], 10 - 47, -2); place(g, blue[0], -60, 30);
+  g.commandOverride = (_, q) => red.includes(q) || q.id === 0 ? { ...idle(), yaw: q.yaw } : undefined as any;
+  Object.assign(g.reinforcements, { enabled: true, finalAt: 0 });
+  const pool = g.reinforcements.remaining.blue;
+  hurt(g, p, 100, red[0].id, "red", rifle());
+  const phases: string[] = [];
+  for (let i = 0; i < 30 * 60 && !phases.includes("evacuated"); i++) {
+    g.step(idle());
+    for (const e of g.events) if (e.type === "stretcher") phases.push(e.phase);
+    if (phases.includes("lifted") || g.stretchers.parties[0]?.liftedAt !== undefined) {
+      const party = g.stretchers.parties[0];
+      if (party && g.tick - party.liftedAt! > stretcherRules.liftTicks + 5) {
+        const [f, b] = [g.players[party.front], g.players[party.back]];
+        expect(Math.hypot(f.x - b.x, f.z - b.z)).toBeLessThan(stretcherRules.length + 0.2);
+        expect(Math.hypot(p.x - (f.x + b.x) / 2, p.z - (f.z + b.z) / 2)).toBeLessThan(0.01);
+      }
+    }
+  }
+  expect(phases[0]).toBe("sent");
+  expect(phases).toContain("evacuated");
+  expect(p.downed).toBeNull();
+  expect(p.hp).toBe(100);
+  expect(p.deaths).toBe(0);
+  expect(red[0].kills).toBe(0);
+  expect(g.reinforcements.remaining.blue).toBe(pool);
+});
+
+test("a fallen bearer drops the stretcher and the casualty bleeds again", () => {
+  const g = game(true);
+  const blue = g.players.filter((q) => q.team === "blue"), red = g.players.filter((q) => q.team === "red");
+  for (const q of red) { place(g, q, 200, 200); q.protectedUntil = Infinity; }
+  const p = blue[1];
+  place(g, p, 10, 0); place(g, blue[2], 10 - 45, 2); place(g, blue[3], 10 - 47, -2); place(g, blue[0], -60, 30);
+  g.commandOverride = (_, q) => red.includes(q) || q.id === 0 ? { ...idle(), yaw: q.yaw } : undefined as any;
+  hurt(g, p, 100, red[0].id, "red", rifle());
+  let lifted = false;
+  for (let i = 0; i < 30 * 40 && !lifted; i++) { g.step(idle()); lifted = g.stretchers.parties[0]?.liftedAt !== undefined; }
+  expect(lifted).toBe(true);
+  const party = g.stretchers.parties[0];
+  hurt(g, g.players[party.back], 150, red[0].id, "red", rifle("head"));
+  g.step(idle());
+  expect(g.events.some((e) => e.type === "stretcher" && e.phase === "dropped")).toBe(true);
+  expect(g.stretchers.parties).toHaveLength(0);
+  expect(p.downed).toBeTruthy();
+});

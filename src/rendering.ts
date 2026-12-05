@@ -47,7 +47,8 @@ import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
-import { downedPose, rescuerPose } from "./downed-pose";
+import { bearerPose, downedPose, rescuerPose, stretcherHeight } from "./downed-pose";
+import { partyOf, stretcherPlacement, stretcherRules } from "./stretcher";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
 import { bayonetMount, weaponDesign } from "./weapon-design";
@@ -5073,15 +5074,18 @@ export class Renderer implements CollisionWorld {
     const rescuer = p.downed?.rescuer !== undefined ? g.players[p.downed.rescuer] : undefined;
     const dragged = !!rescuer?.tending?.dragging && rescuer.tending.target === p.id;
     rig.crawl = ((rig.crawl ?? 0) + Math.hypot(p.vx, p.vz) * dt * 6) % (Math.PI * 2);
-    const pose = p.downed ? downedPose(p, tick, rig.crawl, dragged) : rescuerPose(p, tick);
+    const party = g.stretchers?.parties.length ? partyOf(g, p) : undefined;
+    const lifted = party?.liftedAt !== undefined;
+    const pose = p.downed ? downedPose(p, tick, rig.crawl, dragged, lifted ? stretcherHeight : undefined)
+      : party && lifted ? bearerPose(party.front === p.id) : rescuerPose(p, tick);
     if (!pose) return;
     rig.feetActive = false; rig.feet = undefined;
     rig.body.setLocalPosition(0, pose.bodyY, 0);
     rig.body.setLocalEulerAngles(pose.bodyPitch, 0, pose.bodyRoll);
     rig.hips.setLocalEulerAngles(pose.hipsPitch, 0, 0);
     rig.upper.setLocalEulerAngles(pose.upperPitch, pose.upperTwist, 0);
-    // Backing away with a casualty, the legs keep their walk.
-    if (!p.tending?.dragging) rig.legs.forEach((leg, i) => {
+    // Backing away with a casualty or carrying a stretcher, the legs keep their walk.
+    if (!p.tending?.dragging && !(party && lifted && !p.downed)) rig.legs.forEach((leg, i) => {
       const l = pose.legs[i];
       leg.hip.setLocalEulerAngles(l.hip, 0, 0);
       leg.knee.setLocalEulerAngles(l.knee, 0, 0);
@@ -5100,6 +5104,32 @@ export class Renderer implements CollisionWorld {
     pose.hands.forEach((hand, i) => {
       if (hand) this.poseArm(rig, i, new pc.Vec3(hand.x, hand.y, hand.z), i ? armLengths.upper : supportUpperLength, i ? armLengths.forearm : supportForearmLength);
     });
+  }
+  // One stretcher per party: two poles and a canvas, on the ground beside
+  // the casualty while the bearers arrive, then carried between them.
+  private stretcherMeshes = new Map<number, pc.Entity>();
+  private drawStretchers(g: Game) {
+    const live = new Set<number>();
+    for (const party of g.stretchers?.parties ?? []) {
+      const place = stretcherPlacement(g, party);
+      if (!place) continue;
+      live.add(party.id);
+      let e = this.stretcherMeshes.get(party.id);
+      if (!e) {
+        e = new pc.Entity("stretcher");
+        const L = stretcherRules.length + 0.3;
+        for (const side of [-1, 1]) this.cube("stretcher pole", side * 0.27, 0, 0, 0.045, 0.045, L, "#6b5434", false, e);
+        this.cube("stretcher canvas", 0, -0.01, 0, 0.5, 0.02, 1.85, "#8d8466", false, e);
+        for (const end of [-1, 1]) this.cube("stretcher spreader", 0, -0.03, end * 0.95, 0.56, 0.03, 0.04, "#5a4a30", false, e);
+        this.app.root.addChild(e);
+        this.stretcherMeshes.set(party.id, e);
+      }
+      // Waiting, it lies on the ground beside the casualty.
+      const side = place.lifted ? 0 : 0.75;
+      e.setPosition(place.at.x + Math.cos(place.yaw) * side, place.at.y + (place.lifted ? stretcherHeight : 0.05), place.at.z + Math.sin(place.yaw) * side);
+      e.setEulerAngles(0, (-place.yaw * 180) / Math.PI, 0);
+    }
+    for (const [id, e] of this.stretcherMeshes) if (!live.has(id)) { e.destroy(); this.stretcherMeshes.delete(id); }
   }
   private queueCasualty(p: Soldier) {
     this.visualWork ??= new VisualWorkQueue();
@@ -6082,7 +6112,7 @@ export class Renderer implements CollisionWorld {
       // Far enough away, a living soldier is drawn as a stand-in and its
       // jointed model is hidden and left alone (src/soldier-standins.ts).
       const standKey = `${p.team}|${kit}`;
-      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined && !p.downed && !p.tending
+      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined && !p.downed && !p.tending && !p.carrying
         && standInDue(Math.hypot(x - eye.x, y + 1 - eye.y, z - eye.z), !!rig.standIn, zoomed, this.standInDistance)) {
         if (!this.distantSoldiers.has(standKey)) this.bakeStandIn(p, standKey);
         if (!rig.standIn) {
@@ -6131,7 +6161,7 @@ export class Renderer implements CollisionWorld {
         this.pendingCasualties.delete(p.id);
         this.animateSoldier(visible, x, z, owed, tick, gesture);
         rig.rifle.enabled = p.mountedGun === undefined;
-        if (visible.downed || visible.tending) this.poseCasualtyCare(g, visible, rig, tick, owed);
+        if (visible.downed || visible.tending || visible.carrying) this.poseCasualtyCare(g, visible, rig, tick, owed);
         this.applyModelDetail(p,rig);
         this.poseGasMask(rig, maskProgress(p, tick));
       } else {
@@ -6152,6 +6182,7 @@ export class Renderer implements CollisionWorld {
       }
     }
     this.distantSoldiers?.end();
+    this.drawStretchers(g);
     this.drawCasualties(dt);
     const objectiveRevision = g.map.destruction?.terrainRevision ?? 0;
     const positionObjectives =

@@ -2,6 +2,7 @@ import { dist, supportHeight, walkSegment, type Vec } from "./map";
 import { switchWeapon } from "./loadouts";
 import { pathfind, type Command, type Game, type Soldier, type Team, type V3 } from "./simulation";
 import type { Wound } from "./combat-history";
+import { partyOf, sendStretchers } from "./stretcher";
 
 // Wounded, not dead. A lethal hit that isn't too heavy (no head shot, nothing
 // far past the soldier's last hit points, no gas, fire or fall) leaves the
@@ -218,7 +219,10 @@ export function advanceDowned(g: Game, finish: (p: Soldier, fate: DownedFate) =>
     if (!p.downed || p.hp <= 0) continue;
     if (g.tick >= p.downed.bleedUntil) finish(p, "bled");
   }
-  if (g.tick % downedRules.assignEvery === 0) assignRescuers(g);
+  if (g.tick % downedRules.assignEvery === 0) {
+    assignRescuers(g);
+    sendStretchers(g);
+  }
 }
 
 // The casualty is hauled along behind, head first toward the rescuer.
@@ -245,13 +249,13 @@ function assignRescuers(g: Game) {
     if (!standing(p) || !q?.downed || q.hp <= 0 || dist(p, q) > downedRules.rescueRange * 1.5) releaseRescue(p, q);
   }
   for (const q of g.players) {
-    if (!q.downed || q.hp <= 0) continue;
+    if (!q.downed || q.hp <= 0 || partyOf(g, q)) continue;
     const helper = q.downed.rescuer !== undefined ? g.players[q.downed.rescuer] : undefined;
     if (helper && standing(helper) && (helper.rescueOf === q.id || helper.tending?.target === q.id)) continue;
     let best: Soldier | undefined, bestDistance = downedRules.rescueRange;
     for (const p of g.players) {
       if (p.team !== q.team || !standing(p) || g.humanPlayerIds.includes(p.id) || p.rescueOf !== undefined || p.tending ||
-          p.tank !== undefined || p.mountedGun !== undefined || p.charge || p.unarmed || p.assaultId !== null) continue;
+          p.tank !== undefined || p.mountedGun !== undefined || p.charge || p.unarmed || p.assaultId !== null || partyOf(g, p)) continue;
       // Raiders, flag carriers and escorts keep to their orders.
       const role = g.ctf?.roles[p.id]?.kind;
       if (role && role !== "guard") continue;
