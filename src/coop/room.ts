@@ -8,6 +8,22 @@ import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
 const inputExpiresMs = 500;
 const maxPendingInputs = 8;
+// Inputs arrive at the tick rate and one is used per tick, so a backlog left
+// by a lag spike would otherwise stay for the rest of the match as added
+// input delay. Above this depth the two oldest are folded together each tick.
+const steadyPendingInputs = 2;
+// One-shot presses survive a fold; held state comes from the newer input.
+const pressKeys = ["fire", "reload", "mantle", "grenade", "smoke", "melee", "interact",
+  "deployGun", "packGun", "redeploy", "whistle"] as const;
+export function foldInputs(older: Input, newer: Input): Input {
+  const command: Command = { ...newer.command };
+  for (const key of pressKeys) if (older.command[key]) command[key] = true;
+  command.equip = newer.command.equip ?? older.command.equip;
+  const input: Input = { ...newer, command };
+  if (older.salute) input.salute = true;
+  if (older.rally) input.rally = true;
+  return input;
+}
 const inputState = () => ({
   pending: [] as Input[], received: 0, applied: 0, lastReceivedAt: -Infinity, last: idle(),
 });
@@ -31,8 +47,16 @@ export class CoopRoom {
     state.received = input.sequence;
     state.lastReceivedAt = now;
     state.pending.push(input);
-    if (state.pending.length > maxPendingInputs) state.pending.shift();
+    if (state.pending.length > maxPendingInputs) this.fold(state.pending);
   }
+
+  private fold(pending: Input[]) {
+    const older = pending.shift()!;
+    pending[0] = foldInputs(older, pending[0]);
+  }
+
+  /** Inputs waiting for a tick; more than a couple means added delay. */
+  backlog(seat: Seat) { return this.inputs[seat].pending.length; }
 
   clearInput(seat: Seat) {
     const state = this.inputs[seat];
@@ -51,6 +75,7 @@ export class CoopRoom {
         this.clearInput(seat);
         continue;
       }
+      if (state.pending.length > steadyPendingInputs) this.fold(state.pending);
       const entry = state.pending.shift();
       const tick = this.game.tick, player = this.game.players[seat];
       let command: Command;
