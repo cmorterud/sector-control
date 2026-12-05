@@ -4817,6 +4817,7 @@ export class Renderer implements CollisionWorld {
       if (c <= 0) { patch.part.setLocalScale(0, 0, 0); continue; }
       patch.part.setLocalPosition(0, patch.bottom + patch.height * c / 2, 0);
       patch.part.setLocalScale(patch.scale.x, patch.scale.y * c, patch.scale.z);
+    }
   }
   // Climbing out or vaulting in first person: the rifle swings down out of
   // view and both hands come up to plant on the ledge either side of the eye,
