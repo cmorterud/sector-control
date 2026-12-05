@@ -10,6 +10,9 @@ export function mechanicalVoice(kind:string,action?:string,id?:string) {
   : action === "magazineOut" ? [.11,1500,.9,.85] : action === "magazineIn" ? [.12,2700,1.1,1]
   : action === "cylinderOpen" ? [.14,1100,.85,1] : action === "cylinderClose" ? [.1,1900,.9,1]
   : action === "rack" ? [.16,2300,.85,1] : action === "cartridges" ? [.17,3600,1.2,.8]
+  : action === "seat" ? [.07,3200,1.15,.8] : action === "strip" ? [.2,3900,1.25,.75]
+  : action === "clipEject" ? [.06,5200,1.4,.55] : action === "enbloc" ? [.13,1700,.9,1]
+  : action === "cartridge" ? [.12,2400,.8,.9]
   : kind === "clip" ? [.16,2800,1.1,1] : [.09,1800,.95,1];
  return {length:spec[0],frequency:spec[1]*pitch,rate:spec[2]*pitch,volume:spec[3]};
 }
