@@ -9,6 +9,7 @@ import { artilleryRules, nextAmbientShell, shellStart } from "./artillery";
 import { backdropHeight, backdropScenery } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { gasShellTarget, gasStrikeRules } from "./gas";
+import { upcomingBarrageShells } from "./zero-hour";
 import { groundHeight, type MapDefinition, type Vec } from "./map";
 import type { Game, Team, V3 } from "./simulation";
 
@@ -208,6 +209,10 @@ export class BatteryPlan {
       for (let i = 0; i < gasStrikeRules.shells; i++)
         want(`g${cloud.id}.${i}`, cloud.team, gunFor(cloud.team, i + cloud.id), gasShellTarget(cloud, i), cloud.landAt - drop + gasStrikeRules.shellSpread[i], true);
     }
+    // Zero hour's bombardment and barrages: every shell due to launch within
+    // the longest flight, so each gun fires in time for its hand-off.
+    for (const shot of upcomingBarrageShells(g, batteryRules.maxFlightTicks + 2))
+      want(shot.key, shot.team, gunFor(shot.team, shot.index), shot.target, shot.launch);
     if (g.phase === "playing") {
       const { nextAt, seed } = g.artillery.ambient;
       if (this.stray?.nextAt !== nextAt || this.stray.seed !== seed) this.stray = { nextAt, seed, shell: nextAmbientShell(g) };

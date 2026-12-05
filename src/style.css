@@ -610,6 +610,9 @@ a.armory-link:hover { background: #3f5856; }
 .offensive-tag small.blue { color: #8fd0e2; }
 .offensive-tag small.red { color: #eaa18e; }
 .offensive-tag small.low { color: #efd07b; }
+/* Zero hour: the band the barrage is falling on (dashed while the guns lift). */
+.minimap-barrage { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(0deg, rgba(240, 120, 60, 0.55) 0 4px, rgba(240, 160, 80, 0.25) 4px 8px); box-shadow: 0 0 6px rgba(255, 120, 40, 0.5); pointer-events: none; }
+.minimap-barrage.waiting { background: repeating-linear-gradient(0deg, rgba(240, 160, 80, 0.45) 0 3px, transparent 3px 9px); box-shadow: none; }
 .minimap-player {
   position: absolute;
   width: 12px;

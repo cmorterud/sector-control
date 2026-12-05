@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 120000 });
 const plan = gallipoliMap.offensive!;
 // A small, still match: nobody moves or fires unless a test puts them somewhere.
 function still(teamSize = 6, map = gallipoliMap) {
-  const g = new Game(new TestCollision(map), true, 3600, 1915, undefined, { map, humanPlayerIds: [], ambientArtillery: false, teamSize });
+  const g = new Game(new TestCollision(map), true, 3600, 1915, undefined, { map, humanPlayerIds: [], ambientArtillery: false, teamSize, zeroHour: false });
   g.commandOverride = () => idle();
   return g;
 }
@@ -153,7 +153,7 @@ describe("attack and defend", () => {
   });
 
   it("sends the bots only to the open phase's flags", () => {
-    const g = new Game(new TestCollision(gallipoliMap), true, 3600, 1915, undefined, { map: gallipoliMap, humanPlayerIds: [], ambientArtillery: false });
+    const g = new Game(new TestCollision(gallipoliMap), true, 3600, 1915, undefined, { map: gallipoliMap, humanPlayerIds: [], ambientArtillery: false, zeroHour: false });
     for (let i = 0; i < 60; i++) g.step(botCommand(g, g.players[0]));
     const bots = g.players.filter((p) => p.id !== 0 && p.hp > 0);
     expect(bots.every((p) => objectiveOpen(g, p.objective)), JSON.stringify(bots.map((p) => p.objective))).toBe(true);
