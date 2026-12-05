@@ -769,7 +769,7 @@ export type Event = { id: number; tick: number } & (
     }
   | { type:"flamePickup"|"flameDrop";actor:number;kit:number;fuel:number }
   | { type:"flame";actor:number;from:V3;to:V3;fuel:number;impact:boolean }
-  | { type: "damage"; actor: number; source: number; amount?:number; at?:V3; from?:V3; kind?:DamageDetails["kind"]; weapon?:string }
+  | { type: "damage"; actor: number; source: number; amount?:number; at?:V3; from?:V3; kind?:DamageDetails["kind"]; weapon?:string; zone?:DamageDetails["zone"] }
   | { type: "death"; actor: number; report?:DeathReport; killer?: number; fate?: DownedFate }
   | DownedEvent
   | StretcherEvent
@@ -2235,7 +2235,7 @@ export class Game {
     victim.hp = Math.max(0, victim.hp - actual);
     rememberWound(victim,wound);
     if (downs) {
-      this.emit({ type: "damage", actor: victim.id, source,amount:actual,at:{x:victim.x,y:victim.y,z:victim.z},kind:wound.kind,weapon:wound.weapon,from:wound.from });
+      this.emit({ type: "damage", actor: victim.id, source,amount:actual,at:{x:victim.x,y:victim.y,z:victim.z},kind:wound.kind,weapon:wound.weapon,from:wound.from,...(wound.zone?{zone:wound.zone}:{}) });
       dismount(this, victim);
       dropFlame(this,victim);
       cancelMelee(this, victim);
@@ -2243,7 +2243,7 @@ export class Game {
       putDown(this, victim, wound, team);
       return;
     }
-    this.emit({ type: "damage", actor: victim.id, source,amount:actual,at:{x:victim.x,y:victim.y,z:victim.z},kind:wound.kind,weapon:wound.weapon,from:wound.from });
+    this.emit({ type: "damage", actor: victim.id, source,amount:actual,at:{x:victim.x,y:victim.y,z:victim.z},kind:wound.kind,weapon:wound.weapon,from:wound.from,...(wound.zone?{zone:wound.zone}:{}) });
     if (!victim.hp) {
       const fate = victim.downed ? this.dyingFate ?? "finished" : undefined;
       victim.downed = null;
@@ -2306,7 +2306,7 @@ export class Game {
       victim.team !== shot.team &&
       this.tick >= victim.protectedUntil;
     if (hit && victim) {
-      this.damage(victim, this.projectileDamage(shot, at, victim), shot.actor, shot.team,{kind:"bullet",weapon:shot.weaponId??weaponProfiles[shot.weapon??this.players[shot.actor]?.weapon??"rifle"].label,from:shot.origin??this.attackOrigin(shot.actor)??from,zone:shot.zone});
+      this.damage(victim, this.projectileDamage(shot, at, victim), shot.actor, shot.team,{kind:"bullet",weapon:shot.weaponId??weaponProfiles[shot.weapon??this.players[shot.actor]?.weapon??"rifle"].label,from:shot.origin??this.attackOrigin(shot.actor)??from,...(shot.zone?{zone:shot.zone}:{})});
       reactToThreat(this, victim, from, "hit", .95);
       if (victim.hp > 0) recordHit(victim, this.tick, shot.zone ?? "chest", shot.origin ?? from, at);
     }

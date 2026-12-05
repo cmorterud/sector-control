@@ -1349,6 +1349,32 @@ a.armory-link:hover { background: #3f5856; }
 .training-board li.dev { color:#e6d9a8; font-style:italic; }
 .controls[hidden] { display: none !important; }
 .training-entry.recruit { font-size: 1.08em; box-shadow: 0 0 0 2px #e6d9a8; }
+#training-lesson .training-trial b { font-size: 1.2em; }
+#training-lesson .training-trial.waiting { color: #c9c3a8; }
+#training-lesson .training-trial.gold b { color: #f2d779; }
+#training-lesson .training-trial.silver b { color: #e1e3e6; }
+#training-lesson .training-trial.bronze b { color: #dca576; }
+#training-lesson .training-trial.none b { color: #d98c7a; }
+b.ahead, span.ahead { color: #9fd08c; }
+b.behind, span.behind { color: #e0907e; }
+#training-action .training-split { display: block; font-variant-numeric: tabular-nums; }
+.training-medal.reveal { animation: medal-reveal .9s cubic-bezier(.2,1.4,.4,1) both .25s; }
+.training-medal.reveal.gold, .training-medal.reveal.silver { box-shadow: 0 0 0 0 rgba(242,215,121,.6); animation: medal-reveal .9s cubic-bezier(.2,1.4,.4,1) both .25s, medal-glow 1.6s ease-out 1.1s; }
+@keyframes medal-reveal { from { transform: scale(.2) rotateY(180deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes medal-glow { from { box-shadow: 0 0 0 0 rgba(242,215,121,.6); } to { box-shadow: 0 0 0 26px rgba(242,215,121,0); } }
+@media (prefers-reduced-motion: reduce) { .training-medal.reveal { animation: none !important; } }
+.training-splits { grid-column: 1 / -1; }
+.training-splits table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; margin-top: 6px; }
+.training-splits th, .training-splits td { text-align: left; padding: 2px 8px 2px 0; }
+.training-splits td { text-align: right; }
+.training-boards { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
+.training-boards h2 { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; margin: 0 0 6px; }
+.training-boards .training-board { padding-left: 0; list-style: none; }
+.leaderboard-form { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-bottom: 8px; }
+.leaderboard-form label { display: grid; gap: 4px; font-size: 13px; }
+.leaderboard-form input { font: inherit; padding: 6px 8px; background: #141a17; color: inherit; border: 1px solid #56605a; width: 12em; }
+.leaderboard-form button { width: auto; margin: 0; }
+.leaderboard-error { color: #e0907e; }
 
 /* The service record (src/career-ui.ts): the briefing's card, The War strip
    and the entry under a finished battle. */
