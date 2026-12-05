@@ -64,7 +64,8 @@ describe("sliced work", () => {
 const recorded = {
   spring: "ca4df97a314acfa17e975af484451eeaad1274a3ec2848f801dd5610244ec249",
   trench: "407b8cf387ded0257592f165ff8ee2f85e2c2ad4e9b2372672f64bb9cc665bc4",
-  verdun: "d30835a498e25ec29e208dd4f71a18da7025b64f492941acdbd7ab366b1eaad3",
+  // Verdun re-recorded with the drumfire craters (whole and sliced agree).
+  verdun: "b65e5ed84be8bae137d9edb05de66ce8b3b40dd03df7c54bcfeae766bc07fde0",
   earth: "3f3b47e30b9910324c91cf90ce3e9b20b242751b29b1f5eb7173e98b132eba8f",
   chalk: "e3f8d4c931226675ed01150215b471c4342d191eccdee56fbb01c13e76d0570d",
   sky: "e3077d7aba5b8c9e91217ee8e156bd8b199eb034ebfe5fa89a85c42143d941fe",
