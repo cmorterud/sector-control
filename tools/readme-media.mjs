@@ -1,0 +1,126 @@
+// Renders the README's GIFs and screenshots from a production build.
+//   npm run build -- --base /sector-control/
+//   node tools/readme-media.mjs                      every set piece into docs/media
+//   node tools/readme-media.mjs collapse tank        only these
+//   node tools/readme-media.mjs --preview collapse   half size, every third frame, into playtest-artifacts/readme-media
+//   node tools/readme-media.mjs --keyframes=5 tank   five evenly spaced frames as PNGs (default 3), for framing a shot
+// Options: --dist <dir> (default dist), --out <dir> (default docs/media),
+// --gpu (use the machine's GPU instead of SwiftShader: much faster where
+// there is one), --frames (also keep each piece's PNG frames).
+// Set pieces live in tools/readme-set-pieces.mjs. Each one is a seeded
+// battle filmed through sectorRenderReview.film(): the simulation advances
+// a fixed number of ticks between frames, so a run is repeatable and does
+// not depend on how slowly the software GPU draws.
+import {createServer} from 'node:http';
+import {spawn,execFileSync} from 'node:child_process';
+import {mkdtemp,readFile,writeFile,mkdir,rm,stat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {resolve,join,extname,sep} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {CDP} from './cdp.mjs';
+import {setPieces} from './readme-set-pieces.mjs';
+
+const argv=process.argv.slice(2),flags=new Set(argv.filter(a=>a.startsWith('--')&&!['--dist','--out'].includes(a)));
+const option=name=>{const i=argv.indexOf(name);return i>=0?argv[i+1]:undefined;};
+const optionValues=new Set([option('--dist'),option('--out')].filter(Boolean));
+const names=argv.filter(a=>!a.startsWith('--')&&!optionValues.has(a));
+const keyArg=[...flags].find(f=>f.startsWith('--keyframes')),keyframes=keyArg?Math.max(2,Number(keyArg.split('=')[1]??3)):0,preview=flags.has('--preview')||keyframes,gpu=flags.has('--gpu'),keepFrames=flags.has('--frames');
+const unknown=names.filter(n=>!setPieces.some(p=>p.name===n));
+if(unknown.length)throw Error(`Unknown set piece ${unknown.join(', ')}; known: ${setPieces.map(p=>p.name).join(', ')}`);
+const chosen=names.length?setPieces.filter(p=>names.includes(p.name)):setPieces;
+const dist=resolve(option('--dist')??'dist'),out=resolve(option('--out')??(preview?'playtest-artifacts/readme-media':'docs/media'));
+const sitePath=process.env.PAGES_BASE_PATH??'/sector-control/';
+if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base path');
+const chromePath=process.env.CHROME_PATH??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.jpg':'image/jpeg','.png':'image/png','.glb':'model/gltf-binary','.wav':'audio/wav','.json':'application/json','.webmanifest':'application/manifest+json'};
+execFileSync('ffmpeg',['-version'],{stdio:'ignore'});
+await stat(join(dist,'index.html')).catch(()=>{throw Error(`No build in ${dist}: run npm run build -- --base ${sitePath}`);});
+await mkdir(out,{recursive:true});
+
+const server=createServer(async(req,res)=>{
+ try{
+  const url=new URL(req.url,'http://localhost');
+  if(!url.pathname.startsWith(sitePath))throw Error();
+  const relative=decodeURIComponent(url.pathname.slice(sitePath.length)),file=resolve(dist,relative&&!relative.endsWith('/')?relative:relative+'index.html');
+  if(!file.startsWith(dist+sep))throw Error();
+  const body=await readFile(file);res.writeHead(200,{'Content-Type':mime[extname(file)]??'application/octet-stream','Cache-Control':'no-store'});res.end(body);
+ }catch{res.writeHead(404);res.end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const base=`http://127.0.0.1:${server.address().port}${sitePath}`;
+const profile=await mkdtemp(join(tmpdir(),'sector-control-media-'));
+const graphics=gpu?['--enable-gpu','--ignore-gpu-blocklist']:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
+const chrome=spawn(chromePath,['--headless=new',`--user-data-dir=${profile}`,'--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--no-first-run','--no-default-browser-check','--disable-extensions','--mute-audio','--hide-scrollbars','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows',...graphics,'about:blank'],{stdio:['ignore','ignore','pipe']});
+let chromeLog='';chrome.stderr.on('data',b=>{chromeLog=(chromeLog+b).slice(-20000);});
+let port;for(let i=0;i<300&&!port;i++){try{port=(await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];}catch{await delay(100);}}
+if(!port)throw Error('Chrome did not start: '+chromeLog.slice(-2000));
+const target=(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t=>t.type==='page');
+const ws=new WebSocket(target.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true});});
+const client=new CDP(ws),errors=[];
+client.on('Runtime.exceptionThrown',p=>errors.push(p.exceptionDetails.exception?.description??p.exceptionDetails.text));
+await client.send('Runtime.enable');await client.send('Page.enable');
+
+// CDP gives up on a call after a minute; a 720p SwiftShader frame takes
+// 10-20 s, so frames are fetched by polling a promise the page keeps.
+const evaluate=expression=>client.evaluate(expression);
+async function until(expression,ms=120000){const end=Date.now()+ms;while(Date.now()<end){try{if(await evaluate(expression))return;}catch(e){if(!/context|Cannot find/.test(String(e)))throw e;}if(chrome.exitCode!==null)throw Error('Chrome exited: '+chromeLog.slice(-2000));await delay(200);}throw Error('Timed out: '+expression);}
+async function slow(expression,ms=600000){
+ await evaluate(`window.__media={done:false};Promise.resolve().then(async()=>${expression}).then(v=>{window.__media={done:true,value:v}},e=>{window.__media={done:true,error:String(e&&e.stack||e)}})`);
+ await until('window.__media.done',ms);
+ const r=await evaluate('(()=>{const r=window.__media;window.__media=null;return r;})()');
+ if(r.error)throw Error(r.error);return r.value;
+}
+const review=call=>slow(`window.sectorRenderReview.${call}`);
+const viewport=(width,height)=>client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+
+async function film(piece){
+ const started=Date.now(),[width,height]=piece.size,scale=preview?0.5:1;
+ const frames=piece.frames??1,step=preview&&frames>1?3:1,shots=[];
+ if(keyframes)shots.push(...new Set(Array.from({length:keyframes},(_,k)=>Math.round(k*(frames-1)/(keyframes-1)))));
+ else for(let i=0;i<frames;i+=step)shots.push(i);
+ console.log(JSON.stringify({piece:piece.name,map:piece.map,frames:shots.length,size:[width*scale,height*scale]}));
+ // Warm up small: every frame drawn before filming costs GPU time for nothing.
+ await viewport(160,90);
+ const query=new URLSearchParams({map:piece.map,view:'first',autoplay:'',playtest:'',renderReview:'',video:'0',clip:'600',duration:'600',quality:piece.quality??'high',record:String(piece.seed??1),...piece.query});
+ await client.send('Page.navigate',{url:base+'?'+query});
+ await until(`document.querySelector('#primary')?.disabled===false&&document.querySelector('#primary').textContent.trim().startsWith('Begin')`,180000);
+ await evaluate(`document.querySelector('#primary').click()`);
+ await until(`window.sectorRenderReview?.state().frames>=2`);
+ for(let left=piece.warm??0;left>0;left-=300)await review(`advance(${Math.min(300,left)})`);
+ const context=await piece.setup?.(review)??{};
+ await viewport(Math.round(width*scale),Math.round(height*scale));
+ const dir=await mkdtemp(join(tmpdir(),`readme-${piece.name}-`));
+ let last=0;
+ for(const [n,i] of shots.entries()){
+  for(let e=last+1;e<=i;e++)if(piece.events?.[e])await review(piece.events[e]);
+  if(!n&&piece.events?.[0])await review(piece.events[0]);
+  const shot=piece.shot(frames>1?i/(frames-1):0,context);
+  const ticks=n?(i-last)*(piece.ticks??2):0;last=i;
+  const url=await slow(`(async R=>{R.film(${JSON.stringify(shot)},${ticks});return R.still('image/png');})(window.sectorRenderReview)`);
+  await writeFile(join(dir,`f${String(n).padStart(4,'0')}.png`),Buffer.from(url.slice(url.indexOf(',')+1),'base64'));
+  if(n%10===0)console.log(JSON.stringify({piece:piece.name,frame:n+1,of:shots.length,seconds:Math.round((Date.now()-started)/1000)}));
+ }
+ await review('film(null)');
+ if(keyframes){for(const n of shots.keys())execFileSync('cp',[join(dir,`f${String(n).padStart(4,'0')}.png`),join(out,`${piece.name}-key${n}.png`)]);await rm(dir,{recursive:true,force:true});console.log(JSON.stringify({piece:piece.name,keyframes:out,seconds:Math.round((Date.now()-started)/1000)}));return;}
+ const file=join(out,piece.file),w=Math.round(width*scale);
+ if(frames>1){
+  const fps=(piece.fps??15)/step;
+  const filter=`fps=${fps},scale=${w}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${piece.colors??160}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`;
+  execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',filter,'-loop','0',file]);
+ }else execFileSync('ffmpeg',['-y','-loglevel','error','-i',join(dir,'f0000.png'),'-vf',`scale=${w}:-2:flags=lanczos`,'-q:v','3',file]);
+ if(keepFrames)execFileSync('cp',['-r',dir,join(out,`${piece.name}-frames`)]);
+ await rm(dir,{recursive:true,force:true});
+ const bytes=(await stat(file)).size,budget=piece.budget??(frames>1?3_500_000:200_000);
+ console.log(JSON.stringify({piece:piece.name,wrote:file,kilobytes:Math.round(bytes/1024),seconds:Math.round((Date.now()-started)/1000)}));
+ if(bytes>budget&&!preview)console.warn(`${piece.file} is ${Math.round(bytes/1024)} KB, over its ${Math.round(budget/1024)} KB budget: shorten it or lower colors`);
+}
+
+let failed=false;
+try{
+ for(const piece of chosen){
+  try{await film(piece);}
+  catch(e){failed=true;console.error(`${piece.name} failed: ${e.stack??e}`);}
+ }
+ if(errors.length)console.warn('Page errors:\n'+[...new Set(errors)].slice(0,10).join('\n'));
+}finally{client.close();chrome.kill();server.close();await rm(profile,{recursive:true,force:true}).catch(()=>{});}
+if(failed)process.exit(1);

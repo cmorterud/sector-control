@@ -88,6 +88,7 @@ import { rainChoice, rainIntensity, rainStorageKey, supportsRain } from "./weath
 import { crewTank, supportsTanks, takeCommand, tankRules, toWorld } from "./tanks";
 import { TankHitFeedback } from "./tank-hit-feedback";
 import { battleFxSettings } from "./battle-fx";
+import { FrameProfile } from "./frame-profile";
 import { tankBrief, tankChoice, tankNotice, tankPanel, tankPrompt, tankStorageKey } from "./tank-hud";
 const root = document.querySelector<HTMLDivElement>("#ui")!;
 root.innerHTML = `<div id="hud"><header><div class="brand">SC <span>SECTOR CONTROL</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
@@ -287,6 +288,8 @@ const qualityLabel = (q: Quality) => q[0].toUpperCase() + q.slice(1);
 const saveQuality = (value: string) => { try { localStorage.setItem(qualityStorageKey, value); } catch { /* per-viewer convenience only */ } };
 let reviewFrames = 0;
 let reviewManual = false;
+// sectorRenderReview.film's still anchor (follow.fixed).
+let filmAnchor: { x: number; z: number } | null = null;
 const duration = Number(params.get("duration") ?? 480);
 const requestedMap = params.get("map");
 const chosenMap = coopMode ? fortVauxMap : [...battlefields, industrialMap].find(battlefield => battlefield.id === requestedMap) ?? fortVauxMap;
@@ -1607,7 +1610,9 @@ function frame(now: number) {
     renderer.draw(
       game,
       alpha,
-      paused ? 0 : dt,
+      // A filmed set piece moves only when the review advances it, so its
+      // frames don't depend on how long the software GPU took over the last.
+      paused || renderer.filmCamera ? 0 : dt,
       !coopMode && params.has("overview"),
       !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson) : undefined,
       coopMode ? coopSalutes : undefined,
@@ -1918,6 +1923,29 @@ try {
       renderer.remember(game);advanceReview(Math.round(ticks));
       return {tick:game.tick,...renderer.batteries};
     },
+    // README set pieces (tools/readme-media.mjs). Put a free camera at
+    // (x, y, z) looking at (tx, ty, tz), heights in metres above the ground
+    // under each point, then run the battle on `ticks`. With `follow`, x/z
+    // and tx/tz are offsets from that soldier or the first live tank of a
+    // side. The player stands idle and unseen; null hands the view back.
+    // With follow.fixed, the anchor is where that was on the first call, so
+    // a still camera can frame someone who then walks through the shot.
+    film:(shot:{x:number;y:number;z:number;tx:number;ty:number;tz:number;fov?:number;follow?:{tank?:"blue"|"red";soldier?:number;fixed?:boolean}}|null,ticks=0)=>{
+      if(!shot){renderer.filmCamera=null;filmAnchor=null;return advanceReview(ticks);}
+      if(!reviewManual){reviewManual=true;keys.clear();triggerDown=fire=aim=reload=mantle=grenade=smoke=melee=false;}
+      preferredFirstPerson=true;Object.assign(game.localPlayer,{protectedUntil:Infinity});
+      const live=shot.follow?.tank?game.tanks.list.find(t=>t.team===shot.follow!.tank&&t.state!=="wreck"):shot.follow?.soldier!==undefined?game.players[shot.follow.soldier]:undefined;
+      if(shot.follow&&!live&&!filmAnchor)throw Error("Nothing to follow");
+      const anchor=shot.follow?.fixed?(filmAnchor??={x:live!.x,z:live!.z}):live;
+      const ox=anchor?.x??0,oz=anchor?.z??0,x=ox+shot.x,z=oz+shot.z,tx=ox+shot.tx,tz=oz+shot.tz;
+      renderer.filmCamera={x,y:groundHeight(x,z,game.map)+shot.y,z,tx,ty:groundHeight(tx,tz,game.map)+shot.ty,tz,fov:shot.fov??60};
+      const result=advanceReview(Math.round(ticks));
+      // Place the camera now: the next frame may render before the loop draws.
+      renderer.draw(game,1,0,params.has("overview"));
+      return {...result,camera:renderer.filmCamera};
+    },
+    // The canvas as the next frame leaves it (no HUD), as a data URL.
+    still:(type="image/png",quality=0.92)=>new Promise<string>(done=>renderer.app.once("postrender",()=>done(renderer.app.graphicsDevice.canvas.toDataURL(type,quality)))),
     finish:()=>recording?.stop(),
   }});
   if (coopReview) Object.assign(window, {
@@ -1984,6 +2012,15 @@ try {
   // input, network and HUD frame loop, with GPU submission covered by render review.
   if (coopSmoke) renderer.app.autoRender = false;
   // ?standIns=0 draws every soldier in full; ?standIns=<metres> moves the switch.
+  // ?profile: per-frame GPU and draw statistics for `npm run profile`.
+  if (params.has("profile")) {
+    const profile = new FrameProfile(renderer.app, () => (started ? game.tick : 0));
+    Object.assign(window, { sectorProfile: {
+      start: () => profile.start(), mark: (label: string) => profile.mark(label), stop: () => profile.stop(), info: () => profile.info(),
+      started: () => started && game.tick > 0, perf: () => battlePerformance.summary(),
+      scene: () => ({ soldiers: game.players.length, alive: game.players.filter((p) => p.hp > 0).length, tanks: game.tanks.list.length, drawables: renderer!.drawables().total }),
+    } });
+  }
   if (params.has("standIns")) renderer.standInDistance = Number(params.get("standIns")) > 0 ? Number(params.get("standIns")) : Infinity;
   let renderStart: number | undefined;
   renderer.app.on("prerender", () => { renderStart = started && !paused ? battlePerformance.begin() : undefined; });
