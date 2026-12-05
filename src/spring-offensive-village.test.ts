@@ -71,7 +71,7 @@ it("ruins a kit house the same way every time and drops only what lost its suppo
     return { m, built, whole, ruin };
   };
   const a = build(), b = build();
-  expect(a.built.parts.map((p) => p.id + p.h)).toEqual(b.built.parts.map((p) => p.id + p.h));
+  expect(a.built.parts.map((p) => p.id! + p.h)).toEqual(b.built.parts.map((p) => p.id! + p.h));
   expect(a.ruin.removed.size).toBeGreaterThan(10);
   expect(a.built.parts.length).toBeLessThan(a.whole);
   // The chimney still stands over the ruin.
