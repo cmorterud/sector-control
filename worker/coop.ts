@@ -4,8 +4,10 @@ import { CoopRoom } from "../src/coop/room";
 import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern,
   type Join, type Pings, type Presence, type Rematch, type RoomMessage, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
+import { leaderboardRequest, type BoardEnv } from "./leaderboard";
+export { TrainingBoard } from "./leaderboard";
 
-interface Env {
+interface Env extends BoardEnv {
   COOP_ROOMS: DurableObjectNamespace<FortVauxRoom>;
   COOP_ORIGIN?: string;
   COOP_TEST_ROOM?: string;
@@ -23,7 +25,9 @@ const maxPending = 2;
 const maxQueuedBytes = 512 * 1024;
 
 export default {
-  fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env) {
+    const board = await leaderboardRequest(request, env);
+    if (board) return board;
     const url = new URL(request.url);
     const room = url.pathname.match(/^\/coop\/([^/]+)$/)?.[1];
     if (!room || !roomPattern.test(room)) return new Response("Room not found", { status: 404 });

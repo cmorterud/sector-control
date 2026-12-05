@@ -28,7 +28,7 @@ export function formatTrialTime(ticks: number) {
   return `${m}:${String(s).padStart(2, "0")}.${tenths % 10}`;
 }
 
-export interface TrialRecord { ticks: number; at: string }
+export interface TrialRecord { ticks: number; at: string; splits?: number[] }
 const storageKey = "sector-control-training-times";
 const kept = 5;
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -44,13 +44,25 @@ export function trialTimes(storage?: Store): TrialRecord[] {
 }
 
 /** Saves a finished run on this device. Returns the board and the run's place on it (0 = new best). */
-export function recordTrialTime(ticks: number, storage?: Store, now = new Date()) {
+export function recordTrialTime(ticks: number, storage?: Store, now = new Date(), splits?: number[]) {
   const previous = trialTimes(storage);
-  const record = { ticks, at: now.toISOString() };
+  const record: TrialRecord = { ticks, at: now.toISOString(), ...(splits ? { splits: [...splits] } : {}) };
   const times = [...previous, record].sort((a, b) => a.ticks - b.ticks).slice(0, kept);
   try { storage?.setItem(storageKey, JSON.stringify(times)); } catch { /* Storage can be blocked. */ }
   const rank = times.indexOf(record);
   return { times, rank: rank < 0 ? undefined : rank, best: rank === 0, previousBest: previous[0]?.ticks };
+}
+
+/** The splits of this device's best run, to race against. */
+export function bestSplits(storage?: Store) {
+  return trialTimes(storage)[0]?.splits;
+}
+
+/** A signed difference such as "−2.3" (ahead) or "+0.4" (behind). */
+export function formatDelta(ticks: number) {
+  const tenths = Math.round(Math.abs(ticks) / ticksPerSecond * 10);
+  const m = Math.floor(tenths / 600), rest = (tenths % 600) / 10;
+  return `${ticks < 0 ? "−" : "+"}${m ? `${m}:${rest.toFixed(1).padStart(4, "0")}` : rest.toFixed(1)}`;
 }
 
 /** The board shown after a run: this device's best times with the dev time among them. */
