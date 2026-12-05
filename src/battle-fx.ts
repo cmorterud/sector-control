@@ -345,6 +345,53 @@ export class BattleFxCore {
     }
     this.addBurner(at, seed, true);
   }
+  // Burning timber (src/timber-fire.ts): small licking flames, a low glow
+  // and embers (bright at night), and a thin column of grey smoke drifting
+  // downwind; only smoke once it smoulders. `flame`, `smoke`, `embers` 0..1.
+  private timberCarry = new Map<number, { fire: number; smoke: number; glow: number; ember: number; n: number }>();
+  timber(sites: readonly { id: number; x: number; y: number; z: number; flame: number; smoke: number; embers: number }[], dt: number, drift: { x: number; z: number }) {
+    dt = Math.min(0.1, Math.max(0, dt));
+    const live = new Set<number>();
+    for (const f of sites) {
+      live.add(f.id);
+      let c = this.timberCarry.get(f.id);
+      if (!c) this.timberCarry.set(f.id, (c = { fire: 0, smoke: 0, glow: 0, ember: 0, n: 0 }));
+      const r = () => hash(f.id * 31.7, (c!.n += 1));
+      const night = this.options.night;
+      c.fire += 16 * f.flame * dt * this.density;
+      c.smoke += (f.flame > 0 ? 2.2 : 1.2) * f.smoke * dt * this.density;
+      c.glow += 6 * dt;
+      c.ember += (night ? 7 : 2.5) * f.embers * dt * this.density;
+      while (c.fire >= 1) {
+        c.fire--;
+        const a = r() * 6.28, d = r() * 0.6;
+        this.add("fire", { x: f.x + Math.cos(a) * d, y: f.y + r() * 0.2, z: f.z + Math.sin(a) * d, vx: drift.x * 0.25, vy: 0.9 + r() * 1.1, vz: drift.z * 0.25,
+          size: 0.28 + r() * 0.35 * f.flame, grow: 0.5, life: 0.35 + r() * 0.35, drag: 1.2, frame: flashFrames.blast[Math.floor(r() * flashFrames.blast.length)], roll: r() * 6.28, spin: (r() - 0.5) * 3,
+          r: 1, g: 0.62, b: 0.26, r2: 0.65, g2: 0.17, b2: 0.03, fadeIn: 0.08 });
+      }
+      while (c.glow >= 1) {
+        c.glow--;
+        const strength = Math.max(f.flame, f.embers * 0.5);
+        if (strength <= 0.02) continue;
+        // A low glow on the ground under the fire, much stronger in the dark.
+        this.add("fire", { x: f.x, y: f.y + 0.1, z: f.z, size: 1.6 + strength, grow: 0.2, life: 0.4, frame: flashFrames.glow,
+          r: (night ? 0.75 : 0.35) * strength, g: (night ? 0.3 : 0.14) * strength, b: 0.03 * strength, fadeIn: 0.3 });
+      }
+      while (c.ember >= 1) {
+        c.ember--;
+        this.add("fire", { x: f.x + (r() - 0.5) * 0.8, y: f.y + 0.1, z: f.z + (r() - 0.5) * 0.8, vx: drift.x * 0.6 + (r() - 0.5), vy: 1.5 + r() * 2, vz: drift.z * 0.6 + (r() - 0.5),
+          size: 0.05, grow: 0, life: 1 + r() * 1.2, drag: 0.6, wind: 0.6, frame: flashFrames.glow, r: 1, g: 0.55, b: 0.2, r2: 0.6, g2: 0.1, b2: 0, fadeIn: 0.02 });
+      }
+      while (c.smoke >= 1) {
+        c.smoke--;
+        const grey = 0.32 + r() * 0.12;
+        this.add("smoke", { x: f.x + (r() - 0.5) * 0.5, y: f.y + 0.6, z: f.z + (r() - 0.5) * 0.5, vy: 1 + r() * 0.6, size: 0.5, grow: 3 + r() * 2,
+          life: 8 + r() * 4, drag: 0.35, wind: 1, frame: smokeFrames.puff[Math.floor(r() * 6)], roll: r() * 6.28, spin: (r() - 0.5) * 0.2,
+          r: grey, g: grey * 0.97, b: grey * 0.94, alpha: 0.32, fadeIn: 0.08 });
+      }
+    }
+    for (const id of this.timberCarry.keys()) if (!live.has(id)) this.timberCarry.delete(id);
+  }
   // A tank crippled but not knocked out: thin grey smoke from the engine.
   smoulder(at: V3, seed: number) { this.addBurner(at, seed, false); }
   private addBurner(at: V3, seed: number, heavy: boolean) {
@@ -617,6 +664,7 @@ export class BattleFxCore {
   clear() {
     this.fire.length = this.smoke.length = 0;
     this.burners.length = 0;
+    this.timberCarry.clear();
     this.holes.length = 0;
     this.nextHole = 0;
     this.haze.clear();

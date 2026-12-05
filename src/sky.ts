@@ -66,13 +66,14 @@ const toSrgb = (c: number) => c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4
 export function skyCubemapFaces(look: MapLook, sun: Vec3, size = 256, scale = 1): Uint8Array[] {
   return finish(skyCubemapFacesWork(look, sun, size, scale));
 }
-// The same faces as a job that yields every 32 rows.
-export function* skyCubemapFacesWork(look: MapLook, sun: Vec3, size = 256, scale = 1): Work<Uint8Array[]> {
+// The same faces as a job that yields every `rows` rows (32 by default; a
+// mid-match rebake yields more often, to spread itself over frames).
+export function* skyCubemapFacesWork(look: MapLook, sun: Vec3, size = 256, scale = 1, rows = 32): Work<Uint8Array[]> {
   const faces: Uint8Array[] = [];
   for (let face = 0; face < 6; face++) {
     const data = new Uint8Array(size * size * 4);
     for (let j = 0; j < size; j++) {
-      if (j % 32 === 0) yield "sky";
+      if (j % rows === 0) yield "sky";
       for (let i = 0; i < size; i++) {
         // PlayCanvas samples cubemaps with x mirrored; mirror here to match.
         const d = cubeDirection(face, (i + 0.5) / size * 2 - 1, (j + 0.5) / size * 2 - 1);
