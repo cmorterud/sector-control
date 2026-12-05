@@ -604,7 +604,22 @@ export class Renderer implements CollisionWorld {
         obstacle.render!.enabled = false;
         if (b.model) this.placeLandmark(b, obstacle);
       }
-      if (b.kind === "wire") {
+      if (b.kind === "wire" && base > 0.5) {
+        // A crawl canopy: stakes from the ground on both sides, strands
+        // criss-crossing overhead at the collider's height.
+        obstacle.render!.enabled = false;
+        const ground = groundHeight(b.x, b.z, map);
+        for (let z = -b.d / 2; z <= b.d / 2 + 0.01; z += 2)
+          for (const side of [-1, 1])
+            this.cube("wire stake", b.x + (side * b.w) / 2, (ground + base + b.h) / 2, b.z + z, 0.1, base + b.h - ground, 0.1, "#3e3930");
+        for (let x = -b.w / 2; x <= b.w / 2 + 0.01; x += b.w / 6)
+          this.cube("wire strand", b.x + x, base + 0.06, b.z, 0.05, 0.05, b.d, "#6a5a45");
+        for (let z = -b.d / 2; z <= b.d / 2 + 0.01; z += 0.5)
+          this.cube("wire strand", b.x, base + 0.12, b.z + z, b.w, 0.05, 0.05, "#6a5a45");
+        // Loose coils sag between the stakes, so the wire reads from a distance.
+        for (let z = -b.d / 2 + 0.25; z < b.d / 2; z += 0.5)
+          this.cube("barbed wire", b.x, base - 0.02, b.z + z, b.w * 1.05, 0.05, 0.05, "#5b4d3b").setEulerAngles(0, (z * 70) % 2 > 1 ? 32 : -32, 0);
+      } else if (b.kind === "wire") {
         obstacle.render!.enabled = false;
         for (let x = -b.w / 2; x <= b.w / 2; x += 2)
           this.cube(

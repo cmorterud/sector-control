@@ -11,12 +11,12 @@ import {soldierHealth} from "./weapon-stats";
 import {flagOccupant} from "./domination";
 import {smokeRules} from "./smoke";
 import {trainingStations, trainingForwardZ, trainingYaw, movementMarks, demolitionMarks,
-  trainingAid, trainingFinale, trainingInstructor, trainingRoutes, trainingTank, trainingTrenchExit, type TrainingStationId} from "./training-map";
+  trainingAid, trainingFinale, trainingInstructor, trainingRoutes, trainingTank, trainingTrenchExit, trainingWire, type TrainingStationId} from "./training-map";
 
 export type TrainingArrival = Pick<Soldier,"x"|"z"|"yaw"|"pitch">;
 
 export const trainingLessons = [
-  ["walk","sprint","crouch","hop","mantle","view","step"],
+  ["walk","sprint","strafe","crouch","hop","wire","mantle","view","step"],
   ["rifle","reload","scope","machineGun","pistol","flame","semi","deployGun","fireGun","reloadGun","packGun"],
   ["grenade","smoke"], ["thrust","charge"], ["call","impact"],
   ["breach","tree","crater"], ["gasCall","gasMask","gasLand","gasExposure","firstAid"],
@@ -29,6 +29,8 @@ const drillKits: Partial<Record<TrainingGoal, Loadout>> = {
   deployGun: "emplacement", fireGun: "emplacement", reloadGun: "emplacement", packGun: "emplacement",
 };
 
+/** Metres each way the strafe drill asks for: a deliberate step, not a twitch. */
+export const strafeDistance=1.5;
 export class TrainingSession {
   lesson=0;
   free=false;
@@ -42,6 +44,12 @@ export class TrainingSession {
   private sprintTicks=0;
   private views=new Set<boolean>();
   private crouchedForDrill=false;
+  private strafed={left:0,right:0,back:0};
+  private wireStarted=false;
+  /** The running time trial: only a guided course from the first station, advanced along the camp road, counts. */
+  trial?:{ticks:number};
+  /** Ticks of the last finished time trial, if this course just ended one. */
+  trialResult?:number;
   private reloadingRifle=false;
   private enteredCaptureZone=false;
   private assaultMission?:number;
@@ -61,6 +69,8 @@ export class TrainingSession {
   get finalePassed(){return this.id==="finale" && !this.free && this.passed;}
   get completed(){return trainingLessons.filter((goals,i)=>goals.every(goal=>this.progress[i].has(goal))).length;}
   get standingAfterCrouch(){return this.crouchedForDrill;}
+  get strafeProgress(){return {...this.strafed};}
+  get underWire(){return this.wireStarted;}
   get nextStation(){return this.lesson + 1 < trainingStations.length ? this.lesson + 1 : null;}
   get nextGoal(){
     const completed = this.progress[this.lesson];
@@ -71,14 +81,26 @@ export class TrainingSession {
     }
     return this.goals.find(goal => !completed.has(goal));
   }
-  select(index:number, replay=false){
+  select(index:number, replay=false, viaRoute=false){
     if(!Number.isInteger(index)||index<0||index>=trainingStations.length)throw Error("Unknown training station");
+    // Jumping to another exercise leaves the timed course; retrying the current one keeps the clock running.
+    if(!viaRoute && index!==this.lesson) this.trial=undefined;
     this.lesson=index;
     if(replay)this.progress[index].clear();
   }
+  /** Clears every exercise and starts the guided course, and its time trial, from the first station. */
+  restartCourse(){
+    for(const done of this.progress) done.clear();
+    this.free=false;this.lesson=0;this.trial=undefined;this.trialResult=undefined;
+  }
+  set practice(free:boolean){
+    this.free=free;
+    if(free) this.trial=undefined;
+  }
   private resetDrill(){
     this.walked=this.sprintTicks=0;
-    this.crouchedForDrill=this.reloadingRifle=false;
+    this.strafed={left:0,right:0,back:0};
+    this.crouchedForDrill=this.reloadingRifle=this.wireStarted=false;
     this.views.clear();
   }
   private issuedKit(goal=this.nextGoal){
@@ -117,6 +139,9 @@ export class TrainingSession {
     this.active.clear();this.shots.clear();this.previous=undefined;this.gasDrill=undefined;
     this.enteredCaptureZone=false;this.assaultMission=undefined;this.route=undefined;this.resetDrill();
     const s=this.station,p=g.players[0];
+    if(!this.free && this.lesson===0 && !this.trial && this.progress.every(done=>!done.size)){
+      this.trial={ticks:0};this.trialResult=undefined;
+    }
     if((this.id==="gas" || this.id==="tank") && !this.passed){
       this.progress[this.lesson].clear();
     }
@@ -214,11 +239,26 @@ export class TrainingSession {
     const credit=(action:TrainingGoal)=>{
       if((!ordered || action===goal) && this.goals.includes(action)) done.add(action);
     };
+    if(this.trial && !this.free && !this.finalePassed) this.trial.ticks++;
     if(this.lesson===0 && p.hp>0){
       const travelled=this.previous ? dist(p,this.previous) : 0;
       if(travelled<1){
         this.walked+=travelled;
         if(input.sprint && travelled>.01 && !p.crouched && !input.aim) this.sprintTicks++;
+        if(this.previous && travelled>.01 && (this.free || goal==="strafe")){
+          // Steps are judged against the way the trainee faces, not the keys pressed.
+          const dx=p.x-this.previous.x,dz=p.z-this.previous.z;
+          const side=dx*Math.cos(p.yaw)+dz*Math.sin(p.yaw),ahead=dx*Math.sin(p.yaw)-dz*Math.cos(p.yaw);
+          if(Math.abs(side)>Math.abs(ahead)) this.strafed[side<0?"left":"right"]+=Math.abs(side);
+          else if(ahead<0) this.strafed.back-=ahead;
+        }
+        if(Object.values(this.strafed).every(d=>d>=strafeDistance)) credit("strafe");
+      }
+      const underWire=Math.abs(p.x-trainingWire.x)<trainingWire.w/2 && Math.abs(p.z-trainingWire.z)<trainingWire.d/2;
+      if(underWire && p.z>trainingWire.z+trainingWire.d/2-1.5) this.wireStarted=true;
+      if(this.wireStarted && !underWire){
+        if(p.z<trainingWire.z-trainingWire.d/2 && Math.abs(p.x-trainingWire.x)<trainingWire.w/2+.6) credit("wire");
+        if(p.z<trainingWire.z+trainingWire.d/2) this.wireStarted=false;
       }
       if(this.free ? this.walked>=8 : dist(p,movementMarks.walk)<1.4) credit("walk");
       if(this.sprintTicks>=(this.free?20:12) && (this.free || dist(p,movementMarks.sprint)<1.3)) credit("sprint");
@@ -327,6 +367,7 @@ export class TrainingSession {
       if(!this.enteredCaptureZone && flagOccupant(g,p,flag)) this.enteredCaptureZone=true;
       if(done.has("clear") && this.enteredCaptureZone && flag.owner===p.team) credit("capture");
     }
+    if(this.finalePassed && this.trial){this.trialResult=this.trial.ticks;this.trial=undefined;}
     if(goal!==this.nextGoal && !this.free){
       this.resetDrill();
       if(p.hp>0 && this.lesson===1 && this.nextGoal &&

@@ -19,6 +19,8 @@ import {TrainingSession,type TrainingArrival} from "./training";
 import {bindTrainingMenu,trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
 import {TrainingMarker} from "./training-markers";
 import {trainingStations} from "./training-map";
+import {markTrainingDone,shownHints,startsInTraining,trainingDone} from "./onboarding";
+import {formatTrialTime,medalFor,recordTrialTime,trialBoard,trialMedals} from "./training-trial";
 import { prepareNavigation, prepareNavigationWork } from "./simulation";
 import { runSliced, WorkCancelled } from "./sliced-work";
 import { artilleryExplosionProfile } from "./destruction";
@@ -181,12 +183,13 @@ forwardMenuWheel(el("menu"));
 const isKey = (action: ControlAction, code: string) => settings.bindings[action] === code ||
   (settings.bindings[action] === "ShiftLeft" && code === "ShiftRight");
 const held = (action: ControlAction) => [...keys].some(code => isKey(action, code));
-let hintSituation: HintSituation = { kind: "foot" }, shownHints = "";
+let hintSituation: HintSituation = { kind: "foot" }, shownHintsKey = "";
 function updateControlHints(situation = hintSituation) {
   hintSituation = situation;
-  const hints = controlHints(settings, situation), shown = JSON.stringify(hints);
-  if (shown === shownHints) return;
-  shownHints = shown;
+  const hints = shownHints(controlHints(settings, situation), trained, map.id === "training"), shown = JSON.stringify(hints);
+  if (shown === shownHintsKey) return;
+  shownHintsKey = shown;
+  document.querySelector<HTMLElement>(".controls")!.hidden = !hints.length;
   // One span per hint so a wrapping bar never splits a key from its action.
   // Controls for the current kit or vehicle lead the bar in bold.
   document.querySelector(".controls")!.replaceChildren(...hints.map(({ text, context }) => {
@@ -246,6 +249,13 @@ let recording: PlaytestRecorder | undefined;
 let rawFrameMs = 0;
 tacticalMap.decorate = (grid) => tacticalGas.update(game, grid);
 const params = new URLSearchParams(location.search);
+const browserStorage = (() => { try { return localStorage; } catch { return undefined; } })();
+// A browser that has never finished training lands in the camp (src/onboarding.ts).
+if (startsInTraining(params, browserStorage)) {
+  params.set("map", "training");
+  history.replaceState(null, "", `?${params}${location.hash}`);
+}
+let trained = trainingDone(browserStorage);
 const coopRoom = params.get("coop");
 const coopMode = coopRoom !== null;
 const coopHud = coopMode ? new CoopHud(el("hud")) : undefined;
@@ -743,11 +753,30 @@ function showTrainingDebrief(session: TrainingSession) {
   if (document.pointerLockElement) document.exitPointerLock();
 
   const title = session.completed === trainingStations.length ? "Training complete" : "Final exercise complete";
+  if (session.completed === trainingStations.length) { markTrainingDone(browserStorage); trained = true; }
+  const result = session.trialResult;
+  session.trialResult = undefined;
+  let trial = "";
+  if (result !== undefined) {
+    let storage: Storage | undefined;
+    try { storage = localStorage; } catch { /* Storage can be blocked. */ }
+    const saved = recordTrialTime(result, storage), medal = medalFor(result);
+    const latest = saved.rank === undefined ? undefined : saved.times[saved.rank];
+    const rows = trialBoard(saved.times, latest);
+    trial = `<div class="training-trial-result">
+      <div class="training-medal ${medal?.id ?? "none"}"><b>${medal ? medal.label.toUpperCase() : "NO MEDAL"}</b><span>${formatTrialTime(result)}</span></div>
+      <p>${saved.best && saved.previousBest !== undefined ? `New best, ${formatTrialTime(saved.previousBest - result)} faster than before.` : saved.best ? "Your first timed course." : `Your best is ${formatTrialTime(saved.times[0].ticks)}.`}
+        <br><small>${trialMedals.map(m => `${m.label} ${formatTrialTime(m.ticks)}`).join(" · ")}</small></p>
+      <ol class="training-board" aria-label="Best course times on this device">${rows.map(r => `<li class="${r.latest ? "latest" : ""}${r.dev ? " dev" : ""}"><span>${r.label}</span><b>${formatTrialTime(r.ticks)}</b></li>`).join("")}</ol>
+    </div>`;
+  }
   const overlay = el("menu");
   overlay.innerHTML = `<section class="panel training-debrief" aria-labelledby="training-debrief-title">
     <h1 id="training-debrief-title" tabindex="-1">${title}</h1>
-    <p>Flag C secured. ${session.completed} of ${trainingStations.length} exercises completed.</p>
+    <p>Flag C secured. ${session.completed} of ${trainingStations.length} exercises completed.${result === undefined ? " Run the whole course from the start, without skipping exercises, to set a time." : ""}</p>
+    ${trial}
     <div class="training-actions">
+      <button id="training-debrief-trial" class="secondary">Run the timed course</button>
       <button id="training-debrief-replay" class="secondary">Replay final exercise</button>
       <button id="training-debrief-practice" class="secondary">Free Practice</button>
     </div>
@@ -755,8 +784,9 @@ function showTrainingDebrief(session: TrainingSession) {
   </section>`;
   overlay.classList.remove("hidden");
   el("training-debrief-title").focus();
+  el("training-debrief-trial").onclick = () => { session.restartCourse(); start(); };
   el("training-debrief-replay").onclick = () => { session.select(session.lesson, true); start(); };
-  el("training-debrief-practice").onclick = () => { session.free = true; session.select(0); start(); };
+  el("training-debrief-practice").onclick = () => { session.practice = true; session.select(0); start(); };
 }
 function pause() {
   if (trainingDebriefOpen) return;
@@ -1099,7 +1129,7 @@ function hud(now: number) {
           .join("");
   if(training){
     el("blue").textContent=String(training.completed);el("red").textContent=String(trainingStations.length);
-    staged.sectors='<span class="mode-tag">FIELD EXERCISES<small>NO TIME LIMIT</small></span>';
+    staged.sectors=training.trial?'<span class="mode-tag">TIMED COURSE<small>PAUSES DON\u2019T COUNT</small></span>':'<span class="mode-tag">FIELD EXERCISES<small>NO TIME LIMIT</small></span>';
     trainingOverlay.hidden=!clearHUD;
     trainingAction.hidden=!clearHUD||p.hp<=0||training.free||params.has("overview");
     if(!trainingOverlay.hidden)staged.training=trainingHUD(training,game);
@@ -1503,7 +1533,7 @@ function stepSimulation() {
   if (training?.finalePassed && !finaleWasPassed) showTrainingDebrief(training);
   const nextStation=training?.advanceRoute(game);
   if(training && nextStation!=null){
-    training.select(nextStation);
+    training.select(nextStation,false,true);
     start({x:player.x,z:player.z,yaw,pitch});
   }
 }
@@ -1697,6 +1727,8 @@ try {
     },
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
     trainingRoute:()=>({point:training && trainingCue(training,game)?.at,yaw}),
+    // Open the course debrief as if a timed run had just finished in `ticks`.
+    trainingDebrief:(ticks?:number)=>{if(!training)throw Error("Not a training operation");training.trialResult=ticks;showTrainingDebrief(training);},
     advance:advanceReview,
     // Rain: show the water as it stands this many seconds into the downpour.
     flood:(seconds:number)=>{if(!game.rain)throw Error("No rain on this operation");game.rainSince=game.tick-Math.round(seconds*30);renderer.draw(game,1,0,false);return {tick:game.tick};},
@@ -1988,7 +2020,7 @@ try {
         : "Capture. Hold. Prevail. Lead Blue Team through an eight-minute fight for three industrial sectors.",
     coopMode ? "Join test match" : "Begin operation",
     start,
-    coopMode ? '<p id="coop-status" role="status">Choose your kit before joining.</p>' : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry" href="?map=training">Start training <span aria-hidden="true">→</span></a>${battlefieldChoices()}${modeChoice(chosenMap, gameMode, params)}<div class="brief">${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>Move with WASD. Press T to switch first/third person. Hold right mouse to aim through the iron sights; release to return to your chosen view. Click left mouse once per shot.${map.id !== "industrial" ? " Your five-round service rifle cycles its bolt between shots; R loads a clip. V thrusts with the bayonet; sprint forward before pressing V to charge. Charges turn slowly and leave a longer recovery. Press Z to blow your whistle: riflemen near you fix bayonets and go over the top with you, toward where you aim. Charges into alert rifles and machine guns die in the open; cover them with smoke, fire or shells. Machine gunners provide covering bursts." : ""} Press G for a brief overhand grenade throw: three per spawn, three-second fuse after release. Press C to crouch and move slowly behind cover; press C again to stand. Space stands you up to hop or mantle when there is room. Press F for a smoke grenade: ${smokeRules.perSpawn} per spawn, about 20 seconds of concealing smoke. Bots lose sight through it. Throws follow your look direction in a shallow arc; aim higher for more range. Throwing keeps your chosen view.${map.terrain ? ` Press Space to hop or climb out of a trench; walk over an edge to drop in.${map.id === "trenches" ? " Use raised firing steps to shoot and throw over the trench lip." : " Use ruined walls and sunken approaches for cover."}` : " Press Space for a small hop."}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map, then click a broad sector. Press Q or right-click to cancel. You can call from cover; blind calls drift farther, and shells scatter. The battle continues while choosing. First charge at 10 seconds, then a shared 30-second cooldown. Listen for falling shells and use earth cover; direct hits remain deadly."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} Reload with R; trying to fire an empty weapon reloads it if you have reserve ammo. You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
+    coopMode ? '<p id="coop-status" role="status">Choose your kit before joining.</p>' : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry${trained ? "" : " recruit"}" href="?map=training">${trained ? "Training Grounds" : "New here? Start training first"} <span aria-hidden="true">→</span></a>${battlefieldChoices()}${modeChoice(chosenMap, gameMode, params)}<div class="brief">${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map to call artillery: ready 10 seconds in, then every 30 seconds."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
   );
   // The briefing is painted before the battlefield is built: building the
   // renderer takes seconds on big maps, and picking another map reloads the
