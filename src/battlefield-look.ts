@@ -144,4 +144,3 @@ export function soilColor(
   const soil = [0.65 - fresh * 0.07, 0.59 - fresh * 0.15, 0.48 - fresh * 0.19];
   return soil.map((v) => (v * shade * strata) ** 2.2);
 }
-export const maxBlastClouds = 10;

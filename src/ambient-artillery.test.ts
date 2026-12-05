@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { Entity, StandardMaterial } from "playcanvas";
+import { Entity } from "playcanvas";
 import { Game, TestCollision, idle, type Event } from "./simulation";
 import {
   advanceArtillery,
@@ -13,6 +13,7 @@ import {
 import { industrialMap, dist } from "./map";
 import { trenchMap } from "./trench-map";
 import { Renderer } from "./rendering";
+import { blastLooks } from "./battle-fx";
 import { PlaytestLog } from "./playtest";
 
 const flat = { ...industrialMap, boxes: [], scoring: "eliminations" as const };
@@ -176,24 +177,16 @@ it("only enables ambient artillery on trench maps, snapshots the schedule and re
   expect(off.artillery.ambient.enabled).toBe(false);
 });
 
-it("renders a twice-size heavy flash/dust footprint without extending the effect lifetime", () => {
+it("draws stray heavy shells with the heavy burst look and regular fire with the field-gun look", () => {
   function render(ambient: boolean) {
+    const kinds: string[] = [];
     const r = Object.assign(Object.create(Renderer.prototype), {
-      app: { root: new Entity("test") },
       camera: new Entity("camera"),
-      blasts: [],
       casualties: [],
       blastSequence: 0,
       people: new Map(),
-      dustMaterial: () => new StandardMaterial(),
-      joint(name: string, parent: Entity) {
-        const entity = new Entity(name);
-        entity.addComponent = () => null as never;
-        parent.addChild(entity);
-        return entity;
-      },
+      battle: () => ({ core: { blast: (_at: unknown, kind: string) => kinds.push(kind) } }),
     });
-    r.camera.setEulerAngles(-20, 47, 0);
     r.effect({
       type: "artilleryImpact",
       id: 1,
@@ -202,32 +195,13 @@ it("renders a twice-size heavy flash/dust footprint without extending the effect
       mission: 1,
       shell: 1,
       at: { x: 0, y: 0, z: 0 },
-      radius: ambient ? 24 : 12,
+      radius: ambient ? 24 : 6,
       hits: [],
       ambient,
     });
-    return r;
+    return kinds;
   }
-  const regular = render(false),
-    heavy = render(true);
-  for (const delta of [0.08, 0.6]) {
-    regular.drawBlasts(delta);
-    heavy.drawBlasts(delta);
-    const normalParts = regular.app.root.children[0].children as Entity[];
-    const heavyParts = heavy.app.root.children[0].children as Entity[];
-    for (let i = 0; i < normalParts.length; i++) {
-      expect(heavyParts[i].getWorldTransform().getScale().length()).toBeCloseTo(
-        normalParts[i].getWorldTransform().getScale().length() * 2,
-        4,
-      );
-      expect(heavyParts[i].getPosition().length()).toBeCloseTo(
-        normalParts[i].getPosition().length() * 2,
-        4,
-      );
-    }
-  }
-  regular.drawBlasts(7);
-  heavy.drawBlasts(7);
-  expect(regular.app.root.children).toHaveLength(0);
-  expect(heavy.app.root.children).toHaveLength(0);
+  expect(render(false)).toEqual(["field"]);
+  expect(render(true)).toEqual(["heavy"]);
+  expect(blastLooks.heavy.column).toBeGreaterThan(blastLooks.field.column * 1.4);
 });
