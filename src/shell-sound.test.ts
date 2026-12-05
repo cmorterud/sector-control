@@ -11,7 +11,7 @@ import { trenchMap } from "./trench-map";
 vi.setConfig({ testTimeout: 120000 });
 
 const scene = (map: MapDefinition = trenchMap, ambient = false) => {
-  const g = new Game(new TestCollision(map), true, 480 * 30, 5, undefined, { map, ambientArtillery: ambient, teamSize: 3 });
+  const g = new Game(new TestCollision(map), true, 480 * 30, 5, undefined, { map, ambientArtillery: ambient, teamSize: 3, zeroHour: false });
   g.commandOverride = () => idle();
   const cues: SoundCue[] = [], feedback = new BattlefieldFeedback((c) => cues.push(c));
   feedback.reset(g);

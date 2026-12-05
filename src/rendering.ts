@@ -1,9 +1,11 @@
+import { insigniaParts, viewInsignia } from "./career-insignia";
 import { emplacementRules, emplacementView, mountedGun, type Placement } from "./emplacements";
 import { mortarAim, mortarSpread, mortarTargetBlocked, tubeElevation } from "./mortar";
 import { isMortarWeapon } from "./mortar-stats";
 import { TankView } from "./tank-render";
 import { crewTank, tankCamera } from "./tanks";
 import {handlingPath,handlingWrist} from "./handling-pose";
+import {clipBolt} from "./rifle-reload";
 import { coopGesture, type CoopGesture } from "./coop/salute";
 import type { Snapshot } from "./coop/protocol";
 import { publicAsset } from "./public-assets";
@@ -47,6 +49,7 @@ import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
 import { deathImpulse, deathStyle, deathStyleRules, deathStyleTicks, type DeathCause, type DeathStyle } from "./death-style";
+import { idleFidget, idleRules, wallBeside } from "./idle-life";
 import { mantleKind, mantlePose } from "./mantle-pose";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
@@ -61,6 +64,7 @@ import { terrainNormals, invalidateTerrainNormals } from "./terrain-shading";
 import { earthPixelsWork, earthDiffusePS, earthGlossPS, earthNormalPS } from "./environment-surface";
 import { finish, runSliced, type SliceOptions, type Work } from "./sliced-work";
 import { meleePose } from "./melee";
+import { meleeBody, parryFlinch } from "./melee-pose";
 import { characterGeometry, type CharacterShape } from "./character-geometry";
 import { RagdollPhysics, type Ragdoll, type RagdollPart } from "./ragdoll";
 import { anzacDress, factionKit, faceParts, isKitFaction, looksFor, soldierLookFor, wearsHat, type KitFaction } from "./soldier-kit";
@@ -102,6 +106,7 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { duckboardTracks, pillboxConcrete, pillboxScars, worldTrackBoxes, ypresDressed, type TrackSegment } from "./ypres-dressing";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
 import { duckboards, intactBoard } from "./battlefield";
@@ -256,6 +261,12 @@ type SoldierRig = {
   settled?: boolean;
   // How this soldier goes down (src/death-style.ts), picked at death.
   deathStyle?: DeathStyle;
+  // Idle life (src/idle-life.ts): when the soldier last stopped being at ease,
+  // the trench wall beside him (rechecked now and then) and the eased lean on it.
+  idleSince?: number;
+  wall?: { right: number; forward: number } | null;
+  wallCheckedAt?: number;
+  wallLean?: number;
   // Which of the army's faces (soldier-kit.ts) is merged into this rig's torso.
   look?: number;
   forward: number;
@@ -285,7 +296,22 @@ type FallingTree = {
 };
 type FirstPersonRig = Pick<SoldierRig,
   "arms" | "rifle" | "supportHand" | "bolt" | "magazine" | "reloadMagazine"
-> & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose };
+> & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose;
+  carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 } };
+// Where a clip reload holds the rifle in the first-person view, as offsets
+// from the hip position (metres) and angles (degrees) while the hands work.
+const viewClipPose = { x: -.01, y: .03, z: 0, pitch: 6, yaw: -3, roll: 10 };
+// A clip's pieces in the first-person view, with the scales they were built at.
+type ClipParts = { bridge: pc.Entity; brass: pc.Entity[]; bridgeScale: pc.Vec3; brassScale: pc.Vec3[]; brassAt: pc.Vec3[] };
+const clipParts = (root: pc.Entity): ClipParts | undefined => {
+  const bridge = root.findByName("clip bridge") as pc.Entity | null;
+  const brass = root.children.filter(c => c.name === "brass cartridge") as pc.Entity[];
+  return bridge ? { bridge, brass, bridgeScale: bridge.getLocalScale().clone(),
+    brassScale: brass.map(b => b.getLocalScale().clone()), brassAt: brass.map(b => b.getLocalPosition().clone()) } : undefined;
+};
+// A clip standing in the receiver guides: its rounds point up the barrel and
+// stack downward from the bridge (local x to the rifle's down, local y forward).
+const seatedClipRotation = new pc.Quat().setFromMat4(new pc.Mat4().set([0, -1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 1]));
 
 type EmplacementMesh = { root: pc.Entity; yaw: pc.Entity; barrel: pc.Entity; slide: pc.Entity; glow?: pc.Entity; name: string };
 // The vertex stream that carries each vertex's wind sway (src/wind.ts).
@@ -935,6 +961,9 @@ export class Renderer implements CollisionWorld {
       root.enabled = intactBoard(b, this.map);
       this.boardVisuals.push({ root, ...b });
     }
+    // Ypres (polish E4): duckboard tracks over the open mud; a crater
+    // landing on a stretch takes it away like other ground decor.
+    this.buildDuckboardTracks();
     for (const prop of [...this.boardVisuals, ...this.groundDecor.filter(p => p.batched)]) {
       const group = this.worldBatch(this.boardBatch, prop.x, prop.z);
       for (const render of prop.root.findComponents("render") as pc.RenderComponent[])
@@ -1495,7 +1524,9 @@ export class Renderer implements CollisionWorld {
             ? "#82766a"
             : b.kind === "gun"
               ? "#424b43"
-              : "#8b8c80";
+              : ypresDressed(this.map) && b.landmark === "D"
+                ? pillboxConcrete(object.stage)
+                : "#8b8c80";
       const solid = this.cube(
         b.kind,
         b.x,
@@ -1624,6 +1655,21 @@ export class Renderer implements CollisionWorld {
           false,
           root,
         );
+      }
+      // Pillbox scars (polish E4) as one vertex-coloured mesh per piece.
+      if (b.kind === "concrete" && b.landmark === "D" && ypresDressed(this.map)) {
+        const scars = backdropBoxMesh(pillboxScars(b, h, object.stage).map((part) => ({
+          x: b.x + part.at[0], y: base + part.at[1] - part.size[1] / 2, z: b.z + part.at[2], w: part.size[0], h: part.size[1], d: part.size[2],
+          yaw: ((part.rotation?.[1] ?? 0) * Math.PI) / 180, lean: ((part.rotation?.[2] ?? 0) * Math.PI) / 180, color: part.tint,
+        })));
+        const mesh = new pc.Mesh(this.app.graphicsDevice);
+        mesh.setPositions(scars.positions);
+        mesh.setNormals(scars.normals);
+        mesh.setColors(scars.colors);
+        mesh.setIndices(scars.indices);
+        mesh.update(pc.PRIMITIVE_TRIANGLES);
+        const entity = this.joint("pillbox scars", root);
+        entity.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, this.paintedMaterial(), entity)], castShadows: false, batchGroupId: this.batchGroup });
       }
       this.objectVisuals.set(object.id, root);
       this.batchGroup = previousBatch;
@@ -1767,6 +1813,11 @@ export class Renderer implements CollisionWorld {
         }
       }
     }
+    if (change.crater && this.tracks) {
+      const before = this.tracks.segments.length;
+      this.tracks.segments = this.tracks.segments.filter((t) => Math.hypot(t.x - change.at.x, t.z - change.at.z) >= 1.3 + change.crater!.radius);
+      if (this.tracks.segments.length !== before) this.drawDuckboardTracks();
+    }
     if (change.crater)
       for (const decor of this.groundDecor)
         if (
@@ -1778,6 +1829,29 @@ export class Renderer implements CollisionWorld {
           if (decor.batched)
             this.queueWorldBatch(this.worldBatch(this.boardBatch, decor.x, decor.z));
         }
+  }
+  // Ypres duckboard tracks (polish E4) as one vertex-coloured mesh: one draw
+  // for the lot, rewritten without a stretch when a shell lands on it.
+  private tracks?: { entity: pc.Entity; mesh: pc.Mesh; segments: TrackSegment[] };
+  private buildDuckboardTracks() {
+    this.tracks?.mesh.destroy();
+    this.tracks = undefined;
+    const segments = duckboardTracks(this.map);
+    if (!segments.length) return;
+    const entity = this.joint("duckboard tracks", this.mapRoot), mesh = new pc.Mesh(this.app.graphicsDevice);
+    this.tracks = { entity, mesh, segments };
+    this.drawDuckboardTracks();
+    const instance = new pc.MeshInstance(mesh, this.paintedMaterial(), entity);
+    instance.castShadow = false;
+    entity.addComponent("render", { meshInstances: [instance], castShadows: false });
+  }
+  private drawDuckboardTracks() {
+    const t = this.tracks!, m = backdropBoxMesh(t.segments.flatMap(worldTrackBoxes));
+    t.mesh.setPositions(m.positions);
+    t.mesh.setNormals(m.normals);
+    t.mesh.setColors(m.colors);
+    t.mesh.setIndices(m.indices);
+    t.mesh.update(pc.PRIMITIVE_TRIANGLES);
   }
   private worldBatch(base: number, x: number, z: number) {
     return this.sceneryBatches?.group(base, x, z) ?? base;
@@ -4159,11 +4233,12 @@ export class Renderer implements CollisionWorld {
           if(!mesh)continue;
           const points:number[]=[],ns:number[]=[],is:number[]=[],sourceUV:number[]=[];
           mesh.getPositions(points);mesh.getNormals(ns);mesh.getIndices(is);mesh.getUvs(0,sourceUV);
-          const base=positions.length/3,tint=(instance.material as pc.StandardMaterial).diffuse;
+          // Alpha weights the rain's sheen (wetKit): steel helmets shine most.
+          const base=positions.length/3,tint=(instance.material as pc.StandardMaterial).diffuse,wet=/helmet|crest|cape|groundsheet/i.test(e.name)?1:/head|face|hand|ear|nose|neck/i.test(e.name)?.3:.62;
           for(let i=0;i<points.length;i+=3){
             const v=matrix.transformPoint(new pc.Vec3(points[i],points[i+1],points[i+2]));positions.push(v.x,v.y,v.z);
             const n=normalMatrix.transformVector(new pc.Vec3(ns[i],ns[i+1],ns[i+2])).normalize();normals.push(n.x,n.y,n.z);
-            colors.push(tint.r**2.2,tint.g**2.2,tint.b**2.2,1);
+            colors.push(tint.r**2.2,tint.g**2.2,tint.b**2.2,wet);
             uvs.push(sourceUV[i/3*2]??modelUV(.5,.5,"solid")[0],sourceUV[i/3*2+1]??modelUV(.5,.5,"solid")[1]);
           }
           indices.push(...is.map(i=>i+base));
@@ -4176,8 +4251,24 @@ export class Renderer implements CollisionWorld {
     for(const part of parts){part.removeComponent("render");if(part.name!=="head"&&!part.children.length)part.enabled=false;}
     let material=textured?this.modelMaterial("#ffffff",true):this.materials.get("soldier-kit");
     if(!material){material=new pc.StandardMaterial();material.diffuse=new pc.Color(1,1,1);material.diffuseVertexColor=true;material.gloss=.1;material.update();this.materials.set("soldier-kit",material);}
+    if(this.raining)material=this.wetKit(material,textured);
     upper.addComponent("render",{meshInstances:[new pc.MeshInstance(this.kitMeshes.get(`${key}-near`)!,material,upper)],batchGroupId:textured?-1:this.actorBatch,castShadows:true,receiveShadows:true});
     upper.tags.add(`model-near:${key}-near`,`model-far:${key}-${textured?"far":"near"}`);
+  }
+  // Soaked kit for rain (polish E4): wool a shade darker, and a sheen that
+  // the vertex alpha (mergeSoldierKit) puts mostly on helmets and capes.
+  private wetKit(dry:pc.StandardMaterial,textured:boolean){
+    const key=textured?"soldier-kit-textured-wet":"soldier-kit-wet";
+    let m=this.materials.get(key);
+    if(!m){
+      m=dry.clone() as pc.StandardMaterial;
+      m.diffuse=new pc.Color(dry.diffuse.r*.82,dry.diffuse.g*.82,dry.diffuse.b*.84);
+      m.glossVertexColor=true;m.glossVertexColorChannel="a";
+      m.gloss=textured?.92:.45;
+      m.specular=color(textured?"#5a5f58":"#4d524c");
+      m.update();this.materials.set(key,m);
+    }
+    return m;
   }
   private poseArm(
     rig: Pick<SoldierRig, "arms">,
@@ -4239,6 +4330,68 @@ export class Renderer implements CollisionWorld {
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
+  // A soldier at ease fidgets now and then, and a bot waiting beside a
+  // trench wall leans on it (src/idle-life.ts). Runs before the feet are
+  // planted, so the legs bend to suit the shifted body.
+  private poseIdleLife(p: Soldier, rig: SoldierRig, tick: number, dt: number, atEase: boolean) {
+    const still = atEase && rig.alive && rig.motion < .05 && !p.mantle && !p.hop && !p.fall && !p.melee && p.throwUntil <= tick
+      && p.mountedGun === undefined && tick - p.lastShotAt > 45 && p.tank === undefined;
+    if (!still || rig.idleSince === undefined) rig.idleSince = tick;
+    const idle = (tick - (rig.idleSince ?? tick)) / 30;
+    // Lean on a wall: bots only (the player's own body follows his input).
+    let leanTarget = 0;
+    if (still && idle > 1.5 && p.id !== this.localPlayerId && !p.crouched && this.map.terrain) {
+      if (rig.wallCheckedAt === undefined || tick - rig.wallCheckedAt > idleRules.wallEvery * 30) {
+        rig.wallCheckedAt = tick;
+        rig.wall = wallBeside(p.x, p.z, p.y, p.yaw, (x, z) => groundHeight(x, z, this.map));
+      }
+      if (rig.wall) leanTarget = 1;
+    }
+    rig.wallLean = (rig.wallLean ?? 0) + (leanTarget - (rig.wallLean ?? 0)) * (1 - Math.exp(-2.5 * dt));
+    const lean = rig.wallLean;
+    if (lean > .01 && rig.wall) {
+      // Tilt toward the wall and settle a little against it.
+      const { right, forward } = rig.wall, at = rig.body.getLocalPosition();
+      rig.body.setLocalPosition(at.x + right * .1 * lean, at.y - .03 * lean, at.z - forward * .1 * lean);
+      rig.body.rotateLocal(-forward * 9 * lean, 0, -right * 8 * lean);
+      rig.upper.rotateLocal(-forward * 6 * lean, 0, 0);
+    }
+    const fidget = still ? idleFidget(p.id, idle) : null;
+    if (!fidget) return;
+    const w = fidget.weight, side = fidget.side;
+    const trigger = () => rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0, -.03, .14]) as [number, number, number]));
+    switch (fidget.kind) {
+      case "weight": {
+        const at = rig.body.getLocalPosition();
+        rig.body.setLocalPosition(at.x + side * .05 * w, at.y - .015 * w, at.z);
+        rig.body.rotateLocal(0, 0, -side * 3.5 * w);
+        rig.upper.rotateLocal(0, 0, side * 2.5 * w);
+        break;
+      }
+      case "glance":
+        rig.upper.rotateLocal(-3 * w, side * 38 * w, 0);
+        break;
+      case "helmet": {
+        // The right hand leaves the rifle to straighten the helmet brim.
+        const from = trigger(), brim = new pc.Vec3(.07, .66, -.12);
+        rig.upper.rotateLocal(4 * w, 0, 0);
+        this.poseArm(rig, 1, from.lerp(from, brim, w), armLengths.upper, armLengths.forearm);
+        break;
+      }
+      case "bolt": {
+        // Rifle rolled over toward the body to look at the action; the right
+        // hand works the bolt handle.
+        const at = rig.rifle.getLocalPosition();
+        rig.rifle.setLocalPosition(at.x - .06 * w, at.y + .08 * w, at.z - .05 * w);
+        rig.rifle.rotateLocal(12 * w, 0, 28 * w);
+        rig.upper.rotateLocal(6 * w, 0, 0);
+        const bolt = rig.rifle.getLocalTransform().transformPoint(rig.bolt.getLocalPosition());
+        const from = trigger();
+        this.poseArm(rig, 1, from.lerp(from, bolt, w), armLengths.upper, armLengths.forearm);
+        break;
+      }
+    }
+  }
   // Over a parapet, sill or wall (src/mantle-pose.ts): both hands plant on
   // the edge, the rifle laid across it under the left, and the body rolls
   // over a raised knee. The sim's mantlePosition still moves the root.
@@ -4287,6 +4440,17 @@ export class Renderer implements CollisionWorld {
     const root = this.joint("first-person weapon and arms", this.camera);
     const rifle = source.rifle.clone();
     root.addChild(rifle);
+    // Charger and stripper clips stand in the guides while the thumb strips
+    // them, then the bolt flicks them out: a copy of the carried clip.
+    const clipStyle = source.design?.clip;
+    let seated: pc.Entity | undefined;
+    if (clipStyle === "charger" || clipStyle === "stripper") {
+      seated = source.reloadMagazine.clone();
+      seated.name = "seated clip";
+      rifle.addChild(seated);
+      seated.setLocalRotation(seatedClipRotation);
+      seated.setLocalScale(0, 0, 0);
+    }
     const arms = source.arms.map((arm) => {
       const shoulder = arm.shoulder.clone();
       root.addChild(shoulder);
@@ -4322,6 +4486,13 @@ export class Renderer implements CollisionWorld {
       for (const arm of arms) for (const cuff of viewCuffParts(player.faction, factions[player.faction].shirt, looksFor(player.faction)[source.look ?? 0].skin)) {
         const e = this.organic(cuff.name, cuff.at[0], -armLengths.forearm + cuff.at[1], cuff.at[2], ...cuff.size, cuff.tint, arm.elbow, cuff.shape, modelSurfaceFor(cuff.name));
         if (cuff.rotation) e.setLocalEulerAngles(...cuff.rotation);
+      }
+    // Service insignia the career has earned (src/career-insignia.ts).
+    // Only the left (support) forearm is in view.
+    if (player && this.activeGame?.map.id !== "training")
+      for (const mark of insigniaParts(viewInsignia, player.faction === "anzac" ? { x: 0.065, z: 0.075 } : undefined)) {
+        const e = this.organic(mark.name, mark.at[0], -armLengths.forearm + mark.at[1], mark.at[2], ...mark.size, mark.tint, arms[0].elbow, mark.shape, modelSurfaceFor(mark.name));
+        if (mark.rotation) e.setLocalEulerAngles(...mark.rotation);
       }
     // These moving meshes are independent of the world actor batches.
     for (const component of root.findComponents("render") as pc.RenderComponent[]) {
@@ -4362,6 +4533,12 @@ export class Renderer implements CollisionWorld {
       reloadMagazine: arms[1].shoulder.findByName(source.reloadMagazine.name) as pc.Entity,
       rightHand: arms[1].elbow.findByName("hand") as pc.Entity, handPose: "grip",
     };
+    const carriedClip = clipParts(this.firstPersonRig.reloadMagazine), seatedParts = seated && clipParts(seated);
+    if (carriedClip) this.firstPersonRig.carriedClip = carriedClip;
+    if (seated && seatedParts) {
+      const feed = source.design!.feed;
+      this.firstPersonRig.seatedClip = { ...seatedParts, root: seated, at: new pc.Vec3(0, .1, feed[2] + .04) };
+    }
     root.enabled = false;
   }
   private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60, gesture?: CoopGesture) {
@@ -4387,7 +4564,11 @@ export class Renderer implements CollisionWorld {
       y: target.y + (hip.y - target.y) * sprint,
       z: target.z + (hip.z - target.z) * sprint,
     };
-    const lower = loading?.lower ?? 0;
+    // A clip reload keeps the rifle at the hip, lifted a little and canted so
+    // the open bolt and the guides face the eye, instead of dropping it below
+    // the frame where the clip work can't be seen.
+    const present = loading?.plan ? loading.lower : 0;
+    const lower = (loading?.lower ?? 0) - present;
     const melee = p.melee ? meleePose(p.melee, tick) : null;
     const throwLower = throwing?.lower ?? 0;
     const sway = (1-rig.ads)*Math.sin(source.phase)*source.motion*.008;
@@ -4399,14 +4580,14 @@ export class Renderer implements CollisionWorld {
     // Badly wounded, the rifle heaves with slow, heavy breaths (never in the sights).
     const heave=(1-rig.ads)*woundedPosture(p).weight*Math.sin(tick/30*Math.PI*2*.42)*.011;
     rig.rifle.setLocalPosition(
-      position.x + sway + lower * 0.06 + sprint * (0.07 + Math.sin(source.phase) * 0.012) - charge.ready * 0.045 + charge.side * 0.016 - lift * .12,
-      position.y + hipBob + heave - change.lower*.55 - lower * 0.12 - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
-      position.z + change.lower*.22 + sprint * 0.05 + kick * feel.push - (melee?.thrust ?? 0) * 0.18 - charge.ready * 0.04 + charge.bob * 0.008,
+      position.x + sway + lower * 0.06 + present * viewClipPose.x + sprint * (0.07 + Math.sin(source.phase) * 0.012) - charge.ready * 0.045 + charge.side * 0.016 - lift * .12,
+      position.y + hipBob + heave - change.lower*.55 - lower * 0.12 + present * viewClipPose.y - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
+      position.z + change.lower*.22 + present * viewClipPose.z + sprint * 0.05 + kick * feel.push - (melee?.thrust ?? 0) * 0.18 - charge.ready * 0.04 + charge.bob * 0.008,
     );
     rig.rifle.setLocalEulerAngles(
-      -30*change.lower + heave * 160 -24 * lower - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
-      10 * lower + charge.side + kick * feel.buzz * buzz * 0.9,
-      20*change.lower -28 * lower - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
+      -30*change.lower + heave * 160 -24 * lower + present * viewClipPose.pitch - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
+      10 * lower + present * viewClipPose.yaw + charge.side + kick * feel.buzz * buzz * 0.9,
+      20*change.lower -28 * lower + present * viewClipPose.roll - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
     );
     const eye = this.camera.getPosition();
     const muzzle = rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, 0.025, barrelEnd(p.weapon,p.weaponId)));
@@ -4434,6 +4615,7 @@ export class Renderer implements CollisionWorld {
     const toggle=rig.bolt.findByName("Luger toggle front link") as pc.Entity;
     if(toggle)toggle.setLocalRotation((source.bolt.findByName("Luger toggle front link") as pc.Entity).getLocalRotation());
     rig.reloadMagazine.setLocalScale(source.reloadMagazine.getLocalScale());
+    this.showViewClips(rig, source, loading);
     rig.arms[0].shoulder.setLocalPosition(-0.22, -0.3, -0.12 + rig.pullback);
     rig.arms[1].shoulder.setLocalPosition(0.24, -0.3, -0.1 + (throwing ? 0 : rig.pullback));
     const left = rig.rifle.getLocalTransform().transformPoint(rig.supportHand.getLocalPosition());
@@ -4463,6 +4645,7 @@ export class Renderer implements CollisionWorld {
     if (rig.rightHand?.tags.has("hand-side:right")) {
       const cycling = boltMotion(p, tick), service = p.weapon === "serviceRifle";
       const wanted: HandPose = throwing?.held ? "grenade"
+        : loading?.clip ? (loading.clip.pressing ? "press" : "pinch")
         : loading ? (service && loading.progress > .46 && loading.progress < .68 ? "press" : service ? "pinch" : "grip")
         : gesture?.kind === "beckon" && lift > .35 ? "beckon"
         : cycling && !gesture ? "pinch" : gesture || sprint > .5 || change.active || p.melee ? "grip" : "trigger";
@@ -4473,6 +4656,39 @@ export class Renderer implements CollisionWorld {
     }
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
+  }
+  // The first-person clips: how many rounds are on the one in the hand, and the
+  // one standing in the guides as the thumb strips it and the bolt throws it out.
+  private showViewClips(rig: FirstPersonRig, source: SoldierRig, loading: ReturnType<typeof reloadMotion>) {
+    const clip = loading?.clip, carried = rig.carriedClip, seated = rig.seatedClip;
+    if (carried) {
+      const plan = loading?.plan;
+      rig.reloadMagazine.setLocalScale(clip?.carrying ? source.reloadMagazineScale : clip ? pc.Vec3.ZERO : source.reloadMagazine.getLocalScale());
+      const rounds = clip ? clip.rounds : 5, single = plan?.loading === "single", packet = plan?.loading === "enbloc";
+      // The Berthier's packet wraps the cartridge heads; one Tankgewehr round has no clip at all.
+      carried.bridge.setLocalScale(single ? pc.Vec3.ZERO : packet ? new pc.Vec3(carried.bridgeScale.x, carried.bridgeScale.y * 3.2, carried.bridgeScale.z * 1.25) : carried.bridgeScale);
+      carried.brass.forEach((b, i) => {
+        b.setLocalScale(i < rounds ? carried.brassScale[i] : pc.Vec3.ZERO);
+        const at = carried.brassAt[i];
+        b.setLocalPosition(single ? 0 : at.x, at.y, at.z);
+      });
+    }
+    if (!seated) return;
+    const showing = !!clip && (!!clip.seated || clip.flick !== null);
+    if (!showing) { seated.root.setLocalScale(0, 0, 0); return; }
+    seated.root.setLocalScale(source.reloadMagazineScale);
+    const strip = clip!.seated?.strip ?? 1, f = clip!.flick ?? 0;
+    // Thrown up and out to the right, tumbling, by the bolt going forward.
+    seated.root.setLocalPosition(seated.at.x + .16 * f, seated.at.y + .2 * f - .16 * f * f, seated.at.z - .03 * f);
+    seated.root.setLocalRotation(seatedClipRotation);
+    if (f) seated.root.rotateLocal(0, 0, -400 * f);
+    seated.bridge.setLocalScale(seated.bridgeScale);
+    // Stripped rounds slide down into the magazine (the clip's local +x) and are gone.
+    seated.brass.forEach((b, i) => {
+      const at = seated.brassAt[i];
+      b.setLocalPosition(at.x + .06 * strip, at.y, at.z);
+      b.setLocalScale(strip < .97 ? seated.brassScale[i] : pc.Vec3.ZERO);
+    });
   }
   // Moves the dark patches onto the soldier's wounds when they change.
   private showWounds(p: Soldier, rig: SoldierRig) {
@@ -4811,7 +5027,15 @@ export class Renderer implements CollisionWorld {
       const bolt = rig.rifle
         .getLocalTransform()
         .transformPoint(new pc.Vec3(0.1, 0.08, 0.22));
-      const keys = service
+      const anchor = {trigger, bolt, belt, feed: well};
+      const keys = loading.plan
+        ? loading.plan.keys.map(k => ({
+            t: k.t, contact: k.contact,
+            p: k.offset && (k.at === "feed" || k.at === "bolt")
+              ? rig.rifle.getLocalTransform().transformPoint((k.at === "feed" ? feed! : new pc.Vec3(0.1, 0.08, 0.22)).clone().add(new pc.Vec3(...k.offset)))
+              : k.offset ? anchor[k.at].clone().add(new pc.Vec3(...k.offset)) : anchor[k.at],
+          }))
+        : service
         ? [
             { t: 0, p: trigger },
             { t: 0.14, p: bolt, contact:true },
@@ -4840,12 +5064,13 @@ export class Renderer implements CollisionWorld {
     }
     const cycling = boltMotion(p, tick);
     const ease = (v: number) => smooth(clamp01(v));
-    const boltLift =
+    const clipBoltPose = loading?.plan ? clipBolt(loading.plan, loading.progress) : null;
+    const boltLift = clipBoltPose ? clipBoltPose.lift :
       loading && p.weapon === "serviceRifle"
         ? ease(loading.progress / 0.12) *
           (1 - ease((loading.progress - 0.78) / 0.16))
         : (cycling?.lift ?? 0);
-    const boltPull =
+    const boltPull = clipBoltPose ? clipBoltPose.pull :
       loading && p.weapon === "serviceRifle"
         ? ease((loading.progress - 0.1) / 0.12) *
           (1 - ease((loading.progress - 0.73) / 0.15))
@@ -4919,21 +5144,35 @@ export class Renderer implements CollisionWorld {
         (butt ? 60 * pose.ready + 35 * pose.thrust : 0) + charge.side,
         -8 * pose.ready + charge.side * 1.2,
       );
+      // The lunge or butt-stroke itself (src/melee-pose.ts).
+      const drive = meleeBody(p.melee, tick);
+      if (drive.ahead || drive.lean || drive.twist) {
+        const at = rig.body.getLocalPosition();
+        rig.body.setLocalPosition(at.x, at.y - drive.drop, at.z - drive.ahead);
+        rig.body.rotateLocal(-drive.lean, 0, 0);
+        rig.upper.rotateLocal(0, drive.twist, 0);
+        const gun = rig.rifle.getLocalPosition();
+        rig.rifle.setLocalPosition(gun.x, gun.y + drive.rifleLift, gun.z - drive.reach);
+        rig.rifle.rotateLocal(drive.riflePitch, drive.rifleYaw, 0);
+      }
       const hand = rig.rifle
         .getLocalTransform()
         .transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
       carryingMagazine = false;
     }
-    if (
-      p.hp > 0 &&
-      tick - p.staggerAt >= 0 &&
-      tick - p.staggerAt < 12 &&
-      !p.mantle
-    ) {
-      const reaction = Math.sin((Math.PI * (tick - p.staggerAt)) / 12);
-      rig.body.rotateLocal(-14 * reaction, 0, 4 * reaction);
-      rig.upper.rotateLocal(-8 * reaction, 0, 0);
+    // Struck in melee: rocked back from the blow, rifle knocked across the chest.
+    const parry = p.hp > 0 && !p.mantle ? parryFlinch(tick - p.staggerAt) : null;
+    if (parry) {
+      const at = rig.body.getLocalPosition();
+      rig.body.setLocalPosition(at.x, at.y, at.z + parry.back);
+      rig.body.rotateLocal(parry.pitch, 0, parry.roll);
+      rig.upper.rotateLocal(-4 * parry.pitch / 12, parry.twist, 0);
+      const gun = rig.rifle.getLocalPosition();
+      rig.rifle.setLocalPosition(gun.x, gun.y + parry.rifleLift, gun.z);
+      rig.rifle.rotateLocal(0, 0, parry.rifleRoll);
+      const trigger = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
+      this.poseArm(rig, 1, trigger, armLengths.upper, armLengths.forearm);
     }
     if (p.hp > 0 && !p.mantle && !p.hop) {
       const {brace, side} = combatReactionPose(p, tick);
@@ -5018,6 +5257,7 @@ export class Renderer implements CollisionWorld {
       const hand = trigger.lerp(trigger, raised, lift);
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
     }
+    this.poseIdleLife(p, rig, tick, dt, !ready && !reloading && !loading && !cycling && !gesture && !raisedBy && !change.active && !wounded?.weight);
     this.plantFeet(p,rig,dt,tick,distance>=2);
     this.attachSupportArm(rig);
     if (raisedBy > 0.01) this.poseArm(rig, 0, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -0.62, -0.02)), supportUpperLength, supportForearmLength);

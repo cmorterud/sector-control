@@ -19,6 +19,7 @@ import {
   artilleryExplosionProfile,
   ambientArtilleryExplosionProfile,
   boundaryArtilleryExplosionProfile,
+  barrageExplosionProfile,
 } from "./destruction";
 import { artillerySector } from "./artillery-sectors";
 import { sightLimit } from "./night";
@@ -90,6 +91,8 @@ export interface ArtilleryShell extends V3 {
   // A gas shell: the cloud it bursts into instead of exploding.
   gas?: number;
   boundary?: boolean;
+  // A zero-hour bombardment or creeping barrage shell (src/zero-hour.ts).
+  barrage?: "bombard" | "creep";
   id: number;
   mission: number;
   actor: number;
@@ -107,7 +110,7 @@ export interface ArtilleryState {
   shells: ArtilleryShell[];
   missionSequence: number;
   shellSequence: number;
-  reports: { mission: number; at: Vec; tick: number }[];
+  reports: { mission: number; at: Vec; tick: number; barrage?: boolean }[];
   // Boundary salvo shells waiting for their launch tick.
   boundary?: { mission: number; launchAt: number; target: Vec }[];
 }
@@ -186,6 +189,7 @@ export function launchShell(
   ambient = false,
   boundary = false,
   gas?: number,
+  barrage?: ArtilleryShell["barrage"],
 ) {
   const shell: ArtilleryShell = {
     id: ++g.artillery.shellSequence,
@@ -195,6 +199,7 @@ export function launchShell(
     ...(ambient ? { ambient: true } : {}),
     ...(boundary ? { boundary: true } : {}),
     ...(gas !== undefined ? { gas } : {}),
+    ...(barrage ? { barrage } : {}),
     ...shellStart(g, target, team),
     bornAt: g.tick,
   };
@@ -473,7 +478,9 @@ export function advanceArtillery(g: Game) {
         g.emit({ type: "gasShellImpact", actor: shell.actor, cloud: shell.gas, shell: shell.id, at });
         continue;
       }
-      const profile = shell.boundary
+      const profile = shell.barrage
+        ? barrageExplosionProfile
+        : shell.boundary
         ? boundaryArtilleryExplosionProfile
         : shell.ambient
           ? ambientArtilleryExplosionProfile
@@ -481,13 +488,15 @@ export function advanceArtillery(g: Game) {
       const hits = g.explode(
         at,
         shell.actor,
-        shell.ambient || shell.boundary ? null : shell.team,
+        // A barrage kills whoever walks into it, its own side included.
+        shell.ambient || shell.boundary || shell.barrage ? null : shell.team,
         profile,
       );
       g.artillery.reports.push({
         mission: shell.mission,
         at: { x: at.x, z: at.z },
         tick: g.tick,
+        ...(shell.barrage ? { barrage: true } : {}),
       });
       g.emit({
         type: "artilleryImpact",
@@ -516,14 +525,18 @@ export function artilleryThreat(g: Game, p: Vec): FireMission | undefined {
   );
 }
 // React to real nearby flight/impacts, never a newly ordered mission's hidden zone.
+// The attacker's own barrage is no surprise to its soldiers: they follow it
+// on its timetable (src/zero-hour.ts) instead of running from it.
 export function perceivedArtillery(
   g: Game,
   p: Vec,
+  team?: Team,
 ): { id: number; at: Vec; endsAt: number } | undefined {
-  const shell = g.artillery.shells.find((s) => dist(s, p) < 22);
+  const own = team !== undefined && team === g.offensive?.attacker;
+  const shell = g.artillery.shells.find((s) => dist(s, p) < 22 && !(own && s.barrage));
   if (shell) return { id: shell.mission, at: shell, endsAt: g.tick + 90 };
   const report = (g.artillery.reports ?? []).find(
-    (r) => g.tick - r.tick < 60 && dist(p, r.at) < 24,
+    (r) => g.tick - r.tick < 60 && dist(p, r.at) < 24 && !(own && r.barrage),
   );
   if (report)
     return { id: report.mission, at: report.at, endsAt: report.tick + 90 };
@@ -563,7 +576,7 @@ export function botArtilleryTarget(g: Game, p: Soldier): Vec | null {
   return target ? { x: target.x, z: target.z } : null;
 }
 export function evadeArtillery(g: Game, p: Soldier): Command | null {
-  const threat = perceivedArtillery(g, p);
+  const threat = perceivedArtillery(g, p, p.team);
   if (!p.artilleryEvade && !threat) return null;
   if (p.artilleryEvade && g.tick >= p.artilleryEvade.until) {
     p.artilleryEvade = null;

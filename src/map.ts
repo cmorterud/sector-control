@@ -185,6 +185,14 @@ export interface OffensivePlan {
   // Flags behind the attacker's own start line: the attacker holds them from
   // the start and they stay locked, so the whole attack is fought for the rest.
   held?: string[];
+  // Zero hour (src/zero-hour.ts): the attack opens with a bombardment of the
+  // first line while the attacker waits in its jump-off trench, then whistles
+  // along the line and over the top. With `creep`, the guns then walk a
+  // barrage ahead of the attack in lifts, and walk one onto each later phase.
+  zeroHour?: {
+    bombardSeconds: number;
+    creep?: { liftMetres: number; liftSeconds: number };
+  };
 }
 
 export interface MapDefinition {
