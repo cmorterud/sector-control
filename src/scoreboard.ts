@@ -4,10 +4,14 @@ import type { Game, Soldier } from "./simulation";
 
 const points = { capture: 300, kill: 100, assist: 75 };
 
+/** A soldier's personal points, as the scoreboard's PTS column counts them. */
+export function personalPoints(game: Pick<Game, "scoring">, p: Pick<Soldier, "kills" | "assists" | "captures">) {
+  const capture = game.scoring !== "eliminations";
+  return p.kills * points.kill + (p.assists ?? 0) * points.assist + (capture ? p.captures * points.capture : 0);
+}
 export function scoreboardTable(game: Game) {
   const capture = game.scoring !== "eliminations";
-  const score = (p: Soldier) =>
-    p.kills * points.kill + (p.assists ?? 0) * points.assist + (capture ? p.captures * points.capture : 0);
+  const score = (p: Soldier) => personalPoints(game, p);
   const key = `${capture ? `${points.capture} per capture · ` : ""}${points.kill} per kill · ${points.assist} per assist`;
   const header = `<thead><tr class="row"><th scope="col">Soldier</th><th scope="col" title="Kills">K</th><th scope="col" title="Assists">A</th><th scope="col" title="Deaths">D</th>${capture ? '<th scope="col" title="Captures">CAP</th>' : ''}<th scope="col" title="Kill-to-death ratio">K/D</th><th scope="col" class="personal-points" title="Personal points">PTS</th></tr></thead>`;
   const row = (p: Soldier, total: number) => `<tr class="row ${p.team}${p.id === game.localPlayerId ? " local-soldier" : ""}"><th scope="row">${soldierName(p, game.map)}</th><td>${p.kills}</td><td>${p.assists ?? 0}</td><td>${p.deaths}</td>${capture ? `<td>${p.captures}</td>` : ''}<td>${(p.kills / Math.max(1, p.deaths)).toFixed(2)}</td><td class="personal-points">${total}</td></tr>`;
