@@ -1,6 +1,7 @@
 import { weaponDesign } from "./weapon-design";
 import { weaponProfile } from "./weapons";
 import type { Soldier } from "./simulation";
+import { clipPlan, clipState } from "./rifle-reload";
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const ease = (v: number) => {
   v = clamp(v);
@@ -38,19 +39,27 @@ export function soldierStyle(id: number) {
   };
 }
 export function reloadMotion(
-  p: Pick<Soldier, "reloadAt" | "weapon" | "weaponId">,
+  p: Pick<Soldier, "reloadAt" | "weapon" | "weaponId"> & { ammo?: number },
   tick: number,
 ) {
   if (!p.reloadAt || tick >= p.reloadAt) return null;
+  const profile = weaponProfile(p);
   const progress = clamp(
-    1 - (p.reloadAt - tick) / weaponProfile(p).reloadTicks,
+    1 - (p.reloadAt - tick) / profile.reloadTicks,
   );
   const lower = ease(progress / 0.16) * (1 - ease((progress - 0.78) / 0.22));
-  const style=weaponDesign(p)?.reload;
+  const design = weaponDesign(p), style = design?.reload;
+  // Bolt-action rifles follow their own clip plan (two SMLE chargers, a
+  // stripper clip, a Berthier packet, one Tankgewehr round).
+  const plan = design?.clip ? clipPlan(design.clip, profile.magazine - (p.ammo ?? 0)) : undefined;
+  const clip = plan ? clipState(plan, progress) : undefined;
   return {
     progress,
     lower,
-    carrying: style === "tube" || style === "revolver" ? progress>=.23 && progress<.76 && ((progress-.23)*8%1)>.25 :
+    plan,
+    clip,
+    carrying: clip ? clip.carrying && clip.rounds > 0 :
+      style === "tube" || style === "revolver" ? progress>=.23 && progress<.76 && ((progress-.23)*8%1)>.25 :
       p.weapon === "serviceRifle"
         ? progress >= 0.28 && progress < 0.68
         : progress >= 0.25 && progress < 0.64,
