@@ -28,7 +28,9 @@ export function clipReelHTML(clips: readonly LandingClip[] = landingClips) {
 }
 
 /** Starts the reel in `root`: plays each clip in turn, or waits for a tap when motion should be kept down. */
-export function startClipReel(root: ParentNode, clips: readonly LandingClip[] = landingClips) {
+// Playback waits for `ready` (the battlefield build): decoding video while the
+// map builds slows the load, most of all on a busy CPU. The poster shows meanwhile.
+export function startClipReel(root: ParentNode, clips: readonly LandingClip[] = landingClips, ready: Promise<unknown> = Promise.resolve()) {
   const reel = root.querySelector<HTMLElement>("#clip-reel");
   const video = reel?.querySelector("video");
   if (!reel || !video) return;
@@ -56,5 +58,7 @@ export function startClipReel(root: ParentNode, clips: readonly LandingClip[] = 
   video.addEventListener("error", () => { if (clips.length > 1) setTimeout(() => show(index + 1, !still && play.hidden), 1500); });
   play.onclick = start;
   for (const dot of dots) dot.onclick = () => show(Number(dot.dataset.clip), true);
-  if (still) { video.preload = "none"; play.hidden = false; } else start();
+  video.preload = "none";
+  if (still) play.hidden = false;
+  else void ready.then(() => { if (video.paused && !video.played.length) start(); });
 }

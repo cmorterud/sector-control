@@ -138,6 +138,9 @@ const spectateLabel = document.createElement("div");
 spectateLabel.className = "spectate-label";
 spectateLabel.setAttribute("role", "status");
 let spectateNext = false;
+// Resolves once the battlefield is built (or a phone skips the build): the clip reel starts then.
+let markBattlefieldReady = () => {};
+const battlefieldReady = new Promise<void>(resolve => { markBattlefieldReady = resolve; });
 const fieldNotices = document.createElement("div");
 fieldNotices.className = "field-notices";
 const gasWarning = document.createElement("div");
@@ -444,11 +447,12 @@ function menu(
   const info = (battlefieldInfo as Record<string, { setting: string; factions: string } | undefined>)[map.id];
   const facts = info && !coopMode ? `<ul class="hero-facts"><li>${info.setting}</li><li>${info.factions}</li>${!training && bots ? `<li>${teamSize} v ${teamSize}</li>` : ""}</ul>` : "";
   // Only the landing briefing shows the reel of in-game clips (src/landing-clips.ts).
-  const landing = !started && action === start;
+  // The co-op lobby is an invite page: it leaves the reel out.
+  const landing = !started && action === start && !coopMode;
   const beginButton = renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`;
   el("menu").innerHTML =
     `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links"><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${extra}${training?trainingMenu(training,started):""}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div><div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
-  if (landing) startClipReel(el("menu"));
+  if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
   // The orders follow the choices.
   const orders = el("menu").querySelector(".panel > .brief");
   if (orders) el("menu").querySelector(".match-setup")!.after(orders);
@@ -2229,7 +2233,7 @@ try {
   await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 1000); });
   // On a phone the briefing works by touch, but the battle needs a computer:
   // building it can exhaust a phone's memory, so wait for "Try anyway".
-  if (touchVisit.notice) await phoneBriefing();
+  if (touchVisit.notice) { markBattlefieldReady(); await phoneBriefing(); }
   // The battlefield is then built in short slices, so the briefing stays live
   // (scrolling, map cards, settings) while it loads. Begin shows the stage.
   // `renderer` is only set once it is whole: input handlers check for it.
@@ -2240,6 +2244,7 @@ try {
     ...(params.has("loadTrace") ? { onSlowStep: (stage, ms) => console.info(`Slow battlefield step: ${stage} ${ms.toFixed(0)} ms`) } : {}),
   });
   renderer = building;
+  markBattlefieldReady();
   // Render review frames must be whole: draws wait for their shaders in battle.
   if (renderReview || coopSmoke) renderer.patientInBattle = false;
   // Graphics changed while it was building.
