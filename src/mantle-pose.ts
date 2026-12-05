@@ -74,15 +74,17 @@ export function mantlePose(kind: MantleKind, t: number, side = 1): MantlePose {
   // up onto the top, roll forward over it and stand.
   const plant = window(t, .12, .24, .56, .7);
   const pull = window(t, .2, .4, .56, .76);
-  const knee = window(t, .44, .6, .8, .96);
-  const trail = window(t, .3, .5, .82, .98);
+  // The legs stay tucked exactly as long as the sim lifts the feet (mantleFootLift).
+  const knee = window(t, .44, .6, .82, 1);
+  const trail = window(t, .34, .56, .82, 1);
   return {
-    drop: .1 * pull + .18 * knee, ahead: -.12 * pull - .06 * knee,
+    drop: .06 * pull + .06 * knee, ahead: -.12 * pull - .06 * knee,
     pitch: -14 * plant - 34 * pull - 12 * knee, roll: -4 * knee, yaw: 0,
     upper: 14 * pull,
     legs: [
-      { hip: 15 * plant + 25 * trail, knee: -20 * plant - 40 * trail, ankle: 15 * trail },
-      { hip: 15 * plant + 105 * knee, knee: -20 * plant - 125 * knee, ankle: 30 * knee },
+      // The left trails, tucked to clear the edge as it comes over behind.
+      { hip: 15 * plant + 80 * trail, knee: -20 * plant - 120 * trail, ankle: 25 * trail },
+      { hip: 15 * plant + 105 * knee, knee: -20 * plant - 130 * knee, ankle: 30 * knee },
     ],
     right: plant, left: plant, weight,
   };

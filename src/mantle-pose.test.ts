@@ -8,7 +8,6 @@ test("climbing up, both hands plant, the chest goes over and the right knee come
   expect(pulling.left).toBeGreaterThan(.9);
   expect(pulling.pitch).toBeLessThan(-35);
   expect(kneeing.legs[1].hip).toBeGreaterThan(80);
-  expect(kneeing.legs[1].hip).toBeGreaterThan(kneeing.legs[0].hip + 30);
   // Hands come off before the end, and the pose has blended out by then.
   expect(done.right).toBe(0);
   expect(done.weight).toBe(0);
