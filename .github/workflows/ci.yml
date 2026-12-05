@@ -6,13 +6,12 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A PR update replaces the previous run. Pushes to main share one group
-# without cancelling: the running one finishes, and only the newest waiting
-# push runs next (GitHub drops older pending runs in a group). Pages only
-# publishes the newest main anyway, and a burst of merges no longer queues one
-# full run per merge ahead of every PR. Manual runs stay independent.
+# A PR update replaces the previous run. Main and manual runs stay
+# independent; a main run that a newer push supersedes skips itself instead
+# (see "prior"). A shared group would drop waiting runs as "cancelled", which
+# the README badge shows as failing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'main' || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -29,6 +28,11 @@ jobs:
   # push to main (main moved since the PR's last run, a fork PR, a manual run)
   # gets the full run. The deployed browser check in pages.yml still plays
   # the published production build.
+  #
+  # It also skips every check of a main run that a newer push to main has
+  # superseded by the time it starts: Pages only publishes the newest main, so
+  # a burst of merges runs one full check instead of one per merge. The run
+  # still ends green, so the README badge shows the newest real result.
   prior:
     name: Find a passed PR run of this exact source
     if: github.event_name == 'push'
@@ -39,8 +43,20 @@ jobs:
       actions: read
     outputs:
       run: ${{ steps.find.outputs.run }}
+      superseded: ${{ steps.newest.outputs.superseded }}
     steps:
+      - name: Skip if a newer push to main supersedes this one
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "Main has moved on to \`$head\`; its own run checks and publishes it, so this run skips." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Look for the pr-ready record of this source tree
+        if: steps.newest.outputs.superseded != 'true'
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,6 +75,9 @@ jobs:
           echo "No passed PR run of source tree $tree; running every check." >> "$GITHUB_STEP_SUMMARY"
 
   build:
+    needs: prior
+    # PRs skip "prior"; a failed lookup also leaves no output, so the build runs.
+    if: ${{ !cancelled() && needs.prior.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -115,7 +134,7 @@ jobs:
     name: Game tests (${{ matrix.shard }}/3)
     needs: prior
     # PRs skip "prior"; a failed lookup also leaves no run, so everything runs.
-    if: ${{ !cancelled() && needs.prior.outputs.run == '' }}
+    if: ${{ !cancelled() && needs.prior.outputs.run == '' && needs.prior.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -204,11 +223,14 @@ jobs:
     steps:
       - name: Require the build, every test shard and every rendered check
         env:
+          SUPERSEDED: ${{ needs.prior.outputs.superseded }}
           PRIOR_RUN: ${{ needs.prior.outputs.run }}
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.tests.result }}
           RENDER_RESULT: ${{ needs.render.result }}
         run: |
+          # A superseded main run checks nothing; the newest main run does.
+          if [ "$SUPERSEDED" = true ]; then exit 0; fi
           test "$BUILD_RESULT" = success
           if [ -n "$PRIOR_RUN" ]; then
             # Tests and renders of this exact source already passed in that PR run.
