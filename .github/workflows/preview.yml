@@ -56,3 +56,21 @@ jobs:
           name: production-build
           path: dist
           retention-days: 7
+
+  # A PR opened by a workflow with GITHUB_TOKEN (such as README media) never
+  # fires pages.yml's workflow_run trigger, so its preview-ready status would
+  # wait forever. Such a run asks for its own publication instead: GitHub lets
+  # GITHUB_TOKEN start a workflow_dispatch run. pages.yml still validates this
+  # run, its PR and head, and waits for it to finish, exactly as for any other.
+  request-publication:
+    needs: build
+    if: github.actor == 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start the preview publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches" -f ref=main -f "inputs[run_id]=$GITHUB_RUN_ID"

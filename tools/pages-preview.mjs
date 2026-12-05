@@ -183,13 +183,19 @@ async function status(head, state, description) {
 
 const publishingWorkflows = {'.github/workflows/ci.yml': 'ci', '.github/workflows/preview.yml': 'preview'};
 
-export async function resolveContext() {
+export async function resolveContext({poll = () => delay(5000)} = {}) {
   const event = await eventData(), repository = repositoryName();
   const context = {repository, pr: 0, head: '', run: 0, attempt: 0, publish: false, cleanup: false, reason: '', url: siteURL(repository, 0)};
   const runId = event.workflow_run?.id ?? event.inputs?.run_id;
   if (runId) {
     if (!/^\d+$/.test(String(runId))) throw Error('Invalid CI run ID');
-    const run = await api(`actions/runs/${runId}`);
+    let run = await api(`actions/runs/${runId}`);
+    // A preview run of a PR opened by a workflow asks for its own publication
+    // from its last job (see preview.yml), so it may still be finishing.
+    for (let attempt = 0; run.status && run.status !== 'completed' && attempt < 36; attempt++) {
+      await poll();
+      run = await api(`actions/runs/${runId}`);
+    }
     // Production needs the full CI run. A PR preview may also come from the
     // build-only preview workflow, so it is playable before its tests finish;
     // the required pr-ready check still gates the merge on the full CI run.
