@@ -247,6 +247,11 @@ test('publication resolver refuses failed, stale, fork and wrong-workflow runs b
         {run, pr: {...pr, state: 'closed'}, publish: false, number: 0},
         {run, pr: {...pr, head: {...pr.head, repo: {full_name: 'someone/fork'}}}, publish: false, number: 0},
         {run: {...run, path: '.github/workflows/evil.yml'}, pr, publish: false, number: 0},
+        // The build-only preview workflow publishes a current PR, never production.
+        {run: {...run, path: '.github/workflows/preview.yml'}, pr, publish: true, number: 42},
+        {run: {...run, path: '.github/workflows/preview.yml', conclusion: 'failure'}, pr, publish: false, number: 42},
+        {run: {...run, path: '.github/workflows/preview.yml'}, pr: {...pr, state: 'closed'}, publish: false, number: 0},
+        {run: {...run, path: '.github/workflows/preview.yml', event: 'push', head_branch: 'main'}, pr, publish: false, number: 0},
       ]) {
         const requests = [];
         globalThis.fetch = async (url, options) => {

@@ -64,6 +64,7 @@ import { detailedRifleParts, detailedBoltParts, boltGrip, rifleGeometry, rifleSu
 import { armLengths, weaponMount, boltMotion } from "./weapons";
 import {
   groundSurfacePixelsWork,
+  chalkCountry,
   groundPuddles,
   groundRubble,
 } from "./ground-surface";
@@ -2826,6 +2827,11 @@ export class Renderer implements CollisionWorld {
       this.texture("earth-normal", 512, 512, () => earth.normal);
       yield "ground texture";
     }
+    if (ground && chalkCountry(this.map) && !this.textures.has("chalk-diffuse")) {
+      const chalk = yield* earthPixelsWork(512, true);
+      this.texture("chalk-diffuse", 512, 512, () => chalk.diffuse);
+      yield "ground texture";
+    }
   }
   private surfaceMaterial(kind: SurfaceKind | ArchitecturalTexture, tint: string) {
     const key = `surface-${kind}-${tint}`;
@@ -2858,6 +2864,12 @@ export class Renderer implements CollisionWorld {
         earthDiffuse.srgb = true;
         m.setParameter("earthDiffuse", earthDiffuse);
         m.setParameter("earthNormal", this.textures.get("earth-normal")!);
+        // Chalk downland: cut faces below the topsoil are white chalk.
+        const chalky = chalkCountry(this.map);
+        const chalkDiffuse = chalky ? this.textures.get("chalk-diffuse")! : earthDiffuse;
+        chalkDiffuse.srgb = true;
+        m.setParameter("chalkDiffuse", chalkDiffuse);
+        m.setParameter("chalkLine", chalky ? (this.map.terrain?.bankHeight ?? 0) - 0.45 : -1e4);
         m.getShaderChunks().set("diffusePS", earthDiffusePS);
         m.getShaderChunks().set("glossPS", earthGlossPS);
         m.getShaderChunks().set("normalMapPS", earthNormalPS);
@@ -5880,6 +5892,7 @@ export class Renderer implements CollisionWorld {
   private flameScorches = new Map<string,{entity:pc.Entity;life:number}>();
   private flamePickups = new Map<number,pc.Entity>();
   private actorKits = new Map<number,string>();
+  reviewCamera?: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } };
   draw(g: Game, alpha: number, dt: number, overview = false, predicted?: Soldier,
     salutes?: Snapshot["salutes"], rallies?: Snapshot["rallies"]) {
     // Spread terrain rebuilds and presentation work over frames instead of
@@ -6129,6 +6142,12 @@ export class Renderer implements CollisionWorld {
       pos.y + dir.y * 20,
       pos.z + dir.z * 20,
     );
+    // Render review only: a fixed camera anywhere, for overviews of the map.
+    if (this.reviewCamera) {
+      const { eye, target } = this.reviewCamera;
+      this.camera.setPosition(eye.x, eye.y, eye.z);
+      this.camera.lookAt(target.x, target.y, target.z);
+    }
     // Recoil is authoritative in weaponAim. Cosmetic blast angles cannot move
     // the first-person sight away from the direction used by the simulation.
     if (!overview && !firstPerson && !deathView) this.camera.rotateLocal(0, 0, this.cameraReaction.roll);
@@ -6151,7 +6170,7 @@ export class Renderer implements CollisionWorld {
     // A morning fog that thins over the opening minutes (MapLook.fogLift).
     const lift = this.look.fogLift;
     if (lift) {
-      const t = Math.min(1, Math.max(0, (g.tick + alpha) / 30 / lift.seconds)), k = t * t * (3 - 2 * t);
+      const t = this.reviewCamera ? 1 : Math.min(1, Math.max(0, (g.tick + alpha) / 30 / lift.seconds)), k = t * t * (3 - 2 * t);
       this.app.scene.fog.start = lift.start + (this.look.fog.start - lift.start) * k;
       this.app.scene.fog.end = lift.end + (this.look.fog.end - lift.end) * k;
     }

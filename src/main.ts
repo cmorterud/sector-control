@@ -1798,6 +1798,15 @@ try {
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
     },
+    // Last frame's draw calls and triangles, for draw-budget checks.
+    renderStats:()=>{const st=renderer.app.stats as unknown as {drawCalls:{total:number};frame:{triangles:number}};return {drawCalls:st.drawCalls.total,triangles:st.frame.triangles};},
+    // Hold the camera at eye, looking at target, for overviews (null releases it).
+    aerial:(eye:{x:number;y:number;z:number}|null,target?:{x:number;y:number;z:number})=>{
+      reviewManual=true;renderer.reviewCamera=eye&&target?{eye,target}:undefined;
+      advanceReview(2);
+      const weapon=renderer.app.root.findByName("first-person weapon and arms") as Entity|null;
+      for(const component of weapon?.findComponents("render")??[])component.enabled=!eye;
+    },
     // Kit collapse: knock out one wing's bearing walls of a kit building (by
     // id, or the first) with pinpoint blasts, so the rest of the wing leans
     // and falls; "step" advances that many ticks and reports what moved.

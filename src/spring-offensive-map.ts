@@ -1,6 +1,9 @@
 import { groundHeight, type Box, type MapDefinition, type TrenchLine, type Vec, type WireSegment } from "./map";
 import { buildTrenchBanks } from "./trench-banks";
 import { buildTrenchElevation, buildTrenchRelief } from "./terrain-relief";
+import { buildKitHouse, buildKitTerrace, kitBay, type KitBuilt, type KitPlan } from "./house-kit";
+import { bakery, barn, cottage, narrowTownhouse } from "./house-kit-plans";
+import { ruinKitHouse, type KitRuinOptions } from "./kit-ruin";
 
 // Spring Offensive: the St. Quentin front on the morning of 21 March 1918,
 // authored for play rather than reconstructed. Britain (blue, west) holds three
@@ -327,6 +330,38 @@ for (const step of steps) {
 }
 for (const p of platforms) bake(p, p.h, true);
 
+// ---------------------------------------------------------------------------
+// The village: a Vermandois street village of brick and limewashed chalk,
+// razed by German pioneers in Operation Alberich in March 1917 and shelled for
+// a year since. Every house is a house-kit building (docs/HOUSE_KIT.md) left
+// as a ruin by src/kit-ruin.ts: roofs gone, walls standing at uneven heights
+// with breaches, rubble where the rooms were. Only one house on the Grande Rue
+// keeps an upper floor. Fronts face the street; North is the plan's street side.
+type VillagePlot = {
+  id: string; name: string; plan: KitPlan; x: number; z: number; turns?: 0 | 1 | 2 | 3; style: string;
+  terrace?: number; ruin: Omit<KitRuinOptions, "seed" | "clear">;
+};
+const villagePlots: VillagePlot[] = [
+  { id: "so-grande-rue", name: "Grande Rue", plan: narrowTownhouse, x: -14, z: 10.75, style: "picardy-brick", terrace: 2,
+    ruin: { keepLevels: 2, open: 0.1, sill: 0.3, topless: 0.5, rubble: 3 } },
+  { id: "so-bakery", name: "Bakery", plan: bakery, x: -13, z: -9.5, turns: 2, style: "picardy-chalk",
+    ruin: { keepLevels: 1, open: 0.15, sill: 0.3, topless: 0.3 } },
+  { id: "so-presbytery", name: "Presbytery", plan: cottage, x: -14, z: -22.5, turns: 1, style: "picardy-brick-dark",
+    ruin: { keepLevels: 1, open: 0.1, sill: 0.35, topless: 0.3 } },
+  // The farm: a barn on the street, its courtyard walled in behind it.
+  { id: "so-farm-barn", name: "Farm barn", plan: barn, x: 17, z: -12, turns: 2, style: "stable",
+    ruin: { keepLevels: 1, open: 0.2, sill: 0.3, topless: 0.25, partitions: 1 } },
+  { id: "so-east-cottage", name: "Cottage on the St Quentin road", plan: cottage, x: 13.5, z: 10, style: "picardy-brick",
+    ruin: { keepLevels: 1, open: 0.12, sill: 0.35, topless: 0.3 } },
+  { id: "so-forge", name: "Forge", plan: bakery, x: 10, z: 22, turns: 3, style: "picardy-brick-dark",
+    ruin: { keepLevels: 1, open: 0.15, sill: 0.3, topless: 0.3 } },
+];
+const plotSize = (p: VillagePlot) => {
+  const w = p.plan.bays.x * kitBay * (p.terrace ?? 1), d = p.plan.bays.z * kitBay;
+  return (p.turns ?? 0) % 2 ? { w: d, d: w } : { w, d };
+};
+const villageFootprints = villagePlots.map((p) => ({ x: p.x, z: p.z, ...plotSize(p) }));
+
 export const springOffensiveMap: MapDefinition = {
   id: "spring-offensive", name: "Spring Offensive", width, depth, navSpacing: 4, scoring: "domination",
   playArea: { width: playWidth, depth: playDepth }, boundary: { warningTicks: 5 * 30, wireDepth: 3 }, backdrop: true,
@@ -383,7 +418,8 @@ export const springOffensiveMap: MapDefinition = {
 };
 const map = springOffensiveMap;
 terrain.banks = buildTrenchBanks(map);
-terrain.elevation = buildTrenchElevation(map);
+// The houses stand on level plots: the rolling ground is flattened under them.
+terrain.elevation = buildTrenchElevation({ ...map, boxes: villageFootprints.map((f) => ({ ...f, w: f.w + 3, d: f.d + 3, h: 1, kind: "building" as const })) });
 
 // ---------------------------------------------------------------------------
 // Structures and cover. `add` places a box on the finished ground.
@@ -451,9 +487,8 @@ function ruinedHouse(id: string, cx: number, cz: number, flip: 1 | -1, landmark:
   for (const [i, [dx, dz, w, d]] of [[-8, -15, 6, 0.7], [8, -15, 6, 0.7], [-8, 15, 6, 0.7], [8, 15, 6, 0.7], [-15, -8, 0.7, 6], [15, 8, 0.7, 6]].entries())
     add(`redoubt-wire-${i}`, x + dx, z + dz, w, d, 0.65, "wire", { landmark: "C" });
 }
-// D: the ruined village round its church square.
-const villageHouses: [number, number, 1 | -1][] = [[-16, -12, 1], [-16, 10, -1], [16, -11, -1], [16, 12, 1], [-6, -20, 1], [7, 21, -1], [-25, 1, 1], [25, -2, -1]];
-villageHouses.forEach(([x, z, flip], i) => ruinedHouse(`house-${i}`, x, z, flip, "D"));
+// D: the ruined village round its church square (the houses are built below,
+// once the ground is final).
 {
   // The church: a roofless nave north of the square and the stump of its tower.
   const cx = 0, cz = -11;
@@ -469,6 +504,27 @@ villageHouses.forEach(([x, z, flip], i) => ruinedHouse(`house-${i}`, x, z, flip,
   add("square-cart", -6, 5, 2.6, 1.4, 1.2, "wood", { landmark: "D", farmProp: "cart" });
   add("square-bags", -2, 7.5, 3, 0.7, 0.75, "sandbag", { landmark: "D" });
   add("square-trough", 7, -4, 1.8, 0.6, 0.6, "wood", { landmark: "D", farmProp: "trough" });
+}
+// The farm courtyard behind the barn: broken brick walls with the gateway
+// (the porche) onto the lane to the church, a dung heap and a cart.
+{
+  const wall = (n: string, x: number, z: number, w: number, d: number, h: number) => add(`farmyard-${n}`, x, z, w, d, h, "masonry", { landmark: "D" });
+  const west = 10, east = 24.2, northZ = -27;
+  for (const [i, [z0, z1, h]] of ([[-26.8, -24.2, 1.9], [-20.4, -17.8, 1.3]] as const).entries())
+    wall(`west-${i}`, west, (z0 + z1) / 2, 0.45, z1 - z0, h);
+  for (const [i, [dz, h]] of ([[-24, 2.6], [-20.6, 2.6]] as const).entries()) wall(`gate-${i}`, west, dz, 0.7, 0.7, h);
+  for (const [i, [x0, x1, h]] of ([[10, 13.4, 1.6], [14.2, 17.6, 2.1], [19.6, 24.2, 0.9]] as const).entries())
+    wall(`north-${i}`, (x0 + x1) / 2, northZ, x1 - x0, 0.45, h);
+  for (const [i, [z0, z1, h]] of ([[-27, -23.6, 1.2], [-21.4, -17.6, 1.8]] as const).entries())
+    wall(`east-${i}`, east, (z0 + z1) / 2, 0.45, z1 - z0, h);
+  add("farmyard-dung", 18, -22.5, 2.6, 2, 0.7, "rubble", { landmark: "D", walkable: true });
+  add("farmyard-cart", 13.5, -21, 1.4, 2.6, 1.2, "wood", { landmark: "D", farmProp: "cart" });
+}
+// Alberich: the pioneers felled every orchard. Stumps cut at waist height
+// and the trunks left where they fell, south-west of the Grande Rue.
+for (const [i, [x, z, fallen]] of ([[-24, 22, 1], [-20, 25, 0], [-16, 22.5, 1], [-12, 26, 0], [-22, 29, 1], [-8, 29.5, 0], [-17, 31, 1]] as const).entries()) {
+  add(`orchard-stump-${i}`, x, z, 0.45, 0.45, 0.85, "stump", { landmark: "D" });
+  if (fallen) add(`orchard-trunk-${i}`, x + 2.4, z + (i % 2 ? 0.6 : -0.6), 3.6, 0.42, 0.42, "log", { landmark: "D" });
 }
 // E: the windmill's broken tower, its fallen sails and a crossroads shrine.
 {
@@ -516,7 +572,7 @@ for (const team of ["blue", "red"] as const) {
 for (let i = 0; i < 22; i++) {
   const x = -26 + (i % 6) * 10 + (i % 2) * 3, z = -80 + Math.floor(i / 6) * 44 + ((i * 7) % 11);
   if (sectors.some((f) => Math.hypot(f.x - x, f.z - z) < 13)) continue;
-  if (villageHouses.some(([hx, hz]) => Math.abs(hx - x) < 8 && Math.abs(hz - z) < 8)) continue;
+  if (villageFootprints.some((f) => Math.abs(f.x - x) < f.w / 2 + 3 && Math.abs(f.z - z) < f.d / 2 + 3)) continue;
   add(`nml-${i}`, x, z, i % 3 ? 2.4 : 3.2, 0.8, i % 3 ? 0.7 : 0.6, i % 4 === 0 ? "log" : "sandbag");
 }
 // Sandbag blocks close every line at the boundary.
@@ -528,6 +584,7 @@ const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const clearOfWork = (x: number, z: number, r: number) =>
   !sectors.some((f) => Math.hypot(f.x - x, f.z - z) < 10 + r) &&
   !boxes.some((b) => Math.abs(b.x - x) < b.w / 2 + r + 1 && Math.abs(b.z - z) < b.d / 2 + r + 1) &&
+  !villageFootprints.some((b) => Math.abs(b.x - x) < b.w / 2 + r + 2 && Math.abs(b.z - z) < b.d / 2 + r + 2) &&
   !terrain.rectangles.some((q) => Math.abs(q.x - x) < q.w / 2 + r + 1.5 && Math.abs(q.z - z) < q.d / 2 + r + 1.5) &&
   !terrain.ramps.some((q) => Math.abs(q.x - x) < q.w / 2 + r + 1.5 && Math.abs(q.z - z) < q.d / 2 + r + 1.5);
 for (let tries = 0, placed = 0; placed < 64 && tries < 900; tries++) {
@@ -540,14 +597,34 @@ for (let tries = 0, placed = 0; placed < 64 && tries < 900; tries++) {
   placed++;
 }
 terrain.depressions!.push(
-  { x: -10, z: -34, radiusX: 14, radiusZ: 12, depth: 0.16 },
-  { x: 12, z: 30, radiusX: 12, radiusZ: 14, depth: 0.14 },
+  { x: -6, z: -40, radiusX: 12, radiusZ: 10, depth: 0.16 },
+  { x: 14, z: 38, radiusX: 10, radiusZ: 9, depth: 0.14 },
   { x: -14, z: 70, radiusX: 16, radiusZ: 10, depth: 0.12 },
   { x: 20, z: -74, radiusX: 12, radiusZ: 10, depth: 0.15 },
 );
 terrain.relief = buildTrenchRelief(map, [...terrain.shellScars!, ...terrain.depressions!]);
 for (const b of boxes) b.baseY = groundHeight(b.x, b.z, map) - 0.03 + (b.baseY ?? 0);
 // Roof pieces carry their height above the ground in baseY; walls stand on it.
+
+// The village houses, on the finished ground. A house's floor sits on the
+// highest ground under it, so no corner of the plot is buried.
+const villageClear = [...sectors.map((f) => ({ x: f.x, z: f.z, r: 3.2 })), ...map.streets!.flatMap((st) => st.points.map((p) => ({ ...p, r: 2.2 })))];
+export const springOffensiveVillage: KitBuilt[] = [];
+for (const [i, plot] of villagePlots.entries()) {
+  const f = villageFootprints[i];
+  let baseY = -Infinity;
+  for (let dx = -f.w / 2; dx <= f.w / 2; dx += 1) for (let dz = -f.d / 2; dz <= f.d / 2; dz += 1)
+    baseY = Math.max(baseY, groundHeight(plot.x + dx, plot.z + dz, map));
+  const at = { id: plot.id, name: plot.name, x: plot.x, z: plot.z, baseY, style: plot.style, variant: i };
+  const built = plot.terrace ? buildKitTerrace(map, plot.plan, { ...at, count: plot.terrace })
+    : [buildKitHouse(map, plot.plan, { ...at, turns: plot.turns })];
+  // Only the first house of a terrace keeps the options' upper story.
+  built.forEach((house, k) => {
+    ruinKitHouse(map, house, { ...plot.ruin, keepLevels: k ? 1 : plot.ruin.keepLevels, seed: 31 + i * 7 + k, clear: villageClear });
+    for (const part of house.parts) part.landmark = "D";
+  });
+  springOffensiveVillage.push(...built);
+}
 
 // Revetment along every dug wall, as on Verdun.
 for (const line of lines) {

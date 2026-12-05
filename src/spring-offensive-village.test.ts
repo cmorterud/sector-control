@@ -1,0 +1,80 @@
+import { expect, it } from "vitest";
+import { springOffensiveMap as map, springOffensiveVillage as village } from "./spring-offensive-map";
+import { blocked, groundHeight } from "./map";
+import { runtimeMap } from "./destruction";
+import { kitStanding } from "./kit-collapse";
+import { buildKitHouse } from "./house-kit";
+import { cottage } from "./house-kit-plans";
+import { ruinKitHouse } from "./kit-ruin";
+import type { MapDefinition } from "./map";
+
+const ids = new Set(map.boxes.map((b) => b.id));
+
+it("builds the village from ruined kit houses on level plots", () => {
+  expect(village.length).toBe(7);
+  for (const house of village) {
+    const b = house.building;
+    expect(b.kit, b.id).toBeDefined();
+    // Roofs and ceilings are gone from every house.
+    expect(house.parts.some((p) => p.architecture?.part === "roof" || p.architecture?.part === "ceiling"), b.id).toBe(false);
+    let low = Infinity, high = -Infinity;
+    for (let dx = -b.w / 2; dx <= b.w / 2; dx += 0.5) for (let dz = -b.d / 2; dz <= b.d / 2; dz += 0.5) {
+      const y = groundHeight(b.x + dx, b.z + dz, { ...map, boxes: [] });
+      low = Math.min(low, y); high = Math.max(high, y);
+    }
+    expect(high - low, b.id + " plot is not level").toBeLessThan(0.06);
+    expect(Math.abs(b.baseY - high), b.id).toBeLessThan(0.01);
+  }
+  // Exactly one house on the Grande Rue keeps an upper floor, and its stairs.
+  const upper = village.filter((h) => h.building.stories > 1);
+  expect(upper.map((h) => h.building.id)).toEqual(["so-grande-rue-1"]);
+  expect(upper[0].building.kit!.routes[1].some((r) => r.length > 0 && r.every((id) => ids.has(id)))).toBe(true);
+});
+
+it("leaves nothing floating: every piece still stands at the start of a match", () => {
+  const runtime = runtimeMap(map);
+  for (const house of village) {
+    const kit = runtime.buildings!.find((b) => b.id === house.building.id)!.kit!;
+    const { standing } = kitStanding(runtime, kit);
+    const loose = kit.parts.filter((id) => !standing.has(id));
+    expect(loose, house.building.id).toEqual([]);
+    for (const p of house.parts) for (const s of p.supports ?? []) expect(ids.has(s), `${p.id} rests on missing ${s}`).toBe(true);
+  }
+});
+
+it("keeps doorways clear and raised navigation over a floor", () => {
+  for (const house of village) {
+    const kit = house.building.kit!;
+    const rubble = map.boxes.filter((b) => b.id!.startsWith("kit-" + house.building.id + "-ruin-rubble"));
+    for (const r of rubble) {
+      expect(r.h).toBeLessThanOrEqual(1.6);
+      for (const d of kit.doorways) {
+        const gap = Math.hypot(Math.max(0, Math.abs(d.x - r.x) - r.w / 2), Math.max(0, Math.abs(d.z - r.z) - r.d / 2));
+        expect(gap, r.id).toBeGreaterThanOrEqual(0.89);
+      }
+    }
+    for (const e of kit.entrances) expect(blocked(e.x, e.z, 0.4, map), `${house.building.id} entrance ${e.x},${e.z}`).toBe(false);
+    const b = house.building;
+    for (const n of map.navigationPoints!) {
+      if (n.y === undefined || Math.abs(n.x - b.x) > b.w / 2 || Math.abs(n.z - b.z) > b.d / 2) continue;
+      expect(n.y - b.baseY, `${b.id} node ${n.x},${n.z}`).toBeLessThan(b.stories * 3.4);
+    }
+  }
+});
+
+it("ruins a kit house the same way every time and drops only what lost its support", () => {
+  const build = () => {
+    const m = { id: "village", width: 40, depth: 40, boxes: [], sectors: [], spawn: { blue: { x: -15, z: 0 }, red: { x: 15, z: 0 } } } as unknown as MapDefinition;
+    const built = buildKitHouse(m, cottage, { id: "c", x: 0, z: 0, baseY: 0 });
+    const whole = built.parts.length;
+    const ruin = ruinKitHouse(m, built, { keepLevels: 1, seed: 5 });
+    return { m, built, whole, ruin };
+  };
+  const a = build(), b = build();
+  expect(a.built.parts.map((p) => p.id! + p.h)).toEqual(b.built.parts.map((p) => p.id! + p.h));
+  expect(a.ruin.removed.size).toBeGreaterThan(10);
+  expect(a.built.parts.length).toBeLessThan(a.whole);
+  // The chimney still stands over the ruin.
+  expect(a.built.parts.some((p) => p.id!.includes("chimney"))).toBe(true);
+  expect(a.m.boxes.filter((x) => a.ruin.removed.has(x.id!))).toEqual([]);
+});

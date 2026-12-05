@@ -62,10 +62,11 @@ describe("sliced work", () => {
 // Digests recorded from the bakes before they became jobs: slicing must not
 // change a single texel.
 const recorded = {
-  spring: "2809e8ef2c517d4a208fcb237a859e75e8fb48c6eb7fe29d602b0f77a1df348a",
+  spring: "ca4df97a314acfa17e975af484451eeaad1274a3ec2848f801dd5610244ec249",
   trench: "407b8cf387ded0257592f165ff8ee2f85e2c2ad4e9b2372672f64bb9cc665bc4",
   verdun: "d30835a498e25ec29e208dd4f71a18da7025b64f492941acdbd7ab366b1eaad3",
   earth: "3f3b47e30b9910324c91cf90ce3e9b20b242751b29b1f5eb7173e98b132eba8f",
+  chalk: "e3f8d4c931226675ed01150215b471c4342d191eccdee56fbb01c13e76d0570d",
   sky: "e3077d7aba5b8c9e91217ee8e156bd8b199eb034ebfe5fa89a85c42143d941fe",
 };
 describe("baked textures as jobs", () => {
@@ -81,6 +82,8 @@ describe("baked textures as jobs", () => {
   it("keep the earth tile and sky faces unchanged", async () => {
     const earth = earthPixels(64);
     expect(digest(earth.diffuse, earth.normal, earth.gloss)).toBe(recorded.earth);
+    const chalk = earthPixels(64, true);
+    expect(digest(chalk.diffuse, chalk.normal, chalk.gloss)).toBe(recorded.chalk);
     const look = lookFor(trenchMap), sun: [number, number, number] = [0.3, 0.8, 0.5];
     expect(digest(...skyCubemapFaces(look, sun, 16, 0.6))).toBe(recorded.sky);
     expect(digest(...(await runSliced(skyCubemapFacesWork(look, sun, 16, 0.6), { budgetMs: 0 })))).toBe(recorded.sky);

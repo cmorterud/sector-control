@@ -1,8 +1,11 @@
 name: Deploy production site and PR previews
 
 on:
+  # Production comes from a passing "Build, test, render and publish" run on
+  # main. A PR preview comes from "Build PR preview", which finishes minutes
+  # before that PR's full CI; its CI completion is skipped below.
   workflow_run:
-    workflows: ["Build, test, render and publish"]
+    workflows: ["Build, test, render and publish", "Build PR preview"]
     types: [completed]
   # Weekly sweep for previews of PRs closed without merging (main's own
   # publication already prunes merged ones). GitHub blocks pull_request_target
@@ -25,9 +28,12 @@ jobs:
   publish:
     # Skip without taking a runner or the publication queue when:
     # - CI was cancelled: a newer push superseded it, and that run publishes.
+    # - Full CI of a PR finished: "Build PR preview" already published it.
     if: >-
       github.ref == 'refs/heads/main' &&
-      github.event.workflow_run.conclusion != 'cancelled'
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      !(github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.name == 'Build, test, render and publish')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     # Serialize snapshot writes and deployment, then release the queue while
@@ -143,10 +149,13 @@ jobs:
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
-  # One job, so a preview waits for one free runner instead of four. CI has
-  # already played every map on these exact bytes (verify checks each asset
-  # hash), so the deployed browser check covers hosting: the base path, MIME
-  # types, caching and a real match, using Industrial's combat checks.
+  # One job, so a preview waits for one free runner instead of four. For
+  # production, CI has already played every map on these exact bytes, or on
+  # the identical source tree in the merged PR's run (verify checks each asset
+  # hash); a preview's maps are played by its PR's own CI, which gates the
+  # merge. So the deployed browser check covers hosting: the
+  # base path, MIME types, caching and a real match, using Industrial's
+  # combat checks.
   verify:
     needs: publish
     if: needs.publish.result == 'success' && needs.publish.outputs.publish == 'true'

@@ -40,6 +40,32 @@ test('the production build in CI receives every VITE_ setting the game reads', a
   for (const name of used) assert.ok(env.has(name), `${name} is read by the game but not passed to "Build production game" in ci.yml`);
 });
 
+// The build-only preview workflow (preview.yml) feeds PR previews. A preview
+// must never count plays or reach the live co-op server, so it sets every
+// setting, explicitly empty.
+export function buildStepValues(workflow) {
+  const lines = workflow.split('\n');
+  const start = lines.findIndex(line => /^\s*- name: Build production game\s*$/.test(line));
+  if (start < 0) throw Error('Workflow has no "Build production game" step');
+  const indent = lines[start].indexOf('-');
+  const values = new Map();
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*-\s/.test(line) && line.indexOf('-') <= indent) break;
+    const match = /^\s+([A-Z][A-Z0-9_]*):\s*(.*)$/.exec(line);
+    if (match) values.set(match[1], match[2].trim());
+  }
+  return values;
+}
+
+test('the PR preview build sets every VITE_ setting the game reads, empty', async () => {
+  const used = new Set();
+  for (const file of await sources('src')) {
+    for (const [, name] of (await readFile(file, 'utf8')).matchAll(/import\.meta\.env\.(VITE_[A-Z0-9_]+)/g)) used.add(name);
+  }
+  const values = buildStepValues(await readFile('.github/workflows/preview.yml', 'utf8'));
+  for (const name of used) assert.equal(values.get(name), '""', `${name} must be set to "" in preview.yml's "Build production game" step`);
+});
+
 test('the step parser stops at the next step', () => {
   const env = buildStepEnv('    steps:\n      - name: Build production game\n        env:\n          A_B: x\n        run: npm run build\n\n      - name: Next\n        env:\n          OTHER: y\n');
   assert.deepEqual([...env], ['A_B']);
