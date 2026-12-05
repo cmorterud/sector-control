@@ -9,20 +9,32 @@ export function checkBriefing(map, maps, newer = false) {
   if (!armory || armory.textContent.trim() !== 'Armory' || armory.href !== new URL('armory/', location.href).href ||
       !picker || !(armory.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING))
     throw Error('The briefing needs an Armory link above the map picker');
-  const select = document.getElementById(map === 'training' ? 'training-loadout' : 'loadout');
-  if (!select || select.disabled) throw Error(`${map} loadout selector is missing or disabled`);
-  const choices = [...select.options];
   const expected = ['rifleman', 'marksman', map === 'gallipoli' ? 'periscope' : 'support', 'emplacement'];
-  for (const value of expected) {
-    const option = choices.find(choice => choice.value === value);
-    if (!option || option.disabled || !option.textContent.trim()) throw Error(`${map} briefing is missing ${value}`);
+  // The training camp, and builds published before the loadout screen, pick the kit from a dropdown.
+  const dropdown = map === 'training' ? document.getElementById('training-loadout') : document.querySelector('select#loadout');
+  if (dropdown || map === 'training') {
+    const select = dropdown;
+    if (!select || select.disabled) throw Error(`${map} loadout selector is missing or disabled`);
+    for (const value of expected) {
+      const option = [...select.options].find(choice => choice.value === value);
+      if (!option || option.disabled || !option.textContent.trim()) throw Error(`${map} briefing is missing ${value}`);
+    }
+  } else {
+    // The loadout screen: one radio per kit, each with its detail panel.
+    const screen = document.getElementById('loadout');
+    const radios = [...(screen?.querySelectorAll('input[name="loadout"]') ?? [])];
+    if (!screen || !radios.length || screen.classList.contains('disabled')) throw Error(`${map} loadout screen is missing or disabled`);
+    for (const value of expected) {
+      const radio = radios.find(choice => choice.value === value);
+      if (!radio || radio.disabled || !radio.closest('.kit-tile')?.textContent.trim()) throw Error(`${map} briefing is missing ${value}`);
+    }
+    const choose = value => { const radio = radios.find(choice => choice.value === value); radio.checked = true; radio.dispatchEvent(new Event('change', { bubbles: true })); };
+    const prior = radios.find(choice => choice.checked)?.value ?? 'rifleman';
+    choose('emplacement');
+    if (screen.querySelector('input[name="loadout"]:checked')?.value !== 'emplacement' || !/Emplacement/.test(screen.querySelector('.kit-detail h3')?.textContent ?? ''))
+      throw Error(`${map} briefing did not select the emplacement kit`);
+    choose(prior);
   }
-  const prior = select.value;
-  select.value = 'emplacement';
-  select.dispatchEvent(new Event('change', { bubbles: true }));
-  if (select.value !== 'emplacement') throw Error(`${map} briefing did not select the emplacement kit`);
-  select.value = prior;
-  select.dispatchEvent(new Event('change', { bubbles: true }));
 
   const cards = [...document.querySelectorAll('.map-choice > *')];
   const order = cards.map(card => card.dataset.battlefield);
