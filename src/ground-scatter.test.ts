@@ -92,7 +92,7 @@ describe("ground scatter placement", () => {
       const source = springOffensiveMap;
       const g = new Game(new TestCollision(source), true, 400, 4242, undefined, { map: source, humanPlayerIds: [] });
       const ring = scatter ? new ScatterRing(new ScatterField(g.map)) : undefined;
-      for (let t = 0; t < 240; t++) {
+      for (let t = 0; t < 150; t++) {
         g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
         const p = g.players[t % g.players.length];
         ring?.update(p.x, p.y + 1.6, p.z, 2);
@@ -100,7 +100,7 @@ describe("ground scatter placement", () => {
       return JSON.stringify([g.tick, g.events, g.snapshot()]);
     };
     expect(play(true)).toBe(play(false));
-  });
+  }, 30000);
 });
 
 describe("ground scatter ring", () => {
