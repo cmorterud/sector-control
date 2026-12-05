@@ -70,3 +70,20 @@
 .training-menu .loadout-screen { margin: 12px 0 10px; }
 .training-menu .kit-tile { display: grid; justify-content: stretch; gap: 0; margin: 0; font-size: inherit; }
 .training-menu .loadout-screen small { display: block; }
+/* Phones: kits in a two-column grid of compact tiles, the detail below. */
+@media (max-width: 700px) {
+  .loadout-head small { display: none; }
+  .loadout-body { grid-template-columns: 1fr; gap: 10px; }
+  .kit-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .kit-tile { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; padding: 8px 10px; row-gap: 2px; }
+  .kit-index { display: none; }
+  .kit-thumb { grid-row: auto; justify-content: start; height: 28px; }
+  .kit-thumb img, .kit-thumb svg { max-height: 28px; }
+  .kit-name { font-size: 13px; }
+  .kit-detail { padding: 14px 14px 16px; min-height: 0; gap: 0; }
+  .kit-detail h3 { font-size: 26px; }
+  .kit-hero { min-height: 0; margin: 4px 0; }
+  .kit-hero.carried > svg { max-height: 110px; }
+  .kit-stats > div { grid-template-columns: 78px minmax(0, 1fr); gap: 8px; }
+  .kit-equipment ul { grid-template-columns: 1fr; }
+}

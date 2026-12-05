@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { deviceGateHTML, needsDesktopNotice, type InputSupport } from "./device-gate";
+import { phoneNoticeHTML, needsDesktopNotice, type InputSupport } from "./device-gate";
 
 const none = new URLSearchParams();
 const desktop: InputSupport = { finePointer: true, coarsePointer: false, touchPoints: 0, pointerLock: true };
@@ -26,10 +26,11 @@ it("is skipped with ?desktop and in automated runs", () => {
     expect(needsDesktopNotice(phone, new URLSearchParams(q))).toBe(false);
 });
 
-it("points the preview and Armory at the deployed base path", () => {
-  const html = deviceGateHTML("/sector-control/pr-preview/pr-9/", false);
-  expect(html).toContain('src="/sector-control/pr-preview/pr-9/previews/verdun.jpg"');
-  expect(html).toContain('href="/sector-control/pr-preview/pr-9/armory/"');
+it("keeps the PC notice on the phone briefing, with share or copy and try anyway", () => {
+  const html = phoneNoticeHTML(false);
+  expect(html).toContain("Optimized for PC");
+  expect(html).toContain("needs a keyboard and mouse");
   expect(html).toContain("Copy link");
-  expect(deviceGateHTML("/", true)).toContain("Share link");
+  expect(html).toContain("Try anyway");
+  expect(phoneNoticeHTML(true)).toContain("Share link");
 });

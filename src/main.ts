@@ -36,6 +36,7 @@ import { battlefieldCard, battlefieldInfo } from "./battlefield-info";
 import { LoadoutPicker } from "./loadout-picker";
 import { weaponPicture } from "./kit-render";
 import { publicAsset } from "./public-assets";
+import { bindPhoneNotice, phoneNoticeHTML, touchVisit } from "./device-gate";
 import { loadControls, saveControls, keyLabel, SprintInput, type ControlAction } from "./controls";
 import { ControlsPanel } from "./controls-panel";
 import { controlHints, type HintSituation } from "./control-hints";
@@ -264,7 +265,8 @@ tacticalMap.decorate = (grid) => tacticalGas.update(game, grid);
 const params = new URLSearchParams(location.search);
 const browserStorage = (() => { try { return localStorage; } catch { return undefined; } })();
 // A browser that has never finished training lands in the camp (src/onboarding.ts).
-if (startsInTraining(params, browserStorage)) {
+// Phones browse the battle briefing (src/device-gate.ts): no training camp to walk through there.
+if (!touchVisit.notice && startsInTraining(params, browserStorage)) {
   params.set("map", "training");
   history.replaceState(null, "", `?${params}${location.hash}`);
 }
@@ -881,6 +883,23 @@ function showPreparing(stage: string | undefined) {
   if (!primary?.dataset.label) return;
   const text = `Preparing battlefield · ${preparingStages[stage ?? ""] ?? "loading"}…`;
   if (primary.textContent !== text) primary.textContent = text;
+}
+// A phone's briefing: the notice under the hero, and the deploy button shares
+// the link instead. Resolves when the player taps "Try anyway".
+async function phoneBriefing() {
+  const panel = el("menu").querySelector(".panel");
+  const primary = document.getElementById("primary") as HTMLButtonElement | null;
+  if (!panel || !primary) return;
+  (panel.querySelector(".briefing-hero") ?? panel.firstElementChild)!.insertAdjacentHTML("afterend", phoneNoticeHTML(typeof navigator.share === "function"));
+  panel.classList.add("phone");
+  const label = primary.dataset.label, action = primary.onclick;
+  primary.disabled = false; primary.removeAttribute("aria-busy");
+  primary.innerHTML = `Play on a computer · ${typeof navigator.share === "function" ? "share" : "copy"} link <span>→</span>`;
+  primary.onclick = () => (el("phone-notice-link") as HTMLButtonElement).click();
+  await bindPhoneNotice(panel);
+  el("phone-notice-anyway").remove();
+  if (label) { primary.dataset.label = label; primary.disabled = true; primary.setAttribute("aria-busy", "true"); primary.textContent = "Preparing battlefield…"; }
+  primary.onclick = action;
 }
 // Enable the briefing's Begin button once the renderer is built.
 function armPrimary() {
@@ -2108,6 +2127,9 @@ try {
   // Begin stays disabled until the renderer exists.
   // (A hidden tab gets no animation frames, so it goes ahead after a second.)
   await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 1000); });
+  // On a phone the briefing works by touch, but the battle needs a computer:
+  // building it can exhaust a phone's memory, so wait for "Try anyway".
+  if (touchVisit.notice) await phoneBriefing();
   // The battlefield is then built in short slices, so the briefing stays live
   // (scrolling, map cards, settings) while it loads. Begin shows the stage.
   // `renderer` is only set once it is whole: input handlers check for it.
