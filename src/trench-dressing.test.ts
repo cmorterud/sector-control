@@ -3,10 +3,11 @@ import { brazierSites } from "./atmosphere";
 import { backdropBoxMesh } from "./backdrop";
 import { groundHeight } from "./map";
 import {
-  dugoutBoxes, dugouts, paradosBags, revetmentPixels, revetmentStyle, signboards, trenchProps, trenchStretches,
+  dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, trenchStretches,
 } from "./trench-dressing";
 import { trenchMap } from "./trench-map";
 import { verdunMap } from "./verdun-map";
+import { springOffensiveMap } from "./spring-offensive-map";
 
 const bank = trenchMap.terrain!.bankHeight, stretches = trenchStretches(trenchMap);
 const stretchAt = (x: number, z: number) =>
@@ -115,4 +116,22 @@ it("dresses Verdun's narrow trenches: parados bags, props, dugouts and French si
   expect(revetmentStyle(1, -60)).toBe("corrugated");
   const mesh = backdropBoxMesh([...bags, ...props.boxes, ...dugouts(verdunMap).flatMap(dugoutBoxes)]);
   expect(mesh.indices.length / 3).toBeLessThan(20_000);
+});
+
+it("scaling ladders lean from the floor of front-line trenches to the parapet, clear of the firing steps", () => {
+  for (const map of [trenchMap, springOffensiveMap, verdunMap]) {
+    const boxes = scalingLadders(map), rails = boxes.filter((b) => b.h > 1);
+    expect(rails.length).toBeGreaterThanOrEqual(8);
+    const top = map.terrain!.bankHeight;
+    for (const r of rails) {
+      expect(groundHeight(r.x, r.z, map)).toBeLessThan(1.15);
+      // The rail's top is above the parapet, leaning onto it.
+      const tipY = r.y + Math.cos(r.lean!) * r.h, tipX = r.x - Math.sin(r.lean!) * r.h;
+      expect(tipY).toBeGreaterThan(top);
+      expect(tipY).toBeLessThan(top + 0.7);
+      expect(groundHeight(tipX, r.z, map)).toBeGreaterThan(top - 0.4);
+      for (const f of map.terrain!.firingPositions ?? []) expect(Math.hypot(f.x - r.x, f.z - r.z)).toBeGreaterThan(0.6);
+    }
+  }
+  if (process.env.LADDERS) console.log(scalingLadders(trenchMap).filter((b) => b.h > 1).slice(0, 6).map((b) => `${b.x.toFixed(1)},${b.z.toFixed(1)}`).join(" "));
 });
