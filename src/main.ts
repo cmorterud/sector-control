@@ -26,7 +26,7 @@ import { runSliced, WorkCancelled } from "./sliced-work";
 import { artilleryExplosionProfile } from "./destruction";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
-import { equipLoadout, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
+import { equipLoadout, switchWeapon, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
 import { battlefieldCard } from "./battlefield-info";
 import { loadControls, saveControls, keyLabel, SprintInput, type ControlAction } from "./controls";
 import { ControlsPanel } from "./controls-panel";
@@ -67,6 +67,7 @@ import { smokeRules } from "./smoke";
 import { BattlefieldFeedback } from "./battlefield";
 import { weaponAim } from "./recoil";
 import { CrouchToggle, eyeHeightOf } from "./crouch";
+import { careHud, dressingHint } from "./downed-hud";
 import { periscopeRaised } from "./periscope";
 import { PlaytestRecorder } from "./playtest";
 import { AutoQuality, parseQuality, qualityStorageKey, type Quality, type QualityChoice } from "./graphics-quality";
@@ -1237,6 +1238,11 @@ function hud(now: number) {
     const prompt = tankPrompt(game, p, useKey);
     if (prompt) staged.capture = prompt;
   }
+  // Wounded: down and bleeding, tending a comrade, or dressing your own.
+  const care = careHud(game, p, useKey);
+  if (care) staged.capture = care;
+  staged.health += dressingHint(p, useKey);
+  root.classList.toggle("downed", !!p.downed);
   root.classList.toggle("ammo-hidden", frontLine && !frontLineAmmoShown({
     crewing: !!crewed || !!gun, reloading: !!p.reloadAt, overheated: p.weapon === "machineGun" && p.barrel.overheated,
     now, peekUntil: ammoPeekUntil,
@@ -1710,6 +1716,31 @@ try {
       renderer.remember(game);advanceReview(12);
       return row.map(q=>({id:q.id,faction:q.faction,loadout:q.loadout,weapon:q.weaponId}));
     },
+    // The wounded (src/downed.ts), in front of the player: one down with the
+    // pistol, one kneeling to bandage another, and one dragging a fourth
+    // away to the player's right.
+    wounded:(distance=4.5,turn=0,self=false)=>{
+      reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;
+      const p=game.localPlayer,h=p.yaw,t=game.tick;
+      const row=game.players.filter(q=>q.team==="blue"&&q.id!==0).slice(0,5);
+      if(row.length<5)throw Error("Needs five soldiers on the blue side");
+      const at=(side:number,ahead:number)=>({x:p.x+Math.sin(h)*ahead+Math.cos(h)*side,z:p.z-Math.cos(h)*ahead+Math.sin(h)*side});
+      const put=(q:Soldier,side:number,ahead:number,heading:number)=>{const a=at(side,ahead);Object.assign(q,{...a,y:groundHeight(a.x,a.z,game.map),vx:0,vz:0,hp:100,yaw:heading,pitch:0,protectedUntil:Infinity,crouched:false,command:idle(),downed:null,tending:null,downedThisLife:false,rescueOf:undefined});};
+      const down=(q:Soldier)=>{q.hp=20;q.downed={since:t-40,bleedUntil:t+1e6,wound:{kind:"bullet",weapon:"Rifle",source:-1,tick:t,damage:85},team:null,giveUp:0};if(q.inventory&&q.equippedSlot!=="sidearm")switchWeapon(q,"sidearm",t);};
+      const face=(q:Soldier,r:Soldier)=>Math.atan2(r.x-q.x,-(r.z-q.z));
+      const [a,b,c,d,e]=row;
+      put(a,-2.4,distance,h+Math.PI-0.6+turn);down(a);a.lastShotAt=t;a.command={...idle(),aim:true};
+      put(c,0,distance+0.3,h+Math.PI/2+turn);down(c);
+      put(b,0.05,distance-0.75,0);b.yaw=face(b,c);b.tending={target:c.id,since:t-20,progress:50,dragging:false};c.downed!.rescuer=b.id;
+      put(e,2.0,distance+0.5,0);down(e);
+      put(d,2.9,distance+0.9,0);d.yaw=face(d,e);d.tending={target:e.id,since:t-20,progress:0,dragging:true};e.downed!.rescuer=d.id;e.yaw=face(d,e)+Math.PI;
+      const away={x:Math.cos(h),z:Math.sin(h)};
+      game.commandOverride=(_,q)=>q===a?{...idle(),yaw:q.yaw,aim:true}:q===b?{...idle(),yaw:q.yaw,interact:true}:q===d?{...idle(),yaw:face(d,e),interact:true,x:away.x,z:away.z}:{...idle(),yaw:q.yaw};
+      Object.assign(p,{protectedUntil:Infinity});yaw=p.yaw;pitch=p.pitch=-0.12;
+      if(self){down(p);p.downed!.bleedUntil=t+19*30;}
+      renderer.remember(game);advanceReview(30);
+      return row.map(q=>({id:q.id,weapon:q.weapon,downed:!!q.downed,tending:q.tending?.dragging?"drag":q.tending?"bandage":""}));
+    },
     // Stand the player still at a point, looking along yaw/pitch (radians),
     // for close views of the ground (scatter, decals, puddles).
     stand:(x:number,z:number,heading:number,tilt=-0.25)=>{
@@ -2022,7 +2053,7 @@ try {
         : "Capture. Hold. Prevail. Lead Blue Team through an eight-minute fight for three industrial sectors.",
     coopMode ? "Join test match" : "Begin operation",
     start,
-    coopMode ? '<p id="coop-status" role="status">Choose your kit before joining.</p>' : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry${trained ? "" : " recruit"}" href="?map=training">${trained ? "Training Grounds" : "New here? Start training first"} <span aria-hidden="true">→</span></a>${battlefieldChoices()}${modeChoice(chosenMap, gameMode, params)}<div class="brief">${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map to call artillery: ready 10 seconds in, then every 30 seconds."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
+    coopMode ? '<p id="coop-status" role="status">Choose your kit before joining.</p>' : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `<a class="training-entry${trained ? "" : " recruit"}" href="?map=training">${trained ? "Training Grounds" : "New here? Start training first"} <span aria-hidden="true">→</span></a>${battlefieldChoices()}${modeChoice(chosenMap, gameMode, params)}<div class="brief">${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map to call artillery: ready 10 seconds in, then every 30 seconds."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} Badly wounded, you go down and bleed: crawl, fire your pistol and wait for a comrade to bandage you, or hold ${keyLabel(settings.bindings.interact)} to give up. Hold it beside a downed comrade to save them. You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
   );
   // The briefing is painted before the battlefield is built: building the
   // renderer takes seconds on big maps, and picking another map reloads the

@@ -15,7 +15,7 @@ it("gives Gallipoli's sides their own hand bombs and leaves the western front's 
 
 it("names a thrown bomb in the death report after its side's look", () => {
   const map = gallipoliMap;
-  const g = new Game(new TestCollision(map), true, 3600, 3, undefined, { map, humanPlayerIds: [], ambientArtillery: false, teamSize: 3 });
+  const g = new Game(new TestCollision(map), true, 3600, 3, undefined, { wounds: false, map, humanPlayerIds: [], ambientArtillery: false, teamSize: 3 });
   g.commandOverride = () => idle();
   const thrower = g.players.find((p) => p.team === "blue")!, victim = g.players.find((p) => p.team === "red")!;
   const x = -60, z = 0, y = groundHeight(x, z, map);

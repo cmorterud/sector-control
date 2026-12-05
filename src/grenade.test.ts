@@ -27,7 +27,7 @@ function scene(selected = map) {
     600,
     12345,
     undefined,
-    { map: selected },
+    { wounds: false, map: selected },
   );
   game.botSettings.engagementRange = 0;
   Object.assign(game.players[0], { x: 0, y: 0, z: 0, protectedUntil: 0 });
@@ -77,7 +77,7 @@ function bomb(game: Game, at = { x: 0, y: 0.15, z: 0 }) {
 
 describe("grenades", () => {
   it("gives every soldier three per spawn and replenishes inventory and throw state on respawn", () => {
-    const game = new Game(new TestCollision(map), true, 600, 12345, undefined, {
+    const game = new Game(new TestCollision(map), true, 600, 12345, undefined, { wounds: false,
       map,
       teamSize: 25,
     });

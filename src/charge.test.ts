@@ -315,16 +315,15 @@ describe("period balance", () => {
     // Let the defenders see what is coming before the whistle.
     for (let i = 0; i < 45; i++) g.step(idle());
     blowWhistle(g, g.players[1], { yaw: 0, pitch: 0 }, { x: 0, z: -2 });
-    let lost = 0, killed = 0;
+    // A soldier wounded and down is out of the charge as surely as one killed.
+    const fallen = new Set<number>();
     for (let i = 0; i < chargeRules.durationTicks + 60; i++) {
       g.step(idle());
       for (const e of g.events)
-        if (e.type === "death") {
-          if (g.players[e.actor].team === "blue") lost++;
-          else killed++;
-        }
+        if (e.type === "death" || e.type === "downed") fallen.add(e.actor);
     }
-    return { lost, killed };
+    const lost = [...fallen].filter((id) => g.players[id].team === "blue").length;
+    return { lost, killed: fallen.size - lost };
   }
 
   it("lets an alert machine gun break a charge in the open, while one out of smoke breaks the defenders", () => {

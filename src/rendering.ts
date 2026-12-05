@@ -47,6 +47,7 @@ import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
+import { downedPose, rescuerPose } from "./downed-pose";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
 import { bayonetMount, weaponDesign } from "./weapon-design";
@@ -103,7 +104,7 @@ import { RainView } from "./rain-view";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
 import { duckboards, intactBoard } from "./battlefield";
-import { crouchRules } from "./crouch";
+import { downedDrop, crouchRules } from "./crouch";
 import { weaponAim, recoilPulse, recoilFeel, feelFor, recoilBuzz } from "./recoil";
 import { WeaponFx } from "./weapon-fx";
 import { BattleFx, battleFxSettings, blastKind, earthTint, type BlastKind } from "./battle-fx";
@@ -246,6 +247,8 @@ type SoldierRig = {
   heldGrenade?: pc.Entity;
   // Degrees the torso leans with the aim, eased (the rifle takes the rest).
   aimLean?: number;
+  // Phase of a downed soldier's crawl (src/downed-pose.ts).
+  crawl?: number;
   // Death: false while the fall plays, true once the ragdoll may take over.
   fallReady?: boolean;
   // Died beyond ragdoll range: the rig itself falls and lies there.
@@ -5064,6 +5067,40 @@ export class Renderer implements CollisionWorld {
     if (fall.fallen) rig.fallReady = true;
     if (lieDown ? fall.lying : fall.fallen) rig.settled = true;
   }
+  // Down and bleeding, dragging a comrade, or kneeling to bandage one
+  // (src/downed-pose.ts): laid over the ordinary pose.
+  private poseCasualtyCare(g: Game, p: Soldier, rig: SoldierRig, tick: number, dt: number) {
+    const rescuer = p.downed?.rescuer !== undefined ? g.players[p.downed.rescuer] : undefined;
+    const dragged = !!rescuer?.tending?.dragging && rescuer.tending.target === p.id;
+    rig.crawl = ((rig.crawl ?? 0) + Math.hypot(p.vx, p.vz) * dt * 6) % (Math.PI * 2);
+    const pose = p.downed ? downedPose(p, tick, rig.crawl, dragged) : rescuerPose(p, tick);
+    if (!pose) return;
+    rig.feetActive = false; rig.feet = undefined;
+    rig.body.setLocalPosition(0, pose.bodyY, 0);
+    rig.body.setLocalEulerAngles(pose.bodyPitch, 0, pose.bodyRoll);
+    rig.hips.setLocalEulerAngles(pose.hipsPitch, 0, 0);
+    rig.upper.setLocalEulerAngles(pose.upperPitch, pose.upperTwist, 0);
+    // Backing away with a casualty, the legs keep their walk.
+    if (!p.tending?.dragging) rig.legs.forEach((leg, i) => {
+      const l = pose.legs[i];
+      leg.hip.setLocalEulerAngles(l.hip, 0, 0);
+      leg.knee.setLocalEulerAngles(l.knee, 0, 0);
+      leg.ankle.setLocalEulerAngles(l.ankle, 0, 0);
+    });
+    rig.rifle.enabled = pose.weapon !== "ground";
+    if (pose.weapon === "aim") {
+      rig.rifle.setLocalPosition(weaponMount.x - 0.02, weaponMount.y - 0.08, weaponMount.z + 0.06);
+      rig.rifle.setLocalEulerAngles(pose.weaponPitch, 0, 0);
+      const trigger = weaponDesign(p)?.trigger ?? [0, -.03, .14];
+      this.poseArm(rig, 1, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...trigger as [number, number, number])), armLengths.upper, armLengths.forearm);
+    } else if (pose.weapon === "slung") {
+      rig.rifle.setLocalPosition(0.04, 0.3, 0.3);
+      rig.rifle.setLocalEulerAngles(70, 0, 25);
+    }
+    pose.hands.forEach((hand, i) => {
+      if (hand) this.poseArm(rig, i, new pc.Vec3(hand.x, hand.y, hand.z), i ? armLengths.upper : supportUpperLength, i ? armLengths.forearm : supportForearmLength);
+    });
+  }
   private queueCasualty(p: Soldier) {
     this.visualWork ??= new VisualWorkQueue();
     this.pendingCasualties ??= new Map();
@@ -6045,7 +6082,7 @@ export class Renderer implements CollisionWorld {
       // Far enough away, a living soldier is drawn as a stand-in and its
       // jointed model is hidden and left alone (src/soldier-standins.ts).
       const standKey = `${p.team}|${kit}`;
-      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined
+      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined && !p.downed && !p.tending
         && standInDue(Math.hypot(x - eye.x, y + 1 - eye.y, z - eye.z), !!rig.standIn, zoomed, this.standInDistance)) {
         if (!this.distantSoldiers.has(standKey)) this.bakeStandIn(p, standKey);
         if (!rig.standIn) {
@@ -6094,6 +6131,7 @@ export class Renderer implements CollisionWorld {
         this.pendingCasualties.delete(p.id);
         this.animateSoldier(visible, x, z, owed, tick, gesture);
         rig.rifle.enabled = p.mountedGun === undefined;
+        if (visible.downed || visible.tending) this.poseCasualtyCare(g, visible, rig, tick, owed);
         this.applyModelDetail(p,rig);
         this.poseGasMask(rig, maskProgress(p, tick));
       } else {
@@ -6185,7 +6223,9 @@ export class Renderer implements CollisionWorld {
         z: -Math.cos(view.yaw) * Math.cos(view.pitch),
       };
     const visual = this.people[watched?.id ?? g.localPlayerId].getPosition();
-    const cameraDrop = crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? g.localPlayerId].crouch);
+    // Down and bleeding (src/downed.ts), the eye is near the ground.
+    const lying = (watched ?? p).downed;
+    const cameraDrop = lying ? downedDrop : crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? g.localPlayerId].crouch);
     // A tank commander looks on from behind and above the hull.
     const tankEye = crewed ? tankCamera({
       x: crewed.previous.x + (crewed.x - crewed.previous.x) * alpha,
@@ -6212,6 +6252,8 @@ export class Renderer implements CollisionWorld {
       pos.y + dir.y * 20,
       pos.z + dir.z * 20,
     );
+    // Lying wounded, the view lists to one side.
+    if (lying && firstPerson && !watched) this.camera.rotateLocal(0, 0, -7 * Math.min(1, (g.tick - lying.since) / 14));
     // Render review only: a fixed camera anywhere, for overviews of the map.
     if (this.reviewCamera) {
       const { eye, target } = this.reviewCamera;

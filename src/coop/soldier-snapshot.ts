@@ -4,7 +4,7 @@ import { idle, type Command, type Soldier } from "../simulation";
 type PoseCommand = Partial<Pick<Command, "aim" | "fire" | "sprint" | "firstPerson">>;
 type TransientPose = Pick<Soldier, "melee" | "mantle" | "hop" | "fall" | "combatReaction" |
   "throwAction" | "throwUntil" | "reloadAt" | "recoilPitch" | "recoilYaw" | "recoilShots" |
-  "lastShotAt" | "landedAt" | "staggerAt" | "duckUntil" | "barrel" | "lastHit" | "woundMarks">;
+  "lastShotAt" | "landedAt" | "staggerAt" | "duckUntil" | "barrel" | "lastHit" | "woundMarks" | "downed" | "tending">;
 
 // Everyone gets the positions, visible actions, and scoreboard. All other
 // simulation state stays at the Worker unless the owning client needs it.
@@ -43,6 +43,7 @@ export function soldierSnapshot(p: Soldier, tick: number): SoldierSnapshot {
     barrel: p.barrel.heat || p.barrel.overheated ? p.barrel : undefined,
     lastHit: p.lastHit && tick - p.lastHit.tick < 24 ? p.lastHit : undefined,
     woundMarks: p.woundMarks?.length ? p.woundMarks : undefined,
+    downed: p.downed ?? undefined, tending: p.tending ?? undefined,
   };
 }
 
@@ -77,6 +78,7 @@ export function decodeSoldier(pose: SoldierSnapshot, local?: LocalSoldierSnapsho
     staggerAt: pose.staggerAt ?? unsetActionTick, duckUntil: pose.duckUntil ?? 0,
     barrel: pose.barrel ?? { heat: 0, overheated: false },
     lastHit: pose.lastHit ?? null, woundMarks: pose.woundMarks ?? [],
+    downed: pose.downed ?? null, tending: pose.tending ?? null,
     command: local?.command ?? { ...idle(), ...pose.command },
   };
 }

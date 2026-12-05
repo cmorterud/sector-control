@@ -18,7 +18,7 @@ import { PlaytestLog } from "./playtest";
 
 const flat = { ...industrialMap, boxes: [], scoring: "eliminations" as const };
 const scene = (map = trenchMap, seed = 12345) =>
-  new Game(new TestCollision(map), false, 5000, seed, undefined, { map });
+  new Game(new TestCollision(map), false, 5000, seed, undefined, { wounds: false, map });
 
 it("lands reproducible single stray shells at irregular intervals, independently of combat and team charges", () => {
   function run(seed: number) {
@@ -172,7 +172,7 @@ it("only enables ambient artillery on trench maps, snapshots the schedule and re
     1000,
     1,
     undefined,
-    { map: trenchMap, ambientArtillery: false },
+    { wounds: false, map: trenchMap, ambientArtillery: false },
   );
   expect(off.artillery.ambient.enabled).toBe(false);
 });

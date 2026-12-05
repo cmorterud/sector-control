@@ -1,9 +1,10 @@
 import {soldierName} from "./soldier-names";
 import type {Game, Soldier, V3,Team} from "./simulation";
+import type {HitZone} from "./weapon-stats";
 
 export const combatRules={assistWindow:300,assistDamage:20,indicatorTicks:45,killerViewTicks:75,deathMarkerTicks:180};
 export type DamageKind="bullet"|"melee"|"grenade"|"artillery"|"flame"|"burn"|"redeploy"|"collapse"|"fall"|"gas";
-export type DamageDetails={kind:DamageKind;weapon:string;from?:V3};
+export type DamageDetails={kind:DamageKind;weapon:string;from?:V3;zone?:HitZone};
 export type Wound=DamageDetails&{source:number;tick:number;damage:number};
 export type DeathReport=Wound&{
   life:number;at:V3;sourceName:string;distance?:number;hits:number;

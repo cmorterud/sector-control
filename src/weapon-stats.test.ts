@@ -33,7 +33,7 @@ it("issues ANZAC the British rifles and pistol, and the Ottomans their own Mause
 });
 
 it("sends Support out with a rifle in an army without a light machine gun", () => {
-  const g = new Game(new TestCollision(industrialMap), true, 1000, 3, undefined, { map: industrialMap, ambientArtillery: false, teamSize: 2 });
+  const g = new Game(new TestCollision(industrialMap), true, 1000, 3, undefined, { wounds: false, map: industrialMap, ambientArtillery: false, teamSize: 2 });
   const p = g.players[1];
   p.faction = "ottoman";
   equipLoadout(p, "support");
@@ -100,7 +100,7 @@ it("gives every infantry-carried weapon one muzzle velocity, with slower pistols
 
 function weaponRange() {
   const map = { ...industrialMap, boxes: [] };
-  const g = new Game(new TestCollision(map), true, 3000, 42, undefined, { map, ambientArtillery: false, teamSize: 1 });
+  const g = new Game(new TestCollision(map), true, 3000, 42, undefined, { wounds: false, map, ambientArtillery: false, teamSize: 1 });
   g.commandOverride = () => idle();
   const [shooter, target] = g.players;
   Object.assign(shooter, { x: 0, y: 0, z: 24, protectedUntil: 0 });
@@ -228,14 +228,14 @@ it("issues carbines to riflemen in Fort Vaux and rifles everywhere else", () => 
   // An army without a carbine keeps its rifle.
   expect(riflemanWeapon("british", "carbine")).toBe("SMLE Mk III");
   expect(riflemanWeapon("french", "service")).toBe("Berthier Mle 1916");
-  const fort = new Game(new TestCollision(fortVauxMap), true, 600, 12345, undefined, { map: fortVauxMap, humanPlayerIds: [] });
+  const fort = new Game(new TestCollision(fortVauxMap), true, 600, 12345, undefined, { wounds: false, map: fortVauxMap, humanPlayerIds: [] });
   for (const p of fort.players) {
     expect(p.weapon).toBe("serviceRifle");
     expect(p.weaponId, `${p.team} ${p.loadout}`).toBe(p.team === "blue" ? "Berthier Mle 1892 M16" : "Karabiner 98AZ");
     // Marksmen and machine gunners are unchanged where the roster has them.
     expect(p.inventory!.sidearm.id).toBe(p.team === "blue" ? "Ruby" : "P08 Luger");
   }
-  const trench = new Game(new TestCollision(trenchMap), true, 600, 12345, undefined, { map: trenchMap, teamSize: 6, humanPlayerIds: [] });
+  const trench = new Game(new TestCollision(trenchMap), true, 600, 12345, undefined, { wounds: false, map: trenchMap, teamSize: 6, humanPlayerIds: [] });
   expect(trench.players.some(p => /Mle 1892|98AZ/.test(p.weaponId ?? ""))).toBe(false);
   // A respawn in the fort reissues the carbine.
   const p = fort.players[0];

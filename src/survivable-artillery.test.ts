@@ -15,7 +15,7 @@ import { terrainRayCeiling } from "./terrain-ray-bounds";
 import { Renderer } from "./rendering";
 const flat = { ...industrialMap, boxes: [] };
 const scene = () => {
-  const g = new Game(new TestCollision(flat), false, 5000, 12345, undefined, {
+  const g = new Game(new TestCollision(flat), false, 5000, 12345, undefined, { wounds: false,
     map: flat,
   });
   Object.assign(g.players[0], { x: -25, z: 0, y: 0, protectedUntil: 0 });
@@ -66,7 +66,7 @@ it("lets actual trench earth shield the floor and crouched step while exposed he
     5000,
     12345,
     undefined,
-    { map: trenchMap },
+    { wounds: false, map: trenchMap },
   );
   Object.assign(g.players[0], { x: -60, z: 0, protectedUntil: 0 });
   const p = {
@@ -150,7 +150,7 @@ it("connects the extra trench loops and six screened shelter bays with walkable,
     5000,
     12345,
     undefined,
-    { map: trenchMap },
+    { wounds: false, map: trenchMap },
   );
   expect(g.map.terrain!.branchRoutes).toHaveLength(12);
   expect(g.map.terrain!.shelterBays).toHaveLength(6);
