@@ -554,7 +554,9 @@ function start(arrival?: TrainingArrival) {
     ),
     12345,
     training ? undefined : { difficulty },
-    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn },
+    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn,
+      // Scripted reviews assert deaths; the wounded/stretcher hooks set downs by hand.
+      wounds: renderReview ? false : undefined },
   );
   game.selectLoadout(game.localPlayer, chosenLoadout);
   training?.begin(game,arrival);
