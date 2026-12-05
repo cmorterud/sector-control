@@ -20,6 +20,7 @@ import {bindTrainingMenu,trainingCue,trainingHUD,trainingMenu,trainingPrompt} fr
 import {TrainingMarker} from "./training-markers";
 import {trainingStations} from "./training-map";
 import { prepareNavigation } from "./simulation";
+import { artilleryExplosionProfile } from "./destruction";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
 import { equipLoadout, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
@@ -1779,6 +1780,23 @@ try {
       const result=renderer.reviewDebris({x,y:groundHeight(x,z,game.map)+1.2,z},kinds,count);
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
+    },
+    // Kit collapse: knock out one wing's bearing walls of a kit building (by
+    // id, or the first) with pinpoint blasts, so the rest of the wing leans
+    // and falls; "step" advances that many ticks and reports what moved.
+    collapse:(stage:"start"|"step"="start",building?:string|number,wing?:string)=>{
+      if(stage==="step"){const ticks=Number(building??1);advanceReview(ticks);return {tick:game.tick,failing:Object.keys(game.map.destruction?.failing??{}).length,view:renderer.kitCollapseStats};}
+      const target=game.map.buildings?.find(b=>b.kit&&(building===undefined||b.id===building));
+      if(!target?.kit)throw Error("No kit building on this operation");
+      const kit=target.kit,chosen=kit.wings.find(w=>w.id===wing)??kit.wings[0];
+      const others=new Set(kit.wings.filter(w=>w!==chosen).flatMap(w=>w.parts)),pin={...artilleryExplosionProfile,damage:0,structuralDamage:300,structuralRadius:0.05,craterRadius:0,craterDepth:0,terrainReach:0};
+      for(const id of chosen.bearing.filter(id=>!others.has(id)&&!kit.survivors.includes(id))) {
+        const o=game.map.destruction!.objects[id];if(!o||o.stage===2)continue;
+        const b=o.original;game.explode({x:b.x,y:(b.baseY??0)+b.h/2,z:b.z},-1,null,pin);
+      }
+      const parts=chosen.parts.map(id=>game.map.destruction!.objects[id]?.original).filter(b=>!!b);
+      const at={x:parts.reduce((n,b)=>n+b.x,0)/parts.length,z:parts.reduce((n,b)=>n+b.z,0)/parts.length};
+      return {building:target.id,wing:chosen.id,at,failing:Object.keys(game.map.destruction?.failing??{}).length};
     },
     survey:(firstPerson:boolean,detail?:string)=>{
       const poses:Record<string,[number,number,number,number]>={training:[0,66,0,47],industrial:[-18,3,0,0],trenches:[-10,-16,8,-8],"night-raid":[-10,-16,8,-8],verdun:[-10,-18,8,0],"spring-offensive":[-30,-4,0,0],gallipoli:[-80,0,-40,8],village:[-23,-30,0,-15],headland:[-35,-4,5,-9],"fort-vaux":[-6.4,5.6,5,-3]};
