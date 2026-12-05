@@ -18,6 +18,42 @@ env:
   PAGES_BASE_PATH: /${{ github.event.repository.name }}/${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
 jobs:
+  # A squash merge of a PR that was tested on top of the current main produces
+  # exactly the source tree that PR's CI already built, tested and rendered
+  # (including this workflow file). Then main skips the test shards and map
+  # renders, and publishes in a few minutes instead of about twenty. Any other
+  # push to main (main moved since the PR's last run, a fork PR, a manual run)
+  # gets the full run. The deployed browser check in pages.yml still plays
+  # the published production build.
+  prior:
+    name: Find a passed PR run of this exact source
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - name: Look for the pr-ready record of this source tree
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ github.repository_id }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          # Only same-repository PR runs of this workflow count.
+          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-tree-$tree&per_page=20" \
+              --jq ".artifacts[] | select((.expired | not) and .workflow_run.repository_id == $REPOSITORY_ID and .workflow_run.head_repository_id == $REPOSITORY_ID) | .workflow_run.id"); do
+            if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path + " " + .event')" = ".github/workflows/ci.yml pull_request" ]; then
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              echo "Source tree $tree passed every test shard and map render in [PR run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run); reusing it." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "No passed PR run of source tree $tree; running every check." >> "$GITHUB_STEP_SUMMARY"
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -73,6 +109,9 @@ jobs:
 
   tests:
     name: Game tests (${{ matrix.shard }}/3)
+    needs: prior
+    # PRs skip "prior"; a failed lookup also leaves no run, so everything runs.
+    if: ${{ !cancelled() && needs.prior.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -93,7 +132,8 @@ jobs:
 
   render:
     name: render (${{ matrix.group }})
-    needs: build
+    needs: [prior, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.prior.outputs.run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -154,13 +194,39 @@ jobs:
 
   pr-ready:
     if: always()
-    needs: [build, tests, render]
+    needs: [prior, build, tests, render]
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 2
     steps:
       - name: Require the build, every test shard and every rendered check
         env:
+          PRIOR_RUN: ${{ needs.prior.outputs.run }}
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.tests.result }}
           RENDER_RESULT: ${{ needs.render.result }}
-        run: test "$BUILD_RESULT" = success && test "$TEST_RESULT" = success && test "$RENDER_RESULT" = success
+        run: |
+          test "$BUILD_RESULT" = success
+          if [ -n "$PRIOR_RUN" ]; then
+            # Tests and renders of this exact source already passed in that PR run.
+            test "$TEST_RESULT" = skipped && test "$RENDER_RESULT" = skipped
+          else
+            test "$TEST_RESULT" = success && test "$RENDER_RESULT" = success
+          fi
+
+      # Lets main reuse this run (see "prior") if the PR merges onto the same main.
+      - name: Name the source tree that passed
+        id: tree
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)" >> "$GITHUB_OUTPUT"
+          mkdir -p tested-tree && echo "$GITHUB_RUN_ID" > tested-tree/run
+      - name: Record that this source tree passed
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree
+          retention-days: 14
+          overwrite: true
