@@ -131,6 +131,7 @@ import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
 import { GroundScatterView } from "./scatter-render";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
+import { SkyLifeView } from "./sky-life-view";
 import { centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
 import { hillHeight,
   playArea,
@@ -299,6 +300,15 @@ export class Renderer implements CollisionWorld {
   private weaponFx?: WeaponFx;
   private battleFxView?: BattleFx;
   private battleFxKey = "";
+  // Aircraft, crows and rats (src/sky-life.ts); ?skyLife=0 turns them off.
+  private skyLifeView?: SkyLifeView;
+  private skyLifeKey = "";
+  private skyLifeSoldiers: { x: number; y: number; z: number }[] = [];
+  skyLifeOn = true;
+  // Render review: hold the sky at this many seconds of match time.
+  skyLifeTime?: number;
+  // A flock of crows put up, for its caw (main.ts plays it).
+  onCrowFlush?: (at: V3) => void;
   private weaponFxKey = "";
   private frameDt = 1 / 60;
   private fpMuzzle?: { at: V3; dir: V3 };
@@ -5522,6 +5532,7 @@ export class Renderer implements CollisionWorld {
     yield "weapon effects";
     this.battle();
     yield "battle effects";
+    this.skyLife();
     this.scatterBudget = 60;
     try { this.draw(g, 1, 0, false); } finally { this.scatterBudget = 1.5; }
     const device = this.app.graphicsDevice;
@@ -6284,6 +6295,7 @@ export class Renderer implements CollisionWorld {
       battlePerformance.end("kitCollapse", collapseStart);
     }
     this.drawBackdrop(g, alpha);
+    this.drawSkyLife(g, alpha, dt, overview);
     this.drawAtmosphere(g, alpha);
     if (this.raining && this.rainView && !overview) {
       const rainStart = battlePerformance.begin(), seconds = (g.tick + alpha) / 30;
@@ -6547,6 +6559,7 @@ export class Renderer implements CollisionWorld {
     // Far bursts still show, but a little smaller than their full look.
     const d = Math.hypot(at.x - eye.x, at.z - eye.z);
     this.battle().core.blast(at, kind, seed + this.blastSequence * 0.137, d > 220 ? 0.8 : 1);
+    if (kind !== "grenade" || d < 80) this.skyLifeView?.blast(at, (this.activeGame?.tick ?? 0) / 30);
   }
   // Period phosphorus tracers burn a warm red-orange for both sides; ball
   // rounds show only as a faint grey streak.
@@ -6795,6 +6808,38 @@ export class Renderer implements CollisionWorld {
     return this.battleFxView;
   }
   get battleEffects() { return this.battleFxView?.core.stats; }
+  reviewSkyLife(seconds: number, blast?: V3) {
+    this.skyLifeTime = seconds;
+    const view = this.skyLife();
+    if (blast) view.blast(blast, seconds);
+    const y = (x: number, z: number) => groundHeight(x, z, this.map);
+    return { roosts: view.roosts.map((r) => ({ ...r, y: y(r.x, r.z) })), rats: view.rats.rats.map((r) => ({ x: r.x, z: r.z, y: y(r.x, r.z) })) };
+  }
+  get skyLifeStats() { return this.skyLifeView ? { ...this.skyLifeView.stats } : undefined; }
+  skyLife() {
+    const key = `${this.map.id}|${this.quality}`;
+    if (!this.skyLifeView || key !== this.skyLifeKey) {
+      this.skyLifeView?.destroy();
+      this.skyLifeView = new SkyLifeView(this.app, this.app.root, this.map, this.quality, (x, z) => groundHeight(x, z, this.map));
+      this.skyLifeView.onFlush = (at) => this.onCrowFlush?.(at);
+      this.skyLifeKey = key;
+    }
+    return this.skyLifeView;
+  }
+  private drawSkyLife(g: Game, alpha: number, dt: number, overview: boolean) {
+    if (!this.app.graphicsDevice || !this.skyLifeOn) return;
+    const start = battlePerformance.begin(), view = this.skyLife();
+    view.root.enabled = !overview;
+    if (!overview) {
+      const soldiers = this.skyLifeSoldiers;
+      soldiers.length = 0;
+      for (const p of g.players) if (p.hp > 0) soldiers.push(p);
+      const eye = this.camera.getPosition();
+      view.draw(dt, this.skyLifeTime ?? (g.tick + alpha) / 30, { x: eye.x, y: eye.y, z: eye.z }, soldiers);
+    }
+    battlePerformance.end("skyLife", start);
+    battlePerformance.gauge("skyLife", view.stats.boxes);
+  }
   get weaponEffects() { return this.weaponFx?.stats; }
   get batteries() { return this.batteryView?.stats; }
   // Water-jacketed guns steam; the Hotchkiss, Chauchat and rifles are air-cooled.

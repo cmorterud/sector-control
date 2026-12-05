@@ -63,6 +63,7 @@ import { calloutText } from "./squads";
 import { chargePromptReady, whistleNotice, whistleReadyIn } from "./charge";
 import { playChargeYell, playWhistle } from "./charge-audio";
 import { BattleAudio } from "./battle-audio";
+import { aircraftAt, aircraftDrone, type Aircraft } from "./sky-life";
 import { smokeRules } from "./smoke";
 import { BattlefieldFeedback } from "./battlefield";
 import { weaponAim } from "./recoil";
@@ -242,6 +243,7 @@ const tacticalMap = new ArtilleryMap(
 let artilleryNotice = "",
   artilleryNoticeUntil = 0;
 let audio: BattleAudio | undefined;
+const skyPlanes: Aircraft[] = [];
 const battlefield = new BattlefieldFeedback((cue) => audio?.play(cue));
 let audioVolume = 0.65;
 let cameraReactions = true;
@@ -1611,6 +1613,10 @@ function frame(now: number) {
       audio?.muffle(battlefield.state(game.tick).muffle);
       if (game.map.fort) audio?.fortRoom(fortAcoustics(game.map.fort, p));
       if (game.rain && game.tick % 15 === 0) audio?.rain(true, rainIntensity(game.tick / 30));
+      if (game.tick % 3 === 0 && renderer.skyLifeOn) {
+        const drone = aircraftDrone(aircraftAt(game.map, game.tick / 30, skyPlanes), { x: p.x, y: p.y + eyeHeightOf(p), z: p.z });
+        audio?.aircraft(drone.level, drone.pitch);
+      }
       gasAudio.volume(audioVolume);
       gasAudio.update(game.localPlayer.hp > 0 && masked(game.localPlayer, game.tick));
       accumulator += dt;
@@ -1840,6 +1846,12 @@ try {
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
     },
+    // Aircraft, crows and rats (src/sky-life.ts) at a moment of match time,
+    // optionally with a burst at `blast` to put the crows up.
+    skyLife:(seconds:number,blast?:{x:number;y:number;z:number})=>{
+      reviewManual=true;const placed=renderer.reviewSkyLife(seconds,blast);advanceReview(2);
+      return {...placed,planes:aircraftAt(game.map,seconds),stats:renderer.skyLifeStats};
+    },
     // Visible shadow casters grouped by name, for shadow-budget checks.
     shadowCasters:(culled=false)=>renderer.shadowCasters(culled),
     // Last frame's draw calls and triangles, for draw-budget checks.
@@ -2046,6 +2058,15 @@ try {
   if (activeQuality() !== builtQuality) renderer.setQuality(activeQuality());
   // ?scatter=0 leaves out the near-camera ground scatter, for before/after looks and frame times.
   if (params.get("scatter") === "0") renderer.groundScatterOn = false;
+  if (params.get("skyLife") === "0") renderer.skyLifeOn = false;
+  // Crows put up by a shell or a man: a burst of caws from the flock.
+  renderer.onCrowFlush = (at) => {
+    if (!started || !audio) return;
+    const p = game.localPlayer, distance = Math.hypot(at.x - p.x, at.y - p.y, at.z - p.z);
+    if (distance > 160) return;
+    for (let k = 0; k < 3; k++)
+      audio.play({ kind: "crow", at, volume: 0.08 - k * 0.015, distance, seed: game.tick + k * 17, delay: k * 0.28 + (game.tick % 7) * 0.02 });
+  };
   // The co-op smoke check runs two clients on a software GPU. Keep the normal
   // input, network and HUD frame loop, with GPU submission covered by render review.
   if (coopSmoke) renderer.app.autoRender = false;
