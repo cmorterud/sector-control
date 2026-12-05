@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import { battlefields } from "./battlefields";
+import { coastDistance, groundHeight, industrialMap, terrainCut } from "./map";
+import { artilleryExplosionProfile, runtimeMap, terrainPatchSize } from "./destruction";
+import { Game, TestCollision, botCommand, idle } from "./simulation";
+import { springOffensiveMap } from "./spring-offensive-map";
+import { gallipoliMap } from "./gallipoli-map";
+import { villageMap } from "./village-map";
+import { ScatterField, ScatterRing, scatterKindsFor, scatterMesh, scatterRules } from "./ground-scatter";
+
+const allMaps = [...battlefields, industrialMap];
+
+describe("ground scatter kinds", () => {
+  it("gives every map with ground between four and six kinds, and the airship none", () => {
+    for (const map of allMaps) {
+      const kinds = scatterKindsFor(map);
+      if (map.sky) expect(kinds).toHaveLength(0);
+      else {
+        expect(kinds.length, map.id).toBeGreaterThanOrEqual(4);
+        expect(kinds.length, map.id).toBeLessThanOrEqual(6);
+        expect(new Set(kinds.map((k) => k.shape)).size, map.id).toBe(kinds.length);
+      }
+    }
+  });
+  it("builds a small, well-formed mesh for every kind", () => {
+    for (const map of allMaps)
+      for (const kind of scatterKindsFor(map)) {
+        const mesh = scatterMesh(kind), vertices = mesh.positions.length / 3;
+        expect(mesh.normals.length).toBe(mesh.positions.length);
+        expect(mesh.colors.length).toBe(vertices * 4);
+        expect(mesh.indices.length % 3).toBe(0);
+        expect(Math.max(...mesh.indices)).toBeLessThan(vertices);
+        // Small enough to draw thousands of: under 200 triangles a piece.
+        expect(mesh.indices.length / 3, `${map.id} ${kind.id}`).toBeLessThan(200);
+        expect(mesh.positions.every(Number.isFinite)).toBe(true);
+      }
+  });
+});
+
+describe("ground scatter placement", () => {
+  it("places the same pieces in the same chunk every time", () => {
+    const map = runtimeMap(springOffensiveMap);
+    const a = new ScatterField(map).build(-5, 2), b = new ScatterField(map).build(-5, 2);
+    expect(a.counts).toEqual(b.counts);
+    a.matrices.forEach((m, k) => expect([...m]).toEqual([...b.matrices[k]]));
+    expect(a.counts.reduce((x, y) => x + y, 0)).toBeGreaterThan(0);
+  });
+  it("keeps pieces off boxes, out of the sea and on the ground", () => {
+    for (const source of [villageMap, gallipoliMap]) {
+      const map = runtimeMap(source), field = new ScatterField(map);
+      let pieces = 0;
+      for (let ix = -6; ix < 6; ix++)
+        for (let iz = -6; iz < 6; iz++) {
+          const chunk = field.build(ix, iz);
+          for (const centres of chunk.centres)
+            for (let i = 0; i < centres.length; i += 3) {
+              const x = centres[i], y = centres[i + 1], z = centres[i + 2];
+              pieces++;
+              expect(map.boxes.some((b) => Math.abs(x - b.x) < b.w / 2 && Math.abs(z - b.z) < b.d / 2)).toBe(false);
+              if (map.coast) expect(coastDistance(x, z, map)).toBeGreaterThan(1);
+              expect(Math.abs(y - groundHeight(x, z, map))).toBeLessThan(1e-4);
+            }
+        }
+      expect(pieces, source.id).toBeGreaterThan(500);
+    }
+  });
+  it("refills a shelled chunk on the new ground, leaving only what survives a blast in the cut", () => {
+    const source = springOffensiveMap;
+    const g = new Game(new TestCollision(source), false, 1000, 12345, undefined, { map: source, ambientArtillery: false });
+    const field = new ScatterField(g.map), ring = new ScatterRing(field);
+    const at = { x: -40, z: 12 };
+    ring.update(at.x, 1.7, at.z, Infinity);
+    const key = `${Math.floor(at.x / terrainPatchSize)},${Math.floor(at.z / terrainPatchSize)}`;
+    expect(field.has(key)).toBe(true);
+    g.explode({ ...at, y: groundHeight(at.x, at.z, g.map) + 0.02 }, -1, null, artilleryExplosionProfile);
+    expect(terrainCut(at.x, at.z, g.map)).toBeGreaterThan(scatterRules.cutDepth);
+    ring.invalidate([key]);
+    expect(field.has(key)).toBe(false);
+    expect(ring.update(at.x, 1.7, at.z, Infinity)).toBe(true);
+    const chunk = field.get(key)!;
+    field.kinds.forEach((kind, k) => {
+      const centres = chunk.centres[k];
+      for (let i = 0; i < centres.length; i += 3) {
+        const x = centres[i], y = centres[i + 1], z = centres[i + 2];
+        expect(Math.abs(y - groundHeight(x, z, g.map))).toBeLessThan(1e-4);
+        if (!kind.blastProof) expect(terrainCut(x, z, g.map)).toBeLessThanOrEqual(scatterRules.cutDepth);
+      }
+    });
+  });
+  it("never touches the simulation: a seeded battle plays out the same with scatter built every tick", () => {
+    const play = (scatter: boolean) => {
+      const source = springOffensiveMap;
+      const g = new Game(new TestCollision(source), true, 400, 4242, undefined, { map: source, humanPlayerIds: [] });
+      const ring = scatter ? new ScatterRing(new ScatterField(g.map)) : undefined;
+      for (let t = 0; t < 150; t++) {
+        g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
+        const p = g.players[t % g.players.length];
+        ring?.update(p.x, p.y + 1.6, p.z, 2);
+      }
+      return JSON.stringify([g.tick, g.events, g.snapshot()]);
+    };
+    expect(play(true)).toBe(play(false));
+  }, 30000);
+});
+
+describe("ground scatter ring", () => {
+  it("draws only pieces within the radius, shrinking them toward its edge", () => {
+    const map = runtimeMap(villageMap), ring = new ScatterRing(new ScatterField(map));
+    const eye = { x: -40, y: 1.7, z: -30 };
+    expect(ring.update(eye.x, eye.y, eye.z, Infinity)).toBe(true);
+    expect(ring.total()).toBeGreaterThan(1000);
+    let edge = 0;
+    ring.counts.forEach((count, k) => {
+      expect(count).toBeLessThanOrEqual(ring.capacity[k]);
+      const data = ring.data[k];
+      for (let i = 0; i < count; i++) {
+        const o = i * 16, x = data[o + 12], y = data[o + 13], z = data[o + 14];
+        const d = Math.hypot(x - eye.x, y - eye.y, z - eye.z);
+        expect(d).toBeLessThan(scatterRules.radius + 0.5);
+        const scale = Math.hypot(data[o], data[o + 1], data[o + 2]);
+        if (d > scatterRules.radius - 1) { edge++; expect(scale).toBeLessThan(0.5); }
+      }
+    });
+    expect(edge).toBeGreaterThan(0);
+  });
+  it("skips work until the eye moves a step, and fills nearest chunks first within the budget", () => {
+    const map = runtimeMap(villageMap), ring = new ScatterRing(new ScatterField(map));
+    let clock = 0;
+    // Every chunk "costs" 1 ms; a 2.5 ms budget builds three.
+    const now = () => (clock += 0.5);
+    expect(ring.update(0, 1.7, 0, 2.5, now)).toBe(true);
+    const first = ring.field.cached();
+    expect(first).toBeGreaterThanOrEqual(1);
+    expect(first).toBeLessThan(10);
+    expect(ring.field.has("0,0") || ring.field.has("-1,-1") || ring.field.has("-1,0") || ring.field.has("0,-1")).toBe(true);
+    ring.update(0, 1.7, 0, Infinity);
+    expect(ring.update(0.2, 1.7, 0.2, Infinity)).toBe(false);
+    expect(ring.update(2, 1.7, 0, Infinity)).toBe(true);
+  });
+  it("places half as many pieces at low density", () => {
+    const map = runtimeMap(villageMap);
+    const full = new ScatterRing(new ScatterField(map)), low = new ScatterRing(new ScatterField(map, scatterRules.lowDensity));
+    full.update(-40, 1.7, -30, Infinity); low.update(-40, 1.7, -30, Infinity);
+    expect(low.total()).toBeLessThan(full.total() * 0.65);
+    expect(low.total()).toBeGreaterThan(full.total() * 0.35);
+  });
+});

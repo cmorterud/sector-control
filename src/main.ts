@@ -1648,6 +1648,16 @@ try {
       renderer.remember(game);advanceReview(12);
       return row.map(q=>({id:q.id,faction:q.faction,loadout:q.loadout,weapon:q.weaponId}));
     },
+    // Stand the player still at a point, looking along yaw/pitch (radians),
+    // for close views of the ground (scatter, decals, puddles).
+    stand:(x:number,z:number,heading:number,tilt=-0.25)=>{
+      reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;
+      game.commandOverride=()=>({...idle(),firstPerson:true,yaw:heading,pitch:tilt});
+      const p=game.localPlayer;
+      Object.assign(p,{x,z,y:groundHeight(x,z,game.map),vx:0,vz:0,yaw:heading,pitch:tilt,protectedUntil:Infinity});
+      yaw=heading;pitch=tilt;renderer.remember(game);advanceReview(6);
+      return {x:p.x,z:p.z,y:p.y};
+    },
     // Drive one soldier by a script of the review tick (others stand idle and
     // face where they are), to film gait and turns from the player's view.
     drive:(id:number,script:(tick:number,soldier:Soldier)=>Partial<Command>)=>{
@@ -1906,6 +1916,8 @@ try {
   // (A hidden tab gets no animation frames, so it goes ahead after a second.)
   await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 1000); });
   renderer = new Renderer(document.querySelector("#game")!, map, activeQuality());
+  // ?scatter=0 leaves out the near-camera ground scatter, for before/after looks and frame times.
+  if (params.get("scatter") === "0") renderer.groundScatterOn = false;
   // The co-op smoke check runs two clients on a software GPU. Keep the normal
   // input, network and HUD frame loop, with GPU submission covered by render review.
   if (coopSmoke) renderer.app.autoRender = false;
