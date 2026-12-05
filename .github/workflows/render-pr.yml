@@ -1,0 +1,64 @@
+name: Render maps on a PR
+
+# Opt-in: add the `render-maps` label to a PR to run every map's rendered
+# browser check on it (about 55 runner-minutes). ci.yml only renders on main,
+# before anything publishes. With the label on, each new push renders again;
+# remove the label to stop. This is not a required check: pr-ready gates
+# merges on the build and tests, and main renders before it publishes.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+# Adding some other label must not cancel a render in progress, so those
+# events get a group of their own.
+concurrency:
+  group: render-pr-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && github.event.label.name != 'render-maps' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+env:
+  PAGES_BASE_PATH: /${{ github.event.repository.name }}/pr-preview/pr-${{ github.event.pull_request.number }}/
+
+jobs:
+  build:
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'render-maps') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'render-maps')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      render-groups: ${{ steps.groups.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read map render groups
+        id: groups
+        run: echo "matrix=$(jq -c . .github/render-groups.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      # Same settings as the PR build in ci.yml: no co-op server, no play counts.
+      - name: Build production game
+        env:
+          BUILD_SHA: ${{ github.event.pull_request.head.sha }}
+          BUILD_PR: ${{ github.event.pull_request.number }}
+          VITE_COOP_URL: ""
+          VITE_GOATCOUNTER_CODE: ""
+        run: npm run build -- --base "$PAGES_BASE_PATH"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: production-build
+          path: dist
+          retention-days: 7
+
+  render:
+    needs: build
+    uses: ./.github/workflows/render-maps.yml
+    with:
+      groups: ${{ needs.build.outputs.render-groups }}
+      base-path: /${{ github.event.repository.name }}/pr-preview/pr-${{ github.event.pull_request.number }}/
