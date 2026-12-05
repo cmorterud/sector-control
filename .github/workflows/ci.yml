@@ -22,9 +22,9 @@ env:
 
 jobs:
   # A squash merge of a PR that was tested on top of the current main produces
-  # exactly the source tree that PR's CI already built, tested and rendered
-  # (including this workflow file). Then main skips the test shards and map
-  # renders, and publishes in a few minutes instead of about twenty. Any other
+  # exactly the source tree that PR's CI already built and tested (including
+  # this workflow file). Then main skips the test shards; the map renders
+  # always run on main, since PRs only render with a label. Any other
   # push to main (main moved since the PR's last run, a fork PR, a manual run)
   # gets the full run. The deployed browser check in pages.yml still plays
   # the published production build.
@@ -68,7 +68,7 @@ jobs:
               --jq ".artifacts[] | select((.expired | not) and .workflow_run.repository_id == $REPOSITORY_ID and .workflow_run.head_repository_id == $REPOSITORY_ID) | .workflow_run.id"); do
             if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path + " " + .event')" = ".github/workflows/ci.yml pull_request" ]; then
               echo "run=$run" >> "$GITHUB_OUTPUT"
-              echo "Source tree $tree passed every test shard and map render in [PR run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run); reusing it." >> "$GITHUB_STEP_SUMMARY"
+              echo "Source tree $tree passed every test shard in [PR run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run); reusing it." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
           done
@@ -153,67 +153,17 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: npm test -- --maxWorkers=1 --shard="$SHARD/3"
 
+  # Map renders are about 70% of a PR run's runner time, so they run on main
+  # (before anything publishes) and on PRs only with the `render-maps` label
+  # (render-pr.yml). PRs still get the build, every test shard and the
+  # deployed preview's browser check.
   render:
-    name: render (${{ matrix.group }})
     needs: [prior, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.prior.outputs.run == '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.build.outputs.render-groups) }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "26"
-      - name: Download tested production build
-        uses: actions/download-artifact@v8
-        with:
-          name: production-build
-          path: dist
-      - name: Install locked tools for the Armory check
-        if: contains(matrix.maps, 'industrial')
-        run: npm ci
-      - name: Prepare gameplay stats for the Armory check
-        if: contains(matrix.maps, 'industrial')
-        run: |
-          mkdir -p playtest-artifacts
-          node_modules/.bin/esbuild tools/armory-expectations.ts --bundle --platform=node --format=esm --outfile=playtest-artifacts/armory-expectations.mjs
-          node playtest-artifacts/armory-expectations.mjs > playtest-artifacts/armory-expectations.json
-      # Every map runs even if an earlier one fails; the step fails if any did.
-      # Only Industrial opens the Armory, so only its run gets the stats.
-      - name: Render maps and check browser errors
-        env:
-          MAPS: ${{ matrix.maps }}
-        run: |
-          failed=""
-          for map in $MAPS; do
-            echo "::group::$map"
-            stats=""
-            if [ "$map" = industrial ]; then stats=playtest-artifacts/armory-expectations.json; fi
-            REVIEW_ARMORY_STATS="$stats" node tools/render-review.mjs "$map" || failed="$failed $map"
-            echo "::endgroup::"
-          done
-          if [ -n "$failed" ]; then echo "::error::Rendered check failed:$failed"; exit 1; fi
-      - name: Save screenshots and browser diagnostics
-        id: screenshots
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: render-${{ matrix.group }}
-          path: playtest-artifacts/render-*/
-          retention-days: 14
-          if-no-files-found: error
-      - name: Link visual review
-        if: always()
-        env:
-          MAPS: ${{ matrix.maps }}
-          ARTIFACT_URL: ${{ steps.screenshots.outputs.artifact-url }}
-        run: |
-          node --input-type=module -e 'import {appendFileSync} from "node:fs"; appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### " + process.env.MAPS + " rendered review\n\n[Download screenshots and diagnostics](" + process.env.ARTIFACT_URL + ")\n\nOverview before battle, overview during battle, first person and third person for each map. Software rendering is not a hardware FPS benchmark.\n");'
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' }}
+    uses: ./.github/workflows/render-maps.yml
+    with:
+      groups: ${{ needs.build.outputs.render-groups }}
+      base-path: /${{ github.event.repository.name }}/
 
   pr-ready:
     if: always()
@@ -221,7 +171,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require the build, every test shard and every rendered check
+      - name: Require the build, every test shard and (off PRs) every rendered check
         env:
           SUPERSEDED: ${{ needs.prior.outputs.superseded }}
           PRIOR_RUN: ${{ needs.prior.outputs.run }}
@@ -232,9 +182,12 @@ jobs:
           # A superseded main run checks nothing; the newest main run does.
           if [ "$SUPERSEDED" = true ]; then exit 0; fi
           test "$BUILD_RESULT" = success
-          if [ -n "$PRIOR_RUN" ]; then
-            # Tests and renders of this exact source already passed in that PR run.
-            test "$TEST_RESULT" = skipped && test "$RENDER_RESULT" = skipped
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # PRs render only with the render-maps label, in render-pr.yml.
+            test "$TEST_RESULT" = success && test "$RENDER_RESULT" = skipped
+          elif [ -n "$PRIOR_RUN" ]; then
+            # The tests of this exact source already passed in that PR run.
+            test "$TEST_RESULT" = skipped && test "$RENDER_RESULT" = success
           else
             test "$TEST_RESULT" = success && test "$RENDER_RESULT" = success
           fi
