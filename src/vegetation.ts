@@ -10,6 +10,14 @@ import type { V3 } from "./simulation";
 
 export const treeHasCrown = (b: Box) =>
   b.treeStyle !== "bare" && b.treeStyle !== "snapped";
+// Blasts strip a crown before they can snap the trunk: below this share of
+// its hit points a standing tree keeps only a thin, torn crown.
+export const crownThinAt = 0.8;
+// 2: full crown, 1: torn and thin, 0: none (bare, snapped or broken trunk).
+export function crownLevel(b: Box, object?: Pick<Destructible, "hp" | "maxHp" | "stage">): 0 | 1 | 2 {
+  if (b.kind !== "tree" || !treeHasCrown(b) || (object?.stage ?? 0) > 0) return 0;
+  return object && object.hp < object.maxHp * crownThinAt ? 1 : 2;
+}
 
 export function vegetationFor(map: MapDefinition): Box[] {
   const items: Box[] = [];
@@ -189,13 +197,10 @@ export function foliageBlocks(map: MapDefinition, from: V3, to: V3): boolean {
   for (const b of map.vegetation ?? []) {
     const object = map.destruction?.objects[b.id!];
     const stage = object?.stage ?? 0;
-    if (
-      stage === 2 ||
-      (b.kind === "tree" && (stage > 0 || !treeHasCrown(b))) ||
-      b.h < 0.6
-    )
-      continue;
-    const sparse = b.treeStyle === "sparse" || b.treeStyle === "pine";
+    const crown = b.kind === "tree" ? crownLevel(b, object) : 2;
+    if (stage === 2 || crown === 0 || b.h < 0.6) continue;
+    // A torn crown hides like a sparse one, and only half as well.
+    const sparse = b.treeStyle === "sparse" || b.treeStyle === "pine" || crown === 1;
     const radius = b.kind === "tree" ? b.h * (sparse ? 0.23 : 0.3) : b.w * 0.55;
     if (
       Math.max(from.x, to.x) < b.x - radius ||
@@ -227,7 +232,7 @@ export function foliageBlocks(map: MapDefinition, from: V3, to: V3): boolean {
       Math.max(0, exit - entry) *
       length *
       (b.kind === "tree" ? 0.6 : 0.85) *
-      (stage === 1 ? 0.5 : 1);
+      (stage === 1 || crown === 1 ? 0.5 : 1);
     if (cover > 1.5) return true;
   }
   return false;

@@ -1,7 +1,8 @@
 name: README media
 
-# Re-renders the README's GIFs (tools/readme-set-pieces.mjs) from a fresh
-# production build and opens a pull request with any that changed.
+# Re-renders the README's GIFs (tools/readme-set-pieces.mjs) and the map
+# picker's card pictures (tools/map-previews.mjs) from a fresh production
+# build and opens a pull request with any that changed.
 # Run it by hand from the Actions tab (optionally naming set pieces), and it
 # runs on its own when a release is published.
 on:
@@ -11,6 +12,10 @@ on:
         description: Set pieces to render, separated by spaces (empty for all)
         type: string
         default: ''
+      previews:
+        description: Also re-render the map picker's card pictures
+        type: boolean
+        default: true
   release:
     types: [published]
 
@@ -30,6 +35,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       pieces: ${{ steps.pieces.outputs.pieces }}
+      maps: ${{ steps.pieces.outputs.maps }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,6 +56,10 @@ jobs:
             if(unknown.length)throw Error("Unknown set piece: "+unknown.join(", "));
             const names=asked.length?asked:setPieces.map(p=>p.name);
             console.log("pieces="+JSON.stringify(names));
+          ' >> "$GITHUB_OUTPUT"
+          node --input-type=module -e '
+            const {previewShots}=await import("./tools/map-preview-shots.mjs");
+            console.log("maps="+JSON.stringify(Object.keys(previewShots)));
           ' >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm run build -- --base "$PAGES_BASE_PATH"
@@ -91,9 +101,41 @@ jobs:
           path: media/
           retention-days: 14
 
+  previews:
+    needs: build
+    if: github.event_name == 'release' || inputs.previews
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        map: ${{ fromJSON(needs.build.outputs.maps) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@v8
+        with:
+          name: readme-media-build
+          path: dist
+      - name: Picture ${{ matrix.map }}
+        env:
+          MAP: ${{ matrix.map }}
+        run: |
+          mkdir -p previews
+          node tools/map-previews.mjs dist previews "$MAP"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: map-preview-${{ matrix.map }}
+          path: previews/
+          retention-days: 14
+
   pull-request:
-    needs: render
-    if: always() && needs.render.result != 'cancelled'
+    needs: [render, previews]
+    if: always() && needs.render.result != 'cancelled' && needs.previews.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -105,28 +147,37 @@ jobs:
         with:
           pattern: readme-media-*
           path: rendered
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: map-preview-*
+          path: previews
+          merge-multiple: true
+        # Nothing to download when the run skipped the map pictures.
+        continue-on-error: true
       - name: Commit changed media to a branch and open a pull request
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RENDER_RESULT: ${{ needs.render.result }}
+          PREVIEWS_RESULT: ${{ needs.previews.result }}
         run: |
           find rendered -path 'rendered/readme-media-build' -prune -o -type f \( -name '*.gif' -o -name '*.jpg' \) -print -exec cp {} docs/media/ \;
-          if git diff --quiet -- docs/media && test -z "$(git ls-files --others --exclude-standard docs/media)"; then
-            echo "The rendered media match docs/media; nothing to commit." >> "$GITHUB_STEP_SUMMARY"
+          if test -d previews; then cp previews/*.jpg public/previews/; fi
+          if git diff --quiet -- docs/media public/previews && test -z "$(git ls-files --others --exclude-standard docs/media public/previews)"; then
+            echo "The rendered media match docs/media and public/previews; nothing to commit." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           branch="readme-media/${GITHUB_RUN_ID}"
           git config user.name "github-actions[bot]"
           git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add docs/media
-          git commit -m "Re-render the README GIFs" -m "Rendered by $RUN_URL"
+          git add docs/media public/previews
+          git commit -m "Re-render the README GIFs and map pictures" -m "Rendered by $RUN_URL"
           git push origin "$branch"
           note=""
-          if [ "$RENDER_RESULT" != "success" ]; then note=$'\n\nSome set pieces failed to render; see the run.'; fi
+          if [ "$RENDER_RESULT" != "success" ] || [ "$PREVIEWS_RESULT" = "failure" ]; then note=$'\n\nSome set pieces or map pictures failed to render; see the run.'; fi
           body="Re-rendered by [the README media workflow]($RUN_URL) from \`${GITHUB_SHA::7}\`.${note}"
-          if ! gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" --title "Re-render the README GIFs" --body "$body"; then
+          if ! gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" --title "Re-render the README GIFs and map pictures" --body "$body"; then
             # Creating pull requests needs Settings > Actions > General >
             # "Allow GitHub Actions to create and approve pull requests".
             printf 'Pushed [%s](%s/%s/compare/%s); open the pull request by hand.\n' "$branch" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$branch" >> "$GITHUB_STEP_SUMMARY"
