@@ -1840,8 +1840,10 @@ try {
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
     },
+    // Visible shadow casters grouped by name, for shadow-budget checks.
+    shadowCasters:(culled=false)=>renderer.shadowCasters(culled),
     // Last frame's draw calls and triangles, for draw-budget checks.
-    renderStats:()=>{const st=renderer.app.stats as unknown as {drawCalls:{total:number};frame:{triangles:number}};return {drawCalls:st.drawCalls.total,triangles:st.frame.triangles};},
+    renderStats:()=>{const st=renderer.app.stats as unknown as {drawCalls:{total:number;shadow:number};frame:{triangles:number}};return {drawCalls:st.drawCalls.total,shadowDraws:st.drawCalls.shadow,triangles:st.frame.triangles};},
     // Hold the camera at eye, looking at target, for overviews (null releases it).
     aerial:(eye:{x:number;y:number;z:number}|null,target?:{x:number;y:number;z:number})=>{
       reviewManual=true;renderer.reviewCamera=eye&&target?{eye,target}:undefined;
