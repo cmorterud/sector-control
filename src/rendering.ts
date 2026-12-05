@@ -6,6 +6,7 @@ import { TankView } from "./tank-render";
 import { crewTank, tankCamera } from "./tanks";
 import {handlingPath,handlingWrist} from "./handling-pose";
 import {clipBolt} from "./rifle-reload";
+import {mantleGlance, stepViewWeight, viewWeight, type ViewWeight} from "./view-weight";
 import { coopGesture, type CoopGesture } from "./coop/salute";
 import type { Snapshot } from "./coop/protocol";
 import { publicAsset } from "./public-assets";
@@ -287,9 +288,11 @@ type FallingTree = {
 type FirstPersonRig = Pick<SoldierRig,
   "arms" | "rifle" | "supportHand" | "bolt" | "magazine" | "reloadMagazine"
 > & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose;
-  carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 } };
+  carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 }; weight?: ViewWeight; supportRest?: { at: pc.Vec3; rotation: pc.Quat } };
 // Where a clip reload holds the rifle in the first-person view, as offsets
 // from the hip position (metres) and angles (degrees) while the hands work.
+// Degrees the planted hands tip down from the line of sight.
+const mantleHandTilt = 30;
 const viewClipPose = { x: -.01, y: .03, z: 0, pitch: 6, yaw: -3, roll: 10 };
 // A clip's pieces in the first-person view, with the scales they were built at.
 type ClipParts = { bridge: pc.Entity; brass: pc.Entity[]; bridgeScale: pc.Vec3; brassScale: pc.Vec3[]; brassAt: pc.Vec3[] };
@@ -4470,8 +4473,14 @@ export class Renderer implements CollisionWorld {
   private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60, gesture?: CoopGesture) {
     const rig = this.firstPersonRig;
     if (!rig) return;
-    rig.root.enabled = firstPersonView(p, true) && !p.mantle;
+    rig.root.enabled = firstPersonView(p, true);
     if (!rig.root.enabled) { rig.pullback = 0; rig.grenade.enabled = false; return; }
+    if (p.mantle) { this.drawMantleHands(rig, p, tick); return; }
+    if (rig.supportRest) {
+      rig.supportHand.setLocalPosition(rig.supportRest.at);
+      rig.supportHand.setLocalRotation(rig.supportRest.rotation);
+      rig.supportRest = undefined;
+    }
     const source = this.soldiers[this.localPlayerId];
     const ads = sighted(p, tick, true);
     const lift = gesture?.lift ?? 0;
@@ -4515,6 +4524,16 @@ export class Renderer implements CollisionWorld {
       10 * lower + present * viewClipPose.yaw + charge.side + kick * feel.buzz * buzz * 0.9,
       20*change.lower -28 * lower + present * viewClipPose.roll - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
     );
+    // Weight: the weapon trails fast turns, carries on when a run stops, and
+    // the eye and weapon dip on landing (presentation only; gone in the sights).
+    const weight = stepViewWeight(rig.weight ??= viewWeight(), {
+      yaw: p.yaw, pitch: p.pitch, vx: p.vx, vz: p.vz, airborne: !!(p.hop || p.fall),
+      landedAt: p.landedAt, tick, ads: rig.ads,
+    }, dt);
+    const held = rig.rifle.getLocalPosition();
+    rig.rifle.setLocalPosition(held.x + weight.x, held.y + weight.y, held.z + weight.z);
+    rig.rifle.rotateLocal(weight.pitch, weight.yaw, weight.roll);
+    if (weight.eye) this.camera.translateLocal(0, weight.eye, 0);
     const eye = this.camera.getPosition();
     const muzzle = rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, 0.025, barrelEnd(p.weapon,p.weaponId)));
     const along = rig.rifle.forward;
@@ -4582,6 +4601,57 @@ export class Renderer implements CollisionWorld {
     }
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
+  }
+  // Climbing out or vaulting in first person: the rifle swings down out of
+  // view and both hands come up to plant on the ledge either side of the eye,
+  // take the weight, and let go as the body goes over.
+  private drawMantleHands(rig: FirstPersonRig, p: Soldier, tick: number) {
+    const m = p.mantle!, t = mantleProgress(m, tick), up = m.to.y > m.from.y;
+    rig.grenade.enabled = false;
+    rig.pullback = 0;
+    // Out of view, not scaled away (keeps the meshes in their batches).
+    rig.rifle.setLocalPosition(0, -4, 0);
+    const reach = up ? smooth(t / .16) : smooth((t - .3) / .14);
+    const release = up ? smooth((t - .62) / .16) : smooth((t - .74) / .14);
+    const plant = reach * (1 - release);
+    const toRoot = rig.root.getWorldTransform().clone().invert();
+    const shoulders = [new pc.Vec3(-0.25, -0.58, 0.02), new pc.Vec3(0.27, -0.58, 0.02)];
+    for (let i = 0; i < 2; i++) {
+      rig.arms[i].shoulder.setLocalPosition(shoulders[i]);
+      const side = i === 0 ? -1 : 1;
+      // Palms a shoulder's width apart on the lip, just short of the edge.
+      const edge = toRoot.transformPoint(new pc.Vec3(
+        m.edge.x + Math.cos(m.yaw) * .27 * side - Math.sin(m.yaw) * .05,
+        m.edge.y + .03,
+        m.edge.z + Math.sin(m.yaw) * .27 * side + Math.cos(m.yaw) * .05,
+      ));
+      // Keep the planted palms where the eye can see them, below the shoulders so
+      // the forearms are seen from above: a body's lift can carry the eye well
+      // above the ledge, and the view cuffs hide a hand seen down its forearm.
+      edge.y = Math.max(-.17, Math.min(-.12, edge.y));
+      edge.z = Math.max(-.58, Math.min(-.46, edge.z));
+      edge.x = side * Math.min(Math.abs(edge.x), .13);
+      // Hands come up from low beside the body, and drop back there after.
+      const rest = new pc.Vec3(shoulders[i].x + side * .04, -.48, -.3);
+      const hand = rest.clone().lerp(rest, edge, plant);
+      // Pushing down, the arms lock out and the hands sink a little.
+      hand.y -= .025 * plant * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - .2) / .45)));
+      this.poseArm(rig, i, hand, armLengths.upper, armLengths.forearm);
+    }
+    // The left hand lives on the rifle's fore-end: borrow it for the left
+    // wrist, and give it back when the climb is over.
+    rig.supportRest ??= { at: rig.supportHand.getLocalPosition().clone(), rotation: rig.supportHand.getLocalRotation().clone() };
+    const wrist = rig.arms[0].elbow.getWorldTransform().transformPoint(new pc.Vec3(0, -armLengths.forearm, 0));
+    rig.supportHand.setPosition(wrist);
+    // Both hand meshes are built in the rifle's frame: hold them as if the
+    // rifle pointed where the eye does, tipped down onto the ledge.
+    const flat = rig.root.getRotation().clone().mul(new pc.Quat().setFromEulerAngles(-mantleHandTilt * plant, 0, 0));
+    rig.supportHand.setRotation(flat.clone().mul(rig.supportRest.rotation));
+    rig.rightHand?.setRotation(flat);
+    if (rig.rightHand?.tags.has("hand-side:right") && rig.handPose !== "plant") {
+      rig.handPose = "plant";
+      rig.rightHand.render!.meshInstances[0].mesh = this.modelMesh(`hand-right-view-plant`, () => gripHandGeometry("right", "view", "plant"));
+    }
   }
   // The first-person clips: how many rounds are on the one in the hand, and the
   // one standing in the guides as the thumb strips it and the bolt throws it out.
@@ -6409,6 +6479,9 @@ export class Renderer implements CollisionWorld {
       this.camera.setPosition(eye.x, eye.y, eye.z);
       this.camera.lookAt(target.x, target.y, target.z);
     }
+    // Climbing out, the eye glances down at the ledge the hands go to, then
+    // comes back up as the body goes over (no aim is possible mid-climb).
+    if (firstPerson && p.mantle && p.hp > 0 && !this.reviewCamera) this.camera.rotateLocal(-mantleGlance(p.mantle, g.tick - 1 + alpha), 0, 0);
     // Recoil is authoritative in weaponAim. Cosmetic blast angles cannot move
     // the first-person sight away from the direction used by the simulation.
     if (!overview && !firstPerson && !deathView) this.camera.rotateLocal(0, 0, this.cameraReaction.roll);
