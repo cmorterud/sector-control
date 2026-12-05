@@ -94,7 +94,7 @@ jobs:
       - name: Film ${{ matrix.piece }}
         env:
           PIECE: ${{ matrix.piece }}
-        run: node tools/readme-media.mjs "$PIECE" --out media
+        run: node tools/readme-media.mjs "$PIECE" --out media --clips media/clips
       - uses: actions/upload-artifact@v7
         with:
           name: readme-media-${{ matrix.piece }}
@@ -161,9 +161,11 @@ jobs:
           RENDER_RESULT: ${{ needs.render.result }}
           PREVIEWS_RESULT: ${{ needs.previews.result }}
         run: |
-          find rendered -path 'rendered/readme-media-build' -prune -o -type f \( -name '*.gif' -o -name '*.jpg' \) -print -exec cp {} docs/media/ \;
+          find rendered \( -path 'rendered/readme-media-build' -o -path '*/clips' \) -prune -o -type f \( -name '*.gif' -o -name '*.jpg' \) -print -exec cp {} docs/media/ \;
+          # The landing page's clips and posters (src/landing-clips.ts).
+          find rendered -path '*/clips/*' -type f \( -name '*.mp4' -o -name '*.jpg' \) -print -exec cp {} public/clips/ \;
           if test -d previews; then cp previews/*.jpg public/previews/; fi
-          if git diff --quiet -- docs/media public/previews && test -z "$(git ls-files --others --exclude-standard docs/media public/previews)"; then
+          if git diff --quiet -- docs/media public/previews public/clips && test -z "$(git ls-files --others --exclude-standard docs/media public/previews public/clips)"; then
             echo "The rendered media match docs/media and public/previews; nothing to commit." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -171,7 +173,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add docs/media public/previews
+          git add docs/media public/previews public/clips
           git commit -m "Re-render the README GIFs and map pictures" -m "Rendered by $RUN_URL"
           git push origin "$branch"
           note=""
