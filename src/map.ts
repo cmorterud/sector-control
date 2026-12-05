@@ -617,7 +617,7 @@ function sampleTerrainCuts(
 }
 const coverLookup = new WeakMap<
   MapDefinition,
-  { boxes: Box[]; length: number; revision: number; cells: Map<string, Box[]> }
+  { boxes: Box[]; length: number; revision: number; cells: Map<number, Box[]> }
 >();
 const noCover: Box[] = [];
 export function invalidateCoverLookup(map: MapDefinition): void {
@@ -641,7 +641,7 @@ function nearbyCover(
     lookup.length !== map.boxes.length ||
     lookup.revision !== revision
   ) {
-    const cells = new Map<string, Box[]>();
+    const cells = new Map<number, Box[]>();
     for (const b of map.boxes)
       for (
         let ix = Math.floor((b.x - b.w / 2 - 0.75) / 8);
@@ -653,7 +653,7 @@ function nearbyCover(
           iz <= Math.floor((b.z + b.d / 2 + 0.75) / 8);
           iz++
         ) {
-          const key = `${ix},${iz}`,
+          const key = rampKey(ix, iz),
             bucket = cells.get(key);
           if (bucket) bucket.push(b);
           else cells.set(key, [b]);
@@ -661,20 +661,23 @@ function nearbyCover(
     lookup = { boxes: map.boxes, length: map.boxes.length, revision, cells };
     coverLookup.set(map, lookup);
   }
-  return lookup.cells.get(`${Math.floor(x / 8)},${Math.floor(z / 8)}`) ?? noCover;
+  // Numeric cell keys: no string built per query.
+  return lookup.cells.get(rampKey(Math.floor(x / 8), Math.floor(z / 8))) ?? noCover;
 }
 // Floors and stair treads are explicit solids, separate from the height field.
 // Select only support reachable from the actor's current height: the same x/z
 // can be a downstairs room or an upstairs landing, without snapping between.
+// Box kinds whose tops a soldier can stand on (unless a roof).
+const solidTopKinds = new Set<string>(["masonry", "wood", "sandbag", "barrier", "rubble", "concrete", "container", "log"]);
 export function supportHeight(x: number, z: number, map: MapDefinition, maxY = Infinity, radius = 0): number {
   let height = groundHeight(x, z, map);
   if (!map.buildings) return height;
   for (const b of nearbyCover(x, z, radius, map)) {
     const top = (b.baseY ?? 0) + b.h;
-    const solidTop=b.walkable || (["masonry","wood","sandbag","barrier","rubble","concrete","container","log"].includes(b.kind) && b.architecture?.part!=="roof");
-    if (solidTop && top <= maxY + 0.001 && top > height &&
-      Math.abs(x - b.x) <= b.w / 2 + radius + 0.001 && Math.abs(z - b.z) <= b.d / 2 + radius + 0.001)
-      height = top;
+    // Cheap numeric tests first; the kind test only for a box that would lift the height.
+    if (top > maxY + 0.001 || top <= height ||
+      Math.abs(x - b.x) > b.w / 2 + radius + 0.001 || Math.abs(z - b.z) > b.d / 2 + radius + 0.001) continue;
+    if (b.walkable || (solidTopKinds.has(b.kind) && b.architecture?.part !== "roof")) height = top;
   }
   return height;
 }
@@ -918,13 +921,18 @@ function walksUpBank(a: Vec, b: Vec, map: MapDefinition) {
 }
 export const dist = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.z - b.z);
 
+const vaultIgnoredKinds = new Set<string>(["tree", "brush", "wire"]);
 // Low solid cover uses a vault with an explicitly clear far-side landing.
 function coverVaultRoute(p:Vec,direction:Vec,map:MapDefinition):{landing:Vec;edge:Vec;vault:true}|null {
   const length=Math.hypot(direction.x,direction.z);if(length<.1)return null;
   const dx=direction.x/length,dz=direction.z/length,from=p.y??groundHeight(p.x,p.z,map);
   const hits:{b:Box;near:number;far:number}[]=[];
   for(const b of nearbyCover(p.x+dx,p.z+dz,2.8,map)) {
-    if(["tree","brush","wire"].includes(b.kind) || (b.baseY??0)>from+1.8 || (b.baseY??0)+b.h<from+.26)continue;
+    // A hit needs an entry point within 1.5 m of p (near <= 1.5 below), so a
+    // box farther than that on either axis can never count: skip it before
+    // the slab test. The query radius returns every box on the map.
+    if(Math.abs(p.x-b.x)>b.w/2+1.6 || Math.abs(p.z-b.z)>b.d/2+1.6)continue;
+    if(vaultIgnoredKinds.has(b.kind) || (b.baseY??0)>from+1.8 || (b.baseY??0)+b.h<from+.26)continue;
     let near=-Infinity,far=Infinity;
     for(const [a,c,half,v] of [[p.x,b.x,b.w/2,dx],[p.z,b.z,b.d/2,dz]]) {
       if(Math.abs(v)<.0001){if(Math.abs(a-c)>half){near=Infinity;break;}continue;}
