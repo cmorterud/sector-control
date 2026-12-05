@@ -87,6 +87,7 @@ import { casualtyNote, casualtyReturn, deployNotice, operationOrderHead, orderHe
 import { rainChoice, rainIntensity, rainStorageKey, supportsRain } from "./weather";
 import { crewTank, supportsTanks, takeCommand, tankRules, toWorld } from "./tanks";
 import { TankHitFeedback } from "./tank-hit-feedback";
+import { battleFxSettings } from "./battle-fx";
 import { FrameProfile } from "./frame-profile";
 import { tankBrief, tankChoice, tankNotice, tankPanel, tankPrompt, tankStorageKey } from "./tank-hud";
 const root = document.querySelector<HTMLDivElement>("#ui")!;
@@ -165,8 +166,10 @@ const crouchInput = new CrouchToggle();
 const sprintInput = new SprintInput();
 let settings = loadControls();
 try { settings = loadControls(localStorage); } catch { /* Storage can be blocked. */ }
+battleFxSettings.shake = settings.cameraShake;
 function persistSettings() {
   preferredFirstPerson = settings.firstPerson;
+  battleFxSettings.shake = settings.cameraShake;
   sprintInput.reset();
   try { saveControls(settings, localStorage); } catch { /* Keep session settings. */ }
   updateControlHints();

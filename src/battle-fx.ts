@@ -72,7 +72,11 @@ export function earthTint(material: ImpactMaterial): [number, number, number] {
 
 const lin = (c: number) => Math.max(0, c) ** 2.2;
 
-export const battleFxLimits = { fire: 1100, smoke: 3000, burners: 6, shakes: 8 };
+export const battleFxLimits = { fire: 1100, smoke: 3000, burners: 6, shakes: 8, holes: 320, hazePuffs: 48 };
+// Player options the renderer reads (Controls: camera shake).
+export const battleFxSettings = { shake: true };
+// Battle haze: smoke from guns and shells pools over a busy stretch of front.
+export const hazeRules = { cell: 16, decay: 70, threshold: 0.6, perShot: 0.015, rate: 0.5, holeLife: 90 };
 
 type Particle = {
   x: number; y: number; z: number; vx: number; vy: number; vz: number;
@@ -92,6 +96,8 @@ type Particle = {
 };
 type Burner = { at: V3; age: number; fire: number; smoke: number; carry: number; heavy: boolean; seed: number };
 type Shake = { at: V3; strength: number; age: number };
+type Hole = { x: number; y: number; z: number; ax: number; ay: number; az: number; bx: number; by: number; bz: number; age: number; r: number; g: number; b: number; roll: number };
+type HazeCell = { x: number; z: number; y: number; level: number; carry: number };
 // A streak drawn this frame only: a round or shell in flight.
 export type Streak = { x: number; y: number; z: number; dx: number; dy: number; dz: number; length: number; kind: "tracer" | "ball" | "snap" | "shell" };
 
@@ -111,7 +117,11 @@ export class BattleFxCore {
   readonly burners: Burner[] = [];
   private shakes: Shake[] = [];
   streaks: Streak[] = [];
-  stats = { blasts: 0, strikes: 0, ricochets: 0, wrecks: 0, peakFire: 0, peakSmoke: 0 };
+  readonly holes: Hole[] = [];
+  private nextHole = 0;
+  readonly haze = new Map<number, HazeCell>();
+  private hazeSeed = 0;
+  stats = { blasts: 0, strikes: 0, ricochets: 0, wrecks: 0, holes: 0, gunBlasts: 0, hazePuffs: 0, peakFire: 0, peakSmoke: 0 };
   constructor(
     private ground: (x: number, z: number) => number,
     readonly options: { quality: string; night: boolean; earth: [number, number, number] },
@@ -222,6 +232,7 @@ export class BattleFxCore {
     }
     this.sparks(at, this.count(L.sparks), L.ejectaSpeed * 1.4, seed, 0.9);
     this.shake(at, L.shake * Math.min(1.4, s));
+    this.feedHaze(at, L.linger / 20);
   }
 
   private sparks(at: V3, n: number, speed: number, seed: number, life = 0.6, up = 0.5, toward?: V3) {
@@ -363,6 +374,110 @@ export class BattleFxCore {
     else this.add("smoke", { ...at, size: 0.08, grow: 0.35, life: 0.9, drag: 1, wind: 0.6, frame: smokeFrames.wisp[seed & 1], r: 0.75, g: 0.74, b: 0.72, alpha: 0.28, fadeIn: 0.05 });
   }
 
+  // A field gun firing behind the lines: a fireball blown out of the muzzle,
+  // a ring of dust ripped off the ground round the gun, and a cloud of smoke
+  // that hangs over the battery and drifts off.
+  gunBlast(at: V3, dir: V3, seed: number) {
+    const r = (salt: number) => hash(seed, salt), [er, eg, eb] = this.options.earth, floor = this.ground(at.x, at.z);
+    this.stats.gunBlasts++;
+    for (let i = 0; i < this.count(7); i++) {
+      const v = 18 + r(i) * 22, side = (r(10 + i) - 0.5) * 8;
+      this.add("fire", { x: at.x + dir.x, y: at.y + dir.y, z: at.z + dir.z, vx: dir.x * v - dir.z * side, vy: dir.y * v + r(20 + i) * 4, vz: dir.z * v + dir.x * side,
+        size: 3.5, grow: 7 + r(30 + i) * 4, life: 0.2 + r(40 + i) * 0.2, drag: 6, frame: i % 2 ? flashFrames.glow : flashFrames.blast[i % flashFrames.blast.length],
+        roll: r(50 + i) * 6.28, r: 1, g: 0.8, b: 0.45, r2: 1, g2: 0.35, b2: 0.08, fadeIn: 0.001 });
+    }
+    for (let i = 0, n = this.count(16); i < n; i++) {
+      const a = (i / n) * 6.28 + r(60 + i) * 0.4, v = 12 + r(70 + i) * 9, bias = 0.6 + 0.4 * Math.max(0, Math.cos(a) * dir.x + Math.sin(a) * dir.z);
+      this.add("smoke", { x: at.x + Math.cos(a) * 1.5, y: floor + 0.6, z: at.z + Math.sin(a) * 1.5, vx: Math.cos(a) * v * bias, vy: 0.6 + r(80 + i), vz: Math.sin(a) * v * bias,
+        size: 2.2, grow: 7 + r(90 + i) * 4, life: 4.5 + r(100 + i) * 3, drag: 2, wind: 0.8, frame: smokeFrames.puff[i % 6], roll: a, spin: 0.2,
+        r: er * 1.15, g: eg * 1.15, b: eb * 1.15, alpha: 0.85, fadeIn: 0.03 });
+    }
+    for (let i = 0; i < this.count(10); i++) {
+      const v = 6 + r(110 + i) * 12;
+      this.add("smoke", { x: at.x + dir.x * 2, y: at.y + dir.y * 2, z: at.z + dir.z * 2, vx: dir.x * v, vy: dir.y * v + 2 + r(150 + i) * 1.5, vz: dir.z * v,
+        size: 4, grow: 13 + r(120 + i) * 8, life: 16 + r(130 + i) * 10, drag: 1.4, wind: 1, frame: i % 2 ? smokeFrames.dense : smokeFrames.puff[i],
+        roll: r(140 + i) * 6.28, spin: 0.05, r: 0.5, g: 0.49, b: 0.46, alpha: 0.7, fadeIn: 0.02 });
+    }
+    this.shake(at, 0.5);
+    this.feedHaze(at, 0.4);
+  }
+
+  // A machine gun or a prone rifle near the ground: the blast scours the
+  // dirt and grass just ahead of the muzzle.
+  muzzleDust(at: V3, dir: V3, seed: number, strength = 1) {
+    const ahead = 0.7, x = at.x + dir.x * ahead, z = at.z + dir.z * ahead, floor = this.ground(x, z), clearance = at.y - floor;
+    if (clearance > 1.3 || clearance < -0.3) return;
+    const k = strength * (1 - Math.max(0, clearance) / 1.3), [er, eg, eb] = this.options.earth, r = (salt: number) => hash(seed, salt);
+    for (let i = 0; i < this.count(3 * k); i++) {
+      const side = (r(i) - 0.5) * 3;
+      this.add("smoke", { x, y: floor + 0.1, z, vx: dir.x * 2.5 - dir.z * side, vy: 0.6 + r(10 + i), vz: dir.z * 2.5 + dir.x * side,
+        size: 0.3, grow: 1.3 + r(20 + i), life: 1 + r(30 + i) * 0.8, drag: 2.6, wind: 0.7, frame: smokeFrames.puff[(seed + i) % 6], roll: r(40 + i) * 6.28, spin: 0.5,
+        r: er * 1.2, g: eg * 1.2, b: eb * 1.2, alpha: 0.5 * k, fadeIn: 0.04 });
+    }
+    this.feedHaze(at, hazeRules.perShot);
+  }
+
+  // A chip and a dark hole left in a wall face (normal = out of the face).
+  hole(at: V3, normal: V3, material: ImpactMaterial, seed: number) {
+    const n = Math.hypot(normal.x, normal.y, normal.z) || 1, nx = normal.x / n, ny = normal.y / n, nz = normal.z / n;
+    // Two axes in the face: one level, one up the wall (or along it on a top).
+    let ax = -nz, ay = 0, az = nx;
+    if (Math.hypot(ax, az) < 0.1) { ax = 1; ay = 0; az = 0; }
+    const al = Math.hypot(ax, ay, az); ax /= al; az /= al;
+    const bx = ny * az - nz * ay, by = nz * ax - nx * az, bz = nx * ay - ny * ax;
+    const roll = hash(seed, 1) * 6.28, c = Math.cos(roll), s2 = Math.sin(roll);
+    const tint = this.materialTint(material), size = 0.035 + hash(seed, 2) * 0.025;
+    const hole: Hole = {
+      x: at.x + nx * 0.012, y: at.y + ny * 0.012, z: at.z + nz * 0.012,
+      ax: (ax * c + bx * s2) * size, ay: (ay * c + by * s2) * size, az: (az * c + bz * s2) * size,
+      bx: (bx * c - ax * s2) * size, by: (by * c - ay * s2) * size, bz: (bz * c - az * s2) * size,
+      age: 0, r: tint[0], g: tint[1], b: tint[2], roll,
+    };
+    this.stats.holes++;
+    if (this.holes.length < battleFxLimits.holes) this.holes.push(hole);
+    else { this.holes[this.nextHole] = hole; this.nextHole = (this.nextHole + 1) % battleFxLimits.holes; }
+  }
+  // A wall that came down takes its holes with it.
+  clearHoles(at: V3, radius: number) {
+    for (let i = this.holes.length - 1; i >= 0; i--)
+      if (Math.hypot(this.holes[i].x - at.x, this.holes[i].z - at.z) < radius) this.holes[i].age = hazeRules.holeLife;
+  }
+
+  // Firing and shelling add to the haze over a stretch of ground.
+  feedHaze(at: V3, amount: number) {
+    if (this.sparse) return;
+    const ix = Math.floor(at.x / hazeRules.cell), iz = Math.floor(at.z / hazeRules.cell), key = (ix + 512) * 1024 + iz + 512;
+    let cell = this.haze.get(key);
+    if (!cell) {
+      if (this.haze.size >= 256) return;
+      this.haze.set(key, (cell = { x: (ix + 0.5) * hazeRules.cell, z: (iz + 0.5) * hazeRules.cell, y: this.ground((ix + 0.5) * hazeRules.cell, (iz + 0.5) * hazeRules.cell), level: 0, carry: 0 }));
+    }
+    cell.level = Math.min(4, cell.level + amount);
+  }
+  private hazeLive() { let n = 0; for (const p of this.smoke) if (p.wind === 0.95 && p.age < p.life) n++; return n; }
+  private advanceHaze(dt: number) {
+    if (!this.haze.size) return;
+    const decay = Math.exp(-dt / hazeRules.decay);
+    let live = -1;
+    for (const [key, cell] of this.haze) {
+      cell.level *= decay;
+      if (cell.level < 0.05) { this.haze.delete(key); continue; }
+      if (cell.level < hazeRules.threshold) continue;
+      cell.carry += hazeRules.rate * Math.min(2, cell.level) * dt * this.density;
+      if (cell.carry < 1) continue;
+      cell.carry--;
+      if (live < 0) live = this.hazeLive();
+      if (live >= battleFxLimits.hazePuffs) continue;
+      live++;
+      const r = () => hash(key, ++this.hazeSeed);
+      const x = cell.x + (r() - 0.5) * hazeRules.cell, z = cell.z + (r() - 0.5) * hazeRules.cell, grey = 0.58 + r() * 0.1;
+      this.stats.hazePuffs++;
+      // wind 0.95 marks a haze bank for the live count.
+      this.add("smoke", { x, y: this.ground(x, z) + 1.2 + r() * 1.5, z, vy: 0.05, size: 10, grow: 14 + r() * 8, life: 26 + r() * 12, drag: 0.5, wind: 0.95,
+        frame: smokeFrames.puff[Math.floor(r() * 6)], roll: r() * 6.28, spin: (r() - 0.5) * 0.03, r: grey, g: grey * 0.97, b: grey * 0.92, alpha: 0.26 + Math.min(0.16, cell.level * 0.05), fadeIn: 0.25 });
+    }
+  }
+
   shake(at: V3, strength: number) {
     if (strength <= 0) return;
     if (this.shakes.length >= battleFxLimits.shakes) this.shakes.shift();
@@ -384,6 +499,8 @@ export class BattleFxCore {
   advance(dt: number, drift: { x: number; z: number }) {
     dt = Math.min(0.1, Math.max(0, dt));
     for (const s of this.shakes) s.age += dt;
+    for (const h of this.holes) h.age += dt;
+    this.advanceHaze(dt);
     this.shakes = this.shakes.filter(s => s.age < 2);
     for (const list of [this.fire, this.smoke])
       for (const p of list) {
@@ -458,6 +575,13 @@ export class BattleFxCore {
       }
     };
     for (const p of this.fire) put(fire, p, true);
+    for (const h of this.holes) {
+      if (h.age >= hazeRules.holeLife) continue;
+      const fade = Math.min(1, (hazeRules.holeLife - h.age) / 10);
+      // A pale chipped scar round a dark hole.
+      smoke.oriented(h.x, h.y, h.z, h.ax * 2.4, h.ay * 2.4, h.az * 2.4, h.bx * 2.4, h.by * 2.4, h.bz * 2.4, smokeFrames.puff[Math.floor(h.roll) % 6], lin(Math.min(1, h.r * 1.15)), lin(Math.min(1, h.g * 1.15)), lin(Math.min(1, h.b * 1.15)), 0.55 * fade);
+      smoke.oriented(h.x, h.y, h.z, h.ax, h.ay, h.az, h.bx, h.by, h.bz, smokeFrames.clod, lin(h.r * 0.18), lin(h.g * 0.18), lin(h.b * 0.18), fade);
+    }
     for (const s of this.streaks) {
       if (s.kind === "tracer") {
         // A burning tracer: a hot core inside a soft red-orange halo, and a glow at the head.
@@ -493,6 +617,9 @@ export class BattleFxCore {
   clear() {
     this.fire.length = this.smoke.length = 0;
     this.burners.length = 0;
+    this.holes.length = 0;
+    this.nextHole = 0;
+    this.haze.clear();
     this.shakes = [];
     this.streaks = [];
     this.nextFire = this.nextSmoke = 0;
@@ -503,7 +630,7 @@ export class BattleFxCore {
 export class BattleFx {
   readonly core: BattleFxCore;
   private fireQuads = new FxQuads(battleFxLimits.fire + 600);
-  private smokeQuads = new FxQuads(battleFxLimits.smoke + 300);
+  private smokeQuads = new FxQuads(battleFxLimits.smoke + 300 + battleFxLimits.holes * 2);
   private fireMesh: pc.Mesh;
   private smokeMesh: pc.Mesh;
   private materials: pc.StandardMaterial[] = [];
