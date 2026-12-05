@@ -497,9 +497,9 @@ export class Renderer implements CollisionWorld {
     // Until a match is deployed, a draw whose shader is still compiling is
     // skipped for that frame instead of stalling the page until the GPU
     // driver finishes it (KHR_parallel_shader_compile). The briefing's
-    // backdrop and the shader warm-up then never freeze the menu. Once a
-    // match starts, draws wait for their shaders again, so nothing in the
-    // battle blinks out for a frame.
+    // backdrop and the shader warm-up then never freeze the menu, and in
+    // battle a shader the warm-up missed costs a few blank frames for that
+    // one thing instead of a frozen page (see patientInBattle).
     const device = this.app.graphicsDevice as unknown as { setShader?: (shader: unknown, asyncCompile?: boolean) => void };
     const setShader = device.setShader?.bind(device);
     if (setShader) device.setShader = (shader, asyncCompile = false) => setShader(shader, asyncCompile || this.patientShaders);
@@ -527,8 +527,14 @@ export class Renderer implements CollisionWorld {
     else finish(build);
   }
   private pendingBuild?: Work;
-  // See the constructor; cleared when a match is deployed (reset).
+  // See the constructor. It stays on in battle too: a shader the warm-up did
+  // not cover (a first explosion, a burning wreck) then skips its draw for a
+  // few frames instead of freezing the page while the driver links it
+  // (up to 800 ms on an M3). The render review turns it off in battle
+  // (patientInBattle), so its frames are always whole; without
+  // KHR_parallel_shader_compile it makes no difference.
   patientShaders = true;
+  patientInBattle = true;
   private *setUpSteps(quality: Quality): Work {
     yield* this.applyLookSteps();
     yield "sky";
@@ -5273,7 +5279,7 @@ export class Renderer implements CollisionWorld {
   }
   // reset as a job that yields after each soldier it builds, for the warm-up.
   private *resetSteps(g: Game): Work {
-    this.patientShaders = false;
+    this.patientShaders = this.patientInBattle;
     this.setRain(g.rain);
     this.visualWork.clear();
     this.machineGunPreview = undefined;
@@ -5450,6 +5456,12 @@ export class Renderer implements CollisionWorld {
     const patient = this.patientShaders;
     yield* this.resetSteps(g);
     this.patientShaders = patient;
+    // Weapon and battle effects: build their sprite sheets now rather than on
+    // the first shot, and let their materials compile in the draw below.
+    this.fx();
+    yield "weapon effects";
+    this.battle();
+    yield "battle effects";
     this.scatterBudget = 60;
     try { this.draw(g, 1, 0, false); } finally { this.scatterBudget = 1.5; }
     const device = this.app.graphicsDevice;
