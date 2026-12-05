@@ -21,6 +21,9 @@ import { eyeHeightOf } from "./crouch";
 import { artilleryRules, shellDrop } from "./artillery";
 import { mortarRules } from "./mortar-stats";
 import type { Event, Game, V3 } from "./simulation";
+import { weaponDesign } from "./weapon-design";
+import { weaponProfile } from "./weapons";
+import { clipCues, clipPlan } from "./rifle-reload";
 
 export type SoundKind =
   | "pistol"
@@ -156,6 +159,8 @@ export class BattlefieldFeedback {
   private boards: Vec[] = [];
   private nextCrack = 0;
   private nextMechanism = 0;
+  // Where each soldier's clip reload had got to on the last step.
+  private reloads = new Map<number, { at: number; elapsed: number }>();
   private lastLife = -1;
   private nextWind = 0;
   private nextCreak = 0;
@@ -206,6 +211,7 @@ export class BattlefieldFeedback {
     this.shock = { tick: -1000, strength: 0 };
     this.nextCrack = 0;
     this.nextMechanism = 0;
+    this.reloads.clear();
     this.lastLife = g.localPlayer.deaths;
     this.nextWind = 60;
     this.nextCreak = 210;
@@ -354,6 +360,8 @@ export class BattlefieldFeedback {
     if (e.type === "flame") this.cue(g,"flame",e.from,.17,e.actor === g.localPlayerId,false,e.id);
     if (e.type === "weaponAction") {
       const actor = g.players.find((q) => q.id === e.actor);
+      // Clip-loaded rifles voice their own reload steps (clipReloads below).
+      if (e.action === "clip" && actor && weaponDesign(actor)?.clip) return;
       if (
         actor &&
         actor.hp > 0 &&
@@ -494,6 +502,7 @@ export class BattlefieldFeedback {
       )
       .slice(0, 8);
     const audible = new Set(nearby.map((p) => p.id));
+    this.clipReloads(g, nearby);
     for (const p of g.players) {
       const old = this.feet.get(p.id);
       const travel = old ? Math.hypot(p.x - old.x, p.z - old.z) : 0;
@@ -531,6 +540,25 @@ export class BattlefieldFeedback {
         }
       }
       this.feet.set(p.id, { x: p.x, z: p.z, stride });
+    }
+  }
+  // The steps of a clip reload within 10 m: the clip seating in the guides,
+  // the rounds stripping down, the empty clip flicked out, a Berthier packet
+  // going home, one Tankgewehr round.
+  private clipReloads(g: Game, nearby: Game["players"]) {
+    const listener = g.localPlayer;
+    for (const p of nearby) {
+      const design = p.reloadAt ? weaponDesign(p) : undefined;
+      if (!design?.clip || Math.hypot(p.x - listener.x, p.z - listener.z) > 10) { this.reloads.delete(p.id); continue; }
+      const profile = weaponProfile(p), elapsed = g.tick - (p.reloadAt - profile.reloadTicks);
+      const last = this.reloads.get(p.id), from = last?.at === p.reloadAt ? last.elapsed : elapsed - 1;
+      this.reloads.set(p.id, { at: p.reloadAt, elapsed });
+      for (const action of clipCues(clipPlan(design.clip, profile.magazine - p.ammo), profile.reloadTicks, from, elapsed)) {
+        const local = p.id === g.localPlayerId;
+        if (!local && g.tick < this.nextMechanism) continue;
+        this.cue(g, "clip", { x: p.x, y: p.y + 1.3, z: p.z }, local ? 0.17 : 0.08, local, true, g.tick + p.id, undefined, { weaponId: p.weaponId, action });
+        this.nextMechanism = g.tick + 4;
+      }
     }
   }
   // Each distant burst on the horizon is heard when its sound would arrive.
@@ -652,7 +680,7 @@ export class BattlefieldFeedback {
   private followed(g: Game, id: number) {
     const shell = g.artillery.shells.find((s) => s.id === id);
     if (!shell || shell.boundary || !this.planned(g)) return false;
-    return !!shell.ambient || shell.gas !== undefined || g.artillery.missions.some((m) => m.id === shell.mission);
+    return !!shell.ambient || !!shell.barrage || shell.gas !== undefined || g.artillery.missions.some((m) => m.id === shell.mission);
   }
   // A shell or bomb on its way in, heard if its path comes close enough.
   private incoming(g: Game, shell: ShellSound, path: PathPoint[], seed: number, volume = 1) {

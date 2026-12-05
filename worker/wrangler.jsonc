@@ -4,7 +4,13 @@
   "main": "./coop.ts",
   "compatibility_date": "2026-11-30",
   "durable_objects": {
-    "bindings": [{ "name": "COOP_ROOMS", "class_name": "FortVauxRoom" }]
+    "bindings": [
+      { "name": "COOP_ROOMS", "class_name": "FortVauxRoom" },
+      { "name": "TRAINING_BOARD", "class_name": "TrainingBoard" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FortVauxRoom"] }]
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["FortVauxRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["TrainingBoard"] }
+  ]
 }

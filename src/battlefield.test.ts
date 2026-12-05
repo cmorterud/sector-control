@@ -14,6 +14,7 @@ import { artilleryExplosionProfile } from "./destruction";
 import { verdunMap } from "./verdun-map";
 import { groundHeight } from "./map";
 import { distantFlashes } from "./backdrop";
+import { weaponProfile } from "./weapons";
 function scene(trench = true) {
   const g = new Game(
     new TestCollision(trench ? trenchMap : { ...industrialMap, boxes: [] }),
@@ -185,6 +186,7 @@ describe("battlefield presentation", () => {
   });
   it("plays service reports and local bolt/clip mechanics without distant mechanism chatter or speech", () => {
     const { g, p, feedback, cues } = scene();
+    p.weaponId = undefined;
     feedback.event(
       g,
       event({
@@ -211,6 +213,26 @@ describe("battlefield presentation", () => {
     expect(cues.every((c) => c.local)).toBe(true);
     expect(cues[1].delay).toBeGreaterThan(0.2);
     expect(feedback.stats.callouts).toBe(0);
+  });
+  it.each([
+    ["SMLE Mk III", 0, ["seat", "strip", "seat", "strip", "clipEject"]],
+    ["SMLE Mk III", 6, ["seat", "strip", "clipEject"]],
+    ["Gewehr 98", 0, ["seat", "strip", "clipEject"]],
+    ["Berthier Mle 1916", 0, ["enbloc"]],
+  ] as const)("voices each step of a %s clip reload from %i rounds instead of the one shared clip click", (weaponId, ammo, expected) => {
+    const { g, p, feedback, cues } = scene();
+    Object.assign(p, { weapon: "serviceRifle", weaponId, ammo, reserve: 40 });
+    const ticks = weaponProfile(p).reloadTicks;
+    p.reloadAt = g.tick + ticks;
+    for (let i = 0; i < ticks; i++) {
+      // The simulation's own mid-reload clip event is left to these steps.
+      feedback.event(g, event({ type: "weaponAction", actor: 0, action: "clip", weaponId }));
+      feedback.step(g);
+      g.tick++;
+    }
+    const steps = cues.filter(c => c.kind === "clip");
+    expect(steps.map(c => c.action)).toEqual(expected);
+    expect(steps.every(c => c.local && c.weaponId === weaponId)).toBe(true);
   });
   it("gives a mounted gun its own heavy report and hisses when a barrel seizes", () => {
     const { g, p, feedback, cues } = scene();

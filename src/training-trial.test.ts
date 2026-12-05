@@ -44,11 +44,17 @@ describe("training time trial",()=>{
   });
   it("times only a guided course run from the first station along the camp road",()=>{
     const session=new TrainingSession();
-    const {step}=begin(session);
-    expect(session.trial).toEqual({ticks:0});
+    const {g,step}=begin(session);
+    expect(session.trial).toEqual({ticks:0,started:false,splits:[]});
     step(30);
-    expect(session.trial?.ticks).toBe(30);
-    expect(trainingHUD(session,begin(new TrainingSession()).g)).toContain("⏱");
+    // Standing still to read the welcome costs nothing.
+    expect(session.trial?.ticks).toBe(0);
+    expect(trainingHUD(session,g)).toContain("Clock starts when you move");
+    for(let n=0;n<30;n++){const c={...idle(),z:-1};g.step(c);session.observe(g,c);}
+    expect(session.trial?.started).toBe(true);
+    expect(session.trial?.ticks).toBeGreaterThan(25);
+    session.trial!.ticks=30;
+    expect(trainingHUD(session,g)).toContain("Gold pace");
     session.select(1,false,true);
     expect(session.trial?.ticks).toBe(30);
     session.select(1,true);
@@ -56,25 +62,36 @@ describe("training time trial",()=>{
     session.select(4);
     expect(session.trial).toBeUndefined();
     session.select(0);begin(session);
-    expect(session.trial).toEqual({ticks:0});
+    expect(session.trial).toEqual({ticks:0,started:false,splits:[]});
     session.practice=true;
     expect(session.trial).toBeUndefined();
     const free=new TrainingSession();free.free=true;begin(free);
     expect(free.trial).toBeUndefined();
     session.progress[3].add("thrust");session.restartCourse();
     expect(session.free).toBe(false);expect(session.progress.every(d=>!d.size)).toBe(true);
-    begin(session);expect(session.trial).toEqual({ticks:0});
+    begin(session);expect(session.trial?.ticks).toBe(0);
   });
   it("stops the clock and hands over the time when flag C is secured",()=>{
     const session=new TrainingSession();begin(session);
-    session.trial={ticks:4321};
+    session.trial={ticks:4321,started:true,splits:[100,200,300,400,500,600,700,800,900]};
     session.select(9,false,true);
     const {g,step}=begin(session);
     for(const goal of ["prepareAssault","advanceAssault","clear","capture"] as const)session.progress[9].add(goal);
     step();
     expect(session.finalePassed).toBe(true);
     expect(session.trial).toBeUndefined();
-    expect(session.trialResult).toBe(4321);
+    expect(session.trialResult).toEqual({ticks:4321,splits:[100,200,300,400,500,600,700,800,900,4321]});
     expect(g.tick).toBeGreaterThan(0);
+  });
+});
+describe("training splits",()=>{
+  it("records the course time when a timed station is passed and flags the split",()=>{
+    const session=new TrainingSession();const {step}=begin(session);
+    session.trial={ticks:900,started:true,splits:[]};
+    for(const goal of session.goals)session.progress[0].add(goal);
+    step();
+    expect(session.trial?.splits).toEqual([901]);expect(session.splitAt).toBe(0);
+    step();
+    expect(session.trial?.splits).toEqual([901]);expect(session.splitAt).toBeUndefined();
   });
 });

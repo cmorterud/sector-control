@@ -5,6 +5,8 @@ import { isMortarWeapon } from "./mortar-stats";
 import { TankView } from "./tank-render";
 import { crewTank, tankCamera } from "./tanks";
 import {handlingPath,handlingWrist} from "./handling-pose";
+import {clipBolt} from "./rifle-reload";
+import {mantleGlance, stepViewWeight, viewWeight, type ViewWeight} from "./view-weight";
 import { coopGesture, type CoopGesture } from "./coop/salute";
 import type { Snapshot } from "./coop/protocol";
 import { publicAsset } from "./public-assets";
@@ -47,6 +49,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { idleFidget, idleRules, wallBeside } from "./idle-life";
 import { mantleKind, mantlePose } from "./mantle-pose";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
@@ -105,6 +108,8 @@ import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
 import { FortDustView } from "./fort-dust-view";
 import { fortSiegeOn, siegeMarks, thumpShake } from "./fort-siege";
+import { HeatSeaView } from "./heat-sea-view";
+import { heatAndSeaOn } from "./heat-and-sea";
 import { duckboardTracks, pillboxConcrete, pillboxScars, worldTrackBoxes, ypresDressed, type TrackSegment } from "./ypres-dressing";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
@@ -127,9 +132,11 @@ import {
   runtimeMap,
   type Destructible,
   type DestructionChange,
+  type Crater,
   artilleryExplosionProfile,
   grenadeExplosionProfile,
 } from "./destruction";
+import { CraterMarkIndex, craterMarkRules, craterSoil, freshScorch, paintCraterMarks } from "./crater-marks";
 import { TerrainGeometryCache, terrainPatchKeys, type TerrainGeometry } from "./terrain-geometry";
 import { scarRubble } from "./terrain-relief";
 import { crownLevel, treeHasCrown } from "./vegetation";
@@ -258,6 +265,12 @@ type SoldierRig = {
   // Died beyond ragdoll range: the rig itself falls and lies there.
   downAtRange?: boolean;
   settled?: boolean;
+  // Idle life (src/idle-life.ts): when the soldier last stopped being at ease,
+  // the trench wall beside him (rechecked now and then) and the eased lean on it.
+  idleSince?: number;
+  wall?: { right: number; forward: number } | null;
+  wallCheckedAt?: number;
+  wallLean?: number;
   // Which of the army's faces (soldier-kit.ts) is merged into this rig's torso.
   look?: number;
   forward: number;
@@ -287,7 +300,24 @@ type FallingTree = {
 };
 type FirstPersonRig = Pick<SoldierRig,
   "arms" | "rifle" | "supportHand" | "bolt" | "magazine" | "reloadMagazine"
-> & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose };
+> & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose;
+  carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 }; weight?: ViewWeight; supportRest?: { at: pc.Vec3; rotation: pc.Quat } };
+// Where a clip reload holds the rifle in the first-person view, as offsets
+// from the hip position (metres) and angles (degrees) while the hands work.
+// Degrees the planted hands tip down from the line of sight.
+const mantleHandTilt = 30;
+const viewClipPose = { x: -.01, y: .03, z: 0, pitch: 6, yaw: -3, roll: 10 };
+// A clip's pieces in the first-person view, with the scales they were built at.
+type ClipParts = { bridge: pc.Entity; brass: pc.Entity[]; bridgeScale: pc.Vec3; brassScale: pc.Vec3[]; brassAt: pc.Vec3[] };
+const clipParts = (root: pc.Entity): ClipParts | undefined => {
+  const bridge = root.findByName("clip bridge") as pc.Entity | null;
+  const brass = root.children.filter(c => c.name === "brass cartridge") as pc.Entity[];
+  return bridge ? { bridge, brass, bridgeScale: bridge.getLocalScale().clone(),
+    brassScale: brass.map(b => b.getLocalScale().clone()), brassAt: brass.map(b => b.getLocalPosition().clone()) } : undefined;
+};
+// A clip standing in the receiver guides: its rounds point up the barrel and
+// stack downward from the bridge (local x to the rifle's down, local y forward).
+const seatedClipRotation = new pc.Quat().setFromMat4(new pc.Mat4().set([0, -1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 1]));
 
 type EmplacementMesh = { root: pc.Entity; yaw: pc.Entity; barrel: pc.Entity; slide: pc.Entity; glow?: pc.Entity; name: string };
 // The vertex stream that carries each vertex's wind sway (src/wind.ts).
@@ -444,7 +474,14 @@ export class Renderer implements CollisionWorld {
   private terrainWork = new Set<string>();
   // Each 8 m patch keeps its entity for the collider; the ground is drawn
   // in 32 m blocks (src/terrain-blocks.ts).
-  private terrainPatches = new Map<string, { entity: pc.Entity }>();
+  private terrainPatches = new Map<string, { entity: pc.Entity; data?: TerrainGeometry }>();
+  // Polish D4: spray and scorch each crater leaves (src/crater-marks.ts),
+  // painted into the patches it reaches; the newest scorch fades in the shader.
+  private craterMarks = new CraterMarkIndex();
+  private freshCraters: { crater: Crater; bornAt: number }[] = [];
+  private freshCraterUniform = new Float32Array(craterMarkRules.freshSlots * 4);
+  private freshCratersShown = false;
+  private simSeconds = 0;
   private terrainBlocks?: TerrainBlocks;
   private objectVisuals = new Map<string, pc.Entity>();
   private objectStates = new Map<string, string>();
@@ -455,6 +492,7 @@ export class Renderer implements CollisionWorld {
   private rainView?: RainView;
   private fortLamps: { pivot: pc.Entity; light: pc.LightComponent; intensity: number; seed: number }[] = [];
   private fortDust?: FortDustView;
+  private heatView?: HeatSeaView;
   // Distant soldiers drawn as instanced stand-ins.
   private distantSoldiers?: SoldierStandIns;
   // Near-camera grass, stones, brass and litter (src/ground-scatter.ts).
@@ -575,6 +613,9 @@ export class Renderer implements CollisionWorld {
     this.worldParent = this.mapRoot;
     this.batchGroup = this.mapBatch;
     if (map.terrain) yield* this.prepareSurface("mud");
+    this.craterMarks.clear();
+    this.freshCraters = [];
+    for (const crater of map.destruction?.craters ?? []) this.craterMarks.add(crater);
     for (const key of terrainPatchKeys(map)) { this.rebuildTerrainPatch(key); yield "terrain"; }
     while (this.terrainBlocks?.flush(4)) yield "terrain";
     if (map.terrain) yield* this.buildTrenchTerrain();
@@ -980,6 +1021,8 @@ export class Renderer implements CollisionWorld {
     this.fortDust?.destroy();
     this.fortDust = undefined;
     this.fortLamps = [];
+    this.heatView?.destroy();
+    this.heatView = undefined;
     this.groundScatter?.destroy();
     this.groundScatter = undefined;
     this.mapRoot.destroy();
@@ -1045,7 +1088,10 @@ export class Renderer implements CollisionWorld {
       material.update();
       return material;
     });
-    this.terrainBlocks.set(key, { positions: data.positions, normals, uvs: data.uvs, tangents, colors: data.colors, indices: data.indices });
+    const patch = this.terrainPatches.get(key);
+    if (patch) patch.data = data;
+    const colors = paintCraterMarks(data.positions, data.colors, this.craterMarks?.near(key), craterSoil(groundMaterial(this.map)), !!this.map.terrain);
+    this.terrainBlocks.set(key, { positions: data.positions, normals, uvs: data.uvs, tangents, colors, indices: data.indices });
     battlePerformance.end("terrainMesh", start);
   }
   private clearEnvironmentEffects() {
@@ -1783,6 +1829,7 @@ export class Renderer implements CollisionWorld {
         stump: hide(`stump-${fall.source.id}`),
       };
     }
+    if (change.crater) this.markCrater(change);
     if (change.crater) {
       for (const board of this.boardVisuals) {
         const enabled = intactBoard(board, this.map);
@@ -1821,6 +1868,34 @@ export class Renderer implements CollisionWorld {
       lamp.light.intensity = lamp.intensity * (1 - Math.min(0.6, shake * 0.9 * (0.5 + 0.5 * Math.sin(seconds * 41 + lamp.seed))));
     }
     (this.fortDust ??= new FortDustView(this.app, this.mapRoot, this.map)).draw(tick, eye, this.camera.right, this.camera.up);
+  }
+  // A new crater's spray reaches past the ground it cut: repaint those
+  // patches from their kept geometry (no collider work), and start its scorch.
+  private markCrater(change: DestructionChange) {
+    const crater = change.crater!;
+    const cut = new Set(change.patches);
+    // (Tests build a bare renderer without field initialisers.)
+    this.craterMarks ??= new CraterMarkIndex();
+    this.freshCraters ??= [];
+    for (const key of this.craterMarks.add(crater)) {
+      if (cut.has(key) || this.terrainWork.has(key) || !this.terrainPatches.get(key)?.data) continue;
+      this.visualWork.set(`terrain:${key}`, { kind: "terrain", run: () => {
+        const data = this.terrainPatches.get(key)?.data;
+        if (data) this.uploadTerrainPatch(key, data);
+      } });
+    }
+    this.freshCraters.push({ crater, bornAt: this.simSeconds });
+    if (this.raining) this.rainView?.addCrater(crater, this.simSeconds);
+  }
+  // The shader's fresh-scorch slots: the nearest craters under a minute old.
+  private drawFreshCraters() {
+    const now = this.simSeconds;
+    this.freshCraters = this.freshCraters.filter((f) => now - f.bornAt < craterMarkRules.freshSeconds && now >= f.bornAt);
+    if (!this.map.terrain || (!this.freshCraters.length && !this.freshCratersShown)) return;
+    const eye = this.camera.getPosition();
+    freshScorch(this.freshCraters, now, eye, this.freshCraterUniform);
+    this.surfaceMaterial("mud", "#ffffff").setParameter("freshCraters[0]", this.freshCraterUniform);
+    this.freshCratersShown = this.freshCraters.length > 0;
   }
   // Ypres duckboard tracks (polish E4) as one vertex-coloured mesh: one draw
   // for the lot, rewritten without a stretch when a shell lands on it.
@@ -3032,6 +3107,7 @@ export class Renderer implements CollisionWorld {
         chalkDiffuse.srgb = true;
         m.setParameter("chalkDiffuse", chalkDiffuse);
         m.setParameter("chalkLine", chalky ? (this.map.terrain?.bankHeight ?? 0) - 0.45 : -1e4);
+        m.setParameter("freshCraters[0]", this.freshCraterUniform);
         m.getShaderChunks().set("diffusePS", earthDiffusePS);
         m.getShaderChunks().set("glossPS", earthGlossPS);
         m.getShaderChunks().set("normalMapPS", earthNormalPS);
@@ -3165,6 +3241,7 @@ export class Renderer implements CollisionWorld {
     if (this.backdrop) this.backdrop.life.enabled = quality !== "low";
     if (this.atmosphere) this.atmosphere.root.enabled = quality !== "low";
     this.rainView?.setQuality(quality);
+    this.heatView?.setQuality(quality);
     const profile = qualityProfiles[quality], light = this.sun.light!, look = this.look;
     light.numCascades = profile.cascades;
     light.cascadeDistribution = 0.6;
@@ -4339,6 +4416,68 @@ export class Renderer implements CollisionWorld {
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
+  // A soldier at ease fidgets now and then, and a bot waiting beside a
+  // trench wall leans on it (src/idle-life.ts). Runs before the feet are
+  // planted, so the legs bend to suit the shifted body.
+  private poseIdleLife(p: Soldier, rig: SoldierRig, tick: number, dt: number, atEase: boolean) {
+    const still = atEase && rig.alive && rig.motion < .05 && !p.mantle && !p.hop && !p.fall && !p.melee && p.throwUntil <= tick
+      && p.mountedGun === undefined && tick - p.lastShotAt > 45 && p.tank === undefined;
+    if (!still || rig.idleSince === undefined) rig.idleSince = tick;
+    const idle = (tick - (rig.idleSince ?? tick)) / 30;
+    // Lean on a wall: bots only (the player's own body follows his input).
+    let leanTarget = 0;
+    if (still && idle > 1.5 && p.id !== this.localPlayerId && !p.crouched && this.map.terrain) {
+      if (rig.wallCheckedAt === undefined || tick - rig.wallCheckedAt > idleRules.wallEvery * 30) {
+        rig.wallCheckedAt = tick;
+        rig.wall = wallBeside(p.x, p.z, p.y, p.yaw, (x, z) => groundHeight(x, z, this.map));
+      }
+      if (rig.wall) leanTarget = 1;
+    }
+    rig.wallLean = (rig.wallLean ?? 0) + (leanTarget - (rig.wallLean ?? 0)) * (1 - Math.exp(-2.5 * dt));
+    const lean = rig.wallLean;
+    if (lean > .01 && rig.wall) {
+      // Tilt toward the wall and settle a little against it.
+      const { right, forward } = rig.wall, at = rig.body.getLocalPosition();
+      rig.body.setLocalPosition(at.x + right * .1 * lean, at.y - .03 * lean, at.z - forward * .1 * lean);
+      rig.body.rotateLocal(-forward * 9 * lean, 0, -right * 8 * lean);
+      rig.upper.rotateLocal(-forward * 6 * lean, 0, 0);
+    }
+    const fidget = still ? idleFidget(p.id, idle) : null;
+    if (!fidget) return;
+    const w = fidget.weight, side = fidget.side;
+    const trigger = () => rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0, -.03, .14]) as [number, number, number]));
+    switch (fidget.kind) {
+      case "weight": {
+        const at = rig.body.getLocalPosition();
+        rig.body.setLocalPosition(at.x + side * .05 * w, at.y - .015 * w, at.z);
+        rig.body.rotateLocal(0, 0, -side * 3.5 * w);
+        rig.upper.rotateLocal(0, 0, side * 2.5 * w);
+        break;
+      }
+      case "glance":
+        rig.upper.rotateLocal(-3 * w, side * 38 * w, 0);
+        break;
+      case "helmet": {
+        // The right hand leaves the rifle to straighten the helmet brim.
+        const from = trigger(), brim = new pc.Vec3(.07, .66, -.12);
+        rig.upper.rotateLocal(4 * w, 0, 0);
+        this.poseArm(rig, 1, from.lerp(from, brim, w), armLengths.upper, armLengths.forearm);
+        break;
+      }
+      case "bolt": {
+        // Rifle rolled over toward the body to look at the action; the right
+        // hand works the bolt handle.
+        const at = rig.rifle.getLocalPosition();
+        rig.rifle.setLocalPosition(at.x - .06 * w, at.y + .08 * w, at.z - .05 * w);
+        rig.rifle.rotateLocal(12 * w, 0, 28 * w);
+        rig.upper.rotateLocal(6 * w, 0, 0);
+        const bolt = rig.rifle.getLocalTransform().transformPoint(rig.bolt.getLocalPosition());
+        const from = trigger();
+        this.poseArm(rig, 1, from.lerp(from, bolt, w), armLengths.upper, armLengths.forearm);
+        break;
+      }
+    }
+  }
   // Over a parapet, sill or wall (src/mantle-pose.ts): both hands plant on
   // the edge, the rifle laid across it under the left, and the body rolls
   // over a raised knee. The sim's mantlePosition still moves the root.
@@ -4387,6 +4526,17 @@ export class Renderer implements CollisionWorld {
     const root = this.joint("first-person weapon and arms", this.camera);
     const rifle = source.rifle.clone();
     root.addChild(rifle);
+    // Charger and stripper clips stand in the guides while the thumb strips
+    // them, then the bolt flicks them out: a copy of the carried clip.
+    const clipStyle = source.design?.clip;
+    let seated: pc.Entity | undefined;
+    if (clipStyle === "charger" || clipStyle === "stripper") {
+      seated = source.reloadMagazine.clone();
+      seated.name = "seated clip";
+      rifle.addChild(seated);
+      seated.setLocalRotation(seatedClipRotation);
+      seated.setLocalScale(0, 0, 0);
+    }
     const arms = source.arms.map((arm) => {
       const shoulder = arm.shoulder.clone();
       root.addChild(shoulder);
@@ -4469,13 +4619,25 @@ export class Renderer implements CollisionWorld {
       reloadMagazine: arms[1].shoulder.findByName(source.reloadMagazine.name) as pc.Entity,
       rightHand: arms[1].elbow.findByName("hand") as pc.Entity, handPose: "grip",
     };
+    const carriedClip = clipParts(this.firstPersonRig.reloadMagazine), seatedParts = seated && clipParts(seated);
+    if (carriedClip) this.firstPersonRig.carriedClip = carriedClip;
+    if (seated && seatedParts) {
+      const feed = source.design!.feed;
+      this.firstPersonRig.seatedClip = { ...seatedParts, root: seated, at: new pc.Vec3(0, .1, feed[2] + .04) };
+    }
     root.enabled = false;
   }
   private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60, gesture?: CoopGesture) {
     const rig = this.firstPersonRig;
     if (!rig) return;
-    rig.root.enabled = firstPersonView(p, true) && !p.mantle;
+    rig.root.enabled = firstPersonView(p, true);
     if (!rig.root.enabled) { rig.pullback = 0; rig.grenade.enabled = false; return; }
+    if (p.mantle) { this.drawMantleHands(rig, p, tick); return; }
+    if (rig.supportRest) {
+      rig.supportHand.setLocalPosition(rig.supportRest.at);
+      rig.supportHand.setLocalRotation(rig.supportRest.rotation);
+      rig.supportRest = undefined;
+    }
     const source = this.soldiers[this.localPlayerId];
     const ads = sighted(p, tick, true);
     const lift = gesture?.lift ?? 0;
@@ -4494,7 +4656,11 @@ export class Renderer implements CollisionWorld {
       y: target.y + (hip.y - target.y) * sprint,
       z: target.z + (hip.z - target.z) * sprint,
     };
-    const lower = loading?.lower ?? 0;
+    // A clip reload keeps the rifle at the hip, lifted a little and canted so
+    // the open bolt and the guides face the eye, instead of dropping it below
+    // the frame where the clip work can't be seen.
+    const present = loading?.plan ? loading.lower : 0;
+    const lower = (loading?.lower ?? 0) - present;
     const melee = p.melee ? meleePose(p.melee, tick) : null;
     const throwLower = throwing?.lower ?? 0;
     const sway = (1-rig.ads)*Math.sin(source.phase)*source.motion*.008;
@@ -4506,15 +4672,25 @@ export class Renderer implements CollisionWorld {
     // Badly wounded, the rifle heaves with slow, heavy breaths (never in the sights).
     const heave=(1-rig.ads)*woundedPosture(p).weight*Math.sin(tick/30*Math.PI*2*.42)*.011;
     rig.rifle.setLocalPosition(
-      position.x + sway + lower * 0.06 + sprint * (0.07 + Math.sin(source.phase) * 0.012) - charge.ready * 0.045 + charge.side * 0.016 - lift * .12,
-      position.y + hipBob + heave - change.lower*.55 - lower * 0.12 - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
-      position.z + change.lower*.22 + sprint * 0.05 + kick * feel.push - (melee?.thrust ?? 0) * 0.18 - charge.ready * 0.04 + charge.bob * 0.008,
+      position.x + sway + lower * 0.06 + present * viewClipPose.x + sprint * (0.07 + Math.sin(source.phase) * 0.012) - charge.ready * 0.045 + charge.side * 0.016 - lift * .12,
+      position.y + hipBob + heave - change.lower*.55 - lower * 0.12 + present * viewClipPose.y - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
+      position.z + change.lower*.22 + present * viewClipPose.z + sprint * 0.05 + kick * feel.push - (melee?.thrust ?? 0) * 0.18 - charge.ready * 0.04 + charge.bob * 0.008,
     );
     rig.rifle.setLocalEulerAngles(
-      -30*change.lower + heave * 160 -24 * lower - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
-      10 * lower + charge.side + kick * feel.buzz * buzz * 0.9,
-      20*change.lower -28 * lower - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
+      -30*change.lower + heave * 160 -24 * lower + present * viewClipPose.pitch - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
+      10 * lower + present * viewClipPose.yaw + charge.side + kick * feel.buzz * buzz * 0.9,
+      20*change.lower -28 * lower + present * viewClipPose.roll - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
     );
+    // Weight: the weapon trails fast turns, carries on when a run stops, and
+    // the eye and weapon dip on landing (presentation only; gone in the sights).
+    const weight = stepViewWeight(rig.weight ??= viewWeight(), {
+      yaw: p.yaw, pitch: p.pitch, vx: p.vx, vz: p.vz, airborne: !!(p.hop || p.fall),
+      landedAt: p.landedAt, tick, ads: rig.ads,
+    }, dt);
+    const held = rig.rifle.getLocalPosition();
+    rig.rifle.setLocalPosition(held.x + weight.x, held.y + weight.y, held.z + weight.z);
+    rig.rifle.rotateLocal(weight.pitch, weight.yaw, weight.roll);
+    if (weight.eye) this.camera.translateLocal(0, weight.eye, 0);
     const eye = this.camera.getPosition();
     const muzzle = rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, 0.025, barrelEnd(p.weapon,p.weaponId)));
     const along = rig.rifle.forward;
@@ -4541,6 +4717,7 @@ export class Renderer implements CollisionWorld {
     const toggle=rig.bolt.findByName("Luger toggle front link") as pc.Entity;
     if(toggle)toggle.setLocalRotation((source.bolt.findByName("Luger toggle front link") as pc.Entity).getLocalRotation());
     rig.reloadMagazine.setLocalScale(source.reloadMagazine.getLocalScale());
+    this.showViewClips(rig, source, loading);
     rig.arms[0].shoulder.setLocalPosition(-0.22, -0.3, -0.12 + rig.pullback);
     rig.arms[1].shoulder.setLocalPosition(0.24, -0.3, -0.1 + (throwing ? 0 : rig.pullback));
     const left = rig.rifle.getLocalTransform().transformPoint(rig.supportHand.getLocalPosition());
@@ -4570,6 +4747,7 @@ export class Renderer implements CollisionWorld {
     if (rig.rightHand?.tags.has("hand-side:right")) {
       const cycling = boltMotion(p, tick), service = p.weapon === "serviceRifle";
       const wanted: HandPose = throwing?.held ? "grenade"
+        : loading?.clip ? (loading.clip.pressing ? "press" : "pinch")
         : loading ? (service && loading.progress > .46 && loading.progress < .68 ? "press" : service ? "pinch" : "grip")
         : gesture?.kind === "beckon" && lift > .35 ? "beckon"
         : cycling && !gesture ? "pinch" : gesture || sprint > .5 || change.active || p.melee ? "grip" : "trigger";
@@ -4580,6 +4758,90 @@ export class Renderer implements CollisionWorld {
     }
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
+  }
+  // Climbing out or vaulting in first person: the rifle swings down out of
+  // view and both hands come up to plant on the ledge either side of the eye,
+  // take the weight, and let go as the body goes over.
+  private drawMantleHands(rig: FirstPersonRig, p: Soldier, tick: number) {
+    const m = p.mantle!, t = mantleProgress(m, tick), up = m.to.y > m.from.y;
+    rig.grenade.enabled = false;
+    rig.pullback = 0;
+    // Out of view, not scaled away (keeps the meshes in their batches).
+    rig.rifle.setLocalPosition(0, -4, 0);
+    const reach = up ? smooth(t / .16) : smooth((t - .3) / .14);
+    const release = up ? smooth((t - .62) / .16) : smooth((t - .74) / .14);
+    const plant = reach * (1 - release);
+    const toRoot = rig.root.getWorldTransform().clone().invert();
+    const shoulders = [new pc.Vec3(-0.25, -0.58, 0.02), new pc.Vec3(0.27, -0.58, 0.02)];
+    for (let i = 0; i < 2; i++) {
+      rig.arms[i].shoulder.setLocalPosition(shoulders[i]);
+      const side = i === 0 ? -1 : 1;
+      // Palms a shoulder's width apart on the lip, just short of the edge.
+      const edge = toRoot.transformPoint(new pc.Vec3(
+        m.edge.x + Math.cos(m.yaw) * .27 * side - Math.sin(m.yaw) * .05,
+        m.edge.y + .03,
+        m.edge.z + Math.sin(m.yaw) * .27 * side + Math.cos(m.yaw) * .05,
+      ));
+      // Keep the planted palms where the eye can see them, below the shoulders so
+      // the forearms are seen from above: a body's lift can carry the eye well
+      // above the ledge, and the view cuffs hide a hand seen down its forearm.
+      edge.y = Math.max(-.17, Math.min(-.12, edge.y));
+      edge.z = Math.max(-.58, Math.min(-.46, edge.z));
+      edge.x = side * Math.min(Math.abs(edge.x), .13);
+      // Hands come up from low beside the body, and drop back there after.
+      const rest = new pc.Vec3(shoulders[i].x + side * .04, -.48, -.3);
+      const hand = rest.clone().lerp(rest, edge, plant);
+      // Pushing down, the arms lock out and the hands sink a little.
+      hand.y -= .025 * plant * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - .2) / .45)));
+      this.poseArm(rig, i, hand, armLengths.upper, armLengths.forearm);
+    }
+    // The left hand lives on the rifle's fore-end: borrow it for the left
+    // wrist, and give it back when the climb is over.
+    rig.supportRest ??= { at: rig.supportHand.getLocalPosition().clone(), rotation: rig.supportHand.getLocalRotation().clone() };
+    const wrist = rig.arms[0].elbow.getWorldTransform().transformPoint(new pc.Vec3(0, -armLengths.forearm, 0));
+    rig.supportHand.setPosition(wrist);
+    // Both hand meshes are built in the rifle's frame: hold them as if the
+    // rifle pointed where the eye does, tipped down onto the ledge.
+    const flat = rig.root.getRotation().clone().mul(new pc.Quat().setFromEulerAngles(-mantleHandTilt * plant, 0, 0));
+    rig.supportHand.setRotation(flat.clone().mul(rig.supportRest.rotation));
+    rig.rightHand?.setRotation(flat);
+    if (rig.rightHand?.tags.has("hand-side:right") && rig.handPose !== "plant") {
+      rig.handPose = "plant";
+      rig.rightHand.render!.meshInstances[0].mesh = this.modelMesh(`hand-right-view-plant`, () => gripHandGeometry("right", "view", "plant"));
+    }
+  }
+  // The first-person clips: how many rounds are on the one in the hand, and the
+  // one standing in the guides as the thumb strips it and the bolt throws it out.
+  private showViewClips(rig: FirstPersonRig, source: SoldierRig, loading: ReturnType<typeof reloadMotion>) {
+    const clip = loading?.clip, carried = rig.carriedClip, seated = rig.seatedClip;
+    if (carried) {
+      const plan = loading?.plan;
+      rig.reloadMagazine.setLocalScale(clip?.carrying ? source.reloadMagazineScale : clip ? pc.Vec3.ZERO : source.reloadMagazine.getLocalScale());
+      const rounds = clip ? clip.rounds : 5, single = plan?.loading === "single", packet = plan?.loading === "enbloc";
+      // The Berthier's packet wraps the cartridge heads; one Tankgewehr round has no clip at all.
+      carried.bridge.setLocalScale(single ? pc.Vec3.ZERO : packet ? new pc.Vec3(carried.bridgeScale.x, carried.bridgeScale.y * 3.2, carried.bridgeScale.z * 1.25) : carried.bridgeScale);
+      carried.brass.forEach((b, i) => {
+        b.setLocalScale(i < rounds ? carried.brassScale[i] : pc.Vec3.ZERO);
+        const at = carried.brassAt[i];
+        b.setLocalPosition(single ? 0 : at.x, at.y, at.z);
+      });
+    }
+    if (!seated) return;
+    const showing = !!clip && (!!clip.seated || clip.flick !== null);
+    if (!showing) { seated.root.setLocalScale(0, 0, 0); return; }
+    seated.root.setLocalScale(source.reloadMagazineScale);
+    const strip = clip!.seated?.strip ?? 1, f = clip!.flick ?? 0;
+    // Thrown up and out to the right, tumbling, by the bolt going forward.
+    seated.root.setLocalPosition(seated.at.x + .16 * f, seated.at.y + .2 * f - .16 * f * f, seated.at.z - .03 * f);
+    seated.root.setLocalRotation(seatedClipRotation);
+    if (f) seated.root.rotateLocal(0, 0, -400 * f);
+    seated.bridge.setLocalScale(seated.bridgeScale);
+    // Stripped rounds slide down into the magazine (the clip's local +x) and are gone.
+    seated.brass.forEach((b, i) => {
+      const at = seated.brassAt[i];
+      b.setLocalPosition(at.x + .06 * strip, at.y, at.z);
+      b.setLocalScale(strip < .97 ? seated.brassScale[i] : pc.Vec3.ZERO);
+    });
   }
   // Moves the dark patches onto the soldier's wounds when they change.
   private showWounds(p: Soldier, rig: SoldierRig) {
@@ -4918,7 +5180,15 @@ export class Renderer implements CollisionWorld {
       const bolt = rig.rifle
         .getLocalTransform()
         .transformPoint(new pc.Vec3(0.1, 0.08, 0.22));
-      const keys = service
+      const anchor = {trigger, bolt, belt, feed: well};
+      const keys = loading.plan
+        ? loading.plan.keys.map(k => ({
+            t: k.t, contact: k.contact,
+            p: k.offset && (k.at === "feed" || k.at === "bolt")
+              ? rig.rifle.getLocalTransform().transformPoint((k.at === "feed" ? feed! : new pc.Vec3(0.1, 0.08, 0.22)).clone().add(new pc.Vec3(...k.offset)))
+              : k.offset ? anchor[k.at].clone().add(new pc.Vec3(...k.offset)) : anchor[k.at],
+          }))
+        : service
         ? [
             { t: 0, p: trigger },
             { t: 0.14, p: bolt, contact:true },
@@ -4947,12 +5217,13 @@ export class Renderer implements CollisionWorld {
     }
     const cycling = boltMotion(p, tick);
     const ease = (v: number) => smooth(clamp01(v));
-    const boltLift =
+    const clipBoltPose = loading?.plan ? clipBolt(loading.plan, loading.progress) : null;
+    const boltLift = clipBoltPose ? clipBoltPose.lift :
       loading && p.weapon === "serviceRifle"
         ? ease(loading.progress / 0.12) *
           (1 - ease((loading.progress - 0.78) / 0.16))
         : (cycling?.lift ?? 0);
-    const boltPull =
+    const boltPull = clipBoltPose ? clipBoltPose.pull :
       loading && p.weapon === "serviceRifle"
         ? ease((loading.progress - 0.1) / 0.12) *
           (1 - ease((loading.progress - 0.73) / 0.15))
@@ -5139,6 +5410,7 @@ export class Renderer implements CollisionWorld {
       const hand = trigger.lerp(trigger, raised, lift);
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
     }
+    this.poseIdleLife(p, rig, tick, dt, !ready && !reloading && !loading && !cycling && !gesture && !raisedBy && !change.active && !wounded?.weight);
     this.plantFeet(p,rig,dt,tick,distance>=2);
     this.attachSupportArm(rig);
     if (raisedBy > 0.01) this.poseArm(rig, 0, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -0.62, -0.02)), supportUpperLength, supportForearmLength);
@@ -6113,6 +6385,8 @@ export class Renderer implements CollisionWorld {
     // crater's simulation, so it does neither; after that, terrain rebuilds and
     // visual work (mesh uploads, casualty setup) take turns.
     this.setWindUniforms((g.tick + alpha) / 30);
+    this.simSeconds = (g.tick + alpha) / 30;
+    this.drawFreshCraters();
     const impact = this.worldChanged;
     this.worldChanged = false;
     const terrainStart = battlePerformance.begin();
@@ -6365,6 +6639,9 @@ export class Renderer implements CollisionWorld {
       this.camera.setPosition(eye.x, eye.y, eye.z);
       this.camera.lookAt(target.x, target.y, target.z);
     }
+    // Climbing out, the eye glances down at the ledge the hands go to, then
+    // comes back up as the body goes over (no aim is possible mid-climb).
+    if (firstPerson && p.mantle && p.hp > 0 && !this.reviewCamera) this.camera.rotateLocal(-mantleGlance(p.mantle, g.tick - 1 + alpha), 0, 0);
     // Recoil is authoritative in weaponAim. Cosmetic blast angles cannot move
     // the first-person sight away from the direction used by the simulation.
     if (!overview && !firstPerson && !deathView) this.camera.rotateLocal(0, 0, this.cameraReaction.roll);
@@ -6442,6 +6719,12 @@ export class Renderer implements CollisionWorld {
       const siegeStart = battlePerformance.begin();
       this.drawFortSiege(g.tick + alpha);
       battlePerformance.end("siege", siegeStart);
+    }
+    if (heatAndSeaOn(this.map) && !overview && this.app.graphicsDevice) {
+      const heatStart = battlePerformance.begin();
+      (this.heatView ??= new HeatSeaView(this.app, this.mapRoot, this.map, this.quality))
+        .draw(this.camera.getPosition(), this.camera.right, this.camera.up, this.camera.forward, (g.tick + alpha) / 30, this.look.sky.glow);
+      battlePerformance.end("heat", heatStart);
     }
     this.drawGroundScatter(overview);
     if (g.gas.clouds.length || this.gasView) (this.gasView ??= this.createGasView()).draw(g, alpha, this.camera.getPosition(), this.quality);
