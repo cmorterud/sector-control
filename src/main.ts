@@ -2,7 +2,7 @@ import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
-import { coopSeats, roomPattern, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
+import { coopSeats, roomPattern, type Pings, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { CoopVoices } from "./coop/salute";
 import { countEvent, eventName } from "./analytics";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
@@ -19,7 +19,8 @@ import {TrainingSession,type TrainingArrival} from "./training";
 import {bindTrainingMenu,trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
 import {TrainingMarker} from "./training-markers";
 import {trainingStations} from "./training-map";
-import { prepareNavigation } from "./simulation";
+import { prepareNavigation, prepareNavigationWork } from "./simulation";
+import { runSliced, WorkCancelled } from "./sliced-work";
 import { artilleryExplosionProfile } from "./destruction";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
@@ -253,6 +254,7 @@ const autoplay = !coopMode && params.has("autoplay");
 const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
 let coopClient: CoopClient | undefined;
 let coopConnected: Presence = [false, false];
+let coopPings: Pings = [null, null];
 let coopSalutes: Snapshot["salutes"] = [-1, -1];
 let coopRallies: Snapshot["rallies"] = [null, null];
 let coopRallyTicks: Snapshot["salutes"] = [-1, -1];
@@ -624,7 +626,8 @@ function joinCoop() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
-    state: ({ state: snapshot, local, events, connected }, newRound) => {
+    state: ({ state: snapshot, local, events, connected, pings }, newRound) => {
+      coopPings = pings ?? [null, null];
       coopRallies = snapshot.rallies;
       coopRallyTicks = [coopRallies[0]?.tick ?? -1, coopRallies[1]?.tick ?? -1];
       if (newRound || !coopConnected[client.seat!]) {
@@ -787,6 +790,22 @@ function pause() {
     const expanded = !el("pause-map-picker").classList.toggle("hidden");
     selectMap.setAttribute("aria-expanded", String(expanded));
   };
+}
+// What the disabled Begin button says while the battlefield is built.
+const preparingStages: Record<string, string> = {
+  sky: "lighting the sky", quality: "lighting the sky", "ground texture": "painting the ground",
+  terrain: "shaping the ground", craters: "shelling the ground", "ground dressing": "scattering rubble",
+  "trench equipment": "dressing the trenches", "bank roots": "dressing the trenches", "ground detail": "laying duckboards",
+  fort: "raising the fort", zeppelin: "rigging the airship", boxes: "raising cover", destructibles: "raising buildings and trees",
+  coast: "filling the sea", boundary: "stringing wire", backdrop: "filling the horizon", forest: "planting woods",
+  "trench dressing": "dressing the trenches", "no man's land": "wiring no man's land", atmosphere: "laying mist",
+  night: "lighting flares", "map pieces": "raising cover", batches: "finishing",
+};
+function showPreparing(stage: string | undefined) {
+  const primary = document.getElementById("primary") as HTMLButtonElement | null;
+  if (!primary?.dataset.label) return;
+  const text = `Preparing battlefield · ${preparingStages[stage ?? ""] ?? "loading"}…`;
+  if (primary.textContent !== text) primary.textContent = text;
 }
 // Enable the briefing's Begin button once the renderer is built.
 function armPrimary() {
@@ -1611,6 +1630,8 @@ function frame(now: number) {
         game.tick - 1 + alpha, coopSalutes[other]);
       coopHud.drawRally(renderer, player, showMarkers && hearSignal ? coopRallies[other] : null, game.tick - 1 + alpha);
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
+      coopHud.connection(coopClient && game.phase === "playing" ? coopClient.connection(now) : undefined,
+        coopPings[other], coopConnected[other]);
     }
     battlePerformance.end("presentation",drawStart);
     if (now - uiTime > 50) {
@@ -1781,6 +1802,15 @@ try {
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
     },
+    // Last frame's draw calls and triangles, for draw-budget checks.
+    renderStats:()=>{const st=renderer.app.stats as unknown as {drawCalls:{total:number};frame:{triangles:number}};return {drawCalls:st.drawCalls.total,triangles:st.frame.triangles};},
+    // Hold the camera at eye, looking at target, for overviews (null releases it).
+    aerial:(eye:{x:number;y:number;z:number}|null,target?:{x:number;y:number;z:number})=>{
+      reviewManual=true;renderer.reviewCamera=eye&&target?{eye,target}:undefined;
+      advanceReview(2);
+      const weapon=renderer.app.root.findByName("first-person weapon and arms") as Entity|null;
+      for(const component of weapon?.findComponents("render")??[])component.enabled=!eye;
+    },
     // Kit collapse: knock out one wing's bearing walls of a kit building (by
     // id, or the first) with pinpoint blasts, so the rest of the wing leans
     // and falls; "step" advances that many ticks and reports what moved.
@@ -1922,7 +1952,7 @@ try {
       scores: game.scores, cover: game.map.destruction!.revision, frames: reviewFrames, paused,
       gestureHands: renderer.reviewGestureHands(),
       coopVoicesPlayed: audio?.stats.byKind.voice ?? 0,
-      rallies: coopRallies,
+      rallies: coopRallies, salutes: coopSalutes,
     },
   });
   menu(
@@ -1960,7 +1990,18 @@ try {
   // Begin stays disabled until the renderer exists.
   // (A hidden tab gets no animation frames, so it goes ahead after a second.)
   await new Promise<void>((done) => { requestAnimationFrame(() => setTimeout(done)); setTimeout(done, 1000); });
-  renderer = new Renderer(document.querySelector("#game")!, map, activeQuality());
+  // The battlefield is then built in short slices, so the briefing stays live
+  // (scrolling, map cards, settings) while it loads. Begin shows the stage.
+  // `renderer` is only set once it is whole: input handlers check for it.
+  const building = new Renderer(document.querySelector("#game")!, map, activeQuality(), { deferBuild: true });
+  const builtQuality = activeQuality();
+  await building.buildGradually({
+    onSlice: (stage) => showPreparing(stage),
+    ...(params.has("loadTrace") ? { onSlowStep: (stage, ms) => console.info(`Slow battlefield step: ${stage} ${ms.toFixed(0)} ms`) } : {}),
+  });
+  renderer = building;
+  // Graphics changed while it was building.
+  if (activeQuality() !== builtQuality) renderer.setQuality(activeQuality());
   // ?scatter=0 leaves out the near-camera ground scatter, for before/after looks and frame times.
   if (params.get("scatter") === "0") renderer.groundScatterOn = false;
   // The co-op smoke check runs two clients on a software GPU. Keep the normal
@@ -1986,28 +2027,27 @@ try {
   // the Begin click; every match on this map then copies it.
   // Then compile the match's shaders on a stand-in deployment, so the first
   // frames after Begin don't stall on them.
-  // Two idle slices rather than one, so a click on another map card can land
-  // between them; neither runs once that card's page is loading.
-  const whenIdle = (work: () => void, wait: number) =>
-    "requestIdleCallback" in window ? requestIdleCallback(work, { timeout: wait }) : setTimeout(work, wait / 4);
-  const prepare = () => {
-    if (leavingForMap) return;
-    if (!coopMode && (bots || training)) prepareNavigation(map);
-    whenIdle(warmUp, 1000);
+  // Both run in short slices, so the briefing stays live. Begin, or a click
+  // on another map card, stops them between slices; a match deployed first
+  // builds what it still needs itself.
+  const briefingOver = () => started || leavingForMap;
+  const warmUp = function* () {
+    if (!coopMode && (bots || training)) yield* prepareNavigationWork(map);
+    if (renderReview || coopSmoke) return;
+    const standIn = new Game(new TestCollision(map), true, 30, 12345, undefined,
+      { map, teamSize: training ? 4 : teamSize, humanPlayerIds: [0], ambientArtillery: false });
+    standIn.selectLoadout(standIn.players[0], chosenLoadout);
+    standIn.players[0].command.firstPerson = true;
+    yield "soldiers";
+    yield* renderer.warmShadersWork(standIn);
   };
-  const warmUp = () => {
-    if (started || renderReview || coopSmoke || leavingForMap) return;
-    try {
-      const standIn = new Game(new TestCollision(map), true, 30, 12345, undefined,
-        { map, teamSize: training ? 4 : teamSize, humanPlayerIds: [0], ambientArtillery: false });
-      standIn.selectLoadout(standIn.players[0], chosenLoadout);
-      standIn.players[0].command.firstPerson = true;
-      renderer.warmShaders(standIn);
-    } catch (error) {
-      console.warn("Shader warm-up skipped", error);
-    }
+  const runWarmUp = () => {
+    if (briefingOver()) return;
+    runSliced(warmUp(), { cancelled: briefingOver }).catch((error) => {
+      if (!(error instanceof WorkCancelled)) console.warn("Shader warm-up skipped", error);
+    });
   };
-  whenIdle(prepare, 2000);
+  "requestIdleCallback" in window ? requestIdleCallback(runWarmUp, { timeout: 2000 }) : setTimeout(runWarmUp, 500);
 } catch (error) {
   menu(
     "Unable to initialize",

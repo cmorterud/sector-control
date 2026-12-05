@@ -182,12 +182,13 @@ export function runtimeMap(source: MapDefinition): MapDefinition {
           rubble: 110,
         } as Partial<Record<Box["kind"], number>>
       )[original.kind] ?? 40;
+    const hp = Math.min(maxHp, original.startHp ?? maxHp);
     addDestructible(map.destruction!, {
       id,
       original: { ...original },
-      hp: maxHp,
+      hp,
       maxHp,
-      stage: 0,
+      stage: hp <= maxHp / 2 ? 1 : 0,
       lining,
     });
   };

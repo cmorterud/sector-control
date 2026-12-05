@@ -12,4 +12,15 @@ const params = new URLSearchParams(location.search);
 const ready = needsDesktopNotice(readInputSupport(), params)
   ? showDeviceGate(document.querySelector<HTMLElement>("#ui")!, import.meta.env.BASE_URL)
   : Promise.resolve();
-void ready.then(() => import("./main"));
+// The game's code takes a moment to start (it lays out every battlefield),
+// and the page cannot run scripts meanwhile. Show a loading card first: its
+// bar is a compositor animation, so it keeps moving while the code starts.
+// main replaces it with the briefing.
+function showLoading(ui: HTMLElement) {
+  if (ui.childElementCount) return;
+  ui.innerHTML = '<div class="boot-loading" role="status"><b>SECTOR CONTROL</b><span>Loading battlefield…</span><i aria-hidden="true"></i></div>';
+}
+void ready.then(() => {
+  showLoading(document.querySelector<HTMLElement>("#ui")!);
+  return import("./main");
+});

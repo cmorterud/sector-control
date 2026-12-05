@@ -3,6 +3,7 @@ import { frontSpawn } from "./spawn-front";
 import { advanceEmplacements, checkEmplacementSupport, damageEmplacements, dismount, emplacementCommand, emplacementView, mountedGun, operateGun, type Emplacement } from "./emplacements";
 import { damageAt, soldierHealth, type HitZone } from "./weapon-stats";
 import {rememberWound,reportDeath,type DamageDetails,type Wound,type DeathReport} from "./combat-history";
+import { recordHit, type HitRecord, type WoundMark } from "./hit-reaction";
 import { pitchedBoxRay } from "./box-geometry";
 import { NavigationEdges, type NavigationBounds } from "./navigation-edges";
 import { battlePerformance } from "./battle-performance";
@@ -127,6 +128,7 @@ import { advanceCtf, createCtf, ctfBotCommand, ctfCommand, ctfGoal, ctfGoalUnrou
 import { terrainRayCeiling } from "./terrain-ray-bounds";
 import { advanceOffensive, createOffensive, objectiveOpen, offensiveDuration, respawnTicks, teamSpawn, type OffensiveState } from "./offensive";
 import { advanceReinforcements, createReinforcements, reinforcementsLeft, takeReinforcement, type ReinforcementState } from "./reinforcements";
+import type { Work } from "./sliced-work";
 import {
   advanceTactics, audible, checkCorners, collapseEscape, createTactics, dangerCost, formUp, grenadeCommand, heard, listen,
   observeTactics, overwatchHold, reloadCallout, reportContact, squadContact, squadObjective, stackAtDoor,
@@ -270,6 +272,8 @@ export function firingPosition(g: Game, p: Soldier): Vec | undefined {
 }
 export interface Projectile extends V3 {
   origin?: V3;
+  // Set when the round strikes a soldier, for the hit's body reaction.
+  zone?: HitZone;
   weapon?: WeaponKind;
   weaponId?: string;
   damage?: number;
@@ -447,6 +451,11 @@ export interface Soldier extends Vec {
   suppression: number;
   combatReaction?: CombatReaction | null;
   combatCover?: CombatCover | null;
+  // Presentation only (src/hit-reaction.ts): the last hit that didn't kill, for
+  // the flinch, and where the soldier has been wounded, for the dark patches.
+  // Nothing in the simulation reads these.
+  lastHit?: HitRecord | null;
+  woundMarks?: WoundMark[];
   nextCombatReaction?: number;
   nextCombatCover?: number;
   duckUntil: number;
@@ -1349,6 +1358,8 @@ export class Game {
     p.suppression = 0;
     p.combatReaction = p.combatCover = null;
     p.nextCombatReaction = p.nextCombatCover = this.tick;
+    p.lastHit = null;
+    p.woundMarks = [];
     p.duckUntil = 0;
     p.nextDuck = this.tick;
     p.nextNearMiss = this.tick;
@@ -2182,7 +2193,6 @@ export class Game {
   }
   private projectileDamage(shot: Projectile, at: V3, victim: Soldier) {
     const stats = shot.weapon ? equippedStats({ weapon: shot.weapon, weaponId: shot.weaponId }) : undefined;
-    if (!stats) return shot.damage ?? 25;
     // Classify the impact on the stance-aware soldier collision volume, in the
     // target's frame so left and right distinguish arms from the torso.
     const height = (at.y - victim.y) * (victim.crouched ? crouchRules.standingTop / crouchRules.crouchingTop : 1);
@@ -2194,6 +2204,8 @@ export class Game {
       else zone = height >= 1.16 ? "chest" : "stomach";
     }
     const distance = shot.origin ? Math.hypot(at.x - shot.origin.x, at.y - shot.origin.y, at.z - shot.origin.z) : 0;
+    shot.zone = zone;
+    if (!stats) return shot.damage ?? 25;
     return damageAt(stats, zone, distance) * (shot.penetrated ? timberPassDamage : 1);
   }
   private impact(shot: Projectile, at: V3, victim?: Soldier, from = at) {
@@ -2204,6 +2216,7 @@ export class Game {
     if (hit && victim) {
       this.damage(victim, this.projectileDamage(shot, at, victim), shot.actor, shot.team,{kind:"bullet",weapon:shot.weaponId??weaponProfiles[shot.weapon??this.players[shot.actor]?.weapon??"rifle"].label,from:shot.origin??this.attackOrigin(shot.actor)??from});
       reactToThreat(this, victim, from, "hit", .95);
+      if (victim.hp > 0) recordHit(victim, this.tick, shot.zone ?? "chest", shot.origin ?? from, at);
     }
     if (!victim) {
       const change = damageVegetation(this.map, at);
@@ -2471,7 +2484,9 @@ export class Game {
       );
       const capturing = this.scoring === "domination" && this.sectors.some(s=>s.owner!==p.team && flagOccupant(this,p,s));
       hits.push({ target: p.id, damage });
+      const hpBefore = p.hp;
       this.damage(p, damage, actor, team,{kind:artillery?"artillery":"grenade",weapon:profile.label??(artillery?(profile.kind==="artillery-ambient"?"Ambient artillery":profile.kind==="artillery-boundary"?"Left the battlefield":"Artillery strike"):profile.kind==="tank-shell"?"Tank gun":"Fragmentation grenade"),from:{...at}});
+      if (p.hp > 0 && p.hp < hpBefore) recordHit(p, this.tick, "blast", at, { x: p.x, y: p.y + 1, z: p.z }, 1 - distance / profile.radius);
       if(artillery) {
         this.artilleryAudit.damagePrevented+=rawDamage-damage;
         if(p.hp<=0) { this.artilleryAudit.deaths++; if(capturing)this.artilleryAudit.captureInterruptions++; }
@@ -2783,6 +2798,24 @@ function graph(map: MapDefinition, shared = true): NavigationGraph {
 export function prepareNavigation(map:MapDefinition) {
   if (runtimeSource(map)) graph(map);
   else pristineGraph(map);
+}
+// prepareNavigation as a job that yields between walk checks, for building
+// the graph behind the briefing. It builds the same graph as pristineGraph,
+// by the same steps in the same order.
+export function* prepareNavigationWork(map: MapDefinition): Work {
+  if (runtimeSource(map)) { graph(map); return; }
+  if (pristineNavigation.has(map)) return;
+  const runtime = runtimeMap(map), revision = runtime.destruction?.revision ?? 0;
+  const start = battlePerformance.begin();
+  const { nodes, nodeKeys } = yield* navigationNodeWork(runtime);
+  const edges = yield* navigationMemo(runtime).slices(nodes, nodeKeys, runtime.navSpacing, (a, b) => {
+    battlePerformance.count("navigationChecks"); return walkSegment(a, b, runtime);
+  });
+  navigation.set(runtime, { nodes, edges, revision });
+  navigationWork.delete(runtime);
+  battlePerformance.end("navigationBuild", start);
+  // A match that started meanwhile built its own; keep that one.
+  if (!pristineNavigation.has(map)) pristineNavigation.set(map, { nodes, edges, checks: navigationMemo(runtime) });
 }
 // Weakly connected components of a navigation graph, cached per graph
 // object (a rebuilt graph is a new object).

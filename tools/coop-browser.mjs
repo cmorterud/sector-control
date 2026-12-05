@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -53,7 +53,11 @@ async function status(url, code) {
   catch { return false; }
 }
 
-async function openBrowser(port, player, url) {
+// The guest plays over a simulated home connection: each direction waits
+// 45 ms plus up to 70 ms of jitter, still in order like TCP, so packets bunch.
+const guestLag = process.env.NO_LAG ? { baseMs: 0, jitterMs: 0 } : { baseMs: 45, jitterMs: 70 };
+
+async function openBrowser(port, player, url, lag) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const target = targets.find(entry => entry.type === "page");
   assert.ok(target, `${player}'s Chrome instance has no page`);
@@ -71,10 +75,35 @@ async function openBrowser(port, player, url) {
   await client.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   // Record the real game socket so the test can sever its transport once.
   await client.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    const lag = ${JSON.stringify(lag ?? null)};
+    // In-order delivery after a jittered delay, one queue per direction. A
+    // single timer drains the queue, since separate timers can swap order.
+    const lane = () => {
+      const queue = [];
+      let timer;
+      const drain = () => {
+        timer = undefined;
+        while (queue.length && queue[0].at <= performance.now()) queue.shift().run();
+        if (queue.length) timer = setTimeout(drain, queue[0].at - performance.now());
+      };
+      return run => {
+        if (!lag) return run();
+        const at = Math.max(queue.at(-1)?.at ?? 0, performance.now() + lag.baseMs + Math.random() * lag.jitterMs);
+        queue.push({ at, run });
+        if (timer === undefined) timer = setTimeout(drain, at - performance.now());
+      };
+    };
     window.WebSocket = class extends WebSocket {
       constructor(url, protocols) {
         super(url, protocols);
-        if (new URL(url).pathname.startsWith("/coop/")) window.reviewSocket = this;
+        this.review = new URL(url).pathname.startsWith("/coop/");
+        if (this.review) window.reviewSocket = this;
+        this.outbound = lane();
+        this.inbound = lane();
+      }
+      addEventListener(type, listener, options) {
+        if (!this.review || type !== "message") return super.addEventListener(type, listener, options);
+        super.addEventListener(type, event => this.inbound(() => listener.call(this, event)), options);
       }
       send(data) {
         if (this === window.reviewSocket) {
@@ -82,7 +111,8 @@ async function openBrowser(port, player, url) {
           if (packet.type === "input") window.lastReviewInput = { sequence: packet.sequence,
             x: packet.command.x, z: packet.command.z };
         }
-        super.send(data);
+        if (!this.review) return super.send(data);
+        this.outbound(() => { if (this.readyState === WebSocket.OPEN) super.send(data); });
       }
     };
   ` });
@@ -163,7 +193,7 @@ try {
   // Opt the guest into the loopback-only automation hooks after checking the invite.
   invite.searchParams.set("coopReview", "smoke");
   invite.searchParams.set("quality", "low");
-  const second = await openBrowser(guestPort, "Guest", invite);
+  const second = await openBrowser(guestPort, "Guest", invite, guestLag);
   await second.evaluate(`(() => {
     const kit = document.querySelector("#loadout");
     kit.value = "marksman";
@@ -177,6 +207,20 @@ try {
       (await text(second, "#coop-teammate"))?.includes("Teammate") && [host, guest];
   });
   assert.equal(starting[0].players[1].loadout, "marksman");
+  // Each player sees both connections; the guest's lag shows on both screens.
+  const pings = await waitFor("both players' latency in the corner", async () => {
+    const [host, guest] = await Promise.all([text(first, "#coop-ping span"), text(second, "#coop-ping span")]);
+    const value = (line, who) => Number(line?.match(new RegExp(who + " (\\d+) ms"))?.[1]);
+    const result = { host: value(host, "You"), guestSeenByHost: value(host, "Teammate"), guest: value(guest, "You") };
+    return Object.values(result).every(Number.isFinite) && result;
+  }, 10_000);
+  assert.ok(pings.guest > 2 * guestLag.baseMs, `guest latency ${pings.guest} ms includes the simulated lag`);
+  assert.ok(pings.guestSeenByHost > 2 * guestLag.baseMs, "the host sees the guest's latency");
+  assert.ok(pings.host < pings.guest, "the host's clean connection reads lower");
+  if (process.env.COOP_SCREENSHOTS) for (const [name, browser] of [["host", first], ["guest", second]]) {
+    const { data } = await browser.send("Page.captureScreenshot", { format: "png" });
+    await writeFile(join(process.env.COOP_SCREENSHOTS, `${name}.png`), Buffer.from(data, "base64"));
+  }
   assert.equal(starting[1].players[1].loadout, "marksman");
   for (const [seat, browser] of [first, second].entries()) {
     const other = 1 - seat;
@@ -199,7 +243,16 @@ try {
     } finally {
       await key(browser, "KeyW", "keyup");
     }
-    await delay(400);
+    // The guest draws a lagged, buffered view; wait until both screens agree
+    // that this player has stopped before the other one moves.
+    let last;
+    await waitFor(`player ${seat + 1} to come to rest on both screens`, async () => {
+      const views = await Promise.all([state(first), state(second)]);
+      const at = views.map(view => view.players[seat]);
+      const settled = moved(at[0], at[1]) < .05 && last && at.every((p, i) => moved(p, last[i]) < .02);
+      last = at;
+      return settled;
+    }, 8_000);
   }
   const [beforeSalute, watchingSalute] = await Promise.all([state(first), state(second)]);
   await press(first, "KeyH");
@@ -341,6 +394,11 @@ try {
   assert.deepEqual(browserErrors, []);
   console.log("Co-op browser test passed: invite copying and fallback, joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats.");
 } catch (error) {
+  try {
+    for (const [name, client] of [["host", clients[0]], ["guest", clients[1]]]) if (client) console.error("DIAG", name, JSON.stringify(
+      await client.evaluate(`(() => { const v = window.sectorCoopReview?.(); return v && { tick: v.tick, phase: v.phase, voices: v.coopVoicesPlayed, salutes: v.salutes,
+        salute: document.querySelector("#coop-salute")?.textContent, ping: document.querySelector("#coop-ping")?.textContent }; })()`)));
+  } catch { /* diagnostics only */ }
   for (const { name, log } of processes) console.error(`${name}:\n${log}`);
   if (browserErrors.length) console.error(browserErrors.join("\n"));
   throw error;

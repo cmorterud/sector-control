@@ -181,6 +181,8 @@ async function status(head, state, description) {
     target_url: `https://github.com/${repositoryName()}/actions/runs/${process.env.GITHUB_RUN_ID}`}});
 }
 
+const publishingWorkflows = {'.github/workflows/ci.yml': 'ci', '.github/workflows/preview.yml': 'preview'};
+
 export async function resolveContext() {
   const event = await eventData(), repository = repositoryName();
   const context = {repository, pr: 0, head: '', run: 0, attempt: 0, publish: false, cleanup: false, reason: '', url: siteURL(repository, 0)};
@@ -188,7 +190,11 @@ export async function resolveContext() {
   if (runId) {
     if (!/^\d+$/.test(String(runId))) throw Error('Invalid CI run ID');
     const run = await api(`actions/runs/${runId}`);
-    if (run.path !== '.github/workflows/ci.yml' || run.head_repository?.full_name !== repository) {
+    // Production needs the full CI run. A PR preview may also come from the
+    // build-only preview workflow, so it is playable before its tests finish;
+    // the required pr-ready check still gates the merge on the full CI run.
+    const workflow = publishingWorkflows[run.path];
+    if (!workflow || run.head_repository?.full_name !== repository) {
       context.reason = 'Only this repository’s CI artifacts can be published';
     } else if (run.event === 'pull_request') {
       let candidates = run.pull_requests ?? [];
@@ -201,6 +207,8 @@ export async function resolveContext() {
         }
       }
       if (!context.pr) context.reason = 'PR is closed, from a fork, or has a newer revision';
+    } else if (workflow === 'preview') {
+      context.reason = 'Only a PR build can be published as a preview';
     } else if (['push', 'workflow_dispatch'].includes(run.event) && run.head_branch === 'main') {
       const ref = await api('git/ref/heads/main');
       if (ref.object.sha === run.head_sha) context.head = run.head_sha;
@@ -209,7 +217,7 @@ export async function resolveContext() {
     if (context.head) {
       context.run = run.id; context.attempt = run.run_attempt;
       context.publish = run.conclusion === 'success';
-      context.reason = context.publish ? '' : 'Build, tests and all rendered checks must pass';
+      context.reason = context.publish ? '' : workflow === 'preview' ? 'The preview build failed' : 'Build, tests and all rendered checks must pass';
       context.url = siteURL(repository, context.pr);
       if (context.pr && context.publish) await status(context.head, 'pending', 'Publishing and playtesting the PR preview');
     }
@@ -403,7 +411,7 @@ export async function reportPreview() {
   if (url !== process.env.PREVIEW_URL) throw Error('Unexpected preview link');
   if (!cleanup) await status(head, ready ? 'success' : 'failure', ready ? 'Playable preview passed deployed asset and browser checks' : 'Preview not ready; see publication and browser checks');
   const text = cleanup ? (ready ? 'This PR is closed; its playable preview has been removed.' : `Preview cleanup failed. [Publication log](${runURL}).`) :
-    ready ? `**[Play this PR](${url})**\n\nRevision: \`${head}\`. Tests, all map renders, deployed asset hashes and the deployed browser combat check passed.\n\n[Browser screenshots and deployment log](${runURL}). New commits update this link; closing the PR removes the preview.` :
+    ready ? `**[Play this PR](${url})**\n\nRevision: \`${head}\`. Deployed asset hashes and the deployed browser combat check passed. Tests and map renders run in CI alongside; the \`pr-ready\` check shows their result.\n\n[Browser screenshots and deployment log](${runURL}). New commits update this link; closing the PR removes the preview.` :
       `The preview is **not ready for the latest revision** (\`${head}\`). ${process.env.PREVIEW_REASON || 'Publication or deployed browser verification failed.'}\n\n[Check the publication log](${runURL}). An older version may still be visible at the preview URL.`;
   let comment;
   for (let page = 1; ; page++) {
