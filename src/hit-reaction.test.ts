@@ -51,8 +51,8 @@ test('wounded posture starts below 35 HP, favours the body wound and limps on a 
  expect(w.weight).toBeGreaterThan(.45);expect(w.weight).toBeLessThanOrEqual(1);
  expect(w.zone).toBe('chest');expect(w.side).toBe(1);expect(w.limp).toBe(-1);
  expect(woundedPosture({hp:6,woundMarks:[]}).weight).toBeGreaterThan(woundedPosture({hp:30,woundMarks:[]}).weight);
- expect(markPlacement({zone:'chest',side:1,front:true})).toMatchObject({joint:'upper',z:-.168});
- expect(markPlacement({zone:'chest',side:1,front:false}).z).toBeGreaterThan(0);
+ expect(markPlacement({zone:'chest',side:1,front:true})).toMatchObject({joint:'upper',z:-.2});
+ expect(markPlacement({zone:'chest',side:1,front:false}).z).toBeLessThan(0);expect(markPlacement({zone:'legs',side:1,front:false}).z).toBeGreaterThan(0);
  expect(markPlacement({zone:'legs',side:-1,front:true}).joint).toBe('leg');
 });
 

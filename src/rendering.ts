@@ -3784,8 +3784,10 @@ export class Renderer implements CollisionWorld {
     gasMask.setLocalScale(0, 0, 0);
     // Wounds darken the cloth: a patch per mark, moved onto the wound and shown
     // only once there is one. Each stays its own bone in the actor batch.
+    // The tunic's own colour, soaked dark: no red.
+    const darkCloth = "#" + [1, 3, 5].map(i => Math.round(parseInt(shirt.slice(i, i + 2), 16) * .5).toString(16).padStart(2, "0")).join("");
     const woundPatches = Array.from({ length: 3 }, () => {
-      const part = this.organic("wound patch", 0, .3, -.17, .11, .12, .05, "#2a221c", upper, "soft");
+      const part = this.organic("wound patch", 0, .3, -.2, .13, .14, .035, darkCloth, upper, "soft");
       part.tags.add("far-omit", "wound-patch");
       const scale = part.getLocalScale().clone();
       part.setLocalScale(0, 0, 0);

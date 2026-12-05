@@ -92,12 +92,14 @@ export function woundedPosture(p: Pick<Body, "hp" | "woundMarks">): WoundedPostu
 // Where a wound mark sits on the model: the joint it is drawn on and its
 // place in that joint's space (metres; the model's front is -z).
 export function markPlacement(mark: WoundMark): { joint: "upper" | "leg"; x: number; y: number; z: number; roll: number } {
-  const face = mark.front ? -1 : 1;
+  // A rifle round goes through: the front of the tunic shows it either way
+  // (the back is under the pack). A leg shows it on the side it came from.
+  const face = mark.zone === "legs" && !mark.front ? 1 : -1;
   switch (mark.zone) {
-    case "chest": return { joint: "upper", x: mark.side * .11, y: .34, z: face * .168, roll: mark.side * 12 };
-    case "stomach": return { joint: "upper", x: mark.side * .09, y: .08, z: face * .168, roll: -mark.side * 8 };
-    case "arms": return { joint: "upper", x: mark.side * .285, y: .36, z: face * .04, roll: 0 };
-    case "head": return { joint: "upper", x: mark.side * .1, y: .48, z: face * .17, roll: 0 };
-    case "legs": return { joint: "leg", x: 0, y: -.2, z: face * .126, roll: 0 };
+    case "chest": return { joint: "upper", x: mark.side * .1, y: .34, z: -.2, roll: mark.side * 12 };
+    case "stomach": return { joint: "upper", x: mark.side * .1, y: .2, z: -.205, roll: -mark.side * 8 };
+    case "arms": return { joint: "upper", x: mark.side * .285, y: .36, z: -.04, roll: 0 };
+    case "head": return { joint: "upper", x: mark.side * .1, y: .45, z: -.19, roll: 0 };
+    case "legs": return { joint: "leg", x: 0, y: -.2, z: face * .125, roll: 0 };
   }
 }
