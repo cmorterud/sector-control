@@ -5,7 +5,7 @@ import { keyLabel, type ControlAction, type ControlSettings } from "./controls";
 // cloud) come first and are marked `context`, so they can be drawn bold.
 export interface ControlHint { text: string; context?: boolean }
 export type HintSituation =
-  | { kind: "foot"; scoped?: boolean; antiTank?: boolean; flame?: boolean; emplacement?: "carry" | "placed" | "preview"; mortar?: boolean; gas?: boolean }
+  | { kind: "foot"; scoped?: boolean; antiTank?: boolean; flame?: boolean; emplacement?: "carry" | "placed" | "preview"; mortar?: boolean; gas?: boolean; pickup?: string }
   | { kind: "gun" }
   | { kind: "mortar" }
   | { kind: "tank" };
@@ -26,6 +26,7 @@ export function controlHints(settings: Pick<ControlSettings, "bindings">, s: Hin
     special("LMB FIRE"), special(`${key("reload")} RELOAD`), special(`${key("interact")} DISMOUNT`),
   ];
   const context: ControlHint[] = [];
+  if (s.pickup) context.push(special(`${key("interact")} TAKE ${s.pickup.toUpperCase()}`));
   if (s.gas) context.push(special(`${key("mask")} GAS MASK`));
   const kit = s.mortar ? "MORTAR" : "GUN";
   if (s.emplacement === "preview") context.push(special(`LMB SET UP ${kit}`), special(`${key("emplace")} CANCEL`));

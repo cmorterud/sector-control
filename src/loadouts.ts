@@ -89,6 +89,7 @@ export const riflemanWeapon = (faction: FactionId, kit: Kit) =>
 export function equipLoadout(p: Soldier, loadout: Loadout, kit: Kit = "service") {
   const industrial = kit === "industrial";
   p.loadout = loadout; p.pendingLoadout = loadout; p.equippedSlot = "primary";
+  p.scavenged = false; p.weaponDropped = false;
   const f = factions[p.faction ?? "british"];
   const make = (kind: WeaponKind, id: string): WeaponState => {
     const profile = weaponProfile({ weapon: kind, weaponId: id });
