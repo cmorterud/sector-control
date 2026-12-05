@@ -121,9 +121,11 @@ import {
   runtimeMap,
   type Destructible,
   type DestructionChange,
+  type Crater,
   artilleryExplosionProfile,
   grenadeExplosionProfile,
 } from "./destruction";
+import { CraterMarkIndex, craterMarkRules, craterSoil, freshScorch, paintCraterMarks } from "./crater-marks";
 import { TerrainGeometryCache, terrainPatchKeys, type TerrainGeometry } from "./terrain-geometry";
 import { scarRubble } from "./terrain-relief";
 import { treeHasCrown } from "./vegetation";
@@ -437,7 +439,14 @@ export class Renderer implements CollisionWorld {
   private terrainWork = new Set<string>();
   // Each 8 m patch keeps its entity for the collider; the ground is drawn
   // in 32 m blocks (src/terrain-blocks.ts).
-  private terrainPatches = new Map<string, { entity: pc.Entity }>();
+  private terrainPatches = new Map<string, { entity: pc.Entity; data?: TerrainGeometry }>();
+  // Polish D4: spray and scorch each crater leaves (src/crater-marks.ts),
+  // painted into the patches it reaches; the newest scorch fades in the shader.
+  private craterMarks = new CraterMarkIndex();
+  private freshCraters: { crater: Crater; bornAt: number }[] = [];
+  private freshCraterUniform = new Float32Array(craterMarkRules.freshSlots * 4);
+  private freshCratersShown = false;
+  private simSeconds = 0;
   private terrainBlocks?: TerrainBlocks;
   private objectVisuals = new Map<string, pc.Entity>();
   private objectStates = new Map<string, string>();
@@ -566,6 +575,9 @@ export class Renderer implements CollisionWorld {
     this.worldParent = this.mapRoot;
     this.batchGroup = this.mapBatch;
     if (map.terrain) yield* this.prepareSurface("mud");
+    this.craterMarks.clear();
+    this.freshCraters = [];
+    for (const crater of map.destruction?.craters ?? []) this.craterMarks.add(crater);
     for (const key of terrainPatchKeys(map)) { this.rebuildTerrainPatch(key); yield "terrain"; }
     while (this.terrainBlocks?.flush(4)) yield "terrain";
     if (map.terrain) yield* this.buildTrenchTerrain();
@@ -1030,7 +1042,10 @@ export class Renderer implements CollisionWorld {
       material.update();
       return material;
     });
-    this.terrainBlocks.set(key, { positions: data.positions, normals, uvs: data.uvs, tangents, colors: data.colors, indices: data.indices });
+    const patch = this.terrainPatches.get(key);
+    if (patch) patch.data = data;
+    const colors = paintCraterMarks(data.positions, data.colors, this.craterMarks?.near(key), craterSoil(groundMaterial(this.map)), !!this.map.terrain);
+    this.terrainBlocks.set(key, { positions: data.positions, normals, uvs: data.uvs, tangents, colors, indices: data.indices });
     battlePerformance.end("terrainMesh", start);
   }
   private clearEnvironmentEffects() {
@@ -1728,6 +1743,7 @@ export class Renderer implements CollisionWorld {
         stump: hide(`stump-${fall.source.id}`),
       };
     }
+    if (change.crater) this.markCrater(change);
     if (change.crater) {
       for (const board of this.boardVisuals) {
         const enabled = intactBoard(board, this.map);
@@ -1748,6 +1764,34 @@ export class Renderer implements CollisionWorld {
           if (decor.batched)
             this.queueWorldBatch(this.worldBatch(this.boardBatch, decor.x, decor.z));
         }
+  }
+  // A new crater's spray reaches past the ground it cut: repaint those
+  // patches from their kept geometry (no collider work), and start its scorch.
+  private markCrater(change: DestructionChange) {
+    const crater = change.crater!;
+    const cut = new Set(change.patches);
+    // (Tests build a bare renderer without field initialisers.)
+    this.craterMarks ??= new CraterMarkIndex();
+    this.freshCraters ??= [];
+    for (const key of this.craterMarks.add(crater)) {
+      if (cut.has(key) || this.terrainWork.has(key) || !this.terrainPatches.get(key)?.data) continue;
+      this.visualWork.set(`terrain:${key}`, { kind: "terrain", run: () => {
+        const data = this.terrainPatches.get(key)?.data;
+        if (data) this.uploadTerrainPatch(key, data);
+      } });
+    }
+    this.freshCraters.push({ crater, bornAt: this.simSeconds });
+    if (this.raining) this.rainView?.addCrater(crater, this.simSeconds);
+  }
+  // The shader's fresh-scorch slots: the nearest craters under a minute old.
+  private drawFreshCraters() {
+    const now = this.simSeconds;
+    this.freshCraters = this.freshCraters.filter((f) => now - f.bornAt < craterMarkRules.freshSeconds && now >= f.bornAt);
+    if (!this.map.terrain || (!this.freshCraters.length && !this.freshCratersShown)) return;
+    const eye = this.camera.getPosition();
+    freshScorch(this.freshCraters, now, eye, this.freshCraterUniform);
+    this.surfaceMaterial("mud", "#ffffff").setParameter("freshCraters[0]", this.freshCraterUniform);
+    this.freshCratersShown = this.freshCraters.length > 0;
   }
   private worldBatch(base: number, x: number, z: number) {
     return this.sceneryBatches?.group(base, x, z) ?? base;
@@ -2919,6 +2963,7 @@ export class Renderer implements CollisionWorld {
         chalkDiffuse.srgb = true;
         m.setParameter("chalkDiffuse", chalkDiffuse);
         m.setParameter("chalkLine", chalky ? (this.map.terrain?.bankHeight ?? 0) - 0.45 : -1e4);
+        m.setParameter("freshCraters[0]", this.freshCraterUniform);
         m.getShaderChunks().set("diffusePS", earthDiffusePS);
         m.getShaderChunks().set("glossPS", earthGlossPS);
         m.getShaderChunks().set("normalMapPS", earthNormalPS);
@@ -5966,6 +6011,8 @@ export class Renderer implements CollisionWorld {
     // crater's simulation, so it does neither; after that, terrain rebuilds and
     // visual work (mesh uploads, casualty setup) take turns.
     this.setWindUniforms((g.tick + alpha) / 30);
+    this.simSeconds = (g.tick + alpha) / 30;
+    this.drawFreshCraters();
     const impact = this.worldChanged;
     this.worldChanged = false;
     const terrainStart = battlePerformance.begin();

@@ -70,6 +70,16 @@ export function rainPonds(map: MapDefinition): RainPond[] {
 }
 export const pondLevel = (pond: RainPond, flood: number) => pond.low + (pond.high - pond.low) * flood;
 
+// Polish D4: a crater blown during the match takes on water while it rains.
+// It starts dry and fills over `freshFillSeconds` toward the level an old
+// shell hole has at the current flood. Drawn only (src/rain-view.ts): the
+// simulation's wading still follows the authored holes.
+export const freshPondRules = { fillSeconds: 150, cap: 24, minRadius: 1.2 };
+export function freshPondLevel(pond: Pick<RainPond, "low" | "high">, age: number, flood: number) {
+  const t = Math.max(0, Math.min(1, age / freshPondRules.fillSeconds));
+  return pond.low + (pond.high - pond.low) * flood * t * (2 - t);
+}
+
 // Trench floors and communication routes as rectangles of floor that flood.
 export type FloodStrip = { x0: number; x1: number; z0: number; z1: number };
 const stripCache = new WeakMap<object, FloodStrip[]>();
