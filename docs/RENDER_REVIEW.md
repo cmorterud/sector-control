@@ -33,7 +33,7 @@ npx vite build --base /sector-control/
 node tools/map-previews.mjs dist public/previews
 ```
 
-Each map opens at `quality=high` with the fixed opening seed, runs a short battle and is captured in third person with the HUD hidden, at 1280×720 downscaled to a 640×360 JPEG. Name maps after the output folder to render only those, for example `node tools/map-previews.mjs dist public/previews verdun village`. The per-map camera and timing live in `previewShots` at the top of the script. It runs under SwiftShader, which is slow (about a minute a map); `CHROME_PATH` can point at a Chrome with a GPU.
+Each map opens at `quality=high` with the fixed opening seed, runs a short battle and is captured in third person with the HUD hidden, at 1280×720 downscaled to a 640×360 JPEG. Name maps after the output folder to render only those, for example `node tools/map-previews.mjs dist public/previews verdun village`. The per-map camera and timing live in `previewShots` in `tools/map-preview-shots.mjs`. `npm run previews` renders them all into `public/previews/`, and the **README media** workflow re-renders them alongside the README GIFs (untick **Also re-render the map picker's card pictures** to skip them). It runs under SwiftShader, which is slow (about a minute a map); `CHROME_PATH` can point at a Chrome with a GPU.
 
 ## README media
 
@@ -49,7 +49,7 @@ npm run media -- --gpu                # use this machine's GPU instead of SwiftS
 
 Under SwiftShader a 640×360 frame takes about three seconds, so a piece takes three to five minutes. Keep cameras still where you can: a GIF stores only the pixels that change, so a moving camera costs two to three times the bytes. The script warns when a GIF passes its budget (3.5 MB by default).
 
-**README media** in Actions runs the same script, one job per set piece, on demand (name pieces to render only those) and whenever a release is published. It commits changed files to a `readme-media/<run>` branch and opens a pull request. Creating that pull request needs **Settings › Actions › General › Allow GitHub Actions to create and approve pull requests**; without it the run pushes the branch and links it in its summary. Pull requests opened by the workflow's token don't start the CI workflow, so close and reopen one, or push to it, if checks are wanted.
+**README media** in Actions runs the same script, one job per set piece (plus one per map picker card), on demand (name pieces to render only those) and whenever a release is published. It commits changed files to a `readme-media/<run>` branch and opens a pull request. Creating that pull request needs **Settings › Actions › General › Allow GitHub Actions to create and approve pull requests**; without it the run pushes the branch and links it in its summary. Pull requests opened by the workflow's token don't start the CI workflow, so close and reopen one, or push to it, if checks are wanted.
 
 ## Nightly and on-demand audits
 
