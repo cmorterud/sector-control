@@ -87,6 +87,7 @@ import { casualtyNote, casualtyReturn, deployNotice, operationOrderHead, orderHe
 import { rainChoice, rainIntensity, rainStorageKey, supportsRain } from "./weather";
 import { crewTank, supportsTanks, takeCommand, tankRules, toWorld } from "./tanks";
 import { TankHitFeedback } from "./tank-hit-feedback";
+import { FrameProfile } from "./frame-profile";
 import { tankBrief, tankChoice, tankNotice, tankPanel, tankPrompt, tankStorageKey } from "./tank-hud";
 const root = document.querySelector<HTMLDivElement>("#ui")!;
 root.innerHTML = `<div id="hud"><header><div class="brand">SC <span>SECTOR CONTROL</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
@@ -1981,6 +1982,15 @@ try {
   // input, network and HUD frame loop, with GPU submission covered by render review.
   if (coopSmoke) renderer.app.autoRender = false;
   // ?standIns=0 draws every soldier in full; ?standIns=<metres> moves the switch.
+  // ?profile: per-frame GPU and draw statistics for `npm run profile`.
+  if (params.has("profile")) {
+    const profile = new FrameProfile(renderer.app, () => (started ? game.tick : 0));
+    Object.assign(window, { sectorProfile: {
+      start: () => profile.start(), mark: (label: string) => profile.mark(label), stop: () => profile.stop(), info: () => profile.info(),
+      started: () => started && game.tick > 0, perf: () => battlePerformance.summary(),
+      scene: () => ({ soldiers: game.players.length, alive: game.players.filter((p) => p.hp > 0).length, tanks: game.tanks.list.length, drawables: renderer!.drawables().total }),
+    } });
+  }
   if (params.has("standIns")) renderer.standInDistance = Number(params.get("standIns")) > 0 ? Number(params.get("standIns")) : Infinity;
   let renderStart: number | undefined;
   renderer.app.on("prerender", () => { renderStart = started && !paused ? battlePerformance.begin() : undefined; });

@@ -1,0 +1,68 @@
+// ?profile: a per-frame recorder for `npm run profile` (tools/profile.mjs).
+// It reads PlayCanvas's own frame statistics (draw calls, triangles, shadow
+// and cull time, shader compiles, GPU memory) and the GPU frame time from
+// timer queries when the browser offers EXT_disjoint_timer_query_webgl2.
+// The profile build (SECTOR_PROFILE_BUILD=1) links PlayCanvas's profiler
+// build, which fills the detailed counters; a normal build leaves them 0.
+// Normal play never installs this.
+import type * as pc from "playcanvas";
+
+// One row per animation frame. The PlayCanvas counters describe the frame
+// drawn just before this callback; the GPU time lags a few frames behind.
+export const frameColumns = [
+  "t", "intervalMs", "tick", "gpuMs", "drawCalls", "forwardDraws", "shadowDraws", "skinnedDraws", "culled",
+  "triangles", "shaderSwitches", "materialSwitches", "cameras", "shadowMapMs", "cullMs", "sortMs", "skinMs",
+  "forwardMs", "updateMs", "renderMs", "shadersLinked", "shaderCompileMs", "vramMB", "heapMB",
+] as const;
+
+type Device = pc.GraphicsDevice & { gpuProfiler?: { enabled: boolean; frameTime?: number }; extDisjointTimerQuery?: unknown; gl?: WebGL2RenderingContext };
+type Stats = {
+  frame: Record<string, number>;
+  drawCalls: Record<string, number>;
+  shaders: { linked: number; compileTime: number };
+  vram: { tex: number; vb: number; ib: number; ub: number; sb: number };
+};
+
+export class FrameProfile {
+  private rows: number[][] = [];
+  private recording = false;
+  private marks: { t: number; label: string }[] = [];
+  constructor(private app: pc.AppBase, private tick: () => number) {
+    const device = app.graphicsDevice as Device;
+    if (device.gpuProfiler) device.gpuProfiler.enabled = true;
+    app.on("frameupdate", (ms: number) => { if (this.recording) this.sample(ms); });
+  }
+  private sample(ms: number) {
+    const stats = this.app.stats as unknown as Stats, f = stats.frame, d = stats.drawCalls, v = stats.vram;
+    const device = this.app.graphicsDevice as Device;
+    const heap = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0;
+    this.rows.push([
+      performance.now(), ms, this.tick(), device.gpuProfiler?.frameTime ?? -1,
+      d.total ?? 0, d.forward ?? 0, d.shadow ?? 0, d.skinned ?? 0, d.culled ?? 0,
+      f.primitives ?? 0, f.shaders ?? 0, f.materials ?? 0, f.cameras ?? 0,
+      f.shadowMapTime ?? 0, f.cullTime ?? 0, f.sortTime ?? 0, f.skinTime ?? 0, f.forwardTime ?? 0,
+      f.updateTime ?? 0, f.renderTime ?? 0,
+      stats.shaders.linked, stats.shaders.compileTime, (v.tex + v.vb + v.ib + v.ub + v.sb) / 1048576, heap / 1048576,
+    ]);
+  }
+  start() { this.rows = []; this.marks = []; this.recording = true; }
+  mark(label: string) { this.marks.push({ t: performance.now(), label }); }
+  stop() {
+    this.recording = false;
+    return { columns: frameColumns, rows: this.rows, marks: this.marks };
+  }
+  info() {
+    const device = this.app.graphicsDevice as Device, gl = device.gl;
+    const debug = gl?.getExtension("WEBGL_debug_renderer_info");
+    return {
+      vendor: debug ? gl!.getParameter(debug.UNMASKED_VENDOR_WEBGL) : gl?.getParameter(gl.VENDOR),
+      renderer: debug ? gl!.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl?.getParameter(gl.RENDERER),
+      version: gl?.getParameter(gl.VERSION),
+      gpuTimerQueries: !!device.extDisjointTimerQuery,
+      parallelShaderCompile: !!gl?.getExtension("KHR_parallel_shader_compile"),
+      canvas: [device.width, device.height],
+      devicePixelRatio: window.devicePixelRatio,
+      maxPixelRatio: device.maxPixelRatio,
+    };
+  }
+}
