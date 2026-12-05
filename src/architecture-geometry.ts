@@ -18,7 +18,12 @@ export const architecturePalette = (id:string) => ({
   cottage:{wall:"#d1c8b1",trim:"#a89a83",wood:"#687264",roof:"#8a6e59",roofSurface:"tiles"},
   townhouse:{wall:"#cbb596",trim:"#a3927a",wood:"#4f4538",roof:"#6a7272",roofSurface:"slate"},
   tenement:{wall:"#d2c9b2",trim:"#ad9f88",wood:"#4a514c",roof:"#5f6a6c",roofSurface:"slate"},
-} as Record<string,{wall:string;trim:string;wood:string;roof:string;roofSurface:"slate"|"tiles"}>)[id] ??
+  // Vermandois (St Quentin) villages: red brick on a chalk-block plinth, or
+  // limewashed chalk and cob, under pantiles. Dressings are white chalk stone.
+  "picardy-brick":{wall:"#a58e84",trim:"#d3cdbb",wood:"#4f4335",roof:"#8d5f4a",roofSurface:"tiles",wallSurface:"brick"},
+  "picardy-brick-dark":{wall:"#8f7a72",trim:"#c9c2ae",wood:"#4a3f33",roof:"#7e5747",roofSurface:"tiles",wallSurface:"brick"},
+  "picardy-chalk":{wall:"#d8d2c1",trim:"#c4bba5",wood:"#5a4e3d",roof:"#8a6550",roofSurface:"tiles"},
+} as Record<string,{wall:string;trim:string;wood:string;roof:string;roofSurface:"slate"|"tiles";wallSurface?:"brick"}>)[id] ??
   {wall:"#cdc4ae",trim:"#aa9b83",wood:"#625b45",roof:"#807363",roofSurface:"tiles" as const};
 // Rendered floorboards stand this far above the walkable surface.
 export const floorboardLift=.006;
@@ -74,6 +79,7 @@ export function architecturePieces(b:Box,stage:number):ArchitecturePiece[] {
     const planks=b.kind==="wood"&&a.exterior!==undefined&&!slate;
     if(slate)add("slate mansard slope",0,h/2,0,w,h,d,p.roof,p.roofSurface);
     else if(planks)add("weathered plank wall",0,h/2,0,w,h,d,p.wood,"wood");
+    else if(p.wallSurface==="brick")add("brick wall panel",0,h/2,0,w,h,d,p.wall,"brick");
     else add("limewashed masonry panel",0,h/2,0,w,h,d,p.wall,"limewash");
     pieces[pieces.length-1].topSlope=a.gableSlope;
     for(const side of [-1,1]) {

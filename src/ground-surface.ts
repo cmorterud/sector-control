@@ -161,6 +161,20 @@ export function groundField(map: MapDefinition, x: number, z: number) {
     wear:indoors?Math.max(.8,wear):Math.max(wear,gravel*.8,yard.paving*.9), litter, gravel,garden };
 }
 
+// Chalk downland (Spring Offensive, St Quentin): the topsoil is thin, so
+// wherever the ground has been dug, shelled or trodden the chalk shows through
+// in white patches, brightest in spoil thrown up beside the trenches and the
+// rims of shell holes. 0 everywhere on other maps.
+export const chalkCountry = (map: Pick<MapDefinition, "id">) => map.id === "spring-offensive";
+export function chalkField(map: MapDefinition, x: number, z: number) {
+  if (!chalkCountry(map)) return 0;
+  const churn = map.noMansLand ? fieldChurn(map, x, z) : 0;
+  const patches = smooth(0.38, 0.72, lookNoise(x * 0.23 + 9, z * 0.23 - 4)) * 0.75 + smooth(0.6, 0.85, lookNoise(x * 0.9 - 3, z * 0.9 + 21)) * 0.25;
+  // A faint scatter of chalk lumps survives in the grass on the rear ground.
+  const rear = smooth(0.7, 0.9, lookNoise(x * 0.6 + 40, z * 0.6 - 12)) * 0.18;
+  return clamp(Math.max(churn * patches * 0.95, rear));
+}
+
 // One map-sized atlas: two rotated/incommensurate mud samples and a warped,
 // nonperiodic blend. No repeating 3 m diffuse tile or per-frame texture updates.
 export function groundSurfacePixels(map: MapDefinition, size = 1024) {
@@ -173,7 +187,7 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
   const spacing = 0.5,
     columns = Math.ceil(map.width / spacing) + 1,
     rows = Math.ceil(map.depth / spacing) + 1;
-  const channels=map.id==="village"?7:5,fields = new Float32Array(columns * rows * channels);
+  const chalky=chalkCountry(map),channels=chalky?8:map.id==="village"?7:5,fields = new Float32Array(columns * rows * channels);
   for (let row = 0; row < rows; row++)
     for (let col = 0; col < columns; col++) {
       const f = groundField(
@@ -182,7 +196,8 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
         -map.depth / 2 + row * spacing,
       );
       const values=[f.wet,f.dry,f.grass,f.wear,f.litter];
-      if(channels===7)values.push(f.gravel,f.garden);
+      if(channels>=7)values.push(f.gravel,f.garden);
+      if(channels===8)values.push(chalkField(map,-map.width / 2 + col * spacing,-map.depth / 2 + row * spacing));
       fields.set(values, (row * columns + col) * channels);
     }
   const sample = (x: number, y: number) => {
@@ -225,7 +240,7 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
         dry = channel(1),
         grass = channel(2),
         wear = channel(3),
-        litter = channel(4),gravel=channel(5),garden=channel(6);
+        litter = channel(4),gravel=channel(5),garden=channel(6),chalk=channel(7);
       const warp = (wet - dry) * 0.8;
       const a = sample(
         (x * 0.857 - z * 0.515) / 4.7 + warp,
@@ -267,6 +282,13 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
         const soil=[.43+furrow+grit*.06,.38+furrow+grit*.05,.27+grit*.04];
         for(let c=0;c<3;c++)diffuse[i+c]=diffuse[i+c]*(1-garden*.78)+soil[c]*255*garden*.78;
       }
+      if (chalk > .01) {
+        // Broken chalk: off-white lumps with grey flint and a little soil between.
+        const lump = lookNoise(x * 4.3 - 17, z * 4.3 + 5), flint = lookNoise(x * 9.1 + 3, z * 9.1 - 7) > .82 ? .45 : 1;
+        const mix = chalk * (.55 + lump * .45);
+        const white = [(.8 + lump * .1) * flint, (.79 + lump * .1) * flint, (.74 + lump * .09) * flint];
+        for (let c = 0; c < 3; c++) diffuse[i + c] = diffuse[i + c] * (1 - mix) + white[c] * 255 * mix;
+      }
       const road = villageRoad(map, x, z);
       let pavingRelief=0;
       if (road > 0) {
@@ -281,7 +303,7 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
           diffuse[i + c] = diffuse[i + c] * (1 - mix) + stone * 255 * mix;
         pavingRelief=joint?-.018:.018+Math.sin(px*Math.PI)*Math.sin(pz*Math.PI)*.025;
       }
-      const shine = (18 + wet * 112 + wear * wet * 65) * (1 - litter * .45)*(1-gravel*.65)*(1-garden*.6);
+      const shine = (18 + wet * 112 + wear * wet * 65) * (1 - litter * .45)*(1-gravel*.65)*(1-garden*.6)*(1-chalk*.5);
       gloss.set([shine, shine, shine, 255], i);
       heights[row * size + col] =
         (detail * (0.7 - wet * 0.35) + wear * (a - b) * 0.18 + garden*Math.sin(x*6.8)*.045)*(1-road)+pavingRelief*road;
