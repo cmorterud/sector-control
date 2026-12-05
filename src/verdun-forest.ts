@@ -151,6 +151,8 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
     }
   }
   // June 1916: the ground between the lines has been shelled for four months.
+  // (Shares: crowns kept in the middle 60 m and toward each line, and stripped
+  // middle trunks broken off half way; see verdunStripping.)
   // Most crowns there are gone, leaving bare trunks; a few more survive toward
   // each side's own line. Trunks keep their place and height, so cover is
   // unchanged, but stripped crowns no longer hide soldiers from bots. The roll
@@ -161,9 +163,16 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
     let h = 2166136261;
     for (const c of b.id!) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
     const roll = (h >>> 0) / 4294967296;
-    const survive = Math.abs(b.x) < 30 ? 0.25 : 0.5;
-    if (roll >= survive) b.treeStyle = "bare";
+    const middle = Math.abs(b.x) < 30;
+    const survive = middle ? verdunStripping.middle : verdunStripping.lines;
+    // In the middle a share of the stripped trunks are broken off half way.
+    if (middle && roll >= 1 - verdunStripping.snapped) {
+      b.treeStyle = "snapped";
+      b.h = Math.max(3, b.h * 0.5);
+    } else if (roll >= survive) b.treeStyle = "bare";
     else if (b.treeStyle === "pine" && roll > survive / 2) b.treeStyle = "sparse";
   }
   return parts;
 }
+// What four months of shelling leaves of the woods between the front lines.
+export const verdunStripping = { middle: 0.12, lines: 0.3, snapped: 0.3 };

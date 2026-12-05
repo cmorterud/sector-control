@@ -133,7 +133,10 @@ export function exactFieldChurn(map: MapDefinition, x: number, z: number) {
   // only behind them does much leaf litter survive under the trees.
   const woods = map.woodland ? woodlandDensity(map.woodland, x, z) : 0;
   const open = (1 - smooth(front - 10, front - 2, Math.abs(x))) * (1 - woods * 0.55) * (0.55 + lookNoise(x * 0.09 + 3, z * 0.09) * 0.3);
-  return Math.max((1 - smooth(1, 6, trench)) * 0.85, scar * 0.9, open);
+  // In the shelled woods the middle of no man's land is churned almost
+  // everywhere, not only around each mapped scar.
+  const drumfire = map.woodland ? (1 - smooth(18, 44, Math.abs(x))) * (1 - woods * 0.7) * (0.72 + lookNoise(x * 0.17 + 9, z * 0.17) * 0.25) : 0;
+  return Math.max((1 - smooth(1, 6, trench)) * 0.85, scar * 0.9, open, drumfire);
 }
 export function groundField(map: MapDefinition, x: number, z: number) {
   const c = context(map);

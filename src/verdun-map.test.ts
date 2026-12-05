@@ -28,9 +28,12 @@ test("forms dense broken woods on both sides of the relay with low undergrowth a
  // June 1916: most crowns between the front lines are shelled away, more
  // survive toward each side's line, and behind the lines the woods stand.
  const between = trees.filter(b=>Math.abs(b.x)<59), behind = trees.filter(b=>Math.abs(b.x)>=59);
- expect(between.filter(treeHasCrown).length / between.length).toBeLessThan(.35);
+ expect(between.filter(treeHasCrown).length / between.length).toBeLessThan(.2);
  expect(behind.filter(treeHasCrown).length / behind.length).toBeGreaterThan(.45);
- expect(trees.filter(treeHasCrown).length).toBeGreaterThan(80);
+ expect(trees.filter(treeHasCrown).length).toBeGreaterThan(70);
+ // In the middle of no man's land a share of the trunks are broken off short.
+ const middle = trees.filter(b=>Math.abs(b.x)<30);
+ expect(middle.filter(b=>b.treeStyle==="snapped").length / middle.length).toBeGreaterThan(.2);
  expect(new Set(trees.map(b=>b.treeStyle)).size).toBe(4);
  for(const side of [-1,1])expect(trees.filter(b=>b.z*side>28).length).toBeGreaterThan(90);
  const central = trees.filter(b=>b.id!.startsWith("verdun-wood-central"));
