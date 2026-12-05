@@ -1,0 +1,133 @@
+name: README media
+
+# Re-renders the README's GIFs (tools/readme-set-pieces.mjs) from a fresh
+# production build and opens a pull request with any that changed.
+# Run it by hand from the Actions tab (optionally naming set pieces), and it
+# runs on its own when a release is published.
+on:
+  workflow_dispatch:
+    inputs:
+      pieces:
+        description: Set pieces to render, separated by spaces (empty for all)
+        type: string
+        default: ''
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readme-media
+  cancel-in-progress: false
+
+env:
+  PAGES_BASE_PATH: /${{ github.event.repository.name }}/
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      pieces: ${{ steps.pieces.outputs.pieces }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - name: Choose set pieces
+        id: pieces
+        env:
+          REQUESTED: ${{ inputs.pieces }}
+        run: |
+          node --input-type=module -e '
+            const {setPieces}=await import("./tools/readme-set-pieces.mjs");
+            const asked=(process.env.REQUESTED??"").split(/\s+/).filter(Boolean);
+            const unknown=asked.filter(n=>!setPieces.some(p=>p.name===n));
+            if(unknown.length)throw Error("Unknown set piece: "+unknown.join(", "));
+            const names=asked.length?asked:setPieces.map(p=>p.name);
+            console.log("pieces="+JSON.stringify(names));
+          ' >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm run build -- --base "$PAGES_BASE_PATH"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: readme-media-build
+          path: dist/
+          retention-days: 1
+
+  render:
+    needs: build
+    runs-on: ubuntu-latest
+    # SwiftShader draws a 640x360 frame in a few seconds; a piece is 60-90 frames.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        piece: ${{ fromJSON(needs.build.outputs.pieces) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@v8
+        with:
+          name: readme-media-build
+          path: dist
+      - name: Install ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
+      - name: Film ${{ matrix.piece }}
+        env:
+          PIECE: ${{ matrix.piece }}
+        run: node tools/readme-media.mjs "$PIECE" --out media
+      - uses: actions/upload-artifact@v7
+        with:
+          name: readme-media-${{ matrix.piece }}
+          path: media/
+          retention-days: 14
+
+  pull-request:
+    needs: render
+    if: always() && needs.render.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: readme-media-*
+          path: rendered
+      - name: Commit changed media to a branch and open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RENDER_RESULT: ${{ needs.render.result }}
+        run: |
+          find rendered -path 'rendered/readme-media-build' -prune -o -type f \( -name '*.gif' -o -name '*.jpg' \) -print -exec cp {} docs/media/ \;
+          if git diff --quiet -- docs/media && test -z "$(git ls-files --others --exclude-standard docs/media)"; then
+            echo "The rendered media match docs/media; nothing to commit." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="readme-media/${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add docs/media
+          git commit -m "Re-render the README GIFs" -m "Rendered by $RUN_URL"
+          git push origin "$branch"
+          note=""
+          if [ "$RENDER_RESULT" != "success" ]; then note=$'\n\nSome set pieces failed to render; see the run.'; fi
+          body="Re-rendered by [the README media workflow]($RUN_URL) from \`${GITHUB_SHA::7}\`.${note}"
+          if ! gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" --title "Re-render the README GIFs" --body "$body"; then
+            # Creating pull requests needs Settings > Actions > General >
+            # "Allow GitHub Actions to create and approve pull requests".
+            printf 'Pushed [%s](%s/%s/compare/%s); open the pull request by hand.\n' "$branch" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$branch" >> "$GITHUB_STEP_SUMMARY"
+          fi

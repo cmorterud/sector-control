@@ -25,6 +25,19 @@ Free, no install, no sign-in.</p>
 - **The whole arsenal of 1916 and 1917.** Bolt-action rifles, scoped rifles, machine guns you emplace yourself, trench mortars, flamethrowers, artillery and gas shells you call from the map, and tanks you can command.
 - **Plays well on a desktop browser.** Keyboard and mouse, first or third person, with Auto, Low, Medium or High graphics.
 
+## Set pieces
+
+<table>
+  <tr>
+    <td><img src="docs/media/collapse.gif" alt="A schoolhouse wing losing its walls and coming down in dust on Village front"></td>
+    <td><img src="docs/media/flares.gif" alt="Flares going up over the wire and no man's land on the Ypres night raid"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/media/rain.gif" alt="Soldiers moving along a flooded trench in the rain at Ypres"></td>
+    <td><img src="docs/media/spring.gif" alt="A German storm squad pushing west through the morning fog on Spring Offensive"></td>
+  </tr>
+</table>
+
 ## Screenshots
 
 <table>
@@ -148,6 +161,8 @@ The private Fort Vaux co-op prototype has a separate local test setup. See [COOP
 [GitHub Actions](https://github.com/cmorterud/sector-control/actions/workflows/ci.yml) runs on pushes to `main`, pull requests, and manual dispatches. The type-checked build runs in parallel with three game-test shards. Headless Chrome jobs start as soon as that build is ready, two maps per job (Verdun alone). Each saves an intact overview, a battle overview, first-person and third-person screenshots, plus browser errors and gameplay diagnostics. Find the `render-<group>` artifacts on each run, with a `render-<map>` folder per map; screenshots are retained for 14 days. Software rendering provides visual evidence, not a hardware FPS benchmark.
 
 The render jobs verify the loadouts offered by each briefing. Industrial, no longer offered in the briefing but still built as a test arena at `?map=industrial`, also opens the built Armory and checks its displayed weapon stats against the gameplay profiles. Training exercises the emplacement controls through deployment and packing. Map and model PRs labelled `visual-comparison` get downloadable side-by-side images from the target branch and proposed merge. The separate **Battlefield audits** workflow runs nightly or on demand and saves seeded AI, map and CPU performance reports. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md) for artifacts and local commands.
+
+The README's GIFs are rendered, not recorded: the **README media** workflow (run it from the Actions tab, and it runs on each published release) films every set piece in [tools/readme-set-pieces.mjs](tools/readme-set-pieces.mjs) from a fresh build and opens a pull request with the ones that changed. Locally, `npm run build -- --base /sector-control/` then `npm run media` (or `npm run media -- collapse`) writes them to `docs/media`. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md#readme-media).
 
 A main push deploys to GitHub Pages only after tests, build and every map's browser check pass. Browser errors, missing assets, WebGL initialization failures and failure to progress through gameplay fail the rendered check. Passing same-repository PRs targeting `main` receive playable previews at `/sector-control/pr-preview/pr-<number>/`. A bot comment links the preview after its assets and a deployed browser check pass. Closing the PR removes it. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md) and [PR_PREVIEWS.md](docs/PR_PREVIEWS.md).
 
