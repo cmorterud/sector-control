@@ -30,7 +30,7 @@ import {onlineBoardHTML,trialResultHTML} from "./training-debrief";
 import {LeaderboardClient,cleanName,leaderboardPlayer,trainingCourseRevision,type BoardReply} from "./training-leaderboard";
 import { prepareNavigation, prepareNavigationWork } from "./simulation";
 import { runSliced, WorkCancelled } from "./sliced-work";
-import { artilleryExplosionProfile } from "./destruction";
+import { ambientArtilleryExplosionProfile, artilleryExplosionProfile } from "./destruction";
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
 import { equipLoadout, factionOverride, factions, factionFor, kitFor, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
@@ -1931,6 +1931,13 @@ try {
       advanceReview(2);
       const weapon=renderer.app.root.findByName("first-person weapon and arms") as Entity|null;
       for(const component of weapon?.findComponents("render")??[])component.enabled=!eye;
+    },
+    // Land a field-gun shell on the ground at x, z (polish D4: spray, fading
+    // scorch, rain filling the crater); returns the crater it cut.
+    shell:(x:number,z:number,heavy=false)=>{
+      game.explode({x,y:groundHeight(x,z,game.map)+0.1,z},-1,null,heavy?ambientArtilleryExplosionProfile:artilleryExplosionProfile);
+      advanceReview(2);
+      return game.map.destruction?.craters.at(-1)??null;
     },
     // Kit collapse: knock out one wing's bearing walls of a kit building (by
     // id, or the first) with pinpoint blasts, so the rest of the wing leans
