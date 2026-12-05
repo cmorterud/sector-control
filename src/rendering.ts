@@ -46,6 +46,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { rearFigures, rearPose, rearRules, rearVisible, type RearFigure } from "./rear-figures";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
@@ -4209,6 +4210,27 @@ export class Renderer implements CollisionWorld {
     else wrist.setFromEulerAngles(-8, 0, -18);
     hand.setLocalRotation(new pc.Quat().slerp(hand.getLocalRotation(), wrist, gesture.lift));
   }
+  // Cosmetic sentries and a ration party behind each line (src/rear-figures.ts),
+  // as stand-in instances, only far from the eye and clear of any enemy.
+  private rearPlan?: { map: string; figures: RearFigure[] };
+  private drawRearFigures(g: Game, eye: { x: number; z: number }) {
+    if (!this.distantSoldiers) return;
+    if (this.rearPlan?.map !== this.map.id) this.rearPlan = { map: this.map.id, figures: rearFigures(this.map) };
+    if (!this.rearPlan.figures.length) return;
+    const seconds = g.tick / 30;
+    for (const team of ["blue", "red"] as const) {
+      const key = this.distantSoldiers.anyKey(`${team}|`);
+      if (!key) continue;
+      const enemies = g.players.filter((q) => q.team !== team && q.hp > 0);
+      for (const f of this.rearPlan.figures) {
+        if (f.team !== team) continue;
+        const pose = rearPose(f, seconds);
+        if (!rearVisible(pose, eye, enemies)) continue;
+        const swing = Math.sin(pose.phase) * standInRules.swing * .55 * pose.walking;
+        this.distantSoldiers.add(key, pose.x, groundHeight(pose.x, pose.z, this.map), pose.z, -pose.yaw * 180 / Math.PI, swing, 0, crouchRules.drop);
+      }
+    }
+  }
   private attachSupportArm(rig: SoldierRig) {
     const hand = rig.rifle
       .getLocalTransform()
@@ -5430,7 +5452,7 @@ export class Renderer implements CollisionWorld {
     });
     this.distantSoldiers?.destroy();
     this.distantSoldiers = this.app.graphicsDevice
-      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length)
+      ? new SoldierStandIns(this.app, this.app.root, this.modelMaterial("#ffffff", true), g.players.length + rearRules.sentries * 2 + rearRules.party * 2)
       : undefined;
     this.ctfMarkers.reset(g);
     for (const s of g.scoring !== "eliminations" && g.scoring !== "ctf" ? g.sectors : []) {
@@ -6113,6 +6135,7 @@ export class Renderer implements CollisionWorld {
         if (pending || down) this.poseDeathFall(p, rig, tick - rig.deathAt, down);
       }
     }
+    this.drawRearFigures(g, eye);
     this.distantSoldiers?.end();
     this.drawCasualties(dt);
     const objectiveRevision = g.map.destruction?.terrainRevision ?? 0;
