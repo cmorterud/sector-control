@@ -1,6 +1,30 @@
 import type { Renderer } from "../rendering";
 import type { Soldier, V3 } from "../simulation";
+import type { ConnectionStats } from "./client";
 import { saluteVisibleTicks, type RallyPoint, type Snapshot } from "./protocol";
+
+export type LinkQuality = "good" | "fair" | "poor";
+// Latency is input sent to input confirmed, so it runs ~30 ms above a plain ping.
+export function linkQuality(latencyMs: number | undefined | null, jitterMs = 0, silentMs = 0): LinkQuality {
+  if (silentMs > 500 || (latencyMs ?? 0) > 250 || jitterMs > 80) return "poor";
+  if ((latencyMs ?? 0) > 150 || jitterMs > 35) return "fair";
+  return "good";
+}
+const ms = (value: number | null | undefined) => value == null ? "–" : `${Math.round(value)} ms`;
+
+/** Both players' connection: one line in the corner, a warning when it degrades. */
+export function connectionText(stats: ConnectionStats, teammate: number | null, teammateConnected: boolean) {
+  const mine = linkQuality(stats.latencyMs, stats.jitterMs, stats.silentMs);
+  const theirs = teammateConnected ? linkQuality(teammate) : "poor";
+  const quality: LinkQuality = mine === "poor" || theirs === "poor" ? "poor"
+    : mine === "fair" || theirs === "fair" ? "fair" : "good";
+  const line = `You ${ms(stats.latencyMs)} · Teammate ${teammateConnected ? ms(teammate) : "offline"}`;
+  let warning = "";
+  if (stats.silentMs > 500 && Number.isFinite(stats.silentMs)) warning = `No updates for ${(stats.silentMs / 1000).toFixed(1)} s`;
+  else if (mine === "poor") warning = stats.jitterMs > 80 ? "Your connection is uneven" : "Your connection is slow";
+  else if (teammateConnected && theirs === "poor") warning = "Teammate's connection is slow";
+  return { line, warning, quality };
+}
 import { beckonDurationTicks, saluteActive } from "./salute";
 
 export class CoopHud {
@@ -12,6 +36,9 @@ export class CoopHud {
   private rallyArrow = document.createElement("b");
   private link = document.createElement("div");
   private salute = document.createElement("div");
+  private ping = document.createElement("div");
+  private pingLine = document.createElement("span");
+  private pingWarning = document.createElement("b");
 
   constructor(root: HTMLElement) {
     this.marker.id = "coop-teammate";
@@ -29,7 +56,21 @@ export class CoopHud {
       notice.hidden = true;
       notice.setAttribute("role", "status");
     }
-    root.append(this.marker, this.rally, this.link, this.salute);
+    this.ping.id = "coop-ping";
+    this.ping.hidden = true;
+    this.ping.setAttribute("aria-live", "polite");
+    this.ping.append(this.pingLine, this.pingWarning);
+    root.append(this.marker, this.rally, this.link, this.salute, this.ping);
+  }
+
+  connection(stats: ConnectionStats | undefined, teammate: number | null, teammateConnected: boolean) {
+    this.ping.hidden = !stats;
+    if (!stats) return;
+    const { line, warning, quality } = connectionText(stats, teammate, teammateConnected);
+    if (this.pingLine.textContent !== line) this.pingLine.textContent = line;
+    if (this.pingWarning.textContent !== warning) this.pingWarning.textContent = warning;
+    this.pingWarning.hidden = !warning;
+    if (this.ping.dataset.quality !== quality) this.ping.dataset.quality = quality;
   }
 
   status(message: string) { this.notice(this.link, message); }

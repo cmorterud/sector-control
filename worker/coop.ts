@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
 import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern,
-  type Join, type Presence, type Rematch, type RoomMessage, type Seat } from "../src/coop/protocol";
+  type Join, type Pings, type Presence, type Rematch, type RoomMessage, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 
 interface Env {
@@ -14,7 +14,7 @@ interface Env {
 type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string };
 type Pending = { joinBy: number; lobbyUntil: number };
 type Connection = Claim | Pending;
-type PlayerSession = { claim: Claim; rate: InputRate; socket?: WebSocket; returnBy?: number };
+type PlayerSession = { claim: Claim; rate: InputRate; socket?: WebSocket; returnBy?: number; ping?: number };
 const attached = (socket: WebSocket): Connection | null => socket.deserializeAttachment();
 const joinTimeoutMs = 5_000;
 const lobbyTimeoutMs = 15 * 60 * 1000;
@@ -94,6 +94,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       }
       const input = readClientMessage(data);
       if (input?.type === "input") {
+        if (input.ping !== undefined) session.ping = input.ping;
         if (room.game.phase === "playing" && input.round === this.round) room.input(current.seat, input, now);
       } else if (input?.type === "rematch") {
         if (room.game.phase === "ended" && input.round === this.round) this.readyForRematch(current.seat, input, now);
@@ -170,6 +171,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     const previous = session.socket;
     session.socket = socket;
     session.returnBy = undefined;
+    session.ping = undefined;
     const { seat, token } = session.claim;
     room.clearInput(seat);
     socket.serializeAttachment(session.claim);
@@ -177,13 +179,14 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
     if (room.game.phase === "ended") {
       this.send(socket, { type: "state", round: this.round, state: room.snapshot(),
-        local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), events: [] });
+        local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), pings: this.pings(), events: [] });
       this.readyForRematch(seat, { type: "rematch", round: this.round, kit: this.nextKits[seat] }, now);
     }
   }
 
   private drop(session: PlayerSession) {
     session.socket = undefined;
+    session.ping = undefined;
     session.returnBy = Date.now() + reconnectMs;
     this.room?.clearInput(session.claim.seat);
     if (this.room?.game.phase === "ended" && this.rematchUntil) {
@@ -195,6 +198,11 @@ export class FortVauxRoom extends DurableObject<Env> {
   private connected(): Presence {
     const [host, guest] = this.sessions!;
     return [host.socket?.readyState === WebSocket.OPEN, guest.socket?.readyState === WebSocket.OPEN];
+  }
+
+  private pings(): Pings {
+    const [host, guest] = this.sessions!;
+    return [host.ping ?? null, guest.ping ?? null];
   }
 
   private publishRematch() {
@@ -310,9 +318,10 @@ export class FortVauxRoom extends DurableObject<Env> {
     const state = room.snapshot();
     const events = room.takeEvents();
     const connected = this.connected();
+    const pings = this.pings();
     // Serialize the common presentation state once. Only the owner receives
     // their private movement and HUD details and input acknowledgement.
-    const body = JSON.stringify({ type: "state", round: this.round, state, events, connected }).slice(0, -1);
+    const body = JSON.stringify({ type: "state", round: this.round, state, events, connected, pings }).slice(0, -1);
     for (const { claim: { seat }, socket } of sessions) {
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(body + ',"local":' + JSON.stringify(room.localSnapshot(seat)) + ',"ack":' + room.ack(seat) + '}');

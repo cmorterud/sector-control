@@ -1,4 +1,5 @@
 import {supportHeight,type MapDefinition} from './map';
+import {groundGaitRules} from './ground-gait';
 
 export const footRules={thigh:.42,calf:.4,sole:.1125,near:26,far:32,maxGroundDelta:.34,
  // Standing still: a foot this far (m) or this far turned (rad) from where it
@@ -24,13 +25,15 @@ export const gaitFrequency=(motion:number,sprint:number,crouch:number)=>(2.7+2.4
 // One leg's place in the cycle. stride is how far the body travels while the
 // foot is planted, which is exactly the distance the planted foot moves back
 // relative to the hip: phase is driven by distance, so stance never slides.
-export function footCycle(phase:number,motion:number,sprint:number,crouch:number,cadence=1){
- const duty=.58-.30*motion*(1-.65*crouch)-.04*sprint;
+// wade (0..1) lifts each boot clear of the water and keeps it down longer;
+// mud (0..1) keeps the swing low, as boots dragged out of it.
+export function footCycle(phase:number,motion:number,sprint:number,crouch:number,cadence=1,wade=0,mud=0){
+ const duty=.58-.30*motion*(1-.65*crouch)-.04*sprint+groundGaitRules.wadeDuty*wade;
  const cycle=((phase/(Math.PI*2))%1+1)%1,stance=motion<.06||cycle<duty;
  const swing=clamp((cycle-duty)/(1-duty),0,1),length=Math.PI*2/(gaitFrequency(motion,sprint,crouch)*cadence),stride=length*duty;
  return {stance,duty,cycle,swing,stride,length,
   along:stance?stride*(.5-cycle/duty):stride*(-.5+smooth(swing)),
-  lift:stance?0:Math.sin(swing*Math.PI)*(.085+.065*sprint-.025*crouch)*Math.min(1,.35+motion)};
+  lift:stance?0:Math.sin(swing*Math.PI)*((.085+.065*sprint-.025*crouch)*(1-groundGaitRules.mudLift*mud)+groundGaitRules.wadeLift*wade)*Math.min(1,.35+motion)};
 }
 // How far the hip must drop below a straight leg for both feet of the current
 // stride to stay within reach: a slow walker takes short steps standing tall,
@@ -88,11 +91,14 @@ export type FootInput={x:number;z:number;yaw:number;rootY:number;phase:number;mo
  turnSign?:number;
  // Where a standing turn is heading: steps aim there, not at the hips' yaw
  // part-way round, so a quarter turn takes two or three steps, not four.
- turnTo?:number};
+ turnTo?:number;
+ // The ground's effect on the stride (src/ground-gait.ts): water depth as a
+ // wade 0..1, mud 0..1 (a fresh plant slips back up to groundGaitRules.mudSlip).
+ wade?:number;mud?:number};
 // map null: flat ground at rootY, for soldiers past terrain-IK range.
 export function updateFootContact(previous:FootContact|undefined,input:FootInput,map:MapDefinition|null){
  const dt=Math.max(0,input.dt??1/60),facing=input.facing??input.yaw;
- const gait=footCycle(input.phase,input.motion,input.sprint,input.crouch,input.cadence);
+ const gait=footCycle(input.phase,input.motion,input.sprint,input.crouch,input.cadence,input.wade,input.mud);
  const c=Math.cos(input.yaw),s=Math.sin(input.yaw),length=Math.max(.001,Math.hypot(input.forward,input.sideways));
  const dx=(s*input.forward+c*input.sideways)/length,dz=(-c*input.forward+s*input.sideways)/length;
  const fc=Math.cos(facing),fs=Math.sin(facing);
@@ -108,6 +114,11 @@ export function updateFootContact(previous:FootContact|undefined,input:FootInput
    // Keep a planted boot where it is; only a new plant lands where the cycle says.
    const held=old&&old.stance&&old.step===undefined&&Math.hypot(old.x-baseX,old.z-baseZ)<Math.max(.2,gait.stride*.5+.12);
    x=held?old.x:baseX+dx*gait.along;z=held?old.z:baseZ+dz*gait.along;
+   // In mud a boot just put down skids back a few centimetres before it bites.
+   if(held&&input.mud&&gait.cycle<gait.duty*.3){
+    const slide=groundGaitRules.mudSlip*input.mud*Math.min(1,dt/(.3*gait.duty*gait.length/Math.max(.5,4.5*input.motion)));
+    x-=dx*slide;z-=dz*slide;
+   }
   }else{
    // Swing from exactly where the boot lifted to the spot it will land on:
    // half a stride ahead of where the hip will be at touchdown. Both ends are
