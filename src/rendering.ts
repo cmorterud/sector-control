@@ -100,6 +100,7 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
+import { gallipoliDressed, gallipoliDressingBoxes, hollyOakMesh, hollyOakParts } from "./gallipoli-dressing";
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
 import { duckboards, intactBoard } from "./battlefield";
@@ -131,7 +132,7 @@ import { battlefieldProps, trenchRoots } from "./battlefield-dressing";
 import { forestFloorProps } from "./forest-floor";
 import { GroundScatterView } from "./scatter-render";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
-import { centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
+import { phaseOf, centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
 import { hillHeight,
   playArea,
   trenchGround,
@@ -1393,6 +1394,22 @@ export class Renderer implements CollisionWorld {
               ["crown", 0.7],
             );
           }
+      } else if (b.kind === "brush" && gallipoliDressed(this.map)) {
+        // Holly-oak scrub (polish E5): a few shapes, lobes swaying.
+        // One mesh per bush, so it costs one draw before batching.
+        const bush = hollyOakMesh(hollyOakParts(b, base, h, seed, object.stage), { x: b.x, y: base, z: b.z }, h * 1.1, phaseOf);
+        const mesh = new pc.Mesh(this.app.graphicsDevice);
+        mesh.setPositions(bush.positions);
+        mesh.setNormals(bush.normals);
+        mesh.setColors(bush.colors);
+        mesh.setIndices(bush.indices);
+        mesh.setVertexStream(windSemantic, bush.sway, 4);
+        mesh.update(pc.PRIMITIVE_TRIANGLES);
+        const scrub = this.joint("holly oak scrub", root, b.x, base, b.z);
+        scrub.addComponent("render", {
+          meshInstances: [new pc.MeshInstance(mesh, this.windMaterial(this.paintedMaterial(), "scrub", "holly oak"), scrub)],
+          castShadows: true, receiveShadows: true, batchGroupId: this.batchGroup,
+        });
       } else if (b.kind === "brush") {
         if (b.h < 0.6)
           for (let i = 0; i < 4; i++) {
@@ -2480,7 +2497,7 @@ export class Renderer implements CollisionWorld {
   private buildTrenchDressing() {
     const device = this.app.graphicsDevice, root = this.joint("trench dressing", this.mapRoot);
     const props = trenchProps(this.map, brazierSites(this.map));
-    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...dugouts(this.map).flatMap(dugoutBoxes)]);
+    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...dugouts(this.map).flatMap(dugoutBoxes), ...gallipoliDressingBoxes(this.map)]);
     const shapes = new pc.Mesh(device);
     if (solids.indices.length) {
       shapes.setPositions(solids.positions);
