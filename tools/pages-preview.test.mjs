@@ -252,13 +252,16 @@ test('publication resolver refuses failed, stale, fork and wrong-workflow runs b
         {run: {...run, path: '.github/workflows/preview.yml', conclusion: 'failure'}, pr, publish: false, number: 42},
         {run: {...run, path: '.github/workflows/preview.yml'}, pr: {...pr, state: 'closed'}, publish: false, number: 0},
         {run: {...run, path: '.github/workflows/preview.yml', event: 'push', head_branch: 'main'}, pr, publish: false, number: 0},
+        // A preview run that dispatched its own publication is awaited until it completes.
+        {run: {...run, path: '.github/workflows/preview.yml', status: 'completed'}, before: [{...run, path: '.github/workflows/preview.yml', status: 'in_progress', conclusion: null}], pr, publish: true, number: 42},
+        {run: {...run, path: '.github/workflows/preview.yml', status: 'in_progress', conclusion: null}, pr, publish: false, number: 42},
       ]) {
-        const requests = [];
+        const requests = [], before = [...(scenario.before ?? [])];
         globalThis.fetch = async (url, options) => {
           const path = String(url).split(`/repos/${repository}/`)[1]; requests.push(path);
-          return new Response(JSON.stringify(path === 'actions/runs/123' ? scenario.run : path === 'pulls/42' ? scenario.pr : {}));
+          return new Response(JSON.stringify(path === 'actions/runs/123' ? before.shift() ?? scenario.run : path === 'pulls/42' ? scenario.pr : {}));
         };
-        await resolveContext();
+        await resolveContext({poll: async () => {}});
         const result = JSON.parse(await readFile('playtest-artifacts/pages-context.json', 'utf8'));
         assert.equal(result.publish, scenario.publish); assert.equal(result.pr, scenario.number);
         assert.equal(requests.some(path => /artifacts|git\/blobs|git\/refs/.test(path)), false);
