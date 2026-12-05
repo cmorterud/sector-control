@@ -1729,6 +1729,8 @@ try {
       goals: training ? [...training.progress[training.lesson]] : [],
     }),
     manual:()=>{reviewManual=true;},
+    // The live local soldier, to stage a pose (a reload, a weapon) for a capture.
+    local:()=>game.localPlayer,
     // Stand a row of one side's soldiers in front of the player, facing it, to
     // look at their uniforms (?factions= picks the armies). Slot `loadouts`
     // cycles through the kits; nobody moves or fires.

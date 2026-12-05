@@ -5,6 +5,7 @@ import { isMortarWeapon } from "./mortar-stats";
 import { TankView } from "./tank-render";
 import { crewTank, tankCamera } from "./tanks";
 import {handlingPath,handlingWrist} from "./handling-pose";
+import {clipBolt} from "./rifle-reload";
 import { coopGesture, type CoopGesture } from "./coop/salute";
 import type { Snapshot } from "./coop/protocol";
 import { publicAsset } from "./public-assets";
@@ -285,7 +286,22 @@ type FallingTree = {
 };
 type FirstPersonRig = Pick<SoldierRig,
   "arms" | "rifle" | "supportHand" | "bolt" | "magazine" | "reloadMagazine"
-> & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose };
+> & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose;
+  carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 } };
+// Where a clip reload holds the rifle in the first-person view, as offsets
+// from the hip position (metres) and angles (degrees) while the hands work.
+const viewClipPose = { x: -.01, y: .03, z: 0, pitch: 6, yaw: -3, roll: 10 };
+// A clip's pieces in the first-person view, with the scales they were built at.
+type ClipParts = { bridge: pc.Entity; brass: pc.Entity[]; bridgeScale: pc.Vec3; brassScale: pc.Vec3[]; brassAt: pc.Vec3[] };
+const clipParts = (root: pc.Entity): ClipParts | undefined => {
+  const bridge = root.findByName("clip bridge") as pc.Entity | null;
+  const brass = root.children.filter(c => c.name === "brass cartridge") as pc.Entity[];
+  return bridge ? { bridge, brass, bridgeScale: bridge.getLocalScale().clone(),
+    brassScale: brass.map(b => b.getLocalScale().clone()), brassAt: brass.map(b => b.getLocalPosition().clone()) } : undefined;
+};
+// A clip standing in the receiver guides: its rounds point up the barrel and
+// stack downward from the bridge (local x to the rifle's down, local y forward).
+const seatedClipRotation = new pc.Quat().setFromMat4(new pc.Mat4().set([0, -1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 1]));
 
 type EmplacementMesh = { root: pc.Entity; yaw: pc.Entity; barrel: pc.Entity; slide: pc.Entity; glow?: pc.Entity; name: string };
 // The vertex stream that carries each vertex's wind sway (src/wind.ts).
@@ -4350,6 +4366,17 @@ export class Renderer implements CollisionWorld {
     const root = this.joint("first-person weapon and arms", this.camera);
     const rifle = source.rifle.clone();
     root.addChild(rifle);
+    // Charger and stripper clips stand in the guides while the thumb strips
+    // them, then the bolt flicks them out: a copy of the carried clip.
+    const clipStyle = source.design?.clip;
+    let seated: pc.Entity | undefined;
+    if (clipStyle === "charger" || clipStyle === "stripper") {
+      seated = source.reloadMagazine.clone();
+      seated.name = "seated clip";
+      rifle.addChild(seated);
+      seated.setLocalRotation(seatedClipRotation);
+      seated.setLocalScale(0, 0, 0);
+    }
     const arms = source.arms.map((arm) => {
       const shoulder = arm.shoulder.clone();
       root.addChild(shoulder);
@@ -4432,6 +4459,12 @@ export class Renderer implements CollisionWorld {
       reloadMagazine: arms[1].shoulder.findByName(source.reloadMagazine.name) as pc.Entity,
       rightHand: arms[1].elbow.findByName("hand") as pc.Entity, handPose: "grip",
     };
+    const carriedClip = clipParts(this.firstPersonRig.reloadMagazine), seatedParts = seated && clipParts(seated);
+    if (carriedClip) this.firstPersonRig.carriedClip = carriedClip;
+    if (seated && seatedParts) {
+      const feed = source.design!.feed;
+      this.firstPersonRig.seatedClip = { ...seatedParts, root: seated, at: new pc.Vec3(0, .1, feed[2] + .04) };
+    }
     root.enabled = false;
   }
   private drawFirstPerson(p: Soldier, tick: number, dt = 1 / 60, gesture?: CoopGesture) {
@@ -4457,7 +4490,11 @@ export class Renderer implements CollisionWorld {
       y: target.y + (hip.y - target.y) * sprint,
       z: target.z + (hip.z - target.z) * sprint,
     };
-    const lower = loading?.lower ?? 0;
+    // A clip reload keeps the rifle at the hip, lifted a little and canted so
+    // the open bolt and the guides face the eye, instead of dropping it below
+    // the frame where the clip work can't be seen.
+    const present = loading?.plan ? loading.lower : 0;
+    const lower = (loading?.lower ?? 0) - present;
     const melee = p.melee ? meleePose(p.melee, tick) : null;
     const throwLower = throwing?.lower ?? 0;
     const sway = (1-rig.ads)*Math.sin(source.phase)*source.motion*.008;
@@ -4469,14 +4506,14 @@ export class Renderer implements CollisionWorld {
     // Badly wounded, the rifle heaves with slow, heavy breaths (never in the sights).
     const heave=(1-rig.ads)*woundedPosture(p).weight*Math.sin(tick/30*Math.PI*2*.42)*.011;
     rig.rifle.setLocalPosition(
-      position.x + sway + lower * 0.06 + sprint * (0.07 + Math.sin(source.phase) * 0.012) - charge.ready * 0.045 + charge.side * 0.016 - lift * .12,
-      position.y + hipBob + heave - change.lower*.55 - lower * 0.12 - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
-      position.z + change.lower*.22 + sprint * 0.05 + kick * feel.push - (melee?.thrust ?? 0) * 0.18 - charge.ready * 0.04 + charge.bob * 0.008,
+      position.x + sway + lower * 0.06 + present * viewClipPose.x + sprint * (0.07 + Math.sin(source.phase) * 0.012) - charge.ready * 0.045 + charge.side * 0.016 - lift * .12,
+      position.y + hipBob + heave - change.lower*.55 - lower * 0.12 + present * viewClipPose.y - throwLower * 0.15 - sprint * 0.09 + charge.ready * 0.11 + charge.bob * 0.006 + kick * feel.push * 0.12 - lift * .15,
+      position.z + change.lower*.22 + present * viewClipPose.z + sprint * 0.05 + kick * feel.push - (melee?.thrust ?? 0) * 0.18 - charge.ready * 0.04 + charge.bob * 0.008,
     );
     rig.rifle.setLocalEulerAngles(
-      -30*change.lower + heave * 160 -24 * lower - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
-      10 * lower + charge.side + kick * feel.buzz * buzz * 0.9,
-      20*change.lower -28 * lower - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
+      -30*change.lower + heave * 160 -24 * lower + present * viewClipPose.pitch - throwLower * 18 - sprint * 22 + charge.ready * 4 + charge.bob * 0.8 + kick * feel.rise - lift * 22,
+      10 * lower + present * viewClipPose.yaw + charge.side + kick * feel.buzz * buzz * 0.9,
+      20*change.lower -28 * lower + present * viewClipPose.roll - sprint * 18 - charge.ready * 5 + charge.side * 1.2 + kick * feel.roll * buzz,
     );
     const eye = this.camera.getPosition();
     const muzzle = rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, 0.025, barrelEnd(p.weapon,p.weaponId)));
@@ -4504,6 +4541,7 @@ export class Renderer implements CollisionWorld {
     const toggle=rig.bolt.findByName("Luger toggle front link") as pc.Entity;
     if(toggle)toggle.setLocalRotation((source.bolt.findByName("Luger toggle front link") as pc.Entity).getLocalRotation());
     rig.reloadMagazine.setLocalScale(source.reloadMagazine.getLocalScale());
+    this.showViewClips(rig, source, loading);
     rig.arms[0].shoulder.setLocalPosition(-0.22, -0.3, -0.12 + rig.pullback);
     rig.arms[1].shoulder.setLocalPosition(0.24, -0.3, -0.1 + (throwing ? 0 : rig.pullback));
     const left = rig.rifle.getLocalTransform().transformPoint(rig.supportHand.getLocalPosition());
@@ -4533,6 +4571,7 @@ export class Renderer implements CollisionWorld {
     if (rig.rightHand?.tags.has("hand-side:right")) {
       const cycling = boltMotion(p, tick), service = p.weapon === "serviceRifle";
       const wanted: HandPose = throwing?.held ? "grenade"
+        : loading?.clip ? (loading.clip.pressing ? "press" : "pinch")
         : loading ? (service && loading.progress > .46 && loading.progress < .68 ? "press" : service ? "pinch" : "grip")
         : gesture?.kind === "beckon" && lift > .35 ? "beckon"
         : cycling && !gesture ? "pinch" : gesture || sprint > .5 || change.active || p.melee ? "grip" : "trigger";
@@ -4543,6 +4582,39 @@ export class Renderer implements CollisionWorld {
     }
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
+  }
+  // The first-person clips: how many rounds are on the one in the hand, and the
+  // one standing in the guides as the thumb strips it and the bolt throws it out.
+  private showViewClips(rig: FirstPersonRig, source: SoldierRig, loading: ReturnType<typeof reloadMotion>) {
+    const clip = loading?.clip, carried = rig.carriedClip, seated = rig.seatedClip;
+    if (carried) {
+      const plan = loading?.plan;
+      rig.reloadMagazine.setLocalScale(clip?.carrying ? source.reloadMagazineScale : clip ? pc.Vec3.ZERO : source.reloadMagazine.getLocalScale());
+      const rounds = clip ? clip.rounds : 5, single = plan?.loading === "single", packet = plan?.loading === "enbloc";
+      // The Berthier's packet wraps the cartridge heads; one Tankgewehr round has no clip at all.
+      carried.bridge.setLocalScale(single ? pc.Vec3.ZERO : packet ? new pc.Vec3(carried.bridgeScale.x, carried.bridgeScale.y * 3.2, carried.bridgeScale.z * 1.25) : carried.bridgeScale);
+      carried.brass.forEach((b, i) => {
+        b.setLocalScale(i < rounds ? carried.brassScale[i] : pc.Vec3.ZERO);
+        const at = carried.brassAt[i];
+        b.setLocalPosition(single ? 0 : at.x, at.y, at.z);
+      });
+    }
+    if (!seated) return;
+    const showing = !!clip && (!!clip.seated || clip.flick !== null);
+    if (!showing) { seated.root.setLocalScale(0, 0, 0); return; }
+    seated.root.setLocalScale(source.reloadMagazineScale);
+    const strip = clip!.seated?.strip ?? 1, f = clip!.flick ?? 0;
+    // Thrown up and out to the right, tumbling, by the bolt going forward.
+    seated.root.setLocalPosition(seated.at.x + .16 * f, seated.at.y + .2 * f - .16 * f * f, seated.at.z - .03 * f);
+    seated.root.setLocalRotation(seatedClipRotation);
+    if (f) seated.root.rotateLocal(0, 0, -400 * f);
+    seated.bridge.setLocalScale(seated.bridgeScale);
+    // Stripped rounds slide down into the magazine (the clip's local +x) and are gone.
+    seated.brass.forEach((b, i) => {
+      const at = seated.brassAt[i];
+      b.setLocalPosition(at.x + .06 * strip, at.y, at.z);
+      b.setLocalScale(strip < .97 ? seated.brassScale[i] : pc.Vec3.ZERO);
+    });
   }
   // Moves the dark patches onto the soldier's wounds when they change.
   private showWounds(p: Soldier, rig: SoldierRig) {
@@ -4881,7 +4953,15 @@ export class Renderer implements CollisionWorld {
       const bolt = rig.rifle
         .getLocalTransform()
         .transformPoint(new pc.Vec3(0.1, 0.08, 0.22));
-      const keys = service
+      const anchor = {trigger, bolt, belt, feed: well};
+      const keys = loading.plan
+        ? loading.plan.keys.map(k => ({
+            t: k.t, contact: k.contact,
+            p: k.offset && (k.at === "feed" || k.at === "bolt")
+              ? rig.rifle.getLocalTransform().transformPoint((k.at === "feed" ? feed! : new pc.Vec3(0.1, 0.08, 0.22)).clone().add(new pc.Vec3(...k.offset)))
+              : k.offset ? anchor[k.at].clone().add(new pc.Vec3(...k.offset)) : anchor[k.at],
+          }))
+        : service
         ? [
             { t: 0, p: trigger },
             { t: 0.14, p: bolt, contact:true },
@@ -4910,12 +4990,13 @@ export class Renderer implements CollisionWorld {
     }
     const cycling = boltMotion(p, tick);
     const ease = (v: number) => smooth(clamp01(v));
-    const boltLift =
+    const clipBoltPose = loading?.plan ? clipBolt(loading.plan, loading.progress) : null;
+    const boltLift = clipBoltPose ? clipBoltPose.lift :
       loading && p.weapon === "serviceRifle"
         ? ease(loading.progress / 0.12) *
           (1 - ease((loading.progress - 0.78) / 0.16))
         : (cycling?.lift ?? 0);
-    const boltPull =
+    const boltPull = clipBoltPose ? clipBoltPose.pull :
       loading && p.weapon === "serviceRifle"
         ? ease((loading.progress - 0.1) / 0.12) *
           (1 - ease((loading.progress - 0.73) / 0.15))
