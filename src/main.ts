@@ -19,6 +19,7 @@ import {TrainingSession,type TrainingArrival} from "./training";
 import {bindTrainingMenu,trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
 import {TrainingMarker} from "./training-markers";
 import {trainingStations} from "./training-map";
+import {formatTrialTime,medalFor,recordTrialTime,trialBoard,trialMedals} from "./training-trial";
 import { prepareNavigation, prepareNavigationWork } from "./simulation";
 import { runSliced, WorkCancelled } from "./sliced-work";
 import { artilleryExplosionProfile } from "./destruction";
@@ -743,11 +744,29 @@ function showTrainingDebrief(session: TrainingSession) {
   if (document.pointerLockElement) document.exitPointerLock();
 
   const title = session.completed === trainingStations.length ? "Training complete" : "Final exercise complete";
+  const result = session.trialResult;
+  session.trialResult = undefined;
+  let trial = "";
+  if (result !== undefined) {
+    let storage: Storage | undefined;
+    try { storage = localStorage; } catch { /* Storage can be blocked. */ }
+    const saved = recordTrialTime(result, storage), medal = medalFor(result);
+    const latest = saved.rank === undefined ? undefined : saved.times[saved.rank];
+    const rows = trialBoard(saved.times, latest);
+    trial = `<div class="training-trial-result">
+      <div class="training-medal ${medal?.id ?? "none"}"><b>${medal ? medal.label.toUpperCase() : "NO MEDAL"}</b><span>${formatTrialTime(result)}</span></div>
+      <p>${saved.best && saved.previousBest !== undefined ? `New best, ${formatTrialTime(saved.previousBest - result)} faster than before.` : saved.best ? "Your first timed course." : `Your best is ${formatTrialTime(saved.times[0].ticks)}.`}
+        <br><small>${trialMedals.map(m => `${m.label} ${formatTrialTime(m.ticks)}`).join(" · ")}</small></p>
+      <ol class="training-board" aria-label="Best course times on this device">${rows.map(r => `<li class="${r.latest ? "latest" : ""}${r.dev ? " dev" : ""}"><span>${r.label}</span><b>${formatTrialTime(r.ticks)}</b></li>`).join("")}</ol>
+    </div>`;
+  }
   const overlay = el("menu");
   overlay.innerHTML = `<section class="panel training-debrief" aria-labelledby="training-debrief-title">
     <h1 id="training-debrief-title" tabindex="-1">${title}</h1>
-    <p>Flag C secured. ${session.completed} of ${trainingStations.length} exercises completed.</p>
+    <p>Flag C secured. ${session.completed} of ${trainingStations.length} exercises completed.${result === undefined ? " Run the whole course from the start, without skipping exercises, to set a time." : ""}</p>
+    ${trial}
     <div class="training-actions">
+      <button id="training-debrief-trial" class="secondary">Run the timed course</button>
       <button id="training-debrief-replay" class="secondary">Replay final exercise</button>
       <button id="training-debrief-practice" class="secondary">Free Practice</button>
     </div>
@@ -755,8 +774,9 @@ function showTrainingDebrief(session: TrainingSession) {
   </section>`;
   overlay.classList.remove("hidden");
   el("training-debrief-title").focus();
+  el("training-debrief-trial").onclick = () => { session.restartCourse(); start(); };
   el("training-debrief-replay").onclick = () => { session.select(session.lesson, true); start(); };
-  el("training-debrief-practice").onclick = () => { session.free = true; session.select(0); start(); };
+  el("training-debrief-practice").onclick = () => { session.practice = true; session.select(0); start(); };
 }
 function pause() {
   if (trainingDebriefOpen) return;
@@ -1099,7 +1119,7 @@ function hud(now: number) {
           .join("");
   if(training){
     el("blue").textContent=String(training.completed);el("red").textContent=String(trainingStations.length);
-    staged.sectors='<span class="mode-tag">FIELD EXERCISES<small>NO TIME LIMIT</small></span>';
+    staged.sectors=training.trial?'<span class="mode-tag">TIMED COURSE<small>PAUSES DON\u2019T COUNT</small></span>':'<span class="mode-tag">FIELD EXERCISES<small>NO TIME LIMIT</small></span>';
     trainingOverlay.hidden=!clearHUD;
     trainingAction.hidden=!clearHUD||p.hp<=0||training.free||params.has("overview");
     if(!trainingOverlay.hidden)staged.training=trainingHUD(training,game);
@@ -1503,7 +1523,7 @@ function stepSimulation() {
   if (training?.finalePassed && !finaleWasPassed) showTrainingDebrief(training);
   const nextStation=training?.advanceRoute(game);
   if(training && nextStation!=null){
-    training.select(nextStation);
+    training.select(nextStation,false,true);
     start({x:player.x,z:player.z,yaw,pitch});
   }
 }
@@ -1697,6 +1717,8 @@ try {
     },
     training:(index:number)=>{if(!training)throw Error("Not a training operation");training.select(index,true);start();return training.id;},
     trainingRoute:()=>({point:training && trainingCue(training,game)?.at,yaw}),
+    // Open the course debrief as if a timed run had just finished in `ticks`.
+    trainingDebrief:(ticks?:number)=>{if(!training)throw Error("Not a training operation");training.trialResult=ticks;showTrainingDebrief(training);},
     advance:advanceReview,
     // Rain: show the water as it stands this many seconds into the downpour.
     flood:(seconds:number)=>{if(!game.rain)throw Error("No rain on this operation");game.rainSince=game.tick-Math.round(seconds*30);renderer.draw(game,1,0,false);return {tick:game.tick};},

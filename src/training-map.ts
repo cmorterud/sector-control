@@ -59,6 +59,13 @@ export const movementMarks = {
   trench: {x:-48, z:49},
   step: {x:-48, z:46},
 };
+// Barbed wire strung on stakes above the crawl lane: high enough to pass
+// crouched, too low to walk under (see crouchRules and moveAcrossSupports).
+export const trainingWire = {x:-60.5, z:58, w:2.4, d:6, baseY:1.45};
+export const wireMarks = {
+  entry: {x:trainingWire.x, z:trainingWire.z+trainingWire.d/2+1.2},
+  exit: {x:trainingWire.x, z:trainingWire.z-trainingWire.d/2-1.2},
+};
 export const demolitionMarks = {
   breach: {x:-48, z:-8},
   tree: {x:-22.5, z:-7.5},
@@ -166,7 +173,10 @@ const dig=(x:number,z:number,w:number,d:number,h:number)=>{
 dig(-48,48,12,6,-1.45);dig(-48,46,12,2,-.5);
 trainingMap.terrain!.ramps.push({x:-39,z:48,w:6,d:3,low:-1.45,high:0,direction:1});
 for(const z of [62,58])add("hop-rail-"+z,-56,z,3,.25,.35);
-const hopSign=add("hop-sign",-59,65,2,.15,1.2);
+const hopSign=add("hop-sign",-52.5,66,2,.15,1.2);
+add("crawl-wire",trainingWire.x,trainingWire.z,trainingWire.w,trainingWire.d,.3,"wire",trainingWire.baseY);
+const wireSign=add("crawl-sign",trainingWire.x-1,wireMarks.entry.z+1.7,1.4,.15,1.2);
+wireSign.architecture={building:"range-board",part:"wall",level:0,tint:"#6d755c",signBothSides:true,sign:"WIRE CRAWL"};
 hopSign.architecture={building:"range-board",part:"wall",level:0,tint:"#6d755c",signBothSides:true,sign:"HOP LANE"};
 for(const [i,z] of [57,47,32].entries()){
   const sign=add("range-distance-"+i,-7,z,2,.18,1.2);

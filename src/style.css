@@ -1325,3 +1325,16 @@ a.armory-link:hover { background: #3f5856; }
 #coop-ping[data-quality="poor"] span::before {background:#e87a62;}
 #coop-ping b {display:block;margin-top:4px;padding:3px 7px;background:#3a1d17e6;border:1px solid #e87a62;color:#ffd9cf;}
 #coop-ping[hidden],#coop-ping b[hidden] {display:none;}
+#training-lesson .training-trial { display:block; margin-top:4px; color:#e6d9a8; font-variant-numeric:tabular-nums; }
+.training-trial-result { display:grid; grid-template-columns:auto 1fr; gap:6px 18px; align-items:center; margin:14px 0; }
+.training-trial-result p { margin:0; }
+.training-medal { display:grid; place-items:center; width:104px; height:104px; border-radius:50%; border:3px solid #6b6a5e; background:#24251f; text-align:center; }
+.training-medal b { font-size:13px; letter-spacing:.12em; }
+.training-medal span { font-size:20px; font-variant-numeric:tabular-nums; }
+.training-medal.gold { border-color:#d9b54a; color:#f2d779; }
+.training-medal.silver { border-color:#b9bcc0; color:#e1e3e6; }
+.training-medal.bronze { border-color:#b27a46; color:#dca576; }
+.training-board { grid-column:1 / -1; margin:0; padding-left:22px; font-variant-numeric:tabular-nums; }
+.training-board li { display:flex; justify-content:space-between; max-width:320px; padding:2px 0; }
+.training-board li.latest { color:#b9dcab; }
+.training-board li.dev { color:#e6d9a8; font-style:italic; }

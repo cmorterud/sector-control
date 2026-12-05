@@ -1,5 +1,6 @@
-import {type TrainingSession} from "./training";
-import {demolitionMarks,movementMarks,trainingAid,trainingFinale,trainingForwardZ,trainingStations,trainingTank} from "./training-map";
+import {strafeDistance,type TrainingSession} from "./training";
+import {formatTrialTime,nextMedal} from "./training-trial";
+import {demolitionMarks,movementMarks,trainingWire,wireMarks,trainingAid,trainingFinale,trainingForwardZ,trainingStations,trainingTank} from "./training-map";
 import {keyLabel,type ControlSettings,type ControlAction} from "./controls";
 import {dist,type Vec} from "./map";
 import {canDropEmptyFlame,flameRules} from "./flamethrower";
@@ -34,6 +35,10 @@ export function trainingCue(session:TrainingSession,g:Game):TrainingCue|undefine
   switch(goal){
     case "walk": return {at:movementMarks.walk,label:"Walk here",radius:1.4};
     case "sprint": return {at:movementMarks.sprint,label:"Sprint here",radius:1.3};
+    case "strafe": return {at:movementMarks.sprint,label:"Footwork",radius:2.2};
+    case "wire": return session.underWire || (p.crouched && Math.abs(p.x-trainingWire.x)<trainingWire.w/2 && Math.abs(p.z-trainingWire.z)<trainingWire.d/2)
+      ? {at:wireMarks.exit,label:"Out of the wire",radius:1.2}
+      : {at:wireMarks.entry,label:"Wire crawl",radius:1.2};
     case "hop": return {at:movementMarks.hop,label:"Jump lane",radius:1.2};
     case "mantle": return {at:movementMarks.mantle,label:"Climb this wall",radius:.85};
     case "step": return p.y>-.3 && p.z>49
@@ -89,7 +94,14 @@ export function trainingHUD(session:TrainingSession,g:Game){
     <h2>${escape(session.station.name)}</h2>
     ${session.free?"":`<div class="training-progress" aria-label="Exercise progress">${session.goals.map(id=>`<i class="${done.has(id)?"passed":""}"></i>`).join("")}</div>`}
     ${cue?`<small class="training-direction"><span class="training-bearing" style="transform:rotate(${bearing}rad)">↑</span> ${escape(cue.label)} · ${Math.round(dist(p,cue.at))} m</small>`:""}
+    ${trialClock(session)}
     <small>ESC · TRAINING MENU</small>`;
+}
+
+function trialClock(session:TrainingSession){
+  if(!session.trial) return "";
+  const target=nextMedal(session.trial.ticks);
+  return `<small class="training-trial">⏱ ${formatTrialTime(session.trial.ticks)}${target?` · ${target.label} under ${formatTrialTime(target.ticks)}`:""}</small>`;
 }
 
 export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSettings){
@@ -111,6 +123,16 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
       <span>${controlsIn("Hold {forward} to walk into the highlighted circle.",settings)}</span>`;
     case "sprint": instruction=`${settings.toggleSprint?"Tap":"Hold"} {sprint} while moving into the next circle.`;break;
     case "crouch": instruction=session.standingAfterCrouch && p.crouched ? "Press {crouch} again to stand." : p.crouched ? "Stand with {crouch}, then press it to crouch again." : "Press {crouch} to crouch.";break;
+    case "strafe": {
+      const moved=session.strafeProgress;
+      const left=[["left","{left} left"],["right","{right} right"],["back","{backward} back"]] as const;
+      const todo=left.filter(([id])=>moved[id]<strafeDistance).map(([,text])=>text);
+      instruction=`Keep facing forward and step ${todo.join(", ")}. Every direction matters under fire.`;
+      break;
+    }
+    case "wire": instruction=session.underWire ? "Stay low and keep moving to the far end of the wire." :
+      distance>1.5 ? "Go to the barbed wire lane." :
+      p.crouched ? "Move forward under the wire." : "The wire is too low to walk under. Press {crouch}, then move under it.";break;
     case "hop": instruction=distance>1.8?"Move to the highlighted jump lane.":"Press {mantle} to jump inside the lane.";break;
     case "mantle": instruction=distance>1.25?"Move to the circle at the brick wall.":"Face the brick wall and press {mantle} to climb over.";break;
     case "view": instruction="Press {view} to switch camera views.";break;
@@ -202,7 +224,7 @@ export function bindTrainingMenu(root: HTMLElement, session: TrainingSession, ac
   station.onchange = () => { session.select(Number(station.value)); actions.changed(); };
   loadout.onchange = () => { session.loadout = loadout.value as TrainingSession["loadout"]; actions.changed(); };
   faction.onchange = () => { session.faction = faction.value as TrainingSession["faction"]; actions.changed(); };
-  free.onchange = () => { session.free = free.checked; actions.changed(); };
+  free.onchange = () => { session.practice = free.checked; actions.changed(); };
   root.querySelector("#training-refill")?.addEventListener("click", actions.refill);
   root.querySelector("#training-replay")?.addEventListener("click", () => {
     session.select(session.lesson, true);

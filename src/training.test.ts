@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {Game,TestCollision,idle,type Command} from "./simulation";
-import {trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks,trainingRoutes,trainingTrenchExit,trainingInstructor,trainingAid,trainingTank,trainingFinale} from "./training-map";
+import {trainingWire,wireMarks,trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks,trainingRoutes,trainingTrenchExit,trainingInstructor,trainingAid,trainingTank,trainingFinale} from "./training-map";
 import {TrainingSession,trainingLessons} from "./training";
 import {blocked,dist,mantleLanding,groundHeight} from "./map";
 import {artilleryExplosionProfile} from "./destruction";
@@ -114,13 +114,18 @@ describe("training grounds",()=>{
   it("recognizes walking, sprinting, crouching, jumping, mantling and camera switching through normal steps",()=>{
     const {g,p,session,step,done}=exercise();
     step({x:-1,sprint:true},60);
+    step({x:1,yaw:0},25);step({z:1,yaw:0},25);step({x:-1,yaw:0},25);
     step({crouch:true});step({crouch:false});
+    Object.assign(p,{...wireMarks.entry,y:0});
+    for(let n=0;n<160 && !done.has("wire");n++)step({z:-1,crouch:true});
+    step({crouch:false},2);
+    Object.assign(p,{x:-48,z:62,y:0,hop:null,fall:null});
     step({mantle:true});step({},45);
     Object.assign(p,{x:-48,z:57,y:0,yaw:0,hop:null,fall:null,nextMantle:0});
     step({mantle:true});step({},45);
     step({firstPerson:false});
     Object.assign(p,{x:-48,z:46,y:groundHeight(-48,46,g.map)});step({aim:true,fire:true});
-    expect([...done]).toEqual(expect.arrayContaining(["walk","sprint","crouch","hop","mantle","view","step"]));
+    expect([...done]).toEqual(expect.arrayContaining(["walk","sprint","strafe","crouch","wire","hop","mantle","view","step"]));
     expect(session.passed).toBe(true);expect(p.mantle).toBeNull();expect(g.phase).toBe("playing");
   });
   it("range targets do not fire back, and a moving target actually moves",()=>{
@@ -301,12 +306,12 @@ describe("training grounds",()=>{
   it("guides movement through real checkpoints, then opens the next station from the finish",()=>{
     const exerciseState=exercise(0,new TrainingSession());
     const {g,p,session,step,done}=exerciseState;
-    const moveTo=({x,z}:{x:number;z:number},sprint=false)=>{
-      for(let i=0;i<180 && Math.hypot(x-p.x,z-p.z)>.25;i++){
+    const moveTo=({x,z}:{x:number;z:number},sprint=false,crouch=false)=>{
+      for(let i=0;i<400 && Math.hypot(x-p.x,z-p.z)>.25;i++){
         const d=Math.hypot(x-p.x,z-p.z);
-        step({x:(x-p.x)/d,z:(z-p.z)/d,sprint});
+        step({x:(x-p.x)/d,z:(z-p.z)/d,sprint,crouch,yaw:0});
       }
-      step({},10);
+      step({crouch,yaw:0},10);
     };
     expect(g.players[3]).toMatchObject({...trainingInstructor,hp:100,faction:"british",unarmed:true});
     expect(trainingPrompt(session,g,freshControls())).toContain("Training sergeant");
@@ -321,6 +326,12 @@ describe("training grounds",()=>{
     moveTo(movementMarks.walk);
     expect(session.nextGoal).toBe("sprint");
     moveTo(movementMarks.sprint,true);
+    expect(session.nextGoal).toBe("strafe");
+    expect(trainingPrompt(session,g,freshControls())).toContain("<kbd>A</kbd> left");
+    step({x:-1,yaw:0},30);step({x:1,yaw:0},30);
+    expect(session.nextGoal).toBe("strafe");
+    expect(trainingPrompt(session,g,freshControls())).not.toContain("<kbd>A</kbd> left");
+    step({x:1,yaw:0},20);step({z:1,yaw:0},30);
     expect(session.nextGoal).toBe("crouch");
     step({crouch:true});
     expect(session.nextGoal).toBe("crouch");
@@ -329,8 +340,19 @@ describe("training grounds",()=>{
     expect(trainingCue(session,g)?.at).toEqual(movementMarks.hop);
     moveTo(movementMarks.hop);
     step({mantle:true});step({},28);
+    expect(session.nextGoal).toBe("wire");
+    expect(trainingCue(session,g)?.at).toEqual(wireMarks.entry);
+    moveTo({x:-58.4,z:63.5});moveTo(wireMarks.entry);
+    expect(trainingPrompt(session,g,freshControls())).toContain("too low to walk under");
+    // Standing, the wire stops the trainee at its edge.
+    moveTo(wireMarks.exit);
+    expect(p.z).toBeGreaterThan(trainingWire.z+trainingWire.d/2-.2);
+    expect(session.nextGoal).toBe("wire");
+    moveTo(wireMarks.exit,false,true);
+    expect(p.z).toBeLessThan(trainingWire.z-trainingWire.d/2);
+    step({crouch:false},2);expect(p.crouched).toBe(false);
     expect(session.nextGoal).toBe("mantle");
-    moveTo(movementMarks.mantle);
+    moveTo({x:-53,z:53.5});moveTo({x:-53,z:58});moveTo(movementMarks.mantle);
     step({mantle:true});step({},38);
     expect(session.nextGoal).toBe("view");
     step({firstPerson:false});
