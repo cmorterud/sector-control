@@ -51,7 +51,8 @@ jobs:
           # The corner version label: the PR's own head commit, not the merge commit.
           BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BUILD_PR: ${{ github.event.pull_request.number }}
-          VITE_COOP_URL: ${{ github.event_name != 'pull_request' && vars.VITE_COOP_URL || '' }}
+          # Co-op server (worker/, deployed by coop-worker.yml). The variable only overrides it.
+          VITE_COOP_URL: ${{ github.event_name != 'pull_request' && (vars.VITE_COOP_URL || 'https://sector-control-coop.codymorterud.workers.dev') || '' }}
           # Play counts (src/analytics.ts): only the production site reports to GoatCounter.
           VITE_GOATCOUNTER_CODE: ${{ github.event_name != 'pull_request' && vars.VITE_GOATCOUNTER_CODE || '' }}
         run: npm run build -- --base "$PAGES_BASE_PATH"

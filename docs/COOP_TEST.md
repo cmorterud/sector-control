@@ -45,8 +45,8 @@ One-time setup:
 2. Create an API token under **My Profile → API Tokens → Create Token** from the **Edit Cloudflare Workers** template, limited to your account.
 3. Copy the **Account ID** from the Workers & Pages overview.
 4. In the repository, under **Settings → Secrets and variables → Actions**, add the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `COOP_TEST_ROOM`. The room is a random string of at least 24 letters, digits, `-` or `_`, for example the output of `openssl rand -hex 16`.
-5. Run **Deploy co-op Worker** from the Actions tab. Its log prints the Worker URL, `https://sector-control-coop.<subdomain>.workers.dev`.
-6. Add that URL as the Actions **variable** `VITE_COOP_URL`, then run **Build, test, render and publish** on main so Pages rebuilds with co-op turned on.
+5. Run **Deploy co-op Worker** from the Actions tab, or merge to main. Its log prints the Worker URL, `https://sector-control-coop.<subdomain>.workers.dev`.
+6. The production build in `ci.yml` points the game at `https://sector-control-coop.codymorterud.workers.dev`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Build, test, render and publish** on main. PR previews never connect.
 
 Invite a tester with `https://codymorterud.com/sector-control/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that one room, and only from the `https://codymorterud.com` origin. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origin, with no path, and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
 
