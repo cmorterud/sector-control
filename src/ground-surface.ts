@@ -3,6 +3,7 @@ import { lookNoise, surfacePixels } from "./battlefield-look";
 import { woodlandDensity } from "./verdun-forest";
 import { villagePaving,villageYardSurface } from "./village-outdoors";
 import { finish, type Work } from "./sliced-work";
+import { gallipoliPaths } from "./gallipoli-dressing";
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 const smooth = (a: number, b: number, n: number) => {
@@ -48,6 +49,10 @@ function context(map: MapDefinition) {
     for (const track of map.woodland?.tracks ?? [])
       for (let i = 1; i < track.points.length; i++)
         paths.push({ a: track.points[i - 1], b: track.points[i] });
+    // Gallipoli's trodden paths up the gullies (polish E5).
+    if (map.id === "gallipoli")
+      for (const track of gallipoliPaths())
+        for (let i = 1; i < track.length; i++) paths.push({ a: track[i - 1], b: track[i] });
     c = { paths, farmPaths, base: { ...map, destruction: undefined } };
     contexts.set(map.terrain!, c);
   }
