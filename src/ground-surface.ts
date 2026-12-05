@@ -2,6 +2,7 @@ import { groundHeight, trenchGround, type MapDefinition, type Vec } from "./map"
 import { lookNoise, surfacePixels } from "./battlefield-look";
 import { woodlandDensity } from "./verdun-forest";
 import { villagePaving,villageYardSurface } from "./village-outdoors";
+import { finish, type Work } from "./sliced-work";
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 const smooth = (a: number, b: number, n: number) => {
@@ -89,14 +90,23 @@ export function trenchChurn(map: MapDefinition, x: number, z: number) {
 // the trees the leaf litter survives. The ground texture samples this for
 // every texel, so it is baked once per map onto a half-metre grid.
 const churnGrids = new WeakMap<object, { columns: number; rows: number; values: Float32Array }>();
+// Bakes the map's churn grid ahead of its first lookup, yielding once a row.
+export function* fieldChurnWork(map: MapDefinition): Work {
+  const key = map.terrain ?? map;
+  if (churnGrids.has(key)) return;
+  const columns = map.width * 2 + 1, rows = map.depth * 2 + 1, values = new Float32Array(columns * rows);
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < columns; col++) values[row * columns + col] = exactFieldChurn(map, col / 2 - map.width / 2, row / 2 - map.depth / 2);
+    yield;
+  }
+  if (!churnGrids.has(key)) churnGrids.set(key, { columns, rows, values });
+}
 export function fieldChurn(map: MapDefinition, x: number, z: number) {
   const key = map.terrain ?? map;
   let grid = churnGrids.get(key);
   if (!grid) {
-    const columns = map.width * 2 + 1, rows = map.depth * 2 + 1, values = new Float32Array(columns * rows);
-    for (let row = 0; row < rows; row++)
-      for (let col = 0; col < columns; col++) values[row * columns + col] = exactFieldChurn(map, col / 2 - map.width / 2, row / 2 - map.depth / 2);
-    churnGrids.set(key, (grid = { columns, rows, values }));
+    finish(fieldChurnWork(map));
+    grid = churnGrids.get(key)!;
   }
   const gx = Math.max(0, Math.min(grid.columns - 1.001, (x + map.width / 2) * 2)), gz = Math.max(0, Math.min(grid.rows - 1.001, (z + map.depth / 2) * 2));
   const c = Math.floor(gx), r = Math.floor(gz), fx = gx - c, fz = gz - r, v = grid.values, n = grid.columns;
@@ -164,6 +174,10 @@ export function groundField(map: MapDefinition, x: number, z: number) {
 // One map-sized atlas: two rotated/incommensurate mud samples and a warped,
 // nonperiodic blend. No repeating 3 m diffuse tile or per-frame texture updates.
 export function groundSurfacePixels(map: MapDefinition, size = 1024) {
+  return finish(groundSurfacePixelsWork(map, size));
+}
+// The same bake as a job that yields once a row, for building behind the briefing.
+export function* groundSurfacePixelsWork(map: MapDefinition, size = 1024): Work<{ diffuse: Uint8Array; normal: Uint8Array; gloss: Uint8Array }> {
   const sourceSize = 256,
     source = surfacePixels("mud", sourceSize);
   const diffuse = new Uint8Array(size * size * 4),
@@ -174,8 +188,11 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
     columns = Math.ceil(map.width / spacing) + 1,
     rows = Math.ceil(map.depth / spacing) + 1;
   const channels=map.id==="village"?7:5,fields = new Float32Array(columns * rows * channels);
+  // groundField's first lookup on a churned map bakes the whole churn grid; do it in slices first.
+  if (map.terrain && !trenchGround(map) && map.noMansLand) yield* fieldChurnWork(map);
   for (let row = 0; row < rows; row++)
     for (let col = 0; col < columns; col++) {
+      if (col === 0) yield;
       const f = groundField(
         map,
         -map.width / 2 + col * spacing,
@@ -203,6 +220,7 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
   };
   for (let row = 0; row < size; row++)
     for (let col = 0; col < size; col++) {
+      if (col === 0) yield;
       // Texel centers match the material's normalized world coordinates.
       const x = ((col + 0.5) / size - 0.5) * map.width,
         z = ((row + 0.5) / size - 0.5) * map.depth;
@@ -293,6 +311,7 @@ export function groundSurfacePixels(map: MapDefinition, size = 1024) {
     ];
   for (let z = 0; z < size; z++)
     for (let x = 0; x < size; x++) {
+      if (x === 0 && z % 64 === 0) yield;
       const dx = (h(x - 1, z) - h(x + 1, z)) * 1.4,
         dz = (h(x, z - 1) - h(x, z + 1)) * 1.4,
         length = Math.hypot(dx, dz, 1);

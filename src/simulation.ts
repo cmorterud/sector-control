@@ -126,6 +126,7 @@ import { advanceCtf, createCtf, ctfBotCommand, ctfCommand, ctfGoal, ctfGoalUnrou
 import { terrainRayCeiling } from "./terrain-ray-bounds";
 import { advanceOffensive, createOffensive, objectiveOpen, offensiveDuration, respawnTicks, teamSpawn, type OffensiveState } from "./offensive";
 import { advanceReinforcements, createReinforcements, reinforcementsLeft, takeReinforcement, type ReinforcementState } from "./reinforcements";
+import type { Work } from "./sliced-work";
 import {
   advanceTactics, audible, checkCorners, collapseEscape, createTactics, dangerCost, formUp, grenadeCommand, heard, listen,
   observeTactics, overwatchHold, reloadCallout, reportContact, squadContact, squadObjective, stackAtDoor,
@@ -2767,6 +2768,24 @@ function graph(map: MapDefinition, shared = true): NavigationGraph {
 export function prepareNavigation(map:MapDefinition) {
   if (runtimeSource(map)) graph(map);
   else pristineGraph(map);
+}
+// prepareNavigation as a job that yields between walk checks, for building
+// the graph behind the briefing. It builds the same graph as pristineGraph,
+// by the same steps in the same order.
+export function* prepareNavigationWork(map: MapDefinition): Work {
+  if (runtimeSource(map)) { graph(map); return; }
+  if (pristineNavigation.has(map)) return;
+  const runtime = runtimeMap(map), revision = runtime.destruction?.revision ?? 0;
+  const start = battlePerformance.begin();
+  const { nodes, nodeKeys } = yield* navigationNodeWork(runtime);
+  const edges = yield* navigationMemo(runtime).slices(nodes, nodeKeys, runtime.navSpacing, (a, b) => {
+    battlePerformance.count("navigationChecks"); return walkSegment(a, b, runtime);
+  });
+  navigation.set(runtime, { nodes, edges, revision });
+  navigationWork.delete(runtime);
+  battlePerformance.end("navigationBuild", start);
+  // A match that started meanwhile built its own; keep that one.
+  if (!pristineNavigation.has(map)) pristineNavigation.set(map, { nodes, edges, checks: navigationMemo(runtime) });
 }
 // Weakly connected components of a navigation graph, cached per graph
 // object (a rebuilt graph is a new object).

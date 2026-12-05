@@ -13,7 +13,7 @@ import { hullRadius } from "./zeppelin-map";
 import { qualityProfiles, type Quality } from "./graphics-quality";
 import { lookFor, type MapLook } from "./map-look";
 import { fortVault, fortVaultHeight, inFortRect, type FortRect } from "./fort-vaux-map";
-import { skyCubemapFaces } from "./sky";
+import { skyCubemapFacesWork } from "./sky";
 import { shadeArchitecture } from "./room-light";
 import type {DeathView} from "./combat-feedback";
 import { architecturePixels, architecturalTextures, cisternWaterNormals, type ArchitecturalTexture } from "./architecture-surfaces";
@@ -52,7 +52,8 @@ import { factionFor, factions, scoped, type FactionId } from "./loadouts";
 import { factionGrenade, grenadeLook } from "./grenade-look";
 import { periscopeLift, periscopeRaised, periscopeRules } from "./periscope";
 import { terrainNormals, invalidateTerrainNormals } from "./terrain-shading";
-import { earthPixels, earthDiffusePS, earthGlossPS, earthNormalPS } from "./environment-surface";
+import { earthPixelsWork, earthDiffusePS, earthGlossPS, earthNormalPS } from "./environment-surface";
+import { finish, runSliced, type SliceOptions, type Work } from "./sliced-work";
 import { meleePose } from "./melee";
 import { characterGeometry, type CharacterShape } from "./character-geometry";
 import { RagdollPhysics, type Ragdoll, type RagdollPart } from "./ragdoll";
@@ -60,7 +61,7 @@ import { anzacDress, factionKit, faceParts, isKitFaction, looksFor, soldierLookF
 import { detailedRifleParts, detailedBoltParts, boltGrip, rifleGeometry, rifleSurfaceMaps, rifleTextureSize, type RifleShape } from "./rifle-geometry";
 import { armLengths, weaponMount, boltMotion } from "./weapons";
 import {
-  groundSurfacePixels,
+  groundSurfacePixelsWork,
   groundPuddles,
   groundRubble,
 } from "./ground-surface";
@@ -438,6 +439,8 @@ export class Renderer implements CollisionWorld {
     public canvas: HTMLCanvasElement,
     public map: MapDefinition = industrialMap,
     quality: Quality = "medium",
+    // Leave the battlefield unbuilt; buildGradually builds it in slices.
+    options: { deferBuild?: boolean } = {},
   ) {
     map = this.map = runtimeMap(map);
     this.app = new pc.Application(canvas, {
@@ -465,6 +468,15 @@ export class Renderer implements CollisionWorld {
     ).id;
     if (map.terrain) this.sceneryBatches = new SceneryBatches(this.app.batcher!);
     this.batchGroup = this.mapBatch;
+    // Until a match is deployed, a draw whose shader is still compiling is
+    // skipped for that frame instead of stalling the page until the GPU
+    // driver finishes it (KHR_parallel_shader_compile). The briefing's
+    // backdrop and the shader warm-up then never freeze the menu. Once a
+    // match starts, draws wait for their shaders again, so nothing in the
+    // battle blinks out for a frame.
+    const device = this.app.graphicsDevice as unknown as { setShader?: (shader: unknown, asyncCompile?: boolean) => void };
+    const setShader = device.setShader?.bind(device);
+    if (setShader) device.setShader = (shader, asyncCompile = false) => setShader(shader, asyncCompile || this.patientShaders);
     const trenches = map.id !== "industrial";
     this.app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW);
     this.app.setCanvasResolution(pc.RESOLUTION_AUTO);
@@ -481,27 +493,53 @@ export class Renderer implements CollisionWorld {
       normalOffsetBias: 0.05,
     });
     this.app.root.addChild(sun);
-    this.applyLook();
-    this.setQuality(quality);
-    this.buildMap();
     window.addEventListener("resize", () => this.app.resizeCanvas());
     // Simulation calls collision queries synchronously; no automatic physics advancement.
     this.app.systems.rigidbody!.timeScale = 0;
+    const build = this.setUpSteps(quality);
+    if (options.deferBuild) this.pendingBuild = build;
+    else finish(build);
+  }
+  private pendingBuild?: Work;
+  // See the constructor; cleared when a match is deployed (reset).
+  patientShaders = true;
+  private *setUpSteps(quality: Quality): Work {
+    yield* this.applyLookSteps();
+    yield "sky";
+    this.setQuality(quality);
+    yield "quality";
+    yield* this.buildMapSteps();
     this.app.start();
   }
+  // Builds a renderer made with deferBuild in short slices, so the page keeps
+  // painting and answering input meanwhile. The finished scene is the same as
+  // one built in the constructor. Nothing may use the renderer until this resolves.
+  async buildGradually(options: SliceOptions = {}) {
+    const build = this.pendingBuild;
+    if (!build) return;
+    await runSliced(build, options);
+    this.pendingBuild = undefined;
+  }
   private buildMap() {
+    finish(this.buildMapSteps());
+  }
+  // The whole battlefield, as a job that yields between pieces so the page
+  // can build it in slices behind the briefing (see buildGradually).
+  private *buildMapSteps(): Work {
     const map = this.map;
     const trenches = map.id !== "industrial";
     this.mapRoot = this.joint("battlefield", this.app.root);
     this.worldParent = this.mapRoot;
     this.batchGroup = this.mapBatch;
-    for (const key of terrainPatchKeys(map)) this.rebuildTerrainPatch(key);
-    if (map.terrain) this.buildTrenchTerrain();
+    if (map.terrain) yield* this.prepareSurface("mud");
+    for (const key of terrainPatchKeys(map)) { this.rebuildTerrainPatch(key); yield "terrain"; }
+    if (map.terrain) yield* this.buildTrenchTerrain();
     this.fortRoof = undefined;
-    if (map.fort) this.buildFort();
-    if (map.zeppelin) this.buildZeppelin();
+    if (map.fort) { this.buildFort(); yield "fort"; }
+    if (map.zeppelin) { this.buildZeppelin(); yield "zeppelin"; }
     for (const b of map.boxes) {
       if (map.destruction?.objects[b.id!]) continue;
+      yield "boxes";
       const c =
         b.kind === "building"
           ? "#707a79"
@@ -620,18 +658,21 @@ export class Renderer implements CollisionWorld {
             "#465f61",
           );
     }
-    for (const object of Object.values(map.destruction!.objects))
+    for (const object of Object.values(map.destruction!.objects)) {
       this.buildDestructible(object);
-    if (map.coast) this.buildCoast();
-    if (map.boundary) this.buildBoundaryWire();
+      yield "destructibles";
+    }
+    if (map.coast) { this.buildCoast(); yield "coast"; }
+    if (map.boundary) { this.buildBoundaryWire(); yield "boundary"; }
     if (map.backdrop) {
       this.buildBackdrop();
-      if (map.woodland) this.buildDeadZoneForest();
-      if (map.terrain?.trenchLines?.length) this.buildTrenchDressing();
-      if (trenchGround(map) || map.noMansLand) this.buildNoMansLand();
+      yield "backdrop";
+      if (map.woodland) { this.buildDeadZoneForest(); yield "forest"; }
+      if (map.terrain?.trenchLines?.length) { this.buildTrenchDressing(); yield "trench dressing"; }
+      if (trenchGround(map) || map.noMansLand) { this.buildNoMansLand(); yield "no man's land"; }
     }
-    if (this.look.atmosphere) this.buildAtmosphere();
-    if (map.night) this.buildNight();
+    if (this.look.atmosphere) { this.buildAtmosphere(); yield "atmosphere"; }
+    if (map.night) { this.buildNight(); yield "night"; }
     for (const [x, z, w, d] of map.coast || map.backdrop || map.sky ? [] : [
       [0, -map.depth / 2, map.width + 1, 1],
       [0, map.depth / 2, map.width + 1, 1],
@@ -655,15 +696,17 @@ export class Renderer implements CollisionWorld {
         this.cube("road marking", 1, 0.015, i, 0.12, 0.02, 3, "#b8b29b");
       }
     this.batchGroup = -1;
-    this.app.batcher!.generate([
-      this.mapBatch,
-      this.coverBatch,
-      this.boardBatch,
-      ...(this.sceneryBatches?.ids() ?? []),
-    ]);
+    yield "map pieces";
+    // One batch group at a time, so no slice merges them all.
+    // Ascending, the order a single generate() call would build them in.
+    const groups = [this.mapBatch, this.coverBatch, this.boardBatch, ...(this.sceneryBatches?.ids() ?? [])].sort((x, y) => x - y);
+    for (const group of groups) {
+      this.app.batcher!.generate([group]);
+      yield "batches";
+    }
     this.worldParent = undefined;
   }
-  private buildTrenchTerrain() {
+  private *buildTrenchTerrain(): Work {
     const terrain = this.map.terrain!;
     const previousBatch = this.batchGroup;
     this.batchGroup = -1;
@@ -703,11 +746,14 @@ export class Renderer implements CollisionWorld {
         part.render!.type = "sphere";
         part.setLocalEulerAngles(0, clod.yaw, 0);
       }
+      yield "craters";
     }
     this.worldParent = this.mapRoot;
     this.buildGroundDressing();
+    yield "ground dressing";
     this.batchGroup = this.boardBatch;
     for (const prop of battlefieldProps(this.map)) {
+      yield "trench equipment";
       const root = this.joint(
         "abandoned trench equipment",
         this.mapRoot,
@@ -792,6 +838,7 @@ export class Renderer implements CollisionWorld {
         }
       }
     }
+    yield "trench equipment";
     for (const root of trenchRoots(this.map)) {
       const group = this.joint("exposed bank roots", this.mapRoot);
       this.groundDecor.push({ root: group, x: root.x, z: root.z, radius: 0.6, batched: true });
@@ -804,13 +851,16 @@ export class Renderer implements CollisionWorld {
         part.render!.castShadows = false;
       }
     }
+    yield "bank roots";
     for (const prop of [...forestFloorProps(this.map),...villageGardenProps(this.map)]) {
+      yield "ground detail";
       const root = this.joint("forest floor detail", this.mapRoot, prop.x, prop.y, prop.z);
       root.setLocalEulerAngles(0, prop.yaw, 0);
       const piece = this.forestPart(prop.shape, prop.shape, forestVariant(`${prop.x}:${prop.z}`), 0, 0, 0, ...prop.scale, prop.tint, root);
       piece.render!.castShadows = false;
       this.groundDecor.push({ root, x: prop.x, z: prop.z, radius: prop.radius, batched: true });
     }
+    yield "ground detail";
     for (const b of duckboards(this.map)) {
       const root = this.joint("duckboard walkway", this.mapRoot, b.x, 0, b.z);
       for (let i = 0; i < 9; i++) {
@@ -2695,6 +2745,35 @@ export class Renderer implements CollisionWorld {
     }
     return this.textures.get(name)!;
   }
+  // A surface's textures (and, for the ground, the shared earth tile), baked
+  // as a job: the ground's atlas alone is a million texels.
+  private *prepareSurface(kind: SurfaceKind | ArchitecturalTexture): Work {
+    const ground = kind === "mud";
+    const architectural=architecturalTextures.includes(kind as ArchitecturalTexture);
+    const size = ground ? 1024 : architectural ? 256 : 512;
+    if (!this.textures.has(`${kind}-diffuse`)) {
+      const data = ground
+        ? yield* groundSurfacePixelsWork(this.map, size)
+        : architectural ? architecturePixels(kind as ArchitecturalTexture,size) : surfacePixels(kind as SurfaceKind, size);
+      for (const channel of ["diffuse", "normal", "gloss"] as const) {
+        this.texture(
+          `${kind}-${channel}`,
+          size,
+          size,
+          () => data[channel],
+          !ground,
+        );
+        yield "ground texture";
+      }
+    }
+    if (ground && !this.textures.has("earth-diffuse")) {
+      const earth = yield* earthPixelsWork();
+      this.texture("earth-diffuse", 512, 512, () => earth.diffuse);
+      yield "ground texture";
+      this.texture("earth-normal", 512, 512, () => earth.normal);
+      yield "ground texture";
+    }
+  }
   private surfaceMaterial(kind: SurfaceKind | ArchitecturalTexture, tint: string) {
     const key = `surface-${kind}-${tint}`;
     if (!this.materials.has(key)) {
@@ -2702,19 +2781,7 @@ export class Renderer implements CollisionWorld {
       const architectural=architecturalTextures.includes(kind as ArchitecturalTexture);
       // Shared 1.6 m architectural tiles need no per-house large textures.
       const size = ground ? 1024 : architectural ? 256 : 512;
-      if (!this.textures.has(`${kind}-diffuse`)) {
-        const data = ground
-          ? groundSurfacePixels(this.map, size)
-          : architectural ? architecturePixels(kind as ArchitecturalTexture,size) : surfacePixels(kind as SurfaceKind, size);
-        for (const channel of ["diffuse", "normal", "gloss"] as const)
-          this.texture(
-            `${kind}-${channel}`,
-            size,
-            size,
-            () => data[channel],
-            !ground,
-          );
-      }
+      if (!this.textures.has(`${kind}-diffuse`)) finish(this.prepareSurface(kind));
       const m = new pc.StandardMaterial();
       m.diffuse = color(tint);
       m.diffuseMap = this.textures.get(`${kind}-diffuse`)!;
@@ -2734,11 +2801,10 @@ export class Renderer implements CollisionWorld {
           m[`${channel}MapTiling`].set(3 / this.map.width, 3 / this.map.depth);
           m[`${channel}MapOffset`].set(0.5, 0.5);
         }
-        const earth = earthPixels();
-        const earthDiffuse = this.texture("earth-diffuse", 512, 512, () => earth.diffuse);
+        const earthDiffuse = this.textures.get("earth-diffuse")!;
         earthDiffuse.srgb = true;
         m.setParameter("earthDiffuse", earthDiffuse);
-        m.setParameter("earthNormal", this.texture("earth-normal", 512, 512, () => earth.normal));
+        m.setParameter("earthNormal", this.textures.get("earth-normal")!);
         m.getShaderChunks().set("diffusePS", earthDiffusePS);
         m.getShaderChunks().set("glossPS", earthGlossPS);
         m.getShaderChunks().set("normalMapPS", earthNormalPS);
@@ -2819,6 +2885,9 @@ export class Renderer implements CollisionWorld {
   // so shade facing the sky is bluer and surfaces facing the ground warmer.
   // The scene's light, fog and sky from this.look; again when the weather changes.
   private applyLook() {
+    finish(this.applyLookSteps());
+  }
+  private *applyLookSteps(): Work {
     const look = this.look, trenches = this.map.id !== "industrial";
     this.app.scene.ambientLight = color(look.sky.horizon);
     this.app.scene.exposure = look.exposure;
@@ -2837,24 +2906,26 @@ export class Renderer implements CollisionWorld {
     light.castShadows = look.sun.shadowStrength > 0;
     this.sun.setEulerAngles(90 - look.sun.elevation, look.sun.azimuth, 0);
     const skybox = this.app.scene.skybox, atlas = this.app.scene.envAtlas;
-    this.buildSky();
+    yield* this.buildSkySteps();
     if (skybox && skybox !== this.app.scene.skybox) skybox.destroy();
     if (atlas && atlas !== this.app.scene.envAtlas) atlas.destroy();
   }
-  private buildSky() {
+  private *buildSkySteps(): Work {
     const up = this.sun.up, sun: [number, number, number] = [up.x, up.y, up.z], device = this.app.graphicsDevice;
     // Both cubemaps are stored dimmer by skyIntensity, which the scene restores.
     // The lighting copy is brighter by look.ambient, so shade isn't near black
     // while the visible sky keeps its colour.
     const skyIntensity = 1.6;
-    const cubemap = (name: string, size: number, scale: number) => new pc.Texture(device, {
+    const cubemap = (name: string, size: number, faces: Uint8Array[]) => new pc.Texture(device, {
       name, cubemap: true, width: size, height: size, format: pc.PIXELFORMAT_SRGBA8, mipmaps: true,
       addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE,
-      levels: [skyCubemapFaces(this.look, sun, size, scale)],
+      levels: [faces],
     });
-    this.app.scene.skybox = cubemap("generated sky", 256, 1 / skyIntensity);
+    const skyFaces = yield* skyCubemapFacesWork(this.look, sun, 256, 1 / skyIntensity);
+    const lightingFaces = yield* skyCubemapFacesWork(this.look, sun, 64, this.look.ambient / skyIntensity);
+    this.app.scene.skybox = cubemap("generated sky", 256, skyFaces);
     this.app.scene.skyboxIntensity = skyIntensity;
-    const lighting = cubemap("generated sky lighting", 64, this.look.ambient / skyIntensity);
+    const lighting = cubemap("generated sky lighting", 64, lightingFaces);
     const source = pc.EnvLighting.generateLightingSource(lighting);
     this.app.scene.envAtlas = pc.EnvLighting.generateAtlas(source);
     source.destroy();
@@ -5026,6 +5097,11 @@ export class Renderer implements CollisionWorld {
     if (this.rainView) this.rainView.root.enabled = on;
   }
   reset(g: Game) {
+    finish(this.resetSteps(g));
+  }
+  // reset as a job that yields after each soldier it builds, for the warm-up.
+  private *resetSteps(g: Game): Work {
+    this.patientShaders = false;
     this.setRain(g.rain);
     this.visualWork.clear();
     this.machineGunPreview = undefined;
@@ -5113,11 +5189,11 @@ export class Renderer implements CollisionWorld {
     for (const p of g.players) {
       const reuse = kept.get(p.id);
       if (reuse) this.reuseSoldier(p, reuse.root, reuse.rig);
-      else { this.createSoldier(p); built++; }
+      else { this.createSoldier(p); built++; yield "soldiers"; }
       this.actorKits.set(p.id, actorKit(p));
     }
     // Merge each distinct rendered kit once during deployment, not mid-blast.
-    for (const p of g.players) this.casualtyMesh(p);
+    for (const p of g.players) { this.casualtyMesh(p); yield "soldiers"; }
     this.batchGroup = -1;
     // Stand-ins left over or rebuilt change the batch; otherwise it is current.
     if (built || kept.size < standInCount || !standIns) this.app.batcher!.generate([this.actorBatch]);
@@ -5194,10 +5270,18 @@ export class Renderer implements CollisionWorld {
   // the first-person rig and the flags compile before Begin. The briefing view
   // is restored and the stand-ins hidden; reset() replaces them at Begin.
   warmShaders(g: Game) {
+    finish(this.warmShadersWork(g));
+  }
+  // warmShaders as a job: the stand-in soldiers are built a few at a time.
+  // Stop it (generator return) before deploying a real match.
+  *warmShadersWork(g: Game): Work {
     const main = this.camera.camera!;
     const position = this.camera.getPosition().clone(), rotation = this.camera.getRotation().clone();
     const projection = main.projection, orthoHeight = main.orthoHeight, nearClip = main.nearClip, fov = main.fov;
-    this.reset(g);
+    // The stand-in deployment is not a match: its shaders may still compile patiently.
+    const patient = this.patientShaders;
+    yield* this.resetSteps(g);
+    this.patientShaders = patient;
     this.scatterBudget = 60;
     try { this.draw(g, 1, 0, false); } finally { this.scatterBudget = 1.5; }
     const device = this.app.graphicsDevice;

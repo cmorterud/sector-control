@@ -1,3 +1,4 @@
+import { finish, type Work } from "./sliced-work";
 import { lookNoise } from "./battlefield-look";
 
 const fract = (n: number) => n - Math.floor(n);
@@ -7,10 +8,14 @@ const hash = (x: number, y: number, p: number) =>
 // One shared 1.6 m tile. Cellular clods, embedded grit and dark fissures supply
 // real albedo/height/roughness detail rather than a uniform brown noise wash.
 export function earthPixels(size = 512) {
+  return finish(earthPixelsWork(size));
+}
+export function* earthPixelsWork(size = 512): Work<{ diffuse: Uint8Array; normal: Uint8Array; gloss: Uint8Array }> {
   const diffuse = new Uint8Array(size * size * 4);
   const normal = new Uint8Array(diffuse.length), gloss = new Uint8Array(diffuse.length);
   const height = new Float32Array(size * size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    if (x === 0 && y % 16 === 0) yield;
     const u = x / size, v = y / size;
     const gx = u * 18 + (lookNoise(u * 8, v * 8, 8) - 0.5) * 1.2;
     const gy = v * 18 + (lookNoise(u * 8 + 3, v * 8 + 7, 8) - 0.5) * 1.2;

@@ -1,3 +1,4 @@
+import { finish, type Work } from "./sliced-work";
 import { hexColor, type MapLook } from "./map-look";
 
 type Vec3 = [number, number, number];
@@ -63,16 +64,25 @@ const toSrgb = (c: number) => c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4
 // Six RGBA8 sRGB faces for a sky cubemap. scale multiplies linear radiance,
 // so one sky can be stored dimmer and brought back by the scene's intensity.
 export function skyCubemapFaces(look: MapLook, sun: Vec3, size = 256, scale = 1): Uint8Array[] {
-  return Array.from({ length: 6 }, (_, face) => {
+  return finish(skyCubemapFacesWork(look, sun, size, scale));
+}
+// The same faces as a job that yields every 32 rows.
+export function* skyCubemapFacesWork(look: MapLook, sun: Vec3, size = 256, scale = 1): Work<Uint8Array[]> {
+  const faces: Uint8Array[] = [];
+  for (let face = 0; face < 6; face++) {
     const data = new Uint8Array(size * size * 4);
-    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
-      // PlayCanvas samples cubemaps with x mirrored; mirror here to match.
-      const d = cubeDirection(face, (i + 0.5) / size * 2 - 1, (j + 0.5) / size * 2 - 1);
-      const c = skyColor(look, [-d[0], d[1], d[2]], sun);
-      const o = (j * size + i) * 4;
-      for (let k = 0; k < 3; k++) data[o + k] = Math.round(Math.min(1, toSrgb(toLinear(c[k]) * scale)) * 255);
-      data[o + 3] = 255;
+    for (let j = 0; j < size; j++) {
+      if (j % 32 === 0) yield "sky";
+      for (let i = 0; i < size; i++) {
+        // PlayCanvas samples cubemaps with x mirrored; mirror here to match.
+        const d = cubeDirection(face, (i + 0.5) / size * 2 - 1, (j + 0.5) / size * 2 - 1);
+        const c = skyColor(look, [-d[0], d[1], d[2]], sun);
+        const o = (j * size + i) * 4;
+        for (let k = 0; k < 3; k++) data[o + k] = Math.round(Math.min(1, toSrgb(toLinear(c[k]) * scale)) * 255);
+        data[o + 3] = 255;
+      }
     }
-    return data;
-  });
+    faces.push(data);
+  }
+  return faces;
 }

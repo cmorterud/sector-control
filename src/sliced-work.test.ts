@@ -1,0 +1,88 @@
+import { describe, expect, it, vi } from "vitest";
+import { finish, runSliced, WorkCancelled, type Work } from "./sliced-work";
+import { groundSurfacePixels, groundSurfacePixelsWork } from "./ground-surface";
+import { earthPixels } from "./environment-surface";
+import { skyCubemapFaces, skyCubemapFacesWork } from "./sky";
+import { lookFor } from "./map-look";
+import { trenchMap } from "./trench-map";
+import { verdunMap } from "./verdun-map";
+import { springOffensiveMap } from "./spring-offensive-map";
+import { createHash } from "node:crypto";
+
+function* counting(log: string[]): Work<number> {
+  for (let i = 0; i < 5; i++) { log.push(`step ${i}`); yield i % 2 ? "odd" : "even"; }
+  return 42;
+}
+const digest = (...parts: Uint8Array[]) => { const h = createHash("sha256"); for (const p of parts) h.update(p); return h.digest("hex"); };
+
+describe("sliced work", () => {
+  it("runs a job straight through or in slices with the same result", async () => {
+    const straight: string[] = [], sliced: string[] = [];
+    expect(finish(counting(straight))).toBe(42);
+    let clock = 0, pauses = 0;
+    const result = await runSliced(counting(sliced), {
+      budgetMs: 2, now: () => clock++, pause: async () => { pauses++; },
+    });
+    expect(result).toBe(42);
+    expect(sliced).toEqual(straight);
+    // Each step advances the fake clock past the budget, so the job paused between steps.
+    expect(pauses).toBeGreaterThanOrEqual(2);
+  });
+  it("reports stages and slow steps", async () => {
+    const stages: (string | undefined)[] = [], slow: string[] = [];
+    let clock = 0;
+    await runSliced(counting([]), {
+      budgetMs: 1000, now: () => (clock += 10), pause: async () => {},
+      onSlice: (stage) => stages.push(stage), onSlowStep: (stage) => slow.push(stage ?? ""), slowMs: 5,
+    });
+    expect(stages.at(-1)).toBe("even");
+    expect(slow).toContain("odd");
+  });
+  it("stops between steps once cancelled and closes the job", async () => {
+    const log: string[] = [];
+    let stop = false, closed = false;
+    function* job(): Work {
+      try { for (let i = 0; i < 10; i++) { log.push(String(i)); if (i === 2) stop = true; yield; } }
+      finally { closed = true; }
+    }
+    await expect(runSliced(job(), { budgetMs: 0, pause: async () => {}, cancelled: () => stop })).rejects.toBeInstanceOf(WorkCancelled);
+    expect(log).toEqual(["0", "1", "2"]);
+    expect(closed).toBe(true);
+  });
+  it("hands the thread back between slices", async () => {
+    vi.useRealTimers();
+    let timerRan = false;
+    setTimeout(() => { timerRan = true; });
+    function* long(): Work { const end = performance.now() + 40; while (performance.now() < end) yield; }
+    await runSliced(long(), { budgetMs: 4 });
+    expect(timerRan).toBe(true);
+  });
+});
+
+// Digests recorded from the bakes before they became jobs: slicing must not
+// change a single texel.
+const recorded = {
+  spring: "2809e8ef2c517d4a208fcb237a859e75e8fb48c6eb7fe29d602b0f77a1df348a",
+  trench: "407b8cf387ded0257592f165ff8ee2f85e2c2ad4e9b2372672f64bb9cc665bc4",
+  verdun: "d30835a498e25ec29e208dd4f71a18da7025b64f492941acdbd7ab366b1eaad3",
+  earth: "3f3b47e30b9910324c91cf90ce3e9b20b242751b29b1f5eb7173e98b132eba8f",
+  sky: "e3077d7aba5b8c9e91217ee8e156bd8b199eb034ebfe5fa89a85c42143d941fe",
+};
+describe("baked textures as jobs", () => {
+  it("bake the same ground atlas whole or in slices", async () => {
+    const whole = groundSurfacePixels(trenchMap, 128);
+    expect(digest(whole.diffuse, whole.normal, whole.gloss)).toBe(recorded.trench);
+    const sliced = await runSliced(groundSurfacePixelsWork(verdunMap, 128), { budgetMs: 1 });
+    expect(digest(sliced.diffuse, sliced.normal, sliced.gloss)).toBe(recorded.verdun);
+    // Spring Offensive's churn grid is baked in slices before the atlas.
+    const spring = await runSliced(groundSurfacePixelsWork(springOffensiveMap, 96), { budgetMs: 1 });
+    expect(digest(spring.diffuse, spring.normal, spring.gloss)).toBe(recorded.spring);
+  }, 60_000);
+  it("keep the earth tile and sky faces unchanged", async () => {
+    const earth = earthPixels(64);
+    expect(digest(earth.diffuse, earth.normal, earth.gloss)).toBe(recorded.earth);
+    const look = lookFor(trenchMap), sun: [number, number, number] = [0.3, 0.8, 0.5];
+    expect(digest(...skyCubemapFaces(look, sun, 16, 0.6))).toBe(recorded.sky);
+    expect(digest(...(await runSliced(skyCubemapFacesWork(look, sun, 16, 0.6), { budgetMs: 0 })))).toBe(recorded.sky);
+  });
+});
