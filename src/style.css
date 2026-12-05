@@ -1338,3 +1338,5 @@ a.armory-link:hover { background: #3f5856; }
 .training-board li { display:flex; justify-content:space-between; max-width:320px; padding:2px 0; }
 .training-board li.latest { color:#b9dcab; }
 .training-board li.dev { color:#e6d9a8; font-style:italic; }
+.controls[hidden] { display: none !important; }
+.training-entry.recruit { font-size: 1.08em; box-shadow: 0 0 0 2px #e6d9a8; }
