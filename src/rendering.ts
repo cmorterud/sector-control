@@ -112,7 +112,7 @@ import { DebrisField, debrisRules } from "./debris-field";
 import { DebrisView } from "./debris-view";
 // Metres from the camera within which a bullet strike puffs, and leaves chips.
 export const impactRules = { puffs: 90, chips: 45 };
-import { boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, struckBox } from "./impact-surface";
+import { blastFaces, boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, nearestFace, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
 import { gallipoliDressed, gallipoliDressingBoxes, hollyOakMesh, hollyOakParts } from "./gallipoli-dressing";
@@ -127,7 +127,7 @@ import { duckboards, intactBoard } from "./battlefield";
 import { downedDrop, crouchRules } from "./crouch";
 import { weaponAim, recoilPulse, recoilFeel, feelFor, recoilBuzz } from "./recoil";
 import { WeaponFx } from "./weapon-fx";
-import { BattleFx, battleFxSettings, blastKind, earthTint, type BlastKind } from "./battle-fx";
+import { BattleFx, battleFxSettings, blastKind, blastMarkRules, earthTint, type BlastKind } from "./battle-fx";
 import { BatteryView } from "./battery-render";
 import { tankGunMuzzle, tracerEvery, tracerRound } from "./muzzle-blast";
 import { heatRules } from "./weapon-heat";
@@ -6183,7 +6183,7 @@ export class Renderer implements CollisionWorld {
       smoke.material.destroy();
     }
     this.smokeVolumes.clear();
-    for(const scorch of this.flameScorches.values())scorch.entity.destroy();this.flameScorches.clear();
+    this.charred.clear();
     for(const marker of this.flamePickups.values())marker.destroy();this.flamePickups.clear();
     for(const entity of this.droppedWeapons.values())entity.destroy();this.droppedWeapons.clear();
     this.people = [];
@@ -6742,7 +6742,7 @@ export class Renderer implements CollisionWorld {
     });
   }
 
-  private flameScorches = new Map<string,{entity:pc.Entity;life:number}>();
+  private charred = new Set<string>();
   private flamePickups = new Map<number,pc.Entity>();
   private actorKits = new Map<number,string>();
   // Weapons lying on the battlefield (src/weapon-drops.ts): one entity per
@@ -7225,7 +7225,6 @@ export class Renderer implements CollisionWorld {
     if (g.gas.clouds.length || this.gasView) (this.gasView ??= this.createGasView()).draw(g, alpha, this.camera.getPosition(), this.quality);
     if (this.map.night) this.drawNight(g, alpha);
     this.drawWeaponHeat(g, dt);
-    for(const [key,scorch] of this.flameScorches){scorch.life-=dt;if(scorch.life<=0){scorch.entity.destroy();this.flameScorches.delete(key);}}
     for (const fx of this.effects) {
       fx.life -= dt;
       const size = fx.life * 0.7;
@@ -7485,6 +7484,22 @@ export class Renderer implements CollisionWorld {
     const d = Math.hypot(at.x - eye.x, at.z - eye.z);
     this.battle().core.blast(at, kind, seed + this.blastSequence * 0.137, d > 220 ? 0.8 : 1);
     if (kind !== "grenade" || d < 80) this.skyLifeView?.blast(at, (this.activeGame?.tick ?? 0) / 30);
+    if (d < blastMarkRules.view) this.blastMarks(at, kind, seed + this.blastSequence * 0.291);
+  }
+  // Polish E1 PR 2: earth splashed up the walls a blast faces, scorch on the
+  // nearest, and scorch on hard ground that takes no crater. They last the
+  // match in the battle effects' mark pool (256, 64 on Low).
+  private blastMarks(at: V3, kind: BlastKind, seed: number) {
+    const core = this.battle().core, reach = blastMarkRules.reach[kind], size = blastMarkRules.size[kind];
+    const earth = core.options.earth;
+    for (const [i, face] of blastFaces(this.map, at, reach).entries()) {
+      const near = 1 - face.distance / reach;
+      core.mark(face.on, face.normal, "splash", size * (0.55 + 0.45 * near), seed + i * 1.7, earth);
+      if (near > 0.45) core.mark(face.on, face.normal, "scorch", size * 0.6 * near, seed + i * 2.3);
+    }
+    const ground = groundHeight(at.x, at.z, this.map);
+    if (blastMarkRules.hardGround.has(groundMaterial(this.map)) && Math.abs(at.y - ground) < 0.6)
+      core.mark({ x: at.x, y: ground + 0.02, z: at.z }, { x: 0, y: 1, z: 0 }, "scorch", size * 1.2, seed + 9.1);
   }
   // Period phosphorus tracers burn a warm red-orange for both sides; ball
   // rounds show only as a faint grey streak.
@@ -7531,12 +7546,15 @@ export class Renderer implements CollisionWorld {
     if(e.type === "flame") {
       const shooter = this.activeGame?.players[e.actor];
       this.fx().flame(e, !!shooter && firstPersonView(shooter, e.actor === this.localPlayerId));
-      const key=`${Math.round(e.to.x)},${Math.round(e.to.z)}`;
-      if(e.impact && this.flameScorches.size<24 && !this.flameScorches.has(key) && Math.abs(e.to.y-groundHeight(e.to.x,e.to.z,this.map))<.5){
-        const mark=this.joint("charred soil",this.app.root);
-        mark.addComponent("render",{type:"sphere",material:this.material("#38372e"),castShadows:false});
-        mark.setPosition(e.to.x,groundHeight(e.to.x,e.to.z,this.map)+.025,e.to.z);mark.setLocalScale(.6,.025,.6);
-        this.flameScorches.set(key,{entity:mark,life:12});
+      // Burnt ground or a charred wall where the jet struck, once per
+      // metre; it lasts the match (E1 PR 2) instead of fading in 12 s.
+      const key=`${Math.round(e.to.x)},${Math.round(e.to.y)},${Math.round(e.to.z)}`;
+      if(e.impact && !this.charred.has(key)){
+        this.charred.add(key);
+        const ground=groundHeight(e.to.x,e.to.z,this.map),seed=e.to.x*3.1+e.to.z*7.7;
+        const box=Math.abs(e.to.y-ground)<.5?null:struckBox(this.map,e.to);
+        if(box){const face=nearestFace(box,e.to,.3);if(face.distance<.4)this.battle().core.mark(face.on,face.normal,"char",.75+(seed%1+1)%1*.4,seed);}
+        else if(Math.abs(e.to.y-ground)<.5)this.battle().core.mark({x:e.to.x,y:ground+.02,z:e.to.z},{x:0,y:1,z:0},"char",.9+(seed%1+1)%1*.5,seed);
       }
     }
     if (e.type === "respawn") { this.deathHits.delete(e.actor); this.deathCauses?.delete(e.actor); }

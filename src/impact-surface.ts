@@ -143,3 +143,53 @@ export const impactStyles: Record<ImpactMaterial, ImpactStyle> = {
   water: { color: [0.82, 0.86, 0.88], alpha: 0.55, puffs: 3, size: 0.08, grow: 0.3, life: 0.5, speed: 0.4, rise: 2.6, lift: -6, chips: 0 },
   cloth: { color: [0.45, 0.42, 0.36], alpha: 0.3, puffs: 1, size: 0.08, grow: 0.25, life: 0.5, speed: 0.8, rise: 0.3, lift: -0.2, chips: 0 },
 };
+
+// Polish E1 PR 2: the wall faces a blast at `at` faces within `reach`, the
+// nearest first: where on each face it is nearest (at blast height, kept on
+// the face), the face's outward normal, and its material. Soft and loose
+// things (wire, brush, trees, rubble heaps, logs) take no marks.
+const unmarked = new Set<Box["kind"]>(["wire", "brush", "tree", "log", "stump", "rubble"]);
+export function blastFaces(map: MapDefinition, at: Vec & { y: number }, reach: number, max = 4) {
+  const grid = boxGrid(map), seen = new Set<Box>();
+  const out: { on: Vec & { y: number }; normal: Vec & { y: number }; distance: number; material: ImpactMaterial }[] = [];
+  for (let ix = Math.floor((at.x - reach) / cellSize); ix <= Math.floor((at.x + reach) / cellSize); ix++)
+    for (let iz = Math.floor((at.z - reach) / cellSize); iz <= Math.floor((at.z + reach) / cellSize); iz++)
+      for (const b of grid.cells.get(cellKey(ix, iz)) ?? []) {
+        if (seen.has(b)) continue;
+        seen.add(b);
+        if (unmarked.has(b.kind) || (b.kind === "building" && b.model) || b.h < 0.35) continue;
+        const base = b.baseY ?? 0;
+        if (at.y > base + b.h + 0.5 || at.y < base - 1) continue;
+        const px = Math.max(b.x - b.w / 2, Math.min(b.x + b.w / 2, at.x)), pz = Math.max(b.z - b.d / 2, Math.min(b.z + b.d / 2, at.z));
+        const dx = at.x - px, dz = at.z - pz, distance = Math.hypot(dx, dz);
+        // Inside the footprint (a blast on a roof or floor) or out of reach.
+        if (distance < 0.01 || distance > reach) continue;
+        const alongX = Math.abs(dx) >= Math.abs(dz);
+        const normal = alongX ? { x: Math.sign(dx), y: 0, z: 0 } : { x: 0, y: 0, z: Math.sign(dz) };
+        // Keep the mark's centre in from the face's edges and its top.
+        const inside = (v: number, mid: number, half: number) => Math.min(mid + half - 0.15, Math.max(mid - half + 0.15, v));
+        const y = Math.max(base + 0.2, Math.min(base + b.h - 0.2, at.y + 0.5));
+        const on = alongX
+          ? { x: b.x + normal.x * b.w / 2, y, z: b.d > 0.3 ? inside(pz, b.z, b.d / 2) : b.z }
+          : { x: b.w > 0.3 ? inside(px, b.x, b.w / 2) : b.x, y, z: b.z + normal.z * b.d / 2 };
+        out.push({ on, normal, distance, material: boxMaterial(b, map) });
+      }
+  return out.sort((a, b) => a.distance - b.distance).slice(0, max);
+}
+// The face of `box` nearest a point on or near it: the point moved onto that
+// face (kept `margin` in from its edges) and the face's outward normal.
+export function nearestFace(box: Box, at: Vec & { y: number }, margin = 0.04) {
+  const base = box.baseY ?? 0, faces = [
+    { d: Math.abs(at.x - (box.x + box.w / 2)), n: { x: 1, y: 0, z: 0 } }, { d: Math.abs(at.x - (box.x - box.w / 2)), n: { x: -1, y: 0, z: 0 } },
+    { d: Math.abs(at.z - (box.z + box.d / 2)), n: { x: 0, y: 0, z: 1 } }, { d: Math.abs(at.z - (box.z - box.d / 2)), n: { x: 0, y: 0, z: -1 } },
+    { d: Math.abs(at.y - (base + box.h)), n: { x: 0, y: 1, z: 0 } },
+  ];
+  const face = faces.reduce((a, b) => (b.d < a.d ? b : a));
+  const inside = (v: number, mid: number, half: number) => Math.min(mid + half - margin, Math.max(mid - half + margin, v));
+  const on = {
+    x: face.n.x ? box.x + face.n.x * box.w / 2 : inside(at.x, box.x, box.w / 2),
+    y: face.n.y ? base + box.h : inside(at.y, base + box.h / 2, box.h / 2),
+    z: face.n.z ? box.z + face.n.z * box.d / 2 : inside(at.z, box.z, box.d / 2),
+  };
+  return { on, normal: face.n, distance: face.d };
+}

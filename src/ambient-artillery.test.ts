@@ -185,7 +185,8 @@ it("draws stray heavy shells with the heavy burst look and regular fire with the
       casualties: [],
       blastSequence: 0,
       people: new Map(),
-      battle: () => ({ core: { blast: (_at: unknown, kind: string) => kinds.push(kind) } }),
+      map: trenchMap,
+      battle: () => ({ core: { blast: (_at: unknown, kind: string) => kinds.push(kind), mark: () => {}, options: { earth: [0, 0, 0] } } }),
     });
     r.effect({
       type: "artilleryImpact",

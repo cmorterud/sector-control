@@ -72,7 +72,7 @@ export function earthTint(material: ImpactMaterial): [number, number, number] {
 
 const lin = (c: number) => Math.max(0, c) ** 2.2;
 
-export const battleFxLimits = { fire: 1100, smoke: 3000, burners: 6, shakes: 8, holes: 320, hazePuffs: 48 };
+export const battleFxLimits = { fire: 1100, smoke: 3000, burners: 6, shakes: 8, holes: 320, hazePuffs: 48, marks: 256, lowMarks: 64 };
 // Player options the renderer reads (Controls: camera shake).
 export const battleFxSettings = { shake: true };
 // Battle haze: smoke from guns and shells pools over a busy stretch of front.
@@ -97,6 +97,19 @@ type Particle = {
 type Burner = { at: V3; age: number; fire: number; smoke: number; carry: number; heavy: boolean; seed: number };
 type Shake = { at: V3; strength: number; age: number };
 type Hole = { x: number; y: number; z: number; ax: number; ay: number; az: number; bx: number; by: number; bz: number; age: number; r: number; g: number; b: number; roll: number };
+// Where blasts leave marks (src/rendering.ts blastMarks): how far a burst
+// reaches walls, how big its splash is, out to what distance from the eye
+// marks are made, and ground that takes scorch because it takes no crater.
+export const blastMarkRules = {
+  reach: { grenade: 2.2, mortar: 2.8, tankShell: 3, field: 4, heavy: 6 } as Record<BlastKind, number>,
+  size: { grenade: 1.2, mortar: 1.5, tankShell: 1.6, field: 2.2, heavy: 3 } as Record<BlastKind, number>,
+  view: 160,
+  hardGround: new Set<ImpactMaterial>(["stone", "concrete", "metal"]),
+};
+// Polish E1 PR 2: marks that last the match (scorch, splashed earth, flame
+// char) on walls and hard ground; the oldest is reused past the cap.
+export type MarkKind = "scorch" | "splash" | "char";
+type Mark = Omit<Hole, "roll"> & { kind: MarkKind; frame: number; alpha: number };
 type HazeCell = { x: number; z: number; y: number; level: number; carry: number };
 // A streak drawn this frame only: a round or shell in flight.
 export type Streak = { x: number; y: number; z: number; dx: number; dy: number; dz: number; length: number; kind: "tracer" | "ball" | "snap" | "shell" };
@@ -119,9 +132,12 @@ export class BattleFxCore {
   streaks: Streak[] = [];
   readonly holes: Hole[] = [];
   private nextHole = 0;
+  readonly marks: Mark[] = [];
+  private nextMark = 0;
   readonly haze = new Map<number, HazeCell>();
   private hazeSeed = 0;
-  stats = { blasts: 0, strikes: 0, ricochets: 0, wrecks: 0, holes: 0, gunBlasts: 0, hazePuffs: 0, peakFire: 0, peakSmoke: 0 };
+  stats = { blasts: 0, strikes: 0, ricochets: 0, wrecks: 0, holes: 0, marks: 0, gunBlasts: 0, hazePuffs: 0, peakFire: 0, peakSmoke: 0 };
+  get markCap() { return this.sparse ? battleFxLimits.lowMarks : battleFxLimits.marks; }
   constructor(
     private ground: (x: number, z: number) => number,
     readonly options: { quality: string; night: boolean; earth: [number, number, number] },
@@ -484,10 +500,37 @@ export class BattleFxCore {
     if (this.holes.length < battleFxLimits.holes) this.holes.push(hole);
     else { this.holes[this.nextHole] = hole; this.nextHole = (this.nextHole + 1) % battleFxLimits.holes; }
   }
-  // A wall that came down takes its holes with it.
+  // A wall that came down takes its holes and marks with it.
   clearHoles(at: V3, radius: number) {
     for (let i = this.holes.length - 1; i >= 0; i--)
       if (Math.hypot(this.holes[i].x - at.x, this.holes[i].z - at.z) < radius) this.holes[i].age = hazeRules.holeLife;
+    for (const m of this.marks)
+      if (Math.hypot(m.x - at.x, m.z - at.z) < radius) m.alpha = 0;
+  }
+  // A lasting mark `size` metres across on a face (normal = out of it).
+  // `tint` is linear-ish 0-1 colour before the shade each kind applies.
+  mark(at: V3, normal: V3, kind: MarkKind, size: number, seed: number, tint: [number, number, number] = [0, 0, 0]) {
+    const n = Math.hypot(normal.x, normal.y, normal.z) || 1, nx = normal.x / n, ny = normal.y / n, nz = normal.z / n;
+    let ax = -nz, ay = 0, az = nx;
+    if (Math.hypot(ax, az) < 0.1) { ax = 1; ay = 0; az = 0; }
+    const al = Math.hypot(ax, ay, az); ax /= al; az /= al;
+    const bx = ny * az - nz * ay, by = nz * ax - nx * az, bz = nx * ay - ny * ax;
+    const roll = hash(seed, 3) * 6.28, c = Math.cos(roll), s2 = Math.sin(roll), half = size / 2;
+    // Splash is thrown up the wall: taller than wide, from below the centre.
+    const stretch = kind === "splash" && Math.abs(ny) < 0.5 ? 1.35 : 1;
+    const lift = kind === "splash" && Math.abs(ny) < 0.5 ? half * 0.2 : 0;
+    const shade = kind === "splash" ? 0.72 : kind === "char" ? 0.12 : 0.05;
+    const mark: Mark = {
+      kind, x: at.x + nx * 0.015 + bx * lift, y: at.y + ny * 0.015 + by * lift, z: at.z + nz * 0.015 + bz * lift,
+      ax: (ax * c + bx * s2) * half, ay: (ay * c + by * s2) * half, az: (az * c + bz * s2) * half,
+      bx: (bx * c - ax * s2) * half * stretch, by: (by * c - ay * s2) * half * stretch, bz: (bz * c - az * s2) * half * stretch,
+      age: 0, r: Math.max(shade * 0.5, tint[0] * shade), g: Math.max(shade * 0.45, tint[1] * shade), b: Math.max(shade * 0.4, tint[2] * shade),
+      frame: Math.floor(hash(seed, 4) * 6), alpha: kind === "splash" ? 0.85 : kind === "char" ? 0.8 : 0.75,
+    };
+    this.stats.marks++;
+    const cap = this.markCap;
+    if (this.marks.length < cap) this.marks.push(mark);
+    else { this.marks[this.nextMark % cap] = mark; this.nextMark = (this.nextMark + 1) % cap; }
   }
 
   // Firing and shelling add to the haze over a stretch of ground.
@@ -547,6 +590,7 @@ export class BattleFxCore {
     dt = Math.min(0.1, Math.max(0, dt));
     for (const s of this.shakes) s.age += dt;
     for (const h of this.holes) h.age += dt;
+    for (const m of this.marks) m.age += dt;
     this.advanceHaze(dt);
     this.shakes = this.shakes.filter(s => s.age < 2);
     for (const list of [this.fire, this.smoke])
@@ -622,6 +666,17 @@ export class BattleFxCore {
       }
     };
     for (const p of this.fire) put(fire, p, true);
+    for (const m of this.marks) {
+      if (m.alpha <= 0) continue;
+      // Scorch and char darken in over a second as the smoke clears.
+      const a = m.alpha * Math.min(1, m.age / (m.kind === "splash" ? 0.25 : 1.2));
+      const frame = smokeFrames.puff[m.frame % 6];
+      // A soft wide stain round a denser core.
+      // (The puff frames fade well inside their quad, so quads are drawn
+      // larger than the mark's nominal size.)
+      smoke.oriented(m.x, m.y, m.z, m.ax * 2, m.ay * 2, m.az * 2, m.bx * 2, m.by * 2, m.bz * 2, frame, lin(m.r), lin(m.g), lin(m.b), Math.min(1, a * 0.8));
+      smoke.oriented(m.x, m.y, m.z, m.ax * 1.1, m.ay * 1.1, m.az * 1.1, m.bx * 1.1, m.by * 1.1, m.bz * 1.1, m.kind === "splash" ? smokeFrames.dense : frame, lin(m.r * 0.8), lin(m.g * 0.8), lin(m.b * 0.8), a);
+    }
     for (const h of this.holes) {
       if (h.age >= hazeRules.holeLife) continue;
       const fade = Math.min(1, (hazeRules.holeLife - h.age) / 10);
@@ -667,6 +722,8 @@ export class BattleFxCore {
     this.timberCarry.clear();
     this.holes.length = 0;
     this.nextHole = 0;
+    this.marks.length = 0;
+    this.nextMark = 0;
     this.haze.clear();
     this.shakes = [];
     this.streaks = [];
@@ -678,7 +735,7 @@ export class BattleFxCore {
 export class BattleFx {
   readonly core: BattleFxCore;
   private fireQuads = new FxQuads(battleFxLimits.fire + 600);
-  private smokeQuads = new FxQuads(battleFxLimits.smoke + 300 + battleFxLimits.holes * 2);
+  private smokeQuads = new FxQuads(battleFxLimits.smoke + 300 + battleFxLimits.holes * 2 + battleFxLimits.marks * 2);
   private fireMesh: pc.Mesh;
   private smokeMesh: pc.Mesh;
   private materials: pc.StandardMaterial[] = [];
