@@ -44,6 +44,7 @@ import { battlePerformance } from "./battle-performance";
 import { VisualWorkQueue } from "./visual-work";
 import { SceneryBatches } from "./scenery-batches";
 import { combatReactionPose } from "./combat-reaction";
+import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type GaitShape, type GroundGait } from "./ground-gait";
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
 import { bayonetMount, weaponDesign } from "./weapon-design";
 import { flagCloth, flagColor, flagRingColor, lockedRingColor, type FlagState } from "./flag";
@@ -207,6 +208,10 @@ type SoldierRig = {
   heading?: number;
   turnLean?: number;
   still?: boolean;
+  // The ground under the boots (src/ground-gait.ts): last sample and where it
+  // was taken, and the eased wade/mud/slope shape the gait is using.
+  ground?: GroundGait & { x: number; z: number };
+  groundShape?: GaitShape;
   design?: ReturnType<typeof weaponDesign>;
   // Shown, and pulled up over the face, while a gas mask goes on (src/gas.ts).
   gasMask?: pc.Entity;
@@ -415,6 +420,8 @@ export class Renderer implements CollisionWorld {
   private objectVisuals = new Map<string, pc.Entity>();
   private objectStates = new Map<string, string>();
   private waterMeshes: pc.Mesh[] = [];
+  // The Ypres flood level this frame when it rains, for the waders' gait.
+  gaitFlood?: number;
   // Rain over the maps that have weather, when the match turns it on (src/weather.ts).
   private rainView?: RainView;
   // Distant soldiers drawn as instanced stand-ins.
@@ -4203,6 +4210,24 @@ export class Renderer implements CollisionWorld {
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
   }
+  // Samples the ground every few tens of centimetres of travel and eases the
+  // gait toward what it asks for. Stand-ins and soldiers out of view never get
+  // here, so the cost is a handful of height samples per posed soldier.
+  private groundShape(p: Soldier, rig: SoldierRig, x: number, z: number, dx: number, dz: number, distance: number, speed: number, dt: number) {
+    const shape = rig.groundShape ??= flatShape();
+    if (!rig.alive || p.mantle || p.hop || p.fall || p.mountedGun !== undefined) return easeShape(shape, flatShape(), dt * 4);
+    let ground = rig.ground;
+    if (!ground || Math.hypot(x - ground.x, z - ground.z) > groundGaitRules.resample || distance >= 2) {
+      const y = this.people[p.id].getPosition().y;
+      ground = rig.ground = { ...groundGait(this.map, { x, y, z }, this.gaitFlood), x, z };
+    }
+    const moving = speed > .3 && distance > 0 && distance < 2;
+    const dirX = moving ? dx / distance : Math.sin(p.yaw), dirZ = moving ? dz / distance : -Math.cos(p.yaw);
+    const target = gaitShape(ground, dirX, dirZ, p.yaw);
+    // Standing still the legs don't wade or brake; only the slope lean stays.
+    if (!moving) { target.uphill = target.downhill = 0; target.cadence = 1; }
+    return distance >= 2 ? Object.assign(shape, target) : easeShape(shape, target, dt);
+  }
   private plantFeet(p:Soldier,rig:SoldierRig,dt:number,tick:number,teleported:boolean) {
     const root=this.people[p.id],at=root.getPosition(),distance=at.distance(this.camera.getPosition());
     if(p.hp<=0||p.mantle||p.hop||p.fall||teleported){rig.feetActive=false;rig.feet=undefined;return;}
@@ -4213,19 +4238,26 @@ export class Renderer implements CollisionWorld {
       &&Math.abs(supportHeight(at.x,at.z,this.map,at.y+.23)-at.y)<=.34;
     if(near!==rig.feetActive)rig.feet=undefined;
     rig.feetActive=near;rig.feet??=[];
-    const rootY=at.y,revision=this.map.destruction?.revision??0,facing=rig.facing??p.yaw;
+    const rootY=at.y,revision=this.map.destruction?.revision??0,facing=rig.facing??p.yaw,shape=rig.groundShape??flatShape();
     for(let i=0;i<2;i++){
       const other=rig.feet[1-i];
       const result=updateFootContact(rig.feet[i],{
-        x:at.x,z:at.z,rootY,yaw:p.yaw,facing,phase:rig.phase+i*Math.PI,cadence:rig.style.cadence,
+        x:at.x,z:at.z,rootY,yaw:p.yaw,facing,phase:rig.phase+i*Math.PI,cadence:rig.style.cadence*shape.cadence,wade:shape.wade,mud:shape.mud,
         motion:rig.motion,sprint:rig.sprint,crouch:rig.crouch,forward:rig.forward,sideways:rig.sideways,side:i?1:-1,revision,dt,still:rig.still,turnSign:rig.standTurn?.sign,turnTo:rig.standTurn?.turning?p.yaw:undefined,
         mayStep:!other||(other.stance&&other.step===undefined),
       },near?this.map:null);
       footResults[i]=result;rig.feet[i]=result?.contact;
     }
     // Sink the hips just enough for the current stride to stay within reach.
-    const position=rig.body.getLocalPosition(),gait=footCycle(rig.phase,rig.motion,rig.sprint,rig.crouch,rig.style.cadence);
-    const hip=position.y-footRules.sole,dip=rig.motion<.06?0:strideDip(gait.stride,hip)-strideDip(0,hip);
+    const position=rig.body.getLocalPosition(),gait=footCycle(rig.phase,rig.motion,rig.sprint,rig.crouch,rig.style.cadence*shape.cadence,shape.wade,shape.mud);
+    // Mud: the body settles onto each boot as it goes in. Downhill the knees
+    // stay bent to brake.
+    let sink=shape.downhill*groundGaitRules.downhillSink*Math.min(1,rig.motion*2);
+    if(shape.mud>.01&&rig.motion>=.06)for(let i=0;i<2;i++){
+     const cycle=footCycle(rig.phase+i*Math.PI,rig.motion,rig.sprint,rig.crouch,rig.style.cadence*shape.cadence,shape.wade,shape.mud).cycle;
+     if(cycle<.18)sink+=Math.sin(cycle/.18*Math.PI)*groundGaitRules.mudSink*shape.mud;
+    }
+    const hip=position.y-footRules.sole,dip=(rig.motion<.06?0:strideDip(gait.stride,hip)-strideDip(0,hip))+sink;
     rig.strideDip=(rig.strideDip??dip)+(dip-(rig.strideDip??dip))*(1-Math.exp(-10*dt));
     let low=0;for(const r of footResults)if(r)low=Math.min(low,r.contact.y-footRules.sole-rootY);
     rig.body.setLocalPosition(position.x,position.y-rig.strideDip-.02*rig.sprint*rig.motion+Math.max(-.08,low*.35),position.z);
@@ -4297,12 +4329,14 @@ export class Renderer implements CollisionWorld {
         ? Math.max(0, Math.min(1, (speed - 4) / 3))
         : 0;
     rig.sprint = rig.alive ? rig.sprint + (sprint - rig.sprint) * blend : 0;
-    if(wasStill && speed>.2 && distance<2)rig.phase=Math.PI*footCycle(0,rig.motion,rig.sprint,rig.crouch).duty+(rig.style.side<0?Math.PI:0);
+    const shape = this.groundShape(p, rig, x, z, dx, dz, distance, speed, dt);
+    const cadence = rig.style.cadence * shape.cadence;
+    if(wasStill && speed>.2 && distance<2)rig.phase=Math.PI*footCycle(0,rig.motion,rig.sprint,rig.crouch,cadence,shape.wade,shape.mud).duty+(rig.style.side<0?Math.PI:0);
     rig.phase =
       (rig.phase +
         moved *
           gaitFrequency(rig.motion,rig.sprint,rig.crouch) *
-          rig.style.cadence) %
+          cadence) %
       (Math.PI * 2);
     const crouchTarget = p.crouched && !p.mantle && !p.hop && p.hp > 0 ? 1 : 0;
     rig.weight??=movementWeight(p.yaw,rig.crouch);
@@ -4332,10 +4366,14 @@ export class Renderer implements CollisionWorld {
     rig.still = speed < .3;
     const leanTarget0 = rig.alive && speed > 3 ? Math.max(-11, Math.min(11, Math.atan(speed * headingRate / 9.81) * 180 / Math.PI * .55)) * Math.min(1, (speed - 3) / 2.5) : 0;
     rig.turnLean = (rig.turnLean ?? 0) + (leanTarget0 - (rig.turnLean ?? 0)) * (1 - Math.exp(-6 * dt));
+    // A wader rolls from hip to hip with each heavy step and leans into the
+    // water; on a slope the body leans into the climb or back off the drop.
+    const wadeRoll = Math.sin(rig.phase) * 3.5 * shape.wade * rig.motion;
     rig.body.setLocalEulerAngles(
-      -forward * rig.motion * (2 + 8 * rig.sprint) - 8 * rig.crouch + weight.forward.value,
+      -forward * rig.motion * (2 + 8 * rig.sprint) - 8 * rig.crouch + weight.forward.value
+        + shape.lean * (.35 + .65 * Math.min(1, rig.motion * 2)) * (1 - .6 * rig.crouch),
       0,
-      -sideways * rig.motion * 4 + weight.side.value + weight.turn.value*.15 - rig.turnLean,
+      -sideways * rig.motion * 4 + weight.side.value + weight.turn.value*.15 - rig.turnLean + wadeRoll,
     );
     // Standing, the legs keep facing where the boots are planted until the aim
     // has turned past about 35 degrees, then step round after it.
@@ -4398,16 +4436,18 @@ export class Renderer implements CollisionWorld {
       }
       return;
     }
-    const armSwing = stride * (ready ? 3 : 16 + 12 * rig.sprint);
+    const armSwing = stride * (ready ? 3 : 16 + 12 * rig.sprint) * (1 - .6 * shape.wade);
     rig.arms[1].shoulder.setLocalEulerAngles(
       65 - rig.sprint * 12 - armSwing * 0.35,
       0,
       -8,
     );
     rig.arms[1].elbow.setLocalEulerAngles(25 + rig.sprint * 10, 0, 0);
+    // Wading, the rifle is carried up out of the water.
+    const carryHigh = shape.wade * (ready ? 0 : 1) * Math.min(1, rig.motion * 3);
     rig.rifle.setLocalPosition(
       weaponMount.x,
-      weaponMount.y - rig.sprint * 0.08 + rifleHeight(this.map) - 1.45,
+      weaponMount.y - rig.sprint * 0.08 + rifleHeight(this.map) - 1.45 + .1 * carryHigh,
       weaponMount.z + kick * 0.09 * (feelFor(p)?.shoulder ?? 1),
     );
     rig.rifle.setLocalEulerAngles(
@@ -5670,6 +5710,7 @@ export class Renderer implements CollisionWorld {
     const eye = this.camera.getPosition(), look = this.camera.forward, zoomed = this.camera.camera!.fov < 45;
     const gestureFor = (p: Soldier, tick: number) => coopGesture(p, tick, salutes?.[p.id], rallies?.[p.id]);
     this.distantSoldiers?.begin();
+    this.gaitFlood = g.rain ? floodAt(g.tick + alpha - g.rainSince) : undefined;
     for (const soldier of g.players) {
       const p = soldier.id === g.localPlayerId ? predicted ?? soldier : soldier;
       const blend = p === predicted ? 1 : alpha;
