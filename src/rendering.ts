@@ -12,6 +12,8 @@ import { hullSkin, ringBands } from "./zeppelin-geometry";
 import { hullRadius } from "./zeppelin-map";
 import { qualityProfiles, type Quality } from "./graphics-quality";
 import { lookFor, type MapLook } from "./map-look";
+import { matchLight, skyRebakeDegrees } from "./match-light";
+import { gatherMud, mudCover, mudLook } from "./uniform-mud";
 import { fortVault, fortVaultHeight, inFortRect, type FortRect } from "./fort-vaux-map";
 import { skyCubemapFacesWork } from "./sky";
 import { shadeArchitecture } from "./room-light";
@@ -224,6 +226,11 @@ type SoldierRig = {
   // Dark patches for wounds (src/hit-reaction.ts), hidden until used; which
   // marks they show, and the eased weight of the hand pressed to a wound.
   woundPatches?: { part: pc.Entity; scale: pc.Vec3 }[];
+  // Mud climbing each leg (src/uniform-mud.ts): shin and thigh patches per
+  // leg, the level reached and the level last drawn.
+  mudPatches?: { part: pc.Entity; scale: pc.Vec3; bottom: number; height: number; thigh: boolean }[];
+  mudLevel?: number;
+  mudShown?: number;
   woundsShown?: number;
   woundHand?: number;
   design?: ReturnType<typeof weaponDesign>;
@@ -3030,12 +3037,55 @@ export class Renderer implements CollisionWorld {
     light.castShadows = look.sun.shadowStrength > 0;
     this.sun.setEulerAngles(90 - look.sun.elevation, look.sun.azimuth, 0);
     const skybox = this.app.scene.skybox, atlas = this.app.scene.envAtlas;
+    this.skyBake?.return(undefined);
+    this.skyBake = undefined;
     yield* this.buildSkySteps();
+    this.skyBakedSun = { elevation: look.sun.elevation, azimuth: look.sun.azimuth };
     if (skybox && skybox !== this.app.scene.skybox) skybox.destroy();
     if (atlas && atlas !== this.app.scene.envAtlas) atlas.destroy();
   }
-  private *buildSkySteps(): Work {
-    const up = this.sun.up, sun: [number, number, number] = [up.x, up.y, up.z], device = this.app.graphicsDevice;
+  // Light and weather over a match (src/match-light.ts): the sun's climb,
+  // showers opening and closing the distance, and a morning fog that thins
+  // over the opening minutes (MapLook.fogLift). The sky is baked again, a
+  // slice per frame, each time the sun has moved a few degrees.
+  matchLightTime?: number;
+  private skyBake?: Work;
+  private skyBakedSun?: { elevation: number; azimuth: number };
+  private sunColor = new pc.Color();
+  private applyMatchLight(g: Game, alpha: number) {
+    const seconds = this.matchLightTime ?? (g.tick + alpha) / 30, look = this.look;
+    if (!look.sunPath && !this.raining && !look.fogLift) return;
+    const dry = lookFor(this.map), light = matchLight(dry, seconds, this.raining ? look : undefined, this.raining ? rainIntensity(seconds) : 1);
+    const sun = this.sun.light!;
+    if (look.sunPath || this.raining) {
+      this.sun.setEulerAngles(90 - light.elevation, light.azimuth, 0);
+      sun.intensity = light.intensity;
+      sun.color = this.sunColor.set(light.color[0], light.color[1], light.color[2]);
+      sun.shadowIntensity = light.shadowStrength;
+    }
+    const lift = look.fogLift;
+    const t = lift ? (this.reviewCamera && this.matchLightTime === undefined ? 1 : Math.min(1, Math.max(0, seconds / lift.seconds))) : 1, k = t * t * (3 - 2 * t);
+    this.app.scene.fog.start = lift ? lift.start + (light.fogStart - lift.start) * k : light.fogStart;
+    this.app.scene.fog.end = lift ? lift.end + (light.fogEnd - lift.end) * k : light.fogEnd;
+    if (!look.sunPath) return;
+    const baked = this.skyBakedSun ??= { elevation: look.sun.elevation, azimuth: look.sun.azimuth };
+    if (!this.skyBake && Math.hypot(light.elevation - baked.elevation, light.azimuth - baked.azimuth) >= skyRebakeDegrees) {
+      this.skyBakedSun = { elevation: light.elevation, azimuth: light.azimuth };
+      const up = this.sun.up;
+      this.skyBake = this.rebakeSkyWork([up.x, up.y, up.z]);
+    }
+    if (this.skyBake && this.skyBake.next().done) this.skyBake = undefined;
+  }
+  private *rebakeSkyWork(sun: [number, number, number]): Work {
+    const start = battlePerformance.begin();
+    const skybox = this.app.scene.skybox, atlas = this.app.scene.envAtlas;
+    yield* this.buildSkySteps(sun, 8);
+    if (skybox && skybox !== this.app.scene.skybox) skybox.destroy();
+    if (atlas && atlas !== this.app.scene.envAtlas) atlas.destroy();
+    battlePerformance.end("skyRebake", start);
+  }
+  private *buildSkySteps(sunAt?: [number, number, number], rows = 32): Work {
+    const up = this.sun.up, sun: [number, number, number] = sunAt ?? [up.x, up.y, up.z], device = this.app.graphicsDevice;
     // Both cubemaps are stored dimmer by skyIntensity, which the scene restores.
     // The lighting copy is brighter by look.ambient, so shade isn't near black
     // while the visible sky keeps its colour.
@@ -3045,8 +3095,8 @@ export class Renderer implements CollisionWorld {
       addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE,
       levels: [faces],
     });
-    const skyFaces = yield* skyCubemapFacesWork(this.look, sun, 256, 1 / skyIntensity);
-    const lightingFaces = yield* skyCubemapFacesWork(this.look, sun, 64, this.look.ambient / skyIntensity);
+    const skyFaces = yield* skyCubemapFacesWork(this.look, sun, 256, 1 / skyIntensity, rows);
+    const lightingFaces = yield* skyCubemapFacesWork(this.look, sun, 64, this.look.ambient / skyIntensity, rows);
     this.app.scene.skybox = cubemap("generated sky", 256, skyFaces);
     this.app.scene.skyboxIntensity = skyIntensity;
     const lighting = cubemap("generated sky lighting", 64, lightingFaces);
@@ -3577,6 +3627,7 @@ export class Renderer implements CollisionWorld {
     blanket.setLocalEulerAngles(0, 0, 90);
     // ANZAC shirt sleeves are rolled above the elbow, and some men wear shorts.
     const anzac = p.faction === "anzac" && refined, shorts = anzac && anzacDress(look).shorts;
+    const mud = mudLook(this.map), mudPatches: NonNullable<SoldierRig["mudPatches"]> = [];
     const legs = [-1, 1].map((side) => {
       const hip = this.joint("hip", hips, side * 0.145);
       part("thigh", 0, shorts ? -0.15 : -0.21, 0, 0.225, shorts ? 0.32 : 0.46, 0.25, trousers, hip, "limb");
@@ -3587,6 +3638,16 @@ export class Renderer implements CollisionWorld {
       part("puttee", 0, -0.23, 0, 0.19, 0.29, 0.215, "#77715a", knee, "limb");
       const ankle = this.joint("ankle", knee, 0, -0.4);
       part("boot", 0, -0.04, -0.065, 0.205, 0.145, 0.32, leather, ankle);
+      if (mud) {
+        // Shin: boot top to knee. Thigh: its lower half (kneeling, wading).
+        for (const [parent, bottom, height, w, d, thigh] of [[knee, -0.4, 0.4, 0.21, 0.235, false], [hip, -0.42, 0.24, 0.245, 0.27, true]] as const) {
+          const patch = this.organic("mud", 0, bottom + height / 2, 0, w, height, d, mud.color, parent, "limb");
+          patch.tags.add("far-omit", "wound-patch");
+          const scale = patch.getLocalScale().clone();
+          patch.setLocalScale(0, 0, 0);
+          mudPatches.push({ part: patch, scale, bottom, height, thigh });
+        }
+      }
       return { hip, knee, ankle };
     });
     const arms = [-1, 1].map((side) => {
@@ -3980,6 +4041,7 @@ export class Renderer implements CollisionWorld {
     this.people.push(root);
     this.soldiers.push({
       woundPatches,
+      mudPatches,
       gasMask,
       maskShown: 0,
       body,
@@ -4014,7 +4076,7 @@ export class Renderer implements CollisionWorld {
     // the first-person rifle is cloned from.
     if (p.id !== this.localPlayerId) {
       const legJoints = legs.flatMap((leg) => [leg.hip, leg.knee, leg.ankle]), armJoints = arms.flatMap((arm) => [arm.shoulder, arm.elbow]);
-      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints, ...woundPatches.map(w => w.part)]));
+      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints, ...woundPatches.map(w => w.part), ...mudPatches.map(m => m.part)]));
     }
   }
   // A warm-up soldier put back as it would be built: at the player's spawn,
@@ -4028,9 +4090,11 @@ export class Renderer implements CollisionWorld {
     rig.magazine.setLocalScale(rig.magazineScale);
     rig.rifle.enabled = true;
     for (const patch of rig.woundPatches ?? []) { patch.part.reparent(rig.upper); patch.part.setLocalScale(0, 0, 0); }
+    for (const patch of rig.mudPatches ?? []) patch.part.setLocalScale(0, 0, 0);
     this.people.push(root);
     this.soldiers.push({
       woundPatches: rig.woundPatches,
+      mudPatches: rig.mudPatches,
       bounds: rig.bounds,
       gasMask: rig.gasMask, maskShown: 0, body: rig.body, design: rig.design, hips: rig.hips, upper: rig.upper,
       legs: rig.legs, arms: rig.arms, rifle: rig.rifle, supportHand: rig.supportHand, bolt: rig.bolt,
@@ -4417,6 +4481,24 @@ export class Renderer implements CollisionWorld {
     }
     this.alignGripHand(rig,p,tick);
     if (gesture) this.poseGestureWrist(rig, gesture);
+  }
+  // Mud climbs a living soldier's legs; a fresh life starts clean.
+  private showMud(p: Soldier, rig: SoldierRig, dt: number, wade: number) {
+    const patches = rig.mudPatches;
+    if (!patches?.length) return;
+    if (p.hp <= 0) { rig.mudLevel = -1; return; }
+    const level = rig.mudLevel = gatherMud(Math.max(0, rig.mudLevel ?? 0), dt, this.map, rig.motion, wade, this.raining);
+    // Redrawn in steps, so most frames touch no transform.
+    const step = Math.floor(level * 40) / 40;
+    if (rig.mudShown === step) return;
+    rig.mudShown = step;
+    const cover = mudCover(step);
+    for (const patch of patches) {
+      const c = patch.thigh ? cover.thigh : cover.shin;
+      if (c <= 0) { patch.part.setLocalScale(0, 0, 0); continue; }
+      patch.part.setLocalPosition(0, patch.bottom + patch.height * c / 2, 0);
+      patch.part.setLocalScale(patch.scale.x, patch.scale.y * c, patch.scale.z);
+    }
   }
   // Moves the dark patches onto the soldier's wounds when they change.
   private showWounds(p: Soldier, rig: SoldierRig) {
@@ -4957,6 +5039,7 @@ export class Renderer implements CollisionWorld {
       && p.throwUntil <= tick && rig.sprint < .3 && !p.melee && !gesture && p.mountedGun === undefined && !periscopeLift(p) ? 1 : 0;
     rig.woundHand = (rig.woundHand ?? 0) + (handTarget - (rig.woundHand ?? 0)) * (1 - Math.exp(-6 * dt));
     this.showWounds(p, rig);
+    this.showMud(p, rig, dt, shape.wade);
     // Keep all actor renderers in their batches. Visibility is an animated
     // transform, using the ordinary bind pose captured before the first draw.
     rig.magazine.setLocalScale(
@@ -6256,13 +6339,7 @@ export class Renderer implements CollisionWorld {
     this.camera.camera!.fov += ((crewed?65:p.hp<=0?70-15*(deathView?.zoom??0):70+((!gun && scoped(p)?scopeFov:!gun && periscopeRaised(p)?periscopeRules.fov:50)-70)*(gun ? Number(p.command.aim) : aimBlend(p,g.tick-1+alpha))) - this.camera.camera!.fov) * (1 - Math.exp(-16 * dt));
     this.camera.camera!.nearClip = firstPerson ? 0.04 : 0.08;
     if (this.fortRoof) this.fortRoof.enabled = !overview;
-    // A morning fog that thins over the opening minutes (MapLook.fogLift).
-    const lift = this.look.fogLift;
-    if (lift) {
-      const t = this.reviewCamera ? 1 : Math.min(1, Math.max(0, (g.tick + alpha) / 30 / lift.seconds)), k = t * t * (3 - 2 * t);
-      this.app.scene.fog.start = lift.start + (this.look.fog.start - lift.start) * k;
-      this.app.scene.fog.end = lift.end + (this.look.fog.end - lift.end) * k;
-    }
+    this.applyMatchLight(g, alpha);
     if (overview) {
       // Opt-in observer view for reviewing whole-map layouts and bot routes.
       this.camera.camera!.projection = pc.PROJECTION_ORTHOGRAPHIC;
@@ -6808,6 +6885,16 @@ export class Renderer implements CollisionWorld {
     return this.battleFxView;
   }
   get battleEffects() { return this.battleFxView?.core.stats; }
+  // Render review: every soldier's legs muddied to `level` (0..1).
+  reviewMud(level: number) {
+    for (const rig of this.soldiers) { rig.mudLevel = level; rig.mudShown = undefined; }
+  }
+  reviewMatchLight(seconds: number | undefined, settle = false) {
+    this.matchLightTime = seconds;
+    // Finish a sky bake at once rather than over the next few seconds.
+    if (settle && this.skyBake) { finish(this.skyBake); this.skyBake = undefined; }
+    return { elevation: 90 - this.sun.getEulerAngles().x };
+  }
   reviewSkyLife(seconds: number, blast?: V3) {
     this.skyLifeTime = seconds;
     const view = this.skyLife();

@@ -154,7 +154,8 @@ export class RainView {
     this.drawWater(flood, dt);
     const q = this.quads;
     q.begin([eye.x, eye.y, eye.z], [right.x, right.y, right.z], [up.x, up.y, up.z]);
-    const count = Math.round(rainDropCount[this.quality] * (0.55 + 0.45 * intensity));
+    // Between showers only a drizzle falls.
+    const count = Math.round(rainDropCount[this.quality] * (0.1 + 0.9 * intensity));
     const drops = rainDrops(eye, seconds, count, this.drops), [dx, dy, dz] = rainDirection;
     for (let i = 0; i < drops; i++) {
       const d = this.drops[i], distance = Math.hypot(d.x - eye.x, d.y - eye.y, d.z - eye.z);

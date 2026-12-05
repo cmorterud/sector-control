@@ -1846,6 +1846,10 @@ try {
       advanceReview(45);
       return {...result,drawn:renderer.debrisDrawn};
     },
+    // Mud on every soldier's legs (0..1), and the match light at a moment of
+    // match time (the sun's climb, Ypres showers; undefined releases it).
+    mud:(level:number)=>{reviewManual=true;renderer.reviewMud(level);advanceReview(2);},
+    sun:(seconds?:number)=>{reviewManual=true;renderer.reviewMatchLight(seconds);advanceReview(1);const sun=renderer.reviewMatchLight(seconds,true);advanceReview(1);return sun;},
     // Aircraft, crows and rats (src/sky-life.ts) at a moment of match time,
     // optionally with a burst at `blast` to put the crows up.
     skyLife:(seconds:number,blast?:{x:number;y:number;z:number})=>{

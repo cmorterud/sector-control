@@ -155,9 +155,32 @@ export function rainPace(p: Vec, map: MapDefinition, flood: number) {
 // Presentation only. Showers come and go: 0.55 to 1, varying over a minute
 // or so, so the hiss and the streaks swell and ease together.
 export function rainIntensity(seconds: number) {
-  const swell = Math.sin(seconds * 0.071) * 0.6 + Math.sin(seconds * 0.173 + 1.3) * 0.4;
-  return 0.775 + swell * 0.225;
+  // Showers, not a constant downpour (polish E8): each spell of weather is a
+  // lull of drizzle, a squall building over twenty seconds, a downpour that
+  // swells and slackens, and a tailing off. Spells run 150-230 s, their
+  // lengths hashed from their index, so every client gets the same sky.
+  // The match opens in steady rain, as the downpour's tail.
+  const { lull, build, pour, ease } = showerRules;
+  let start = -showerRules.opening, n = 0;
+  for (;;) {
+    const length = showerLength(n);
+    if (seconds < start + length || n > 200) {
+      const t = seconds - start, k = showerShape(n);
+      const l = lull * k.lull, b = build, p = pour * k.pour;
+      const swell = 0.86 + 0.14 * Math.sin(seconds * 0.23 + n);
+      if (t < l) return showerRules.drizzle * (0.8 + 0.2 * Math.sin(seconds * 0.4));
+      if (t < l + b) return showerRules.drizzle + (swell - showerRules.drizzle) * smooth((t - l) / b);
+      if (t < l + b + p) return swell;
+      return showerRules.drizzle + (swell - showerRules.drizzle) * (1 - smooth(Math.min(1, (t - l - b - p) / ease)));
+    }
+    start += length;
+    n++;
+  }
 }
+export const showerRules = { lull: 60, build: 20, pour: 85, ease: 25, drizzle: 0.12, opening: 150 };
+const showerShape = (n: number) => ({ lull: 0.7 + 0.6 * spell(n, 1), pour: 0.75 + 0.5 * spell(n, 2) });
+const showerLength = (n: number) => { const k = showerShape(n); return showerRules.lull * k.lull + showerRules.build + showerRules.pour * k.pour + showerRules.ease; };
+const spell = (n: number, salt: number) => { const s = Math.sin(n * 91.7 + salt * 13.1 + 0.5) * 43758.5453; return s - Math.floor(s); };
 
 // Falling rain as a fixed set of drops that wrap around the viewer: a box
 // `span` wide and `height` tall that moves with the eye, so the drops never

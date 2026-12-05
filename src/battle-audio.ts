@@ -94,7 +94,7 @@ export class BattleAudio {
       this.rainBed = { sources, gain, hiss };
     }
     const t = c.currentTime;
-    this.rainBed.gain.gain.setTargetAtTime(0.05 + 0.07 * level, t, 0.6);
+    this.rainBed.gain.gain.setTargetAtTime(0.015 + 0.105 * level, t, 0.6);
     this.rainBed.hiss.gain.setTargetAtTime(0.7 + 0.5 * level, t, 0.6);
   }
   // Aircraft overhead (src/sky-life.ts): the rough buzz of a rotary or
