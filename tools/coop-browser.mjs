@@ -243,7 +243,16 @@ try {
     } finally {
       await key(browser, "KeyW", "keyup");
     }
-    await delay(400);
+    // The guest draws a lagged, buffered view; wait until both screens agree
+    // that this player has stopped before the other one moves.
+    let last;
+    await waitFor(`player ${seat + 1} to come to rest on both screens`, async () => {
+      const views = await Promise.all([state(first), state(second)]);
+      const at = views.map(view => view.players[seat]);
+      const settled = moved(at[0], at[1]) < .05 && last && at.every((p, i) => moved(p, last[i]) < .02);
+      last = at;
+      return settled;
+    }, 8_000);
   }
   const [beforeSalute, watchingSalute] = await Promise.all([state(first), state(second)]);
   await press(first, "KeyH");
