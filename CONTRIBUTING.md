@@ -17,17 +17,17 @@ Run the game with `npm run dev`. Add regression coverage for gameplay or collisi
 
 ## Playtest the PR
 
-CI builds and runs three game-test shards in parallel. Coverage is measured separately on each push to main by the Test coverage workflow (it slows the bot battles too much to gate PRs); its summary links the line-by-line report and feeds the README badge. The map renders start when the build is ready, two maps per job (Verdun alone). A passing same-repository PR receives a playable Pages preview. Wait for `preview-ready` and the bot's **Play this PR** link; the comment identifies the exact head revision. If a later revision fails, the old preview may remain online, so do not assume the URL contains your newest changes.
+CI builds and runs three game-test shards in parallel. Coverage is measured separately on each push to main by the Test coverage workflow (it slows the bot battles too much to gate PRs); its summary links the line-by-line report and feeds the README badge. The map renders run on main, and on a PR only with the `render-maps` label. PRs get no deployed preview: run `npm run dev` to play the branch.
 
-Use that link to check movement and mantling, first/third person switching, aiming and firing, reloading, artillery, destruction, pause/resume, redeploy and map selection as relevant to the change. The automated screenshots use software rendering and do not establish real hardware performance or replace playing the controls yourself.
+Play it to check movement and mantling, first/third person switching, aiming and firing, reloading, artillery, destruction, pause/resume, redeploy and map selection as relevant to the change. The automated screenshots use software rendering and do not establish real hardware performance or replace playing the controls yourself.
 
-Push fixes to the same branch. A newer PR revision cancels its older CI run and updates the preview after passing. To run the full suite on a branch before opening a PR, use **Run workflow** in Actions. Closing or merging the PR removes the preview. Do not edit or push generated files on `pages-content`.
+Push fixes to the same branch. A newer PR revision cancels its older CI run. To run the full suite on a branch before opening a PR, use **Run workflow** in Actions. Do not edit or push generated files on `pages-content`.
 
 ## Review and assets
 
-The intended merge requirements are `pr-ready`, `preview-ready`, resolved conversations and owner approval. The repository owner must enable these in GitHub's protection settings; see [PR_PREVIEWS.md](docs/PR_PREVIEWS.md). Workflow and deployment changes require particular care because they control publication and permissions.
+The merge requirements are `pr-ready` and resolved conversations; see [CI_PIPELINE.md](docs/CI_PIPELINE.md). Workflow and deployment changes require particular care because they control publication and permissions.
 
-Keep deployment tokens out of PR builds, do not introduce `pull_request_target` jobs that run contributor code, and keep preview publishing restricted to reviewed same-repository branches. Never commit credentials, private playtest data or generated browser profiles.
+Keep deployment tokens out of PR builds, do not introduce `pull_request_target` jobs that run contributor code, and keep deployment jobs restricted to `main`. Never commit credentials, private playtest data or generated browser profiles.
 
 For contributed models, textures, audio and other assets, record their source, author, license and any attribution requirements beside the assets. Confirm the owner is comfortable distributing them under this project's licensing before merging. Avoid unexplained binary replacements or large assets without a clear gameplay or visual benefit.
 

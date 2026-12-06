@@ -279,7 +279,7 @@ test('publication resolver refuses failed, stale, fork and wrong-workflow runs b
 });
 
 test('the publisher deploys one artifact name per attempt and retries only a failed deployment', async () => {
-  const workflow = await readFile(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+  const workflow = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const name = 'github-pages-${{ github.run_attempt }}';
   // One upload and three deployment steps all use this attempt's name.
   assert.equal(workflow.split(`name: ${name}`).length - 1, 4);
@@ -574,6 +574,33 @@ test('a PR run whose exact build an earlier publication carried and checked is n
     } finally {
       globalThis.fetch = oldFetch; process.chdir(cwd);
       for (const key of keys) if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+    }
+  });
+});
+
+test('ci.yml publishes only its own run\'s build of the current main', async () => {
+  const {resolveCurrentRun} = await import('./pages-preview.mjs');
+  await temporary(async root => {
+    const cwd = process.cwd(), oldFetch = globalThis.fetch, saved = {...process.env};
+    process.chdir(root);
+    let mainHead = head;
+    globalThis.fetch = async url => String(url).endsWith('/git/ref/heads/main') ? Response.json({object: {sha: mainHead}}) : new Response('', {status: 404});
+    Object.assign(process.env, {GITHUB_REPOSITORY: repository, GH_TOKEN: 'token'});
+    try {
+      await mkdir('playtest-artifacts/pages-incoming', {recursive: true});
+      await writeFile('playtest-artifacts/pages-incoming/revision.json', JSON.stringify({run: 77, attempt: 1, head}));
+      const env = {GITHUB_SHA: head, GITHUB_RUN_ID: '77', GITHUB_REF: 'refs/heads/main'};
+      // A re-run of only the publish job keeps attempt 1's build.
+      assert.deepEqual(await resolveCurrentRun(env).then(c => [c.publish, c.head, c.run, c.attempt]), [true, head, 77, 1]);
+      mainHead = source;
+      assert.deepEqual(await resolveCurrentRun(env).then(c => [c.publish, c.reason]), [false, 'A newer main revision supersedes this build']);
+      assert.equal((await resolveCurrentRun({...env, GITHUB_REF: 'refs/heads/other'})).publish, false);
+      await assert.rejects(resolveCurrentRun({...env, GITHUB_RUN_ID: '78'}), /not from this run/);
+      await assert.rejects(resolveCurrentRun({...env, GITHUB_SHA: source}), /not from this run/);
+    } finally {
+      globalThis.fetch = oldFetch; process.chdir(cwd);
+      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+      Object.assign(process.env, saved);
     }
   });
 });

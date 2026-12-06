@@ -339,10 +339,12 @@ async function downloadBuild(entry, dir, repository) {
   await execFileAsync('gh', ['run', 'download', String(entry.run), '--repo', repository, '--name', 'production-build', '--dir', dir], {timeout: 120000});
 }
 
-export async function stageSite({download = downloadBuild} = {}) {
+export async function stageSite({download = downloadBuild, previews = true} = {}) {
   const context = JSON.parse(await readFile(contextFile, 'utf8'));
   const previous = await readState();
   let files = previous.files;
+  // Production from ci.yml publishes no PR previews: drop any left on the site.
+  if (!previews) files = new Map([...files].filter(([p]) => !p.startsWith('pr-preview/')));
   // The queue serializes all mutations. Re-read live PR state to prevent delayed
   // CI completions from reviving closed previews or replacing newer commits.
   for (const number of new Set([...files.keys()].map(p => /^pr-preview\/pr-(\d+)\//.exec(p)?.[1]).filter(Boolean))) {
@@ -363,7 +365,7 @@ export async function stageSite({download = downloadBuild} = {}) {
   // Carry every other ready preview along. One that fails to download or
   // validate is left out (its own publication still follows), never fatal.
   const batch = [];
-  if (!context.cleanup) {
+  if (!context.cleanup && previews) {
     for (const entry of await readyPreviews(files, context.repository, context.pr)) {
       try {
         const dir = join(batchDir, `pr-${entry.pr}`);
@@ -403,6 +405,27 @@ export async function stageSite({download = downloadBuild} = {}) {
   // Their own queued publications see this and leave them to this run's checks.
   for (const entry of batch) await status(entry.head, 'pending', `Published with ${context.pr ? `PR #${context.pr}` : 'production'}; playtesting the preview`);
   await appendFile(process.env.GITHUB_STEP_SUMMARY, `Published content snapshot: \`${commit.sha}\`\n\n${context.cleanup ? 'Closed previews removed.' : `[Play ${context.pr ? `PR #${context.pr}` : 'production'}](${context.url}) — browser verification follows.`}\n`);
+}
+
+// Production publication from inside the CI run that built and checked it
+// (ci.yml's publish job). The build artifact is already downloaded to
+// incomingDir; it must come from this run and this commit. Its attempt is read
+// from the artifact, so re-running only the failed publish still publishes.
+export async function resolveCurrentRun(env = process.env) {
+  const repository = repositoryName();
+  const context = {repository, pr: 0, head: '', run: 0, attempt: 0, publish: false, already: false, cleanup: false, reason: '', url: siteURL(repository, 0)};
+  const manifest = JSON.parse(await readFile(join(incomingDir, 'revision.json'), 'utf8'));
+  if (!shaPattern.test(env.GITHUB_SHA) || manifest.run !== Number(env.GITHUB_RUN_ID) || manifest.head !== env.GITHUB_SHA) throw Error('Build artifact is not from this run');
+  if (env.GITHUB_REF !== 'refs/heads/main') context.reason = 'Only main is published';
+  else if ((await api('git/ref/heads/main')).object.sha !== env.GITHUB_SHA) context.reason = 'A newer main revision supersedes this build';
+  else Object.assign(context, {head: env.GITHUB_SHA, run: manifest.run, attempt: manifest.attempt, publish: true});
+  await mkdir('playtest-artifacts', {recursive: true});
+  await writeFile(contextFile, JSON.stringify(context));
+  for (const [key, value] of Object.entries(context)) {
+    if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `${key}=${value || ''}\n`);
+  }
+  console.log(JSON.stringify(context));
+  return context;
 }
 
 export function expectedCI(env = process.env) {
@@ -529,7 +552,7 @@ export async function reportBatch(env = process.env, verifiedDir = 'playtest-art
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const command = process.argv[2];
-  const commands = {stamp, resolve: resolveContext, stage: stageSite, verify: verifyWithRetry, 'verify-cleanup': verifyCleanup, report: () => reportPreview(), 'report-batch': () => reportBatch()};
-  if (!commands[command]) throw Error('Expected stamp, resolve, stage, verify, verify-cleanup, report or report-batch');
+  const commands = {stamp, resolve: resolveContext, 'resolve-current': () => resolveCurrentRun(), stage: stageSite, 'stage-production': () => stageSite({previews: false}), verify: verifyWithRetry, 'verify-cleanup': verifyCleanup, report: () => reportPreview(), 'report-batch': () => reportBatch()};
+  if (!commands[command]) throw Error('Expected stamp, resolve, resolve-current, stage, stage-production, verify, verify-cleanup, report or report-batch');
   await commands[command]();
 }

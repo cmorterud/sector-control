@@ -1,13 +1,26 @@
 name: Build, test, render and publish
 
+# The whole pipeline in one run. On main: build, tests and map renders, then
+# pr-ready, then publish the site to GitHub Pages, play it live, deploy the
+# co-op Worker from the same commit, and stamp a vYYYY.MM.DD.N release. On a
+# PR: build and tests only; the map renders join with the `render-maps` label.
+# PRs deploy nothing.
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) ||
+      github.event_name == 'workflow_dispatch' && inputs.deploy_now && format('🚀 Deploy now · {0}', github.ref_name) ||
+      github.event_name == 'workflow_dispatch' && format('Manual run · {0}', github.ref_name) ||
+      format('🚀 Production · {0}', github.sha) }}
+
 on:
   push:
     branches: [main]
+  # "labeled": adding render-maps starts a run with the renders. Any other
+  # label also starts a fresh run of the build and tests.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   # "Run workflow" on main runs every check and publishes as a push would.
   # Tick both boxes to deploy right away: build and tests still run, but the
-  # map renders (most of the wait) are skipped, and pages.yml and
-  # coop-worker.yml publish this commit as soon as it passes.
+  # map renders (most of the wait) are skipped.
   workflow_dispatch:
     inputs:
       deploy_now:
@@ -31,6 +44,7 @@ permissions:
   contents: read
 
 env:
+  PAGES_SITE_URL: https://codymorterud.com/sector-control/
   PAGES_BASE_PATH: /${{ github.event.repository.name }}/${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
 jobs:
@@ -39,7 +53,7 @@ jobs:
   # this workflow file). Then main skips the test shards; the map renders
   # always run on main, since PRs only render with a label. Any other
   # push to main (main moved since the PR's last run, a fork PR, a manual run)
-  # gets the full run. The deployed browser check in pages.yml still plays
+  # gets the full run. The live-check job still plays
   # the published production build.
   #
   # It also skips every check of a main run that a newer push to main has
@@ -129,7 +143,7 @@ jobs:
           # The corner version label: the PR's own head commit, not the merge commit.
           BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BUILD_PR: ${{ github.event.pull_request.number }}
-          # Co-op server (worker/, deployed by coop-worker.yml). The variable only overrides it.
+          # Co-op server (worker/, deployed by the coop-worker job). The variable only overrides it.
           VITE_COOP_URL: ${{ github.event_name != 'pull_request' && (vars.VITE_COOP_URL || 'https://sector-control-coop.codymorterud.workers.dev') || '' }}
           # Play counts (src/analytics.ts): only the production site reports to GoatCounter.
           VITE_GOATCOUNTER_CODE: ${{ github.event_name != 'pull_request' && vars.VITE_GOATCOUNTER_CODE || '' }}
@@ -185,16 +199,18 @@ jobs:
         run: npm test -- --maxWorkers=1 --shard="$SHARD/3"
 
   # Map renders are about 70% of a PR run's runner time, so they run on main
-  # (before anything publishes) and on PRs only with the `render-maps` label
-  # (render-pr.yml). PRs still get the build, every test shard and the
-  # deployed preview's browser check.
+  # (before anything publishes) and on PRs only with the `render-maps` label.
+  # PRs always get the build, every test shard and the co-op browser round.
   render:
     needs: [prior, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' && !inputs.deploy_now }}
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && !inputs.deploy_now &&
+          (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'render-maps')) }}
     uses: ./.github/workflows/render-maps.yml
     with:
       groups: ${{ needs.build.outputs.render-groups }}
-      base-path: /${{ github.event.repository.name }}/
+      # Same as PAGES_BASE_PATH (a called workflow's inputs can't read env).
+      base-path: /${{ github.event.repository.name }}/${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
   pr-ready:
     if: always()
@@ -209,13 +225,14 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.tests.result }}
           RENDER_RESULT: ${{ needs.render.result }}
+          RENDER_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'render-maps') }}
           DEPLOY_NOW: ${{ inputs.deploy_now }}
         run: |
           # A superseded main run checks nothing; the newest main run does.
           if [ "$SUPERSEDED" = true ]; then exit 0; fi
           test "$BUILD_RESULT" = success
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$DEPLOY_NOW" = true ]; then
-            # PRs render only with the render-maps label, in render-pr.yml;
+          if { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$RENDER_LABEL" != true ]; } || [ "$DEPLOY_NOW" = true ]; then
+            # PRs render only with the render-maps label;
             # a confirmed "Deploy now" run skips them on purpose.
             test "$TEST_RESULT" = success && test "$RENDER_RESULT" = skipped
           elif [ -n "$PRIOR_RUN" ]; then
@@ -242,3 +259,267 @@ jobs:
           path: tested-tree
           retention-days: 14
           overwrite: true
+
+  # ── Production (main and manual runs only; PRs deploy nothing) ──────────
+  # Each step runs only after the one before it passed, so the live Worker
+  # never runs ahead of the live site.
+  publish:
+    name: Publish site
+    needs: [prior, pr-ready]
+    if: >-
+      ${{ !cancelled() && needs.pr-ready.result == 'success' && github.event_name != 'pull_request' &&
+          github.ref == 'refs/heads/main' && needs.prior.outputs.superseded != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    # One publication at a time; waiting ones queue rather than cancel.
+    concurrency:
+      group: pages-publication
+      queue: max
+    permissions:
+      contents: write
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url || steps.deploy_final.outputs.page_url }}
+    outputs:
+      publish: ${{ steps.context.outputs.publish }}
+      head: ${{ steps.context.outputs.head }}
+      run: ${{ steps.context.outputs.run }}
+      attempt: ${{ steps.context.outputs.attempt }}
+      url: ${{ steps.context.outputs.url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - name: Download this run's production build
+        uses: actions/download-artifact@v8
+        with:
+          name: production-build
+          path: playtest-artifacts/pages-incoming
+      - name: Check the build is this run's and main has not moved on
+        id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/pages-preview.mjs resolve-current
+      - name: Say what this run deploys
+        env:
+          PUBLISH: ${{ steps.context.outputs.publish }}
+          REASON: ${{ steps.context.outputs.reason }}
+          URL: ${{ steps.context.outputs.url }}
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            echo "## 🚀 Deploying \`${GITHUB_SHA:0:7}\` to production: $URL" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Nothing deployed: $REASON" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # Carry the newest finished coverage of main (Test coverage workflow).
+      # Without one, publishing keeps the live badge.
+      - name: Find the newest coverage badge of main
+        id: coverage
+        if: steps.context.outputs.publish == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/coverage.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: Download coverage badge
+        if: steps.coverage.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-badge
+          path: playtest-artifacts/pages-coverage
+          run-id: ${{ steps.coverage.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Stage the site (production only; old PR previews removed)
+        if: steps.context.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/pages-preview.mjs stage-production
+      - name: Upload complete Pages site
+        if: steps.context.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          # One name per attempt; a re-run would otherwise add a second one.
+          name: github-pages-${{ github.run_attempt }}
+          path: playtest-artifacts/pages-site
+      - uses: actions/configure-pages@v6
+        if: steps.context.outputs.publish == 'true'
+      # deploy-pages looks the artifact up once, in a listing that lags a
+      # finished upload by a few seconds, so pause and retry up to twice.
+      - name: Let the artifact listing settle
+        if: steps.context.outputs.publish == 'true'
+        run: sleep 5
+      - uses: actions/deploy-pages@v5
+        if: steps.context.outputs.publish == 'true'
+        id: deploy
+        continue-on-error: true
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Wait before retrying the deployment
+        if: steps.context.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
+        run: sleep 20
+      - uses: actions/deploy-pages@v5
+        if: steps.context.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
+        id: deploy_retry
+        continue-on-error: true
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Wait before the final deployment attempt
+        if: steps.context.outputs.publish == 'true' && steps.deploy_retry.outcome == 'failure'
+        run: sleep 40
+      - uses: actions/deploy-pages@v5
+        if: steps.context.outputs.publish == 'true' && steps.deploy_retry.outcome == 'failure'
+        id: deploy_final
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+  # CI already played every map on these bytes; this checks the hosting: every
+  # published asset's hash, the base path, MIME types, caching and a real match.
+  live-check:
+    name: Play the live site
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - name: Verify the published revision and every asset
+        env:
+          REVIEW_BASE_URL: ${{ needs.publish.outputs.url }}
+          EXPECTED_HEAD_SHA: ${{ needs.publish.outputs.head }}
+          EXPECTED_PR_NUMBER: ""
+          EXPECTED_CI_RUN: ${{ needs.publish.outputs.run }}
+          EXPECTED_CI_ATTEMPT: ${{ needs.publish.outputs.attempt }}
+        run: node tools/pages-preview.mjs verify
+      - name: Play the deployed build in Chrome
+        env:
+          REVIEW_BASE_URL: ${{ needs.publish.outputs.url }}
+          EXPECTED_HEAD_SHA: ${{ needs.publish.outputs.head }}
+          EXPECTED_CI_RUN: ${{ needs.publish.outputs.run }}
+          EXPECTED_CI_ATTEMPT: ${{ needs.publish.outputs.attempt }}
+        run: node tools/render-review.mjs industrial dist playtest-artifacts/deployed-browser
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: deployed-browser
+          path: playtest-artifacts/deployed-browser/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The co-op Worker, from the same commit and only once the site it serves
+  # is live, so players never meet a "different game version". Skips until
+  # the Cloudflare secrets exist (docs/COOP_TEST.md).
+  coop-worker:
+    name: Deploy co-op Worker
+    needs: live-check
+    if: ${{ !cancelled() && needs.live-check.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: coop-worker
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
+      # The exact browser origin of the live site (scheme and host, no path).
+      COOP_ORIGIN: ${{ vars.COOP_ORIGIN || 'https://codymorterud.com' }}
+    steps:
+      - name: Skip until Cloudflare is configured
+        id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; the co-op Worker was not deployed."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#COOP_TEST_ROOM}" -lt 24 ] || ! printf '%s' "$COOP_TEST_ROOM" | grep -Eq '^[A-Za-z0-9_-]+$'; then
+            echo "::error::COOP_TEST_ROOM must be at least 24 URL-safe characters (letters, digits, - or _)."
+            exit 1
+          fi
+          # The site just published this commit; if main has moved on since,
+          # its own run deploys both, in order.
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]; then
+            echo "::notice::Main has moved on; its own run deploys the Worker."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          node-version: "26"
+          cache: npm
+      - name: Install dependencies
+        if: steps.ready.outputs.ok == 'true'
+        run: npm ci
+      - name: Type-check the Worker
+        if: steps.ready.outputs.ok == 'true'
+        run: npm run check:coop
+      - name: Deploy the Worker
+        if: steps.ready.outputs.ok == 'true'
+        run: npx wrangler deploy --config worker/wrangler.jsonc --var "COOP_ORIGIN:$COOP_ORIGIN"
+      - name: Store the private test room
+        if: steps.ready.outputs.ok == 'true'
+        run: printf '%s' "$COOP_TEST_ROOM" | npx wrangler secret put COOP_TEST_ROOM --config worker/wrangler.jsonc
+      - name: Check the live Worker refuses strangers
+        if: steps.ready.outputs.ok == 'true' && vars.VITE_COOP_URL != ''
+        env:
+          COOP_URL: ${{ vars.VITE_COOP_URL }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Upgrade: websocket' -H 'Origin: https://example.com' "${COOP_URL%/}/coop/not-the-room-not-the-room-x")
+          echo "A stranger's request to $COOP_URL answered $code (403 expected)"
+          [ "$code" = 403 ]
+
+  # Stamps each production deploy that passed its live check: release and tag
+  # vYYYY.MM.DD.N on the deployed commit, notes generated from the PRs merged
+  # since the previous release. The game's corner shows the same commit.
+  release:
+    name: Stamp release
+    needs: [publish, live-check, coop-worker]
+    if: ${{ !cancelled() && needs.live-check.result == 'success' && needs.coop-worker.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: production-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Tag and release the deployed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ needs.publish.outputs.head }}
+          URL: ${{ needs.publish.outputs.url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[].target_commitish' | grep -qx "$HEAD"; then
+            echo "\`${HEAD:0:7}\` already has a release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          day="v$(date -u +%Y.%m.%d)"
+          n=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$day.?per_page=100" --jq length)
+          tag="$day.$((n + 1))"
+          gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$HEAD" -f name="$tag" \
+            -F generate_release_notes=true \
+            -f body="Deployed to $URL from \`${HEAD:0:7}\` (the version in the game's corner). [Pipeline run]($RUN_URL)." \
+            --jq .html_url > release-url
+          echo "## Released [$tag]($(cat release-url))" >> "$GITHUB_STEP_SUMMARY"

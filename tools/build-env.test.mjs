@@ -40,9 +40,7 @@ test('the production build in CI receives every VITE_ setting the game reads', a
   for (const name of used) assert.ok(env.has(name), `${name} is read by the game but not passed to "Build production game" in ci.yml`);
 });
 
-// The build-only preview workflow (preview.yml) feeds PR previews. A preview
-// must never count plays or reach the live co-op server, so it sets every
-// setting, explicitly empty.
+// The value each setting gets in a workflow's "Build production game" step.
 export function buildStepValues(workflow) {
   const lines = workflow.split('\n');
   const start = lines.findIndex(line => /^\s*- name: Build production game\s*$/.test(line));
@@ -57,18 +55,16 @@ export function buildStepValues(workflow) {
   return values;
 }
 
-// The labelled PR render build (render-pr.yml) plays the game in a browser, so
-// the same rule holds there.
-for (const workflow of ['preview.yml', 'render-pr.yml']) {
-  test(`the ${workflow} PR build sets every VITE_ setting the game reads, empty`, async () => {
-    const used = new Set();
-    for (const file of await sources('src')) {
-      for (const [, name] of (await readFile(file, 'utf8')).matchAll(/import\.meta\.env\.(VITE_[A-Z0-9_]+)/g)) used.add(name);
-    }
-    const values = buildStepValues(await readFile(`.github/workflows/${workflow}`, 'utf8'));
-    for (const name of used) assert.equal(values.get(name), '""', `${name} must be set to "" in ${workflow}'s "Build production game" step`);
-  });
-}
+// PR builds in ci.yml run in a browser (co-op round, labelled renders) and
+// must never count plays or reach the live co-op server.
+test('ci.yml leaves every VITE_ setting empty on pull requests', async () => {
+  const used = new Set();
+  for (const file of await sources('src')) {
+    for (const [, name] of (await readFile(file, 'utf8')).matchAll(/import\.meta\.env\.(VITE_[A-Z0-9_]+)/g)) used.add(name);
+  }
+  const values = buildStepValues(await readFile('.github/workflows/ci.yml', 'utf8'));
+  for (const name of used) assert.match(values.get(name) ?? '', /^\$\{\{ github\.event_name != 'pull_request' && .* \|\| '' \}\}$/, `${name} must be empty on pull requests in ci.yml's "Build production game" step`);
+});
 
 test('the step parser stops at the next step', () => {
   const env = buildStepEnv('    steps:\n      - name: Build production game\n        env:\n          A_B: x\n        run: npm run build\n\n      - name: Next\n        env:\n          OTHER: y\n');
