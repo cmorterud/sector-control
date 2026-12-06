@@ -4,7 +4,7 @@ import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
 import { loadCoopMap } from "../src/coop/maps";
 import type { MapDefinition } from "../src/map";
-import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern,
+import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern, wireChange, wireEvents,
   type CoopMapId, type CoopSetup, type Join, type Pings, type Presence, type Rematch, type RoomMessage, type RoomStats, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 import { leaderboardRequest, type BoardEnv } from "./leaderboard";
@@ -262,7 +262,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       session.history = false;
       this.send(socket, { type: "state", round: this.round, state: room.snapshot(),
         local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), pings: this.pings(), events: [],
-        history: room.history });
+        history: room.history.map(wireChange) });
       this.readyForRematch(seat, { type: "rematch", round: this.round, kit: this.nextKits[seat] }, now);
     }
   }
@@ -421,7 +421,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     // Serialize the common presentation state once. Only the owner receives
     // their private movement and HUD details and input acknowledgement.
     const body = '{"type":"state","round":' + this.round + ',"state":' + encodeState(state) +
-      ',"events":' + JSON.stringify(events) + ',"connected":' + JSON.stringify(connected) + ',"pings":' + JSON.stringify(pings);
+      ',"events":' + JSON.stringify(wireEvents(events)) + ',"connected":' + JSON.stringify(connected) + ',"pings":' + JSON.stringify(pings);
     const now = Date.now();
     // Once a second, the room's stats ride along to players recording a profile.
     let stats = "";
@@ -437,7 +437,7 @@ export class FortVauxRoom extends DurableObject<Env> {
         this.stats.buffered(seat, socket.bufferedAmount);
         let history = "";
         if (session.history) {
-          history = ',"history":' + JSON.stringify(room.history);
+          history = ',"history":' + room.historyJson();
           session.history = false;
           session.slack = history.length;
           historyBytes += history.length;

@@ -1,11 +1,12 @@
 import { expect, it } from "vitest";
-import { grenadeExplosionProfile } from "../destruction";
+import { artilleryExplosionProfile, grenadeExplosionProfile } from "../destruction";
 import { fortVauxMap } from "../fort-vaux-map";
-import { Game, TestCollision, idle } from "../simulation";
+import { trenchMap } from "../trench-map";
+import { Game, TestCollision, idle, type Event } from "../simulation";
 import { reloadMotion, throwBody } from "../soldier-presentation";
 import { weaponAim } from "../recoil";
 import { applyCoopDestruction, applyCoopSnapshot } from "./client";
-import { coopSeats, rallyCooldownTicks, rallyVisibleTicks, readClientMessage, saluteCooldownTicks } from "./protocol";
+import { coopSeats, rallyCooldownTicks, rallyVisibleTicks, readChange, readClientMessage, saluteCooldownTicks, coopSetup, wireChange, wireEvents } from "./protocol";
 import { CoopRoom } from "./room";
 import { beckonDurationTicks, coopGesture, saluteDurationTicks } from "./salute";
 
@@ -325,4 +326,28 @@ it("keeps a big co-op battle's server ticks short: bounded route rebuilds", asyn
   const spring = new CoopRoom(["rifleman", "rifleman"], 480, coopSetup("spring-offensive", true, false), await loadCoopMap("spring-offensive"));
   expect(spring.game.teamSize).toBe(32);
   expect([spring.game.navigationChecks, spring.game.navigationSteps]).toEqual([coopNavigationChecks, coopNavigationSteps]);
+});
+
+it("sends a crater's dug ground as compact runs that replay to the same cuts", () => {
+  const setup = coopSetup("trenches", false, false);
+  const room = new CoopRoom(["rifleman", "rifleman"], 480, setup, trenchMap);
+  const client = new Game(new TestCollision(trenchMap), true, 14400, 12345, undefined,
+    { map: trenchMap, humanPlayerIds: coopSeats });
+  for (const p of room.game.players.slice(2, 12)) room.game.explode({ x: p.x, y: p.y, z: p.z }, 0, "blue", artilleryExplosionProfile);
+  const changes = room.game.events.flatMap(e => e.type === "destruction" ? [e.change] : []);
+  const dug = changes.find(c => c.terrain.length > 4)!;
+  expect(dug).toBeDefined();
+  const wire = JSON.stringify(wireEvents(room.game.events));
+  expect(wire.length).toBeLessThan(JSON.stringify(room.game.events).length / 3);
+  const back = (JSON.parse(wire) as Event[]).flatMap(e => e.type === "destruction" ? [readChange(e.change)] : []);
+  const read = back.find(c => c.revision === dug.revision)!;
+  expect(read.terrain.map(t => t.key)).toEqual(dug.terrain.map(t => t.key));
+  for (const [i, t] of read.terrain.entries()) expect(t.depth).toBeCloseTo(dug.terrain[i].depth, 6);
+  expect(applyCoopDestruction(client, back)).toBe(true);
+  for (const { key, depth } of dug.terrain) expect(client.map.destruction!.cuts[key]).toBeCloseTo(depth, 6);
+  // A change without dug ground, or with keys that aren't whole cells, travels as it was.
+  const plain = { ...dug, terrain: [] };
+  expect(wireChange(plain)).toBe(plain);
+  const odd = { ...dug, terrain: [{ key: "1.5,2", depth: 1 }] };
+  expect(wireChange(odd)).toBe(odd);
 });

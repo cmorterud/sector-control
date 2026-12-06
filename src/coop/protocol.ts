@@ -8,7 +8,7 @@ import { supportsRain } from "../weather";
 import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 13;
+export const coopProtocol = 14;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -133,6 +133,45 @@ export type RoomMessage =
 const compactNumber = (_key: string, value: unknown) =>
   typeof value === "number" && !Number.isInteger(value) && Number.isFinite(value) ? Math.round(value * 1000) / 1000 : value;
 export const encodeState = (state: Snapshot) => JSON.stringify(state, compactNumber);
+
+// A shell's crater lists every ground cell it dug, as {"key":"-46,-201","depth":1.7496885576105425}:
+// 93% of a round's destruction bytes (4.7 MB of history after 200 s of
+// Spring Offensive). On the wire the cells go as runs along z, depths in
+// micrometres: [x, z, count, depth, depth, ..., x, z, count, ...] in the
+// original order. A key that isn't two whole numbers keeps the old form.
+export type WireChange = DestructionChange & { cells?: number[] };
+const micrometres = 1e6;
+export function wireChange(change: DestructionChange): WireChange {
+  if (!change.terrain.length) return change;
+  const cells: number[] = [];
+  let rowX = NaN, nextZ = NaN, countAt = -1;
+  for (const { key, depth } of change.terrain) {
+    const comma = key.indexOf(","), x = Number(key.slice(0, comma)), z = Number(key.slice(comma + 1));
+    if (comma < 0 || !Number.isSafeInteger(x) || !Number.isSafeInteger(z) || !Number.isFinite(depth)) return change;
+    if (x !== rowX || z !== nextZ) {
+      rowX = x;
+      cells.push(x, z, 0);
+      countAt = cells.length - 1;
+    }
+    cells.push(Math.round(depth * micrometres));
+    cells[countAt]++;
+    nextZ = z + 1;
+  }
+  return { ...change, terrain: [], cells };
+}
+export function readChange(change: WireChange): DestructionChange {
+  const { cells, ...rest } = change;
+  if (!cells) return change;
+  const terrain: DestructionChange["terrain"] = [];
+  for (let i = 0; i < cells.length;) {
+    const x = cells[i++], z = cells[i++], count = cells[i++];
+    for (let n = 0; n < count; n++) terrain.push({ key: `${x},${z + n}`, depth: cells[i++] / micrometres });
+  }
+  return { ...rest, terrain };
+}
+/** Events as the room sends them: destruction changes in their wire form. */
+export const wireEvents = (events: readonly Event[]) =>
+  events.map(e => e.type === "destruction" ? { ...e, change: wireChange(e.change) } : e);
 
 const booleanKeys = [
   "sprint", "aim", "fire", "reload", "mantle", "grenade", "smoke", "melee", "crouch", "prone",

@@ -4,7 +4,7 @@ import { supportHeight } from "../map";
 import { advanceSoldierStride, mantleLook, type Command, type Game, type Soldier } from "../simulation";
 import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
-import { readDrop } from "./protocol";
+import { readChange, readDrop } from "./protocol";
 import type { MapDefinition } from "../map";
 import { Playout } from "./playout";
 import type { NetProbe } from "./net-profile";
@@ -65,6 +65,11 @@ const maxQueued = 20;
 const pingEvery = 15;
 const retryIntervalMs = 1_000;
 const handshakeMs = 5_000;
+// No snapshot for this long means the connection is gone.
+const snapshotTimeoutMs = 5_000;
+// A timer this late was held by a busy page (a long frame, a big rejoin), and
+// messages may be waiting behind it, so it looks again shortly instead.
+const busyMs = 500, recheckMs = 250;
 
 export class CoopClient {
   seat?: Seat;
@@ -114,7 +119,7 @@ export class CoopClient {
     const socket = this.socket = new WebSocket(this.endpoint);
     const resume = this.token;
     const remaining = this.retryUntil === undefined ? handshakeMs : this.retryUntil - Date.now();
-    this.socketTimer = setTimeout(() => this.lost(socket), Math.max(0, Math.min(handshakeMs, remaining)));
+    this.watchHandshake(socket, Math.max(0, Math.min(handshakeMs, remaining)));
     socket.addEventListener("open", () => {
       if (socket !== this.socket || this.closed) return;
       socket.send(JSON.stringify({ type: "join", version: coopProtocol, mapRevision: coopMapRevision(this.map), kit: this.kit,
@@ -177,9 +182,10 @@ export class CoopClient {
       this.probe.arrival(this.receivedAt, packet.state.tick, bytes, parseMs, this.queue.length, this.playout.delayMs,
         this.playout.jitterMs, this.latencyMs, packet.server);
     }
-    const events = packet.events.filter(event => event.id > this.lastEventId);
+    const events = packet.events.filter(event => event.id > this.lastEventId)
+      .map(event => event.type === "destruction" ? { ...event, change: readChange(event.change) } : event);
     for (const event of events) this.lastEventId = Math.max(this.lastEventId, event.id);
-    const ready = { ...packet, events };
+    const ready = { ...packet, events, history: packet.history?.map(readChange) };
     // A new round, the final whistle and the first snapshot show at once;
     // play continues through the playout queue.
     if (newRound || this.ended || wasEnded || this.shownTick < 0) {
@@ -216,14 +222,26 @@ export class CoopClient {
     while (this.queue.length) this.show(this.queue.shift()!, false);
   }
 
-  private watchSnapshots(socket: WebSocket) {
-    const timeout = 5_000;
-    const remaining = timeout - (performance.now() - this.receivedAt);
+  private watchHandshake(socket: WebSocket, wait: number) {
+    const due = performance.now() + wait;
+    this.socketTimer = setTimeout(() => {
+      if (socket !== this.socket || this.closed) return;
+      if (performance.now() - due > busyMs) this.watchHandshake(socket, recheckMs);
+      else this.lost(socket);
+    }, wait);
+  }
+
+  private watchSnapshots(socket: WebSocket, wait = snapshotTimeoutMs - (performance.now() - this.receivedAt)) {
+    wait = Math.max(0, wait);
+    const due = performance.now() + wait;
     this.socketTimer = setTimeout(() => {
       if (socket !== this.socket || this.closed || this.ended) return;
-      if (performance.now() - this.receivedAt >= timeout) this.lost(socket);
-      else this.watchSnapshots(socket);
-    }, remaining);
+      if (performance.now() - this.receivedAt < snapshotTimeoutMs) this.watchSnapshots(socket);
+      // A slow page could otherwise drop a healthy connection, rejoin, spend
+      // seconds replaying the round's destruction, and drop it again.
+      else if (performance.now() - due > busyMs) this.watchSnapshots(socket, recheckMs);
+      else this.lost(socket);
+    }, wait);
   }
 
   private lost(socket: WebSocket) {
