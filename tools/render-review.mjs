@@ -105,7 +105,10 @@ try {
    if(attempt>1)query.set('check',String(attempt));
    destination=base+'?'+query;
    await client.send('Page.navigate',{url:destination});
-   await until(()=>client.evaluate(`(()=>{if(location.href!==${JSON.stringify(destination)}||document.readyState!=='complete'||!document.body)return false;if(document.body.innerText.includes('Unable to initialize'))throw Error(document.body.innerText);return document.querySelector('#menu')?.classList.contains('hidden')===false&&document.querySelector('#primary')?.textContent.trim().startsWith('Begin operation');})()`));
+   // Loading the game to its menu takes 15-20 s on a fast machine with
+   // software WebGL and two to three times that on a CI runner, so the
+   // usual 45 s wait is too tight here. A failed start still throws at once.
+   await until(()=>client.evaluate(`(()=>{if(location.href!==${JSON.stringify(destination)}||document.readyState!=='complete'||!document.body)return false;if(document.body.innerText.includes('Unable to initialize'))throw Error(document.body.innerText);return document.querySelector('#menu')?.classList.contains('hidden')===false&&document.querySelector('#primary')?.textContent.trim().startsWith('Begin operation');})()`),120000);
    if(!published)break;
    // The page under test must be the published build, not a cached predecessor.
    const root=new URL(base).pathname;
