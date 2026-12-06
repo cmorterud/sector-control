@@ -1,38 +1,37 @@
-name: Build, test, render and publish
+name: PR checks
 
-# The whole pipeline in one run. On main: build, tests and map renders, then
-# pr-ready, then publish the site to GitHub Pages, play it live, deploy the
-# co-op Worker from the same commit, and stamp a vYYYY.MM.DD.N release. On a
-# PR: build and tests only; the map renders join with the `render-maps` label.
-# PRs deploy nothing.
+# The one pipeline definition. It runs on its own for PRs (build and tests;
+# the map renders join with the `render-maps` label) and manual branch runs,
+# which never deploy. "Production deploy" (production.yml) calls this same
+# file for every push to main and for Deploy now, with production: true:
+# build, tests and map renders, then pr-ready, then publish the site to
+# GitHub Pages, play it live, deploy the co-op Worker from the same commit,
+# test co-op live and stamp a vYYYY.MM.DD.N release. So the Actions list shows
+# PR checks and production deploys as two workflows.
 run-name: >-
   ${{ github.event_name == 'pull_request' && format('PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) ||
-      github.event_name == 'workflow_dispatch' && inputs.deploy_now && format('🚀 Deploy now · {0}', github.ref_name) ||
-      github.event_name == 'workflow_dispatch' && format('Manual run · {0}', github.ref_name) ||
-      format('🚀 Production · {0}', github.sha) }}
+      format('Manual run · {0}', github.ref_name) }}
 
 on:
-  push:
-    branches: [main]
   # "labeled": adding render-maps starts a run with the renders. Any other
   # label also starts a fresh run of the build and tests.
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-  # "Run workflow" on main runs every check and publishes as a push would.
-  # Tick both boxes to deploy right away: build and tests still run, but the
-  # map renders (most of the wait) are skipped.
+  # Checks a branch on demand. Deploys nothing; production is "Production deploy".
   workflow_dispatch:
+  workflow_call:
     inputs:
+      production:
+        description: Publish, play live, deploy the Worker and release (production.yml only)
+        type: boolean
+        default: false
       deploy_now:
-        description: Deploy now (skip the map render checks)
         type: boolean
         default: false
       skip_tests:
-        description: With Deploy now, also skip the game tests (build only)
         type: boolean
         default: false
       confirm:
-        description: I understand this deploys straight to production without the map render checks
         type: boolean
         default: false
 
@@ -99,12 +98,14 @@ jobs:
           REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
-          # Only this workflow's runs from this repository count (no forks).
+          # Only this pipeline's runs (PR checks or Production deploy) from
+          # this repository count (no forks).
           lookup() {
             for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1-$tree&per_page=20" \
                 --jq ".artifacts[] | select((.expired | not) and .workflow_run.repository_id == $REPOSITORY_ID and .workflow_run.head_repository_id == $REPOSITORY_ID) | .workflow_run.id"); do
               [ "$run" = "$GITHUB_RUN_ID" ] && continue
-              if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path)" = ".github/workflows/ci.yml" ]; then
+              path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path)
+              if [ "$path" = ".github/workflows/ci.yml" ] || [ "$path" = ".github/workflows/production.yml" ]; then
                 echo "$run"; return
               fi
             done
@@ -293,14 +294,14 @@ jobs:
           retention-days: 14
           overwrite: true
 
-  # ── Production (main and manual runs only; PRs deploy nothing) ──────────
+  # ── Production (only when production.yml calls this; PRs deploy nothing) ─
   # Each step runs only after the one before it passed, so the live Worker
   # never runs ahead of the live site.
   publish:
     name: Publish site
     needs: [prior, pr-ready]
     if: >-
-      ${{ !cancelled() && needs.pr-ready.result == 'success' && github.event_name != 'pull_request' &&
+      ${{ !cancelled() && inputs.production && needs.pr-ready.result == 'success' && github.event_name != 'pull_request' &&
           github.ref == 'refs/heads/main' && needs.prior.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 12

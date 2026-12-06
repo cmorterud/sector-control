@@ -1,8 +1,13 @@
 # CI pipeline
 
-Everything runs in one workflow, **Build, test, render and publish** (`.github/workflows/ci.yml`). Each run shows the whole path as one graph.
+One pipeline definition, `.github/workflows/ci.yml`, shows up as two workflows in the Actions list:
 
-| Job | Pull requests | Main and manual runs |
+- **PR checks** runs it for pull requests (and manual runs on any branch, which deploy nothing).
+- **Production deploy** (`.github/workflows/production.yml`) calls the same file with `production: true` for every push to main and for Deploy now. Every run there is a production deployment, and its graph shows the whole path. Its jobs are named `Pipeline / <job>`.
+
+The required check for merging is still `pr-ready`, from PR checks.
+
+| Job | PR checks | Production deploy |
 |---|---|---|
 | `prior` | yes | Skips a main run a newer push supersedes. Finds an earlier run that passed the tests or the renders on this exact source tree, so this run skips them. |
 | `build` | yes (no co-op server, no play counts; plays a local co-op round) | yes (production settings) |
@@ -17,11 +22,11 @@ Everything runs in one workflow, **Build, test, render and publish** (`.github/w
 
 PRs deploy nothing: there are no PR previews. Play a PR locally (`npm run dev`) or trust its CI. Adding the `render-maps` label starts a run with the renders, and so does any push while the label is on. Any other label also starts a fresh run.
 
-Runs are named for what they are: `PR #<n> · <title>`, `🚀 Production · <sha>`, `🚀 Deploy now · main` or `Manual run · <branch>`. A production run publishes whenever its commit is newer than what's live, even if main has moved on since, so a burst of merges still ships. It deploys nothing only when the live site already has this commit or a newer one, and its summary says so.
+Runs are named for what they are: `PR #<n> · <title>`, `Manual run · <branch>` under PR checks; `🚀 Production · <sha>` or `🚀 Deploy now · <sha>` under Production deploy. A production run publishes whenever its commit is newer than what's live, even if main has moved on since, so a burst of merges still ships. It deploys nothing only when the live site already has this commit or a newer one, and its summary says so.
 
 ## Deploy now
 
-To publish main right away, open **Actions → Build, test, render and publish → Run workflow** on `main`. Tick **Deploy now** and **I understand this deploys straight to production without the map render checks**. The renders are skipped and the tests still run. Also tick **With Deploy now, also skip the game tests** to build and deploy only. Without the confirmation box ticked, the run fails at once. Running a workflow needs write access to the repository.
+To publish main right away, open **Actions → Production deploy → Run workflow** on `main`. Tick **Deploy now** and **I understand this deploys straight to production without the map render checks**. The renders are skipped and the tests still run. Also tick **With Deploy now, also skip the game tests** to build and deploy only. Without the confirmation box ticked, the run fails at once. Running a workflow needs write access to the repository.
 
 ## Reusing passed checks of the same source
 
