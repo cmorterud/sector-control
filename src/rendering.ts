@@ -111,6 +111,9 @@ import {
 import { DebrisField, debrisRules } from "./debris-field";
 import { DebrisView } from "./debris-view";
 // Metres from the camera within which a bullet strike puffs, and leaves chips.
+// Fort Vaux lamps and daylight shafts, lifted 2026-12-06 because the fort read
+// too dark; the look's ambient and exposure went up with them (map-look.ts).
+export const fortLightLift = { intensity: 1.3, range: 1.2 };
 export const impactRules = { puffs: 90, chips: 45 };
 import { blastFaces, boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, nearestFace, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
@@ -2281,7 +2284,8 @@ export class Renderer implements CollisionWorld {
 
     const fortLight = (name: string, x: number, y: number, z: number, tint: string, intensity: number, range: number) => {
       const light = this.joint(name, this.mapRoot, x, y, z);
-      light.addComponent("light", { type: "omni", color: color(tint), intensity, range, castShadows: false });
+      // Every fort light a little stronger and wider (fortLightLift).
+      light.addComponent("light", { type: "omni", color: color(tint), intensity: intensity * fortLightLift.intensity, range: range * fortLightLift.range, castShadows: false });
       return light;
     };
     const lamp = (x: number, z: number, tint: string, intensity: number, range: number, fixture = true) => {
@@ -2290,7 +2294,7 @@ export class Renderer implements CollisionWorld {
       const metal = "#3c3530";
       // The fixture hangs from its hook, so a thump overhead can swing it (polish E6).
       const hang = this.joint("lantern pivot", light, 0, .38, 0);
-      this.fortLamps.push({ pivot: hang, light: light.light!, intensity, seed: this.fortLamps.length });
+      this.fortLamps.push({ pivot: hang, light: light.light!, intensity: intensity * fortLightLift.intensity, seed: this.fortLamps.length });
       this.cube("lantern base", 0, -.6, 0, .20, .075, .20, metal, false, hang);
       this.cube("lantern roof", 0, -.24, 0, .22, .10, .22, metal, false, hang);
       this.cube("lantern hook", 0, -.1, 0, .046, .22, .05, metal, false, hang);

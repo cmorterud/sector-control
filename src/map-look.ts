@@ -134,7 +134,9 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
     sky: { zenith: "#677b86", horizon: "#939e9d", ground: "#57554b", clouds: 0.8, cloud: "#b3c0c2", glow: "#d8ded7" },
     fog: { start: 34, end: 120 },
     grade: { brightness: 0, contrast: 1.05, saturation: 0.91, tint: "#f2f0e7" },
-    vignette: 0.22, exposure: 0.98, ambient: 0.75,
+    // Lifted 2026-12-06 (Cody: "too dark"): the shade stays cool and the lamps
+    // still pool, but the far end of a gallery reads.
+    vignette: 0.2, exposure: 1.1, ambient: 1.1,
   },
   training: {
     sun: { color: "#fff0d6", intensity: 1.5, elevation: 45, azimuth: -35, shadowStrength: 0.85 },
