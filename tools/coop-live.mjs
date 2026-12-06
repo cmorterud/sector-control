@@ -7,7 +7,9 @@
 // The live site has no automation hooks (they exist on loopback only), so this
 // drives the page the way a player does and reads only what is on screen.
 //   REVIEW_BASE_URL  the published site, e.g. https://codymorterud.com/sector-control/
-//   COOP_TEST_ROOM   the Worker's one test room (a secret: never printed)
+//   COOP_TEST_ROOM   the Worker's test room (a secret: never printed). The
+//                    check plays in its sibling CI room, <room>-ci, so it
+//                    never joins a round real players are in.
 //   COOP_MAP         battlefield to join (default fort-vaux)
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
@@ -17,12 +19,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CDP } from "./cdp.mjs";
 
 const base = process.env.REVIEW_BASE_URL;
-const room = process.env.COOP_TEST_ROOM ?? "";
+const testRoom = process.env.COOP_TEST_ROOM ?? "";
+const room = `${testRoom}-ci`;
 const mapId = process.env.COOP_MAP ?? "fort-vaux";
 const out = process.argv[2] ?? "playtest-artifacts/coop-live";
 if (!base) throw Error("Set REVIEW_BASE_URL to the published site.");
-if (room.length < 24) throw Error("Set COOP_TEST_ROOM to the Worker's test room.");
-const hide = text => String(text).split(room).join("<room>");
+if (testRoom.length < 24) throw Error("Set COOP_TEST_ROOM to the Worker's test room.");
+const hide = text => String(text).split(testRoom).join("<room>");
 
 const profile = await mkdtemp(join(tmpdir(), "sector-control-coop-live-"));
 await mkdir(out, { recursive: true });

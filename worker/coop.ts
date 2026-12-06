@@ -40,6 +40,14 @@ const rematchTimeoutMs = 60_000;
 const maxPending = 2;
 const maxQueuedBytes = 512 * 1024;
 
+// The live test room, plus a sibling room for the pipeline's live co-op test
+// (<room>-ci) so CI never joins a round real players are in. Both need the
+// private room code.
+function liveRoom(env: Env, room: string) {
+  const test = env.COOP_TEST_ROOM ?? "";
+  return test.length >= 24 && (room === test || room === `${test}-ci`);
+}
+
 export default {
   async fetch(request: Request, env: Env) {
     const board = await leaderboardRequest(request, env);
@@ -51,7 +59,7 @@ export default {
     // room code is the key, as it is for joining; it shows timings and counts only.
     const statsRoom = url.pathname.match(/^\/coop\/([^/]+)\/stats$/)?.[1];
     if (statsRoom && request.method === "GET") {
-      const allowed = env.COOP_ORIGIN ? (env.COOP_TEST_ROOM?.length ?? 0) >= 24 && statsRoom === env.COOP_TEST_ROOM
+      const allowed = env.COOP_ORIGIN ? liveRoom(env, statsRoom)
         : url.hostname === "127.0.0.1" || url.hostname === "localhost";
       if (!allowed || !roomPattern.test(statsRoom)) return new Response("Room not found", { status: 404 });
       return env.COOP_ROOMS.getByName(statsRoom).fetch(request);
@@ -66,7 +74,7 @@ export default {
       origin === "http://127.0.0.1:4173" || origin === "http://localhost:4173";
     // A live preview requires one explicit browser origin and a private test room.
     const allowed = env.COOP_ORIGIN
-      ? origin === env.COOP_ORIGIN && (env.COOP_TEST_ROOM?.length ?? 0) >= 24 && room === env.COOP_TEST_ROOM
+      ? origin === env.COOP_ORIGIN && liveRoom(env, room)
       : (url.hostname === "127.0.0.1" || url.hostname === "localhost") && localOrigin;
     if (!allowed) return new Response("Room unavailable", { status: 403 });
     return env.COOP_ROOMS.getByName(room).fetch(request);

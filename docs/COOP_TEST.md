@@ -48,7 +48,7 @@ One-time setup:
 5. Merge to main, or use **Run workflow** (optionally with Deploy now) on main. The `coop-worker` job's log prints the Worker URL, `https://sector-control-coop.<subdomain>.workers.dev`.
 6. The production build in `ci.yml` points the game at `https://sector-control-coop.codymorterud.workers.dev`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Build, test, render and publish** on main. PR builds never connect.
 
-Invite a tester with `https://codymorterud.com/sector-control/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that one room, and only from the `https://codymorterud.com` origin. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origin, with no path, and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
+Invite a tester with `https://codymorterud.com/sector-control/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that room (plus `<room>-ci`, where the pipeline's live co-op test plays), and only from the `https://codymorterud.com` origin. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origin, with no path, and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
 
 
 Run `npm run check:coop` to type-check the Worker, and `npm test -- src/coop src/coop-simulation.test.ts` for room and simulation tests.
