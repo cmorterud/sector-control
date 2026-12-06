@@ -20,8 +20,9 @@ const side = mapId === "fort-vaux" ? "blue" : "red";
 // A CI runner's software renderer can take most of the 45 s briefing allowance
 // to rebuild the battlefield after the guest's mid-round tab reload (longer on
 // a big one), so the round must outlast that reload and the room holds the
-// guest's seat longer than the live 30 s (local test rooms only).
-const roundSeconds = mapId === "fort-vaux" ? 75 : 90;
+// guest's seat longer than the live 30 s (local test rooms only). On Fort
+// Vaux the rematch round also has to hold a third and fourth player joining.
+const roundSeconds = mapId === "fort-vaux" ? 105 : 90;
 const returnSeconds = mapId === "fort-vaux" ? 60 : 75;
 const match = new URL(base, frontend);
 match.search = new URLSearchParams({ coop: room, map: mapId, coopReview: "smoke", quality: "low" });
@@ -405,6 +406,10 @@ try {
     assert.equal(view.cover, 0);
     assert.deepEqual(view.players.slice(0, 2).map(player => player.loadout), ["marksman", "rifleman"]);
   }
+  // The third and fourth briefings build (slow on a CI runner) while the two
+  // play on, so they can join well inside the round.
+  const extra = dropIn ? Promise.all([openBrowser(waiting[0], "Third", invite), openBrowser(waiting[1], "Fourth", invite)]) : undefined;
+  extra?.catch(() => {}); // Awaited below; this keeps an early failure from going unhandled.
   await key(first, "KeyW");
   await waitFor("fresh input accepted after the round tick and sequence resets", async () =>
     moved(rematch[0].players[0], (await state(second)).players[0]) > .65);
@@ -454,10 +459,9 @@ try {
     !(await text(first, "#coop-rally")) && !(await text(second, "#coop-rally")), 12_000);
 
   if (dropIn) {
-    const [thirdPort, fourthPort] = waiting;
     // A third and fourth player open the invite while the round runs: each
     // takes a bot's place on the host's side, and everyone sees them.
-    const third = await openBrowser(thirdPort, "Third", invite);
+    const [third, fourth] = await extra;
     await joinRound(third);
     const joined = await waitFor("a third player in the running round, named on every screen", async () => {
       const view = await state(third);
@@ -466,7 +470,6 @@ try {
         host?.includes("Player 3") && guest?.includes("Player 3") && view;
     }, 60_000);
     assert.equal(joined.players[2].team, side);
-    const fourth = await openBrowser(fourthPort, "Fourth", invite);
     await joinRound(fourth);
     await waitFor("four players, each seeing the other three", async () => {
       const views = await Promise.all([state(first), state(second), state(third), state(fourth)]);
