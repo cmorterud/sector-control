@@ -126,8 +126,9 @@ export class TrainingSession {
     this.views.clear();
   }
   private issuedKit(goal=this.nextGoal){
-    if(this.id==="artillery") return {loadout:"mortar" as Loadout,faction:this.faction==="trainingBlue" ? "british" as const : this.faction};
+    // Free practice keeps the Armory pick at every station, the mortar pit too.
     if(this.free || this.combat) return {loadout:this.loadout,faction:this.faction};
+    if(this.id==="artillery") return {loadout:"mortar" as Loadout,faction:this.faction==="trainingBlue" ? "british" as const : this.faction};
     return {
       loadout:goal ? drillKits[goal] ?? "rifleman" : "rifleman",
       faction:this.faction==="trainingBlue" ? "british" as const : this.faction,
