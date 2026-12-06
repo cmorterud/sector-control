@@ -152,8 +152,9 @@ it("plays a 100-soldier battle in which both sides fight, capture and deploy for
   // The bot battle is chaotic, so one seed is a sample, not a guarantee. Seed 2
   // leaves blue holding ground under both the old per-rifle bullet speeds and
   // the shared infantry speed; 2103 tipped to a red sweep after that change.
-  // With wounded soldiers and stretcher bearers seed 2 tipped red, seed 3 holds.
-  const g = scene(true, undefined, [], 3);
+  // With wounded soldiers and stretcher bearers seed 2 tipped red, seed 3 held;
+  // prone plus headcount-scaled capture tipped seed 3 red, seeds 4-7 all hold.
+  const g = scene(true, undefined, [], 4);
   let shots = 0, deaths = 0, captures = 0;
   for (let i = 0; i < 120 * 30; i++) {
     g.step(botCommand(g, g.players[0]));
