@@ -179,17 +179,6 @@ jobs:
           VITE_GOATCOUNTER_CODE: ${{ github.event_name != 'pull_request' && vars.VITE_GOATCOUNTER_CODE || '' }}
         run: npm run build -- --base "$PAGES_BASE_PATH"
 
-      - name: Play a local co-op round in two browsers
-        if: github.event_name == 'pull_request'
-        run: npm run test:coop-browser
-
-      # The same round on Ypres: tanks, shellfire and craters both screens must agree on.
-      - name: Play a local co-op round on another battlefield
-        if: github.event_name == 'pull_request'
-        env:
-          COOP_MAP: trenches
-        run: npm run test:coop-browser
-
       - name: Record tested revision and asset hashes
         run: node tools/pages-preview.mjs stamp
 
@@ -233,6 +222,36 @@ jobs:
         # 1.7x slower and the long battles hit their time limits.
         run: npm test -- --maxWorkers=2 --shard="$SHARD/3"
 
+  # The co-op browser rounds play the build, so they wait for it, but in their
+  # own jobs: inside the build job they held the renders back about 5.5 min.
+  coop-browser:
+    name: Co-op browser round (${{ matrix.map }})
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Fort Vaux, then Ypres: tanks, shellfire and craters both screens must agree on.
+        map: [fort-vaux, trenches]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Download the production build
+        uses: actions/download-artifact@v8
+        with:
+          name: production-build
+          path: dist
+      - name: Play a local co-op round in two browsers
+        env:
+          COOP_MAP: ${{ matrix.map }}
+        run: npm run test:coop-browser
+
   # Map renders are about 70% of a PR run's runner time, so they run on main
   # (before anything publishes) and on PRs only with the `render-maps` label.
   # PRs always get the build, every test shard and the co-op browser round.
@@ -249,16 +268,17 @@ jobs:
 
   pr-ready:
     if: always()
-    needs: [prior, build, tests, render]
+    needs: [prior, build, tests, coop-browser, render]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require the build, every test shard and (off PRs) every rendered check
+      - name: Require the build, every test shard, (on PRs) the co-op rounds and (off PRs) every rendered check
         env:
           SUPERSEDED: ${{ needs.prior.outputs.superseded }}
           PRIOR_RUN: ${{ needs.prior.outputs.run }}
           PRIOR_RENDER_RUN: ${{ needs.prior.outputs.render-run }}
           BUILD_RESULT: ${{ needs.build.result }}
+          COOP_RESULT: ${{ needs.coop-browser.result }}
           TEST_RESULT: ${{ needs.tests.result }}
           RENDER_RESULT: ${{ needs.render.result }}
           RENDER_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'render-maps') }}
@@ -268,6 +288,9 @@ jobs:
           # A superseded main run checks nothing; the newest main run does.
           if [ "$SUPERSEDED" = true ]; then exit 0; fi
           test "$BUILD_RESULT" = success
+          # Co-op browser rounds: every PR plays them; other runs never do.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then test "$COOP_RESULT" = success
+          else test "$COOP_RESULT" = skipped; fi
           # Tests: passed here, or skipped because an earlier run passed this
           # exact source tree, or skipped on purpose by a confirmed Deploy now.
           if [ "$SKIP_TESTS" = true ] || [ -n "$PRIOR_RUN" ]; then test "$TEST_RESULT" = skipped
