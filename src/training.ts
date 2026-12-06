@@ -3,9 +3,10 @@ import {artillerySector} from "./artillery-sectors";
 import {crewTank, deployTank, tankRules} from "./tanks";
 import { dropFlame, flameRules } from "./flamethrower";
 import { resupplyEmplacement } from "./emplacements";
+import { layWeapon } from "./weapon-drops";
 import {Game, idle, botCommand, type Soldier, type Command, type Event} from "./simulation";
 import {dist, groundHeight, blocked, type Vec} from "./map";
-import {equipLoadout, type Loadout, type FactionId} from "./loadouts";
+import {equipLoadout, type Loadout, type FactionId, type WeaponState} from "./loadouts";
 import {weaponProfile} from "./weapons";
 import {soldierHealth} from "./weapon-stats";
 import {flagOccupant} from "./domination";
@@ -18,16 +19,31 @@ export type TrainingArrival = Pick<Soldier,"x"|"z"|"yaw"|"pitch">;
 export const trainingLessons = [
   ["walk","sprint","strafe","crouch","hop","wire","mantle","view","step"],
   ["rifle","reload","scope","machineGun","pistol","flame","semi","deployGun","fireGun","reloadGun","packGun"],
-  ["grenade","smoke"], ["thrust","charge"], ["call","impact"],
+  ["grenade","smoke"], ["thrust","charge"], ["mortarSet","mortarFire","mortarHit"],
   ["breach","tree","crater"], ["gasCall","gasMask","gasLand","gasExposure","firstAid"],
   ["tankBoard","tankSteer","tankDrive","tankFire","tankExit"], ["reaction","defeat"],
   ["prepareAssault","advanceAssault","clear","capture"],
 ] as const;
 export type TrainingGoal = typeof trainingLessons[number][number];
 const drillKits: Partial<Record<TrainingGoal, Loadout>> = {
-  scope: "marksman", machineGun: "support", semi: "rifleman",
   deployGun: "emplacement", fireGun: "emplacement", reloadGun: "emplacement", packGun: "emplacement",
+  mortarSet: "mortar", mortarFire: "mortar", mortarHit: "mortar",
 };
+// Fire support is a trench mortar fire mission: set the tube up in the pit,
+// drop a ranging bomb, read the splash and correct onto the target house.
+// The pit is off to the side, on the road to the demolition yard: far enough
+// out (42 m) for the tube to range on the house.
+export const mortarDrill = {pit: {x: -31, z: 21}, pitRadius: 3, hitRadius: 5};
+// Guided range drills take these weapons off the ready-line benches behind
+// the firing line instead of having them handed over.
+export const benchDrills = {
+  scope: {loadout: "marksman" as Loadout, bench: {x: -9, z: 76}, label: "Scoped rifle"},
+  machineGun: {loadout: "support" as Loadout, bench: {x: 9, z: 76}, label: "Machine gun"},
+  semi: {loadout: "rifleman" as Loadout, bench: {x: 0, z: 76}, label: "AR-01 rifle", faction: "trainingBlue" as FactionId},
+};
+export type BenchGoal = keyof typeof benchDrills;
+const benchTop = .55;
+export const isBenchGoal = (goal?: TrainingGoal): goal is BenchGoal => !!goal && goal in benchDrills;
 
 /** Metres each way the strafe drill asks for: a deliberate step, not a twitch. */
 export const strafeDistance=1.5;
@@ -110,11 +126,33 @@ export class TrainingSession {
     this.views.clear();
   }
   private issuedKit(goal=this.nextGoal){
+    if(this.id==="artillery") return {loadout:"mortar" as Loadout,faction:this.faction==="trainingBlue" ? "british" as const : this.faction};
     if(this.free || this.combat) return {loadout:this.loadout,faction:this.faction};
     return {
       loadout:goal ? drillKits[goal] ?? "rifleman" : "rifleman",
-      faction:goal==="semi" ? "trainingBlue" as const : this.faction==="trainingBlue" ? "british" as const : this.faction,
+      faction:this.faction==="trainingBlue" ? "british" as const : this.faction,
     };
+  }
+  /** The weapon a bench drill lays out, built as that kit would carry it. */
+  benchWeapon(goal:BenchGoal):WeaponState{
+    const drill=benchDrills[goal],faction:FactionId=("faction" in drill ? drill.faction : undefined) ?? (this.faction==="trainingBlue" ? "british" : this.faction);
+    const dummy={faction} as Soldier;
+    equipLoadout(dummy,drill.loadout,faction==="trainingBlue"?"industrial":"service");
+    return {...dummy.inventory!.primary};
+  }
+  private benchDrops=new Map<BenchGoal,number>();
+  /** Keeps every unfinished bench drill's weapon on its bench (again after a death or a swap). */
+  private stockBenches(g:Game){
+    if(this.free || this.lesson!==1) return;
+    const p=g.players[0];
+    for(const goal of Object.keys(benchDrills) as BenchGoal[]){
+      if(this.progress[1].has(goal)) continue;
+      const weapon=this.benchWeapon(goal),id=this.benchDrops.get(goal);
+      const onBench=g.weaponDrops.list.some(d=>d.id===id);
+      if(onBench || (p.hp>0 && p.weaponId===weapon.id && p.equippedSlot!=="sidearm") || (p.hp>0 && p.inventory?.primary.id===weapon.id)) continue;
+      const {bench}=benchDrills[goal];
+      this.benchDrops.set(goal,layWeapon(g,weapon,{x:bench.x,y:benchTop,z:bench.z},Math.PI/2,{team:p.team,faction:p.faction}).id);
+    }
   }
   private equip(p:Soldier){
     const {loadout,faction}=this.issuedKit();
@@ -124,7 +162,7 @@ export class TrainingSession {
   artilleryTarget(){
     if(this.free) return this.station.target;
     if(this.route) return undefined;
-    if(this.id==="artillery" || (this.id==="gas" && this.nextGoal==="gasCall") ||
+    if((this.id==="gas" && this.nextGoal==="gasCall") ||
       (this.id==="finale" && this.nextGoal==="prepareAssault")) return this.station.target;
     const goal=this.nextGoal;
     if(this.id==="destruction" && (goal==="breach" || goal==="tree" || goal==="crater")) return demolitionMarks[goal];
@@ -152,6 +190,7 @@ export class TrainingSession {
       this.progress[this.lesson].clear();
     }
     this.equip(p);this.place(g,p,arrival??s,arrival?.yaw??trainingYaw(s));
+    this.benchDrops.clear();this.stockBenches(g);
     p.pitch=arrival?.pitch??0;
     const combat=this.combat;
     const forward=trainingForwardZ(s);
@@ -186,7 +225,8 @@ export class TrainingSession {
     const kit=g.flames.kits[0];
     Object.assign(kit,{home:kitAt,at:kitAt,fuel:flameRules.fuel,carrier:null,readyAt:0,droppedAt:null});
     for(const other of g.flames.kits.slice(1)){other.at=null;other.readyAt=Infinity;}
-    g.artillery.readyAt.blue=0;
+    // The guns stay silent while the mortar drill runs: this one is the tube's.
+    g.artillery.readyAt.blue=this.mortarOnly ? Number.MAX_SAFE_INTEGER : 0;
     g.artillery.readyAt.red=Number.MAX_SAFE_INTEGER;
     g.commandOverride=(game,soldier)=>this.command(game,soldier);
   }
@@ -208,7 +248,7 @@ export class TrainingSession {
       const ammo=weaponProfile({weapon:state.kind,weaponId:state.id});state.ammo=ammo.magazine;state.reserve=ammo.reserve;
     }
     p.hp=soldierHealth;p.recentDamage=[];p.ammo=profile.magazine;p.reserve=profile.reserve;p.grenades=3;p.smokes=smokeRules.perSpawn;
-    p.reloadAt=0;g.artillery.readyAt.blue=g.tick;
+    p.reloadAt=0;if(!this.mortarOnly)g.artillery.readyAt.blue=g.tick;
     resupplyEmplacement(g,p);
     const kit=g.flames.kits[0];
     if(kit.carrier===p.id)kit.fuel=flameRules.fuel;
@@ -293,6 +333,8 @@ export class TrainingSession {
         else if(goal==="reload" && p.loadout==="rifleman" && p.weapon==="serviceRifle") this.reloadingRifle=true;
       }
       if(e.type==="emplacement"&&e.actor===0){
+        const tube=g.emplacements.get(0);
+        if(e.phase==="deploy" && tube?.mortar && (this.free || dist(tube.at,mortarDrill.pit)<mortarDrill.pitRadius)) credit("mortarSet");
         if(e.phase==="deploy") credit("deployGun");
         if(e.phase==="reload") credit("reloadGun");
         if(e.phase==="pack") credit("packGun");
@@ -314,12 +356,15 @@ export class TrainingSession {
       if(e.type==="melee"&&e.actor===0&&e.phase==="strike"&&e.damage&&e.target!==null&&e.kind!=="butt") credit(e.kind==="charge"?"charge":"thrust");
       if(e.type==="artilleryCall" && e.actor===0 &&
         artillerySector(g.map,e.target).name===artillerySector(g.map,this.station.target).name) {
-        credit("call");
         if(this.id==="finale") this.assaultMission=e.mission;
       }
       if(e.type==="artilleryImpact"&&e.actor===0){
-        if(dist(e.at,this.station.target)<22) credit("impact");
         if(this.assaultMission!==undefined && e.mission===this.assaultMission) credit("prepareAssault");
+      }
+      if(e.type==="mortar" && e.actor===0 && e.phase==="impact"){
+        credit("mortarFire");
+        // A first bomb on target counts as both the ranging round and the hit.
+        if(dist(e.at,this.station.target)<mortarDrill.hitRadius && (this.free || done.has("mortarFire"))) done.add("mortarHit");
       }
       if(e.type==="tank" && e.actor===0){
         if(e.phase==="board") credit("tankBoard");
@@ -380,6 +425,11 @@ export class TrainingSession {
       this.splitAt=this.lesson;
     }
     if(this.finalePassed && this.trial){this.trialResult={ticks:this.trial.ticks,splits:[...this.trial.splits]};this.trial=undefined;}
+    if(this.lesson===1 && !this.free && p.hp>0){
+      // The flame kit fills both hands; put it down before the next bench weapon.
+      if(this.nextGoal==="semi" && p.flameKit!==undefined) dropFlame(g,p);
+      this.stockBenches(g);
+    }
     if(goal!==this.nextGoal && !this.free){
       this.resetDrill();
       if(p.hp>0 && this.lesson===1 && this.nextGoal &&
@@ -396,7 +446,10 @@ export class TrainingSession {
         if(this.nextGoal==="grenade" && !p.grenades) p.grenades=3;
         if(this.nextGoal==="smoke" && !p.smokes) p.smokes=smokeRules.perSpawn;
       }
-      if((this.id==="artillery" || this.id==="destruction" || (this.id==="gas" && !done.has("gasCall")) || (this.id==="finale" && !done.has("prepareAssault"))) &&
+      // A fresh load of bombs once the last one has landed.
+      const tube=g.emplacements.get(0);
+      if(this.id==="artillery" && tube?.mortar && !tube.ammo && !g.mortars.bombs.some(b=>b.owner===0)) resupplyEmplacement(g,p);
+      if((this.id==="destruction" || (this.id==="gas" && !done.has("gasCall")) || (this.id==="finale" && !done.has("prepareAssault"))) &&
          !g.artillery.missions.some(m=>m.team==="blue") && !g.gas.clouds.length) g.artillery.readyAt.blue=g.tick;
       if(this.nextGoal==="flame"){
         const kit=g.flames.kits[0];
@@ -410,4 +463,5 @@ export class TrainingSession {
     if(p.hp<=0)p.respawnAt=Math.min(p.respawnAt,g.tick+45);
   }
   get id():TrainingStationId{return this.station.id;}
+  private get mortarOnly(){return this.id==="artillery" && !this.free;}
 }

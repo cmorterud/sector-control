@@ -18,6 +18,8 @@ export interface ServiceRecord {
   // Battles in which you were hit and lived through the hit.
   wounds: number;
   mentions: number;
+  // A gold time on the Training course earns the skill-at-arms badge.
+  courseGold: boolean;
   ribbons: string[];
   // Each map's ribbon carries a bar once you have won there.
   bars: string[];
@@ -27,7 +29,7 @@ export interface ServiceRecord {
 
 export const freshRecord = (now = new Date()): ServiceRecord => ({
   v: 1, enlisted: now.toISOString(), merit: 0, battles: 0, victories: 0, kills: 0, captures: 0, deaths: 0,
-  wounds: 0, mentions: 0, ribbons: [], bars: [], campaign: { chapter: 0, results: [], completed: 0 }, log: [],
+  wounds: 0, mentions: 0, courseGold: false, ribbons: [], bars: [], campaign: { chapter: 0, results: [], completed: 0 }, log: [],
 });
 
 const count = (v: unknown) => Number.isFinite(v) && (v as number) > 0 ? Math.floor(v as number) : 0;
@@ -46,7 +48,7 @@ export function loadRecord(storage?: Store): ServiceRecord {
     v: 1, enlisted: typeof raw.enlisted === "string" ? raw.enlisted : fresh.enlisted,
     merit: count(raw.merit), battles: count(raw.battles), victories: count(raw.victories),
     kills: count(raw.kills), captures: count(raw.captures), deaths: count(raw.deaths),
-    wounds: count(raw.wounds), mentions: count(raw.mentions),
+    wounds: count(raw.wounds), mentions: count(raw.mentions), courseGold: raw.courseGold === true,
     ribbons: [...new Set(strings(raw.ribbons))], bars: [...new Set(strings(raw.bars))],
     campaign: { chapter: done.length, results: done, completed: count(c.completed) },
     log: Array.isArray(raw.log) ? raw.log.filter((l): l is LogEntry => typeof l?.map === "string" && typeof l?.at === "string").slice(0, logKept) : [],
@@ -112,19 +114,27 @@ export const frontRibbon = (map: string) => `front:${map}`;
 // ── Insignia ─────────────────────────────────────────────────────────────
 // Worn on your own sleeves, which first person shows at the bottom of the
 // screen (src/career-insignia.ts draws them).
-export interface Insignia { woundStripes: number; serviceChevrons: number }
+export interface Insignia { woundStripes: number; serviceChevrons: number; crossedRifles: number }
 export const insigniaRules = { maxWoundStripes: 5 };
 export function insigniaFor(record: ServiceRecord): Insignia {
   return {
     woundStripes: Math.min(insigniaRules.maxWoundStripes, record.wounds),
     // One chevron for each year of The War you have fought through.
     serviceChevrons: campaignYears.filter((y) => campaignChapters.every((c, i) => c.year !== y || i < record.campaign.results.length)).length,
+    crossedRifles: record.courseGold ? 1 : 0,
   };
 }
 export const unlocks = [
   { id: "serviceChevrons", name: "Service chevrons", how: "A chevron on the sleeve for each year of The War you fight through." },
   { id: "woundStripes", name: "Wound stripes", how: "A gold stripe on the sleeve for each battle in which you are wounded and fight on (up to five)." },
+  { id: "crossedRifles", name: "Crossed rifles", how: "The skill-at-arms badge on the forearm, for a gold medal time on the Training course." },
 ] as const;
+export const noInsignia: Insignia = { woundStripes: 0, serviceChevrons: 0, crossedRifles: 0 };
+
+/** Writes a gold Training course time into the record. Pure: the caller saves it. */
+export function awardCourseGold(before: ServiceRecord) {
+  return { record: before.courseGold ? before : { ...before, courseGold: true }, unlocked: !before.courseGold };
+}
 
 // ── A battle's entry ─────────────────────────────────────────────────────
 export interface BattleReport {

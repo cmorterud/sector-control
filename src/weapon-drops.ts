@@ -333,3 +333,25 @@ export function pickUpWeapon(g: Game, p: Soldier) {
   g.emit({ type: "weaponPickup", actor: p.id, weaponId: next.id, ammo: next.ammo, reserve: next.reserve, owner: drop.owner });
   return true;
 }
+
+// Lay a weapon at rest on a surface, as on a range table: on its side, muzzle
+// along `yaw` (0 = toward -z), its lowest point `at.y` up. It stays until
+// someone takes it (`keep`), or for the usual lifetime.
+export function layWeapon(g: Game, weapon: WeaponState, at: V3, yaw: number, owner: { team: Team; faction?: FactionId }, keep = true) {
+  const state = g.weaponDrops;
+  const local = dropShape(weapon.kind, weapon.id);
+  // Muzzle (-z) along the facing; the weapon's top (+y) turned sideways.
+  const z = v(-Math.sin(yaw), 0, Math.cos(yaw)), up = v(Math.cos(yaw), 0, Math.sin(yaw)), x = cross(up, z);
+  const place = (l: V3) => v(x.x * l.x + up.x * l.y + z.x * l.z, x.y * l.x + up.y * l.y + z.y * l.z + 0.05, x.z * l.x + up.z * l.y + z.z * l.z);
+  const raw = local.map(place);
+  const centre = v((raw[0].x + raw[1].x + raw[2].x) / 3, 0, (raw[0].z + raw[1].z + raw[2].z) / 3);
+  const points = raw.map(q => v(q.x - centre.x + at.x, q.y + at.y + weaponDropRules.radius, q.z - centre.z + at.z)) as DropPoints;
+  const drop: DroppedWeapon = {
+    id: ++state.sequence, weapon: { ...weapon, nextShot: 0, lastShotAt: -1000 },
+    team: owner.team, faction: owner.faction, owner: -1, droppedAt: keep ? Infinity : g.tick,
+    points, previous: points.map(q => ({ ...q })) as DropPoints, velocity: points.map(() => v(0, 0, 0)) as DropPoints,
+    local, resting: true, quiet: weaponDropRules.sleepTicks,
+  };
+  state.list.push(drop);
+  return drop;
+}

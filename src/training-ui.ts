@@ -1,4 +1,4 @@
-import {strafeDistance,type TrainingSession} from "./training";
+import {benchDrills,isBenchGoal,mortarDrill,strafeDistance,type TrainingSession} from "./training";
 import {formatDelta,formatTrialTime,nextMedal} from "./training-trial";
 import {demolitionMarks,movementMarks,trainingWire,wireMarks,trainingAid,trainingFinale,trainingForwardZ,trainingStations,trainingTank,trainingMap} from "./training-map";
 import {LoadoutPicker} from "./loadout-picker";
@@ -6,7 +6,6 @@ import {keyLabel,type ControlSettings,type ControlAction} from "./controls";
 import {dist,type Vec} from "./map";
 import {canDropEmptyFlame,flameRules} from "./flamethrower";
 import {cloudPosition,masked} from "./gas";
-import {artillerySector} from "./artillery-sectors";
 import {activeTank,crewTank} from "./tanks";
 import {weaponProfile} from "./weapons";
 import {dominationRules,flagOccupant} from "./domination";
@@ -15,6 +14,33 @@ import type {Game} from "./simulation";
 const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]!));
 const controlsIn=(text:string,settings:ControlSettings)=>escape(text).replace(/\{(\w+)\}/g,
   (_,action:ControlAction)=>`<kbd>${escape(keyLabel(settings.bindings[action]))}</kbd>`);
+
+// What the training sergeant says: why you are here, then a word as each
+// exercise opens and a push toward the next one when it is done. Text only;
+// the game uses no generated voices.
+export const sergeantLines:Record<string,{intro:string;done:string}>={
+  movement:{intro:"Every man here goes up the line within the fortnight. Learn to move like a soldier first: step, run, crawl, climb.",
+    done:"You move like a soldier now. Off to the rifle range. Follow the road, and don't dawdle."},
+  weapons:{intro:"Your rifle first, then every weapon the battalion carries. Take each one off the bench behind you when I call for it.",
+    done:"Good shooting. The grenade bay is next, along the road."},
+  grenades:{intro:"A bomb clears a trench bay; smoke hides your advance. Throw high and let the fuse do its work.",
+    done:"Fritz will hear that. On to the bayonet lane."},
+  bayonet:{intro:"When the rounds run out, it comes to cold steel. Thrust, then charge the sack at a run.",
+    done:"That's the spirit. Now let the guns do the work: fire support, down the road."},
+  artillery:{intro:"Every battalion carries its own little artillery: the trench mortar. Get it into the pit, range on that house and walk your bombs onto it.",
+    done:"Right on target. The big guns are next: the demolition yard will show you what shells do to cover."},
+  destruction:{intro:"Walls, trees and ground all give way under shellfire. Don't trust cover that's already been hit.",
+    done:"Remember that when you're behind a wall. Gas drill next."},
+  gas:{intro:"Gas kills the slow. Mask on, seal it, and know it still hurts. Wounds don't mend themselves: use the aid post.",
+    done:"Still breathing? Good. The tank park is down the road."},
+  tank:{intro:"A tank is a steel box that crushes wire and shrugs off rifles, but it ditches in a trench. Drive it with care.",
+    done:"Out you get. The squad exercise is waiting."},
+  squad:{intro:"Now with live opposition. Fire to make them duck, then help your section put two of them down.",
+    done:"Your section held. One last exercise: the final assault."},
+  finale:{intro:"Put it all together. Screen the approach, go in with your section, clear the defenders and take flag C.",
+    done:"You'll do. Report to your battalion."},
+};
+const sergeant=(line:string)=>`<strong class="training-instructor">Training sergeant</strong><span class="training-sergeant">“${escape(line)}”</span>`;
 
 export interface TrainingCue {
   at:Vec;
@@ -60,9 +86,13 @@ export function trainingCue(session:TrainingSession,g:Game):TrainingCue|undefine
       break;
     }
     case "reload": return;
+    case "scope": case "machineGun": case "semi":
+      if(!holdingBench(session,g)) return {at:benchDrills[goal].bench,label:benchDrills[goal].label,height:1.3,radius:1};
+      break;
     case "grenade": return {at:s.target,label:"Grenade target",height:2.7,radius:3};
     case "smoke": return {at:{x:s.x,z:s.z+12*trainingForwardZ(s)},label:"Smoke practice area",radius:2.5};
-    case "call": case "impact": return {at:s.target,label:"Target house",height:4.5};
+    case "mortarSet": return g.emplacements.get(0)?.mortar && session.free ? undefined : {at:mortarDrill.pit,label:"Mortar pit",radius:mortarDrill.pitRadius-.5};
+    case "mortarFire": case "mortarHit": return {at:s.target,label:"Target house",height:4.5,radius:mortarDrill.hitRadius};
     case "breach": return {at:demolitionMarks.breach,label:"Demolition house",height:8};
     case "tree": return {at:demolitionMarks.tree,label:"Marked pine",height:7.8};
     case "crater": return {at:demolitionMarks.crater,label:"Crater practice area",radius:2.5};
@@ -86,6 +116,14 @@ export function trainingCue(session:TrainingSession,g:Game):TrainingCue|undefine
   const target=g.players.filter(q=>q.team==="red" && q.hp>0 && session.active.has(q.id))
     .reduce<typeof p|undefined>((nearest,q)=>!nearest || dist(p,q)<dist(p,nearest)?q:nearest,undefined);
   return target && {at:target,label:goal==="thrust" || goal==="charge" ? "Bayonet target" : "Practice target",height:2.6};
+}
+
+/** Whether the trainee holds the weapon the current bench drill lays out. */
+export function holdingBench(session:TrainingSession,g:Game){
+  const goal=session.nextGoal,p=g.players[0];
+  if(!isBenchGoal(goal)) return true;
+  const id=session.benchWeapon(goal).id;
+  return p.inventory?.primary.id===id;
 }
 
 export function trainingHUD(session:TrainingSession,g:Game){
@@ -127,13 +165,12 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
       session.routePoint?.trench ? `Take the marked ramp out of the trench, then follow the road to ${trainingStations[next].name}.` :
         `Follow the marked route to ${trainingStations[next].name}. The exercise starts when you arrive.`;
     const title=session.completed===trainingStations.length ? "Training course complete" : "Station complete";
-    return `<strong class="training-passed">✓ ${title}</strong>${splitLine(session)}<span>${controlsIn(action,settings)}</span>`;
+    return `<strong class="training-passed">✓ ${title}</strong>${splitLine(session)}${sergeant(sergeantLines[session.id].done)}<span>${controlsIn(action,settings)}</span>`;
   }
   const cue=trainingCue(session,g),distance=cue?dist(p,cue.at):Infinity;
   let instruction:string;
   switch(goal){
-    case "walk": return `<strong class="training-instructor">Training sergeant</strong>
-      <span>Welcome to the depot. I’ll guide you through the field exercises.</span>
+    case "walk": return `${sergeant("Welcome to the depot, recruit. Ten exercises stand between you and the front, and each one is something that will keep you alive out there. Do them in order and do them quick: the clock is running.")}
       <span>${controlsIn("Hold {forward} to walk into the highlighted circle.",settings)}</span>`;
     case "sprint": instruction=`${settings.toggleSprint?"Tap":"Hold"} {sprint} while moving into the next circle.`;break;
     case "crouch": instruction=session.standingAfterCrouch && p.crouched ? "Press {crouch} again to stand." : p.crouched ? "Stand with {crouch}, then press it to crouch again." : "Press {crouch} to crouch.";break;
@@ -154,8 +191,13 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
       "Face the raised shelf and press {mantle} as you move toward it." : "Hold RMB and click LMB to fire over the trench lip.";break;
     case "rifle": instruction=p.weapon==="pistol"?"Press {primary} to draw your service rifle.":"Hold RMB to aim at the highlighted target. Click LMB to hit it.";break;
     case "reload": instruction=p.weapon==="pistol"?"Press {primary} to draw your service rifle.":p.reloadAt ? "Wait for your rifle to finish reloading." : p.ammo===weaponProfile(p).magazine ? "Fire a round, then press {reload}." : "Press {reload} to reload your service rifle.";break;
-    case "scope": instruction=p.weapon==="pistol"?"Press {primary} to draw your scoped rifle.":"Scoped rifle issued. Hold RMB and click LMB to hit a target.";break;
-    case "machineGun": instruction=p.weapon==="pistol"?"Press {primary} to draw your machine gun.":"Machine gun issued. Hold LMB to hit a target.";break;
+    case "scope": case "machineGun": case "semi": if(!holdingBench(session,g)){
+      const name=benchDrills[goal].label.replace(/^[A-Z](?=[a-z])/,c=>c.toLowerCase());
+      instruction=distance>1.5 ? `Collect the ${name} from the bench behind the firing line.` : `Press {interact} to take the ${name}. Your rifle stays on the bench.`;
+      break;
+    } else if(p.weapon==="pistol") { instruction="Press {primary} to draw it."; break; }
+      instruction=goal==="scope" ? "Hold RMB to look through the scope and click LMB to hit a target." :
+        goal==="machineGun" ? "Hold LMB for a burst and hit a target." : "The AR-01 fires as fast as you click. Hit a target.";break;
     case "pistol": instruction=p.weapon==="pistol"?"Click LMB to hit a target with the pistol.":"Press {sidearm} to draw your pistol, then hit a target.";break;
     case "flame": {
       const kit=g.flames.kits[0];
@@ -165,7 +207,6 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
         distance>flameRules.range-1 ? "Move closer to the highlighted target." : "Aim at the target and hold LMB.";
       break;
     }
-    case "semi": instruction=p.weapon==="pistol"?"Press {primary} to draw the AR-01.":"AR-01 issued. Click LMB to hit a target.";break;
     case "deployGun": instruction=distance>4?"Return to the highlighted gun setup area.":
       "Face the range targets. Press {emplace}, then click LMB to set up the gun.";break;
     case "fireGun": case "reloadGun": case "packGun": {
@@ -184,9 +225,24 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
       "Wait for the smoke to bloom." : "Press {smoke} to throw smoke into the lane.";break;
     case "thrust": instruction=distance>2?"Close in on the highlighted target.":"Press {melee} to thrust with your bayonet.";break;
     case "charge": instruction=distance<4?"Use {backward} to back up and leave room for a run-up.":"Sprint toward the target. Press {melee} when the charge prompt appears. In battle, {whistle} calls nearby riflemen to charge with you.";break;
-    case "call": instruction=`Press {tactical} to open the tactical map, then click grid ${artillerySector(g.map,session.station.target).name} to call artillery on the target house. In battle a gold ARTILLERY READY banner tells you when it can be called.`;break;
-    case "impact": instruction="Stay back and watch for the shells to land.";break;
-    case "breach": instruction="Press {tactical} and shell the highlighted house to breach a wall.";break;
+    case "mortarSet": {
+      const tube=g.emplacements.get(0);
+      instruction=tube?.mortar ? "That's outside the pit. Stand beside the tube and press {emplace} to pack it, then set it up in the marked pit." :
+        dist(p,mortarDrill.pit)>mortarDrill.pitRadius ? "The house is too close to range on from here. Carry the trench mortar to the marked pit." :
+        "Face the target house. Press {emplace}, then click LMB to set up the tube.";
+      break;
+    }
+    case "mortarFire": case "mortarHit": {
+      const tube=g.emplacements.get(0);
+      if(!tube?.mortar) instruction="Press {emplace}, then click LMB to set the tube up again in the pit.";
+      else if(tube.readyAt>g.tick) instruction="Wait for the tube to finish setting up.";
+      else if(p.mountedGun===undefined) instruction="Step up to the tube and press {interact} to man it.";
+      else if(g.mortars.bombs.some(b=>b.owner===0)) instruction="Bomb in the air. Watch where it falls.";
+      else instruction=goal==="mortarFire" ? "Turn the tube toward the house, wind the range with {forward}/{backward} until the ring sits on it, then click LMB to drop a ranging bomb." :
+        "Read the splash report, correct the range or the line, and drop another bomb onto the house.";
+      break;
+    }
+    case "breach": instruction="Press {tactical} to open the tactical map and shell the highlighted house to breach a wall. In battle a gold ARTILLERY READY banner tells you when the guns can be called.";break;
     case "tree": instruction="Press {tactical} and shell the marked pine.";break;
     case "crater": instruction="Use {grenade} or the tactical map ({tactical}) to blast open ground.";break;
     case "gasCall": instruction="Press {tactical} to open the map and call Gas Shells on the marked sector.";break;
@@ -223,7 +279,9 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
     }
   }
   const step=session.goals.indexOf(goal)+1;
-  return `<small>STEP ${step} / ${session.goals.length}</small><span>${controlsIn(instruction,settings)}</span>`;
+  // The sergeant opens each exercise until its first step is done.
+  const opening=(step===1 && session.id!=="movement") || (step===2 && session.id==="movement") ? sergeant(sergeantLines[session.id].intro) : "";
+  return `${opening}<small>STEP ${step} / ${session.goals.length}</small><span>${controlsIn(instruction,settings)}</span>`;
 }
 
 export function bindTrainingMenu(root: HTMLElement, session: TrainingSession, actions: {

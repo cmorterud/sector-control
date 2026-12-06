@@ -21,8 +21,8 @@ const heatGauge = (b: BarrelHeat) =>
 import { frameSeconds } from "./frame-timing";
 import {CombatFeedback} from "./combat-feedback";
 import {personalPoints,scoreboardTable} from "./scoreboard";
-import { enterBattle, insigniaFor, loadRecord, rankFor, restartCampaign, saveRecord, type BattleResult } from "./career";
-import { chapterBrief, entryReport, recordCard } from "./career-ui";
+import { awardCourseGold, enterBattle, insigniaFor, loadRecord, noInsignia, rankFor, restartCampaign, saveRecord, type BattleResult } from "./career";
+import { chapterBrief, courseGoldHTML, entryReport, recordCard } from "./career-ui";
 import { viewInsignia } from "./career-insignia";
 import { campaignChapterFor, campaignChapters } from "./the-war";
 import type {Entity} from "playcanvas";
@@ -449,7 +449,8 @@ function sideChoiceHTML() {
   return `<section class="side-choice" aria-labelledby="side-title"><h2 class="step-head" id="side-title"><span class="step" aria-hidden="true"></span> Choose your side</h2>${note}<div class="side-list" role="radiogroup" aria-label="Side">${tile("blue")}${tile("red")}</div></section>`;
 }
 let woundedThisMatch = false;
-Object.assign(viewInsignia, careerCounts ? insigniaFor(career) : { woundStripes: 0, serviceChevrons: 0 });
+// Training wears only the badge it awards, so a gold run shows on the next.
+Object.assign(viewInsignia, careerCounts ? insigniaFor(career) : training ? { ...noInsignia, crossedRifles: insigniaFor(career).crossedRifles } : noInsignia);
 root.classList.toggle("training-active",!!training);
 let trainingReset=false;
 let trainingDebriefOpen=false;
@@ -1000,6 +1001,10 @@ function showTrainingDebrief(session: TrainingSession) {
     trial = trialResultHTML(result, saved, previousSplits, leaderboard.available, name);
     // A short bugle-like rise for a medal, a low note without one.
     const medal = medalFor(result.ticks);
+    if (medal?.id === "gold") {
+      const award = awardCourseGold(career);
+      if (award.unlocked) { career = award.record; saveRecord(career, browserStorage); viewInsignia.crossedRifles = 1; trial += courseGoldHTML(); }
+    }
     const notes = medal?.id === "gold" ? [523, 659, 784, 1047] : medal?.id === "silver" ? [523, 659, 784] : medal ? [523, 659] : [330];
     notes.forEach((f, i) => setTimeout(() => sound(f, 0.16, 0.05), 350 + i * 140));
   }
