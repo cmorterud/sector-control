@@ -7020,7 +7020,12 @@ export class Renderer implements CollisionWorld {
     (this.batteryView ??= new BatteryView(this.app, () => this.fx(), () => this.battle())).draw(g, alpha, dt, this.camera?.getPosition());
     battlePerformance.end("batteries", batteryStart);
     if (g.tanks?.list.length || this.tankView)
-      (this.tankView ??= new TankView(this.app, (...a) => this.cube(...a), (c) => this.material(c))).draw(g, alpha);
+      (this.tankView ??= new TankView(this.app, (...a) => this.cube(...a), (c) => this.material(c), {
+        meshMaterial: () => this.modelMaterial("#ffffff", true),
+        fx: () => this.battle().core,
+        ground: (x, z) => groundHeight(x, z, this.map),
+        wet: () => groundMaterial(this.map) === "mud",
+      })).draw(g, alpha);
     this.drawDroppedWeapons(g, alpha);
     for (const kit of g.flames?.kits ?? []) {
       let marker=this.flamePickups.get(kit.id);
@@ -7238,11 +7243,11 @@ export class Renderer implements CollisionWorld {
     const cameraDrop = lying ? downedDrop : flat > 0 ? crouchRules.drop + (proneRules.drop - crouchRules.drop) * flat
       : crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? g.localPlayerId].crouch);
     // A tank commander looks on from behind and above the hull.
-    const tankEye = crewed ? tankCamera({
-      x: crewed.previous.x + (crewed.x - crewed.previous.x) * alpha,
-      y: crewed.previous.y + (crewed.y - crewed.previous.y) * alpha,
-      z: crewed.previous.z + (crewed.z - crewed.previous.z) * alpha,
-    }, view.yaw, view.pitch) : undefined;
+    // The eye rides with the hull: it trails a moment behind as the tank
+    // moves, bobs with its springs and shudders with the engine.
+    const ride = crewed ? this.tankView?.rideOf(crewed.id) : undefined;
+    const tankEye = crewed ? tankCamera(this.tankFollow(crewed, alpha, ride?.heave ?? 0), view.yaw, view.pitch) : undefined;
+    if (!crewed) this.tankLag = undefined;
     // A raised periscope rifle lifts the eye to its top mirror.
     const raised = firstPerson && !gun ? periscopeLift(p) : 0;
     const pivot = tankEye?.pivot ?? (gun ? emplacementView(gun).eye : { x: visual.x, y: visual.y + 1.65 - cameraDrop + raised, z: visual.z }),
@@ -7277,6 +7282,13 @@ export class Renderer implements CollisionWorld {
     // Recoil is authoritative in weaponAim. Cosmetic blast angles cannot move
     // the first-person sight away from the direction used by the simulation.
     if (!overview && !firstPerson && !deathView) this.camera.rotateLocal(0, 0, this.cameraReaction.roll);
+    // Inside a tank: the hull's roll comes through, the main gun kicks the
+    // view, and the engine shakes it a little, harder under load.
+    if (ride && !this.reviewCamera) {
+      const time = (g.tick + alpha) / 30, shake = battleFxSettings.shake ? 1 : 0.3;
+      this.camera.rotateLocal(-ride.recoil * 1.6 * shake, 0, ride.roll * 25 + Math.sin(time * 41) * ride.shudder * 6 * shake);
+      this.camera.translateLocal(Math.sin(time * 53) * ride.shudder * 0.4 * shake, Math.sin(time * 67 + 1) * ride.shudder * 0.6 * shake, ride.recoil * 0.35 * shake);
+    }
     // A shot jolts the eye back and rolls the view about its own axis; the
     // centre of the sight stays on the line the round takes.
     if (firstPerson && p.hp > 0) {
@@ -7299,7 +7311,7 @@ export class Renderer implements CollisionWorld {
       this.camera.rotateLocal(0, 0, n(4) * tremor * 1.6);
     }
     this.camera.camera!.projection = pc.PROJECTION_PERSPECTIVE;
-    this.camera.camera!.fov += ((crewed?65:p.hp<=0?70-15*(deathView?.zoom??0):70+((!gun && scoped(p)?scopeFov:!gun && periscopeRaised(p)?periscopeRules.fov:50)-70)*(gun ? Number(p.command.aim) : aimBlend(p,g.tick-1+alpha))) - this.camera.camera!.fov) * (1 - Math.exp(-16 * dt));
+    this.camera.camera!.fov += ((crewed?65+(ride?.recoil??0)*6:p.hp<=0?70-15*(deathView?.zoom??0):70+((!gun && scoped(p)?scopeFov:!gun && periscopeRaised(p)?periscopeRules.fov:50)-70)*(gun ? Number(p.command.aim) : aimBlend(p,g.tick-1+alpha))) - this.camera.camera!.fov) * (1 - Math.exp(-16 * dt));
     this.camera.camera!.nearClip = firstPerson ? 0.04 : 0.08;
     if (this.fortRoof) this.fortRoof.enabled = !overview;
     this.applyMatchLight(g, alpha);
@@ -7885,6 +7897,21 @@ export class Renderer implements CollisionWorld {
       this.weaponFxKey = key;
     }
     return this.weaponFx;
+  }
+  private tankLag?: { id: number; x: number; y: number; z: number; time: number };
+  // Where the commander's eye pivots: the hull's position, eased so the view
+  // trails the tank a little, plus the hull's spring heave.
+  private tankFollow(t: { id: number; x: number; y: number; z: number; previous: { x: number; y: number; z: number } }, alpha: number, heave: number) {
+    const at = { x: t.previous.x + (t.x - t.previous.x) * alpha, y: t.previous.y + (t.y - t.previous.y) * alpha + heave, z: t.previous.z + (t.z - t.previous.z) * alpha };
+    const time = performance.now() / 1000;
+    let lag = this.tankLag;
+    if (!lag || lag.id !== t.id || Math.hypot(lag.x - at.x, lag.z - at.z) > 4) lag = this.tankLag = { id: t.id, ...at, time };
+    const k = 1 - Math.exp(-Math.min(0.1, time - lag.time) * 5);
+    lag.x += (at.x - lag.x) * k;
+    lag.y += (at.y - lag.y) * k;
+    lag.z += (at.z - lag.z) * k;
+    lag.time = time;
+    return { x: lag.x, y: lag.y, z: lag.z };
   }
   battle() {
     const key = `${this.map.id}|${!!this.map.night}|${this.quality}`;

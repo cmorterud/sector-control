@@ -72,7 +72,9 @@ export function earthTint(material: ImpactMaterial): [number, number, number] {
 
 const lin = (c: number) => Math.max(0, c) ** 2.2;
 
-export const battleFxLimits = { fire: 1100, smoke: 3000, burners: 6, shakes: 8, holes: 320, hazePuffs: 48, marks: 256, lowMarks: 64 };
+export const battleFxLimits = { fire: 1100, smoke: 3000, burners: 6, shakes: 8, holes: 320, hazePuffs: 48, marks: 256, lowMarks: 64, ruts: 480, lowRuts: 160 };
+// Track marks: how long a rut lasts and how fast it fades at the end.
+export const rutRules = { life: 150, fade: 30 };
 // Player options the renderer reads (Controls: camera shake).
 export const battleFxSettings = { shake: true };
 // Battle haze: smoke from guns and shells pools over a busy stretch of front.
@@ -110,6 +112,8 @@ export const blastMarkRules = {
 // char) on walls and hard ground; the oldest is reused past the cap.
 export type MarkKind = "scorch" | "splash" | "char";
 type Mark = Omit<Hole, "roll"> & { kind: MarkKind; frame: number; alpha: number };
+// A pressed track-shoe print: a dark flat quad on the ground.
+type Rut = { x: number; y: number; z: number; ax: number; az: number; bx: number; bz: number; ay: number; by: number; age: number; shade: number; wet: boolean };
 type HazeCell = { x: number; z: number; y: number; level: number; carry: number };
 // A streak drawn this frame only: a round or shell in flight.
 // `width` thickens it (a far shell is drawn wider so it stays a visible speck).
@@ -136,8 +140,10 @@ export class BattleFxCore {
   readonly marks: Mark[] = [];
   private nextMark = 0;
   readonly haze = new Map<number, HazeCell>();
+  readonly ruts: Rut[] = [];
+  private nextRut = 0;
   private hazeSeed = 0;
-  stats = { blasts: 0, strikes: 0, ricochets: 0, wrecks: 0, holes: 0, marks: 0, gunBlasts: 0, hazePuffs: 0, peakFire: 0, peakSmoke: 0 };
+  stats = { blasts: 0, strikes: 0, ricochets: 0, wrecks: 0, holes: 0, marks: 0, gunBlasts: 0, hazePuffs: 0, peakFire: 0, peakSmoke: 0, ruts: 0, exhaust: 0, trackDust: 0 };
   get markCap() { return this.sparse ? battleFxLimits.lowMarks : battleFxLimits.marks; }
   constructor(
     private ground: (x: number, z: number) => number,
@@ -432,6 +438,59 @@ export class BattleFxCore {
     this.shake(at, 0.3 * strength);
   }
 
+  // Engine exhaust from a tank's stack: grey-blue wisps at idle, thick dark
+  // puffs under load, a black cough when the throttle opens. `load` 0..1,
+  // `vel` the hull's velocity so the smoke trails behind it.
+  exhaust(at: V3, vel: V3, load: number, seed: number, cough = false) {
+    this.stats.exhaust++;
+    const dark = cough ? 0.08 : 0.42 - load * 0.26, n = cough ? this.count(5) : 1;
+    for (let i = 0; i < n; i++) {
+      const j = (k: number) => hash(seed, k + i * 7) - 0.5;
+      this.add("smoke", { x: at.x + j(1) * 0.15, y: at.y, z: at.z + j(2) * 0.15, vx: vel.x * 0.6 + j(3) * 0.6, vy: 1.4 + load * 1.8 + hash(seed, 4 + i) * 0.8 + (cough ? 1.5 : 0), vz: vel.z * 0.6 + j(5) * 0.6,
+        size: cough ? 0.45 : 0.22 + load * 0.2, grow: cough ? 3.2 : 1.4 + load * 2.2, life: cough ? 4 : 2.2 + load * 2, drag: 1.4, wind: 1,
+        frame: smokeFrames.puff[Math.floor(hash(seed, 9 + i) * 6)], roll: hash(seed, 11 + i) * 6.28, spin: j(13) * 0.6,
+        r: dark, g: dark * 0.98, b: dark * 1.04, r2: dark + 0.18, g2: dark + 0.17, b2: dark + 0.16, alpha: cough ? 0.75 : 0.32 + load * 0.3, fadeIn: 0.04 });
+    }
+  }
+
+  // Earth thrown off the tracks where they leave the ground: a rolling dust
+  // cloud on dry ground, flung clods and spray on wet. `dir` points back
+  // along the track, `strength` grows with speed.
+  trackDust(at: V3, dir: V3, strength: number, seed: number, wet: boolean) {
+    this.stats.trackDust++;
+    const [er, eg, eb] = this.options.earth;
+    const j = (k: number) => hash(seed, k) - 0.5;
+    if (wet) {
+      for (let i = 0; i < this.count(2); i++)
+        this.add("smoke", { x: at.x, y: at.y + 0.5, z: at.z, vx: dir.x * 2.5 + j(1 + i) * 1.5, vy: 2.5 + hash(seed, 3 + i) * 2.5, vz: dir.z * 2.5 + j(5 + i) * 1.5,
+          size: 0.09 + hash(seed, 7 + i) * 0.07, grow: 0, life: 1.6, gravity: 9.8, drag: 0.2, floor: 1, frame: smokeFrames.clod, roll: hash(seed, 9) * 6.28, spin: j(11) * 8,
+          r: er * 0.55, g: eg * 0.5, b: eb * 0.45, alpha: 1, fadeIn: 0.01 });
+      if (hash(seed, 21) < 0.5) this.add("smoke", { x: at.x, y: at.y + 0.2, z: at.z, vx: dir.x * 1.2, vy: 0.6, vz: dir.z * 1.2, size: 0.35, grow: 0.9, life: 0.9, drag: 2,
+        frame: smokeFrames.splash, roll: hash(seed, 23) * 6.28, r: er * 0.7, g: eg * 0.68, b: eb * 0.62, alpha: 0.5, fadeIn: 0.03 });
+      return;
+    }
+    this.add("smoke", { x: at.x + j(31) * 0.4, y: at.y + 0.25, z: at.z + j(33) * 0.4, vx: dir.x * 1.5 + j(35), vy: 0.5 + hash(seed, 37) * 0.7, vz: dir.z * 1.5 + j(39),
+      size: 0.4, grow: 1.4 + strength * 1.6, life: 2.2 + strength * 1.8, drag: 1.1, wind: 1, frame: smokeFrames.puff[Math.floor(hash(seed, 41) * 6)], roll: hash(seed, 43) * 6.28, spin: j(45) * 0.3,
+      r: er * 0.92, g: eg * 0.88, b: eb * 0.84, alpha: 0.1 + strength * 0.16, fadeIn: 0.08 });
+    if (hash(seed, 47) < 0.4) this.add("smoke", { x: at.x, y: at.y + 0.4, z: at.z, vx: dir.x * 2 + j(49), vy: 2 + hash(seed, 51) * 2, vz: dir.z * 2 + j(53),
+      size: 0.06, grow: 0, life: 1.2, gravity: 9.8, floor: 1, frame: smokeFrames.clod, roll: hash(seed, 55) * 6.28, spin: j(57) * 6, r: er * 0.7, g: eg * 0.66, b: eb * 0.6, alpha: 1, fadeIn: 0.01 });
+  }
+
+  // One track-shoe print pressed into the ground, `forward` along the track.
+  rut(at: V3, forward: { x: number; z: number }, width: number, length: number, seed: number, wet: boolean, slope = { pitch: 0, roll: 0 }) {
+    this.stats.ruts++;
+    const l = Math.hypot(forward.x, forward.z) || 1, fx = forward.x / l, fz = forward.z / l;
+    const rut: Rut = {
+      x: at.x, y: at.y + 0.03, z: at.z,
+      ax: fx * length / 2, az: fz * length / 2, ay: Math.sin(slope.pitch) * length / 2,
+      bx: -fz * width / 2, bz: fx * width / 2, by: -Math.sin(slope.roll) * width / 2,
+      age: 0, shade: 0.55 + hash(seed, 1) * 0.15, wet,
+    };
+    const cap = this.sparse ? battleFxLimits.lowRuts : battleFxLimits.ruts;
+    if (this.ruts.length < cap) this.ruts.push(rut);
+    else { this.ruts[this.nextRut % cap] = rut; this.nextRut = (this.nextRut + 1) % cap; }
+  }
+
   // A mortar bomb in flight: a sputtering fuse after dark, a faint wisp by day.
   trail(at: V3, seed: number) {
     if (this.options.night) this.add("fire", { ...at, vx: (hash(seed, 1) - 0.5) * 2, vy: hash(seed, 2) * 2, vz: (hash(seed, 3) - 0.5) * 2, size: 0.1, life: 0.25, gravity: 4, frame: flashFrames.spark, r: 1, g: 0.7, b: 0.32, r2: 0.9, g2: 0.25, b2: 0.05, fadeIn: 0.001 });
@@ -606,6 +665,7 @@ export class BattleFxCore {
     for (const s of this.shakes) s.age += dt;
     for (const h of this.holes) h.age += dt;
     for (const m of this.marks) m.age += dt;
+    for (const r of this.ruts) r.age += dt;
     this.advanceHaze(dt);
     this.shakes = this.shakes.filter(s => s.age < 2);
     for (const list of [this.fire, this.smoke])
@@ -692,6 +752,14 @@ export class BattleFxCore {
       smoke.oriented(m.x, m.y, m.z, m.ax * 2, m.ay * 2, m.az * 2, m.bx * 2, m.by * 2, m.bz * 2, frame, lin(m.r), lin(m.g), lin(m.b), Math.min(1, a * 0.8));
       smoke.oriented(m.x, m.y, m.z, m.ax * 1.1, m.ay * 1.1, m.az * 1.1, m.bx * 1.1, m.by * 1.1, m.bz * 1.1, m.kind === "splash" ? smokeFrames.dense : frame, lin(m.r * 0.8), lin(m.g * 0.8), lin(m.b * 0.8), a);
     }
+    // Ruts: pressed earth darker than the ground, wet ones glinting a little.
+    const [er, eg, eb] = this.options.earth;
+    for (const r of this.ruts) {
+      if (r.age >= rutRules.life) continue;
+      const a = Math.min(1, (rutRules.life - r.age) / rutRules.fade) * (r.wet ? 0.8 : 0.6);
+      const k = r.shade * (r.wet ? 0.55 : 0.7);
+      smoke.oriented(r.x, r.y, r.z, r.ax, r.ay, r.az, r.bx, r.by, r.bz, smokeFrames.dense, lin(er * k), lin(eg * k), lin(eb * k), a);
+    }
     for (const h of this.holes) {
       if (h.age >= hazeRules.holeLife) continue;
       const fade = Math.min(1, (hazeRules.holeLife - h.age) / 10);
@@ -742,6 +810,8 @@ export class BattleFxCore {
     this.nextHole = 0;
     this.marks.length = 0;
     this.nextMark = 0;
+    this.ruts.length = 0;
+    this.nextRut = 0;
     this.haze.clear();
     this.shakes = [];
     this.streaks = [];
@@ -753,7 +823,7 @@ export class BattleFxCore {
 export class BattleFx {
   readonly core: BattleFxCore;
   private fireQuads = new FxQuads(battleFxLimits.fire + 600);
-  private smokeQuads = new FxQuads(battleFxLimits.smoke + 300 + battleFxLimits.holes * 2 + battleFxLimits.marks * 2);
+  private smokeQuads = new FxQuads(battleFxLimits.smoke + 300 + battleFxLimits.holes * 2 + battleFxLimits.marks * 2 + battleFxLimits.ruts);
   private fireMesh: pc.Mesh;
   private smokeMesh: pc.Mesh;
   private materials: pc.StandardMaterial[] = [];

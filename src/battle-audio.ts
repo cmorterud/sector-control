@@ -6,6 +6,7 @@ import { forestVoice } from "./forest-sound";
 import type { V3 } from "./simulation";
 import { shellVoices } from "./shell-sound";
 import type { FortAcoustics } from "./fort-acoustics";
+import { TankAudio } from "./tank-audio";
 
 // Local synthesized effects and two bundled wordless co-op calls; no microphone or speech service.
 export class BattleAudio {
@@ -52,7 +53,10 @@ export class BattleAudio {
     this.noise = c.createBuffer(1, c.sampleRate * 8, c.sampleRate);
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    this.tanks = new TankAudio(c, this.world, this.noise);
   }
+  // Tank engines and tracks (src/tank-audio.ts), outside the voice budget.
+  readonly tanks: TankAudio;
   // Rain: a steady bed of noise outside the voice budget, a high hiss of
   // drops on mud and water over a low drumming on helmets and groundsheets.
   // `level` follows the shower (src/weather.ts rainIntensity).
@@ -175,6 +179,7 @@ export class BattleAudio {
   reset() {
     for (const stop of [...this.voices.keys()]) stop();
     this.engineBed?.gain.gain.setValueAtTime(0, this.context.currentTime);
+    this.tanks.silence();
     this.stats = {
       stolen: 0,
       played: 0,

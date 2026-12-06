@@ -116,6 +116,7 @@ import { casualtyNote, casualtyReturn, deployNotice, operationOrderHead, orderHe
 import { rainChoice, rainIntensity, rainStorageKey, supportsRain } from "./weather";
 import { crewTank, supportsTanks, takeCommand, tankRules, toWorld } from "./tanks";
 import { TankHitFeedback } from "./tank-hit-feedback";
+import { tankEngineVoice } from "./tank-audio";
 import { battleFxSettings } from "./battle-fx";
 import { FrameProfile } from "./frame-profile";
 import { aboutGameHTML, takeAboutGame } from "./about-game";
@@ -2007,6 +2008,13 @@ function frame(now: number) {
       audio?.muffle(battlefield.state(game.tick).muffle);
       if (game.map.fort) audio?.fortRoom(fortAcoustics(game.map.fort, p));
       if (game.rain && game.tick % 15 === 0) audio?.rain(true, rainIntensity(game.tick / 30));
+      if (audio && game.tick % 2 === 0) {
+        const ear = { x: p.x, y: p.y + eyeHeightOf(p), z: p.z }, mine = p.hp > 0 ? p.tank : undefined;
+        audio.tanks.update(game.tanks.list.flatMap(t => {
+          const own = t.id === mine, voice = tankEngineVoice(t, ear, own);
+          return voice ? [{ id: t.id, at: own ? ear : { x: t.x, y: t.y + 1.2, z: t.z }, voice, own, d: own ? -1 : Math.hypot(t.x - ear.x, t.z - ear.z) }] : [];
+        }).sort((a, b) => a.d - b.d), started && game.phase === "playing" && !paused);
+      }
       if (game.tick % 3 === 0 && renderer.skyLifeOn) {
         const drone = aircraftDrone(aircraftAt(game.map, game.tick / 30, skyPlanes), { x: p.x, y: p.y + eyeHeightOf(p), z: p.z });
         audio?.aircraft(drone.level, drone.pitch);
