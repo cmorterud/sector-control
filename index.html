@@ -3,36 +3,64 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Sector Control: WW1 trench shooter in your browser</title>
-    <meta name="description" content="A First World War trench shooter in your browser: zero hour barrages, wounded men and stretcher bearers, and big bot battles from Verdun and Ypres to Gallipoli. Free, no sign-in." />
+    <!-- Names, addresses and structured data come from tools/site.mjs (tools/seo-plugin.mjs fills them in). -->
+    <title>{{site.title}}</title>
+    <meta name="description" content="{{site.description}}" />
+    <!--seo:head-->
     <meta name="theme-color" content="#202c2c" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="canonical" href="{{site.url}}" />
     <!-- Link previews need absolute URLs; these point at the public site. -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Sector Control" />
-    <meta property="og:title" content="Sector Control: a WW1 trench shooter in your browser" />
-    <meta property="og:description" content="A First World War trench shooter in your browser: zero hour barrages, wounded men and stretcher bearers, and big bot battles from Verdun and Ypres to Gallipoli. Free, no sign-in." />
-    <meta property="og:url" content="https://codymorterud.com/sector-control/" />
-    <meta property="og:image" content="https://codymorterud.com/sector-control/social-preview.png" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:site_name" content="{{site.name}}" />
+    <meta property="og:title" content="{{site.title}}" />
+    <meta property="og:description" content="{{site.description}}" />
+    <meta property="og:url" content="{{site.url}}" />
+    <meta property="og:image" content="{{site.image}}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Sector Control: storm troops waiting for zero hour under the barrage, with Verdun, Ypres, Gallipoli and stretcher bearers below" />
+    <meta property="og:image:alt" content="{{site.imageAlt}}" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Sector Control: a WW1 trench shooter in your browser" />
-    <meta name="twitter:description" content="A First World War trench shooter in your browser: zero hour barrages, wounded men and stretcher bearers, and big bot battles from Verdun and Ypres to Gallipoli. Free, no sign-in." />
-    <meta name="twitter:image" content="https://codymorterud.com/sector-control/social-preview.png" />
-    <meta name="twitter:image:alt" content="Sector Control: storm troops waiting for zero hour under the barrage, with Verdun, Ypres, Gallipoli and stretcher bearers below" />
-    <link rel="canonical" href="https://codymorterud.com/sector-control/" />
-    <script type="application/ld+json">
-      {"@context":"https://schema.org","@type":"VideoGame","name":"Sector Control","url":"https://codymorterud.com/sector-control/","image":"https://codymorterud.com/sector-control/social-preview.png","description":"A First World War trench shooter in your browser: zero hour barrages, wounded men and stretcher bearers, and big bot battles from Verdun and Ypres to Gallipoli. Free, no sign-in.","genre":["First-person shooter","Third-person shooter"],"gamePlatform":"Web browser","applicationCategory":"Game","operatingSystem":"Any","playMode":["SinglePlayer","CoOp"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"codeRepository":"https://github.com/cmorterud/sector-control","license":"https://www.gnu.org/licenses/gpl-3.0.html"}
-    </script>
+    <meta name="twitter:title" content="{{site.title}}" />
+    <meta name="twitter:description" content="{{site.description}}" />
+    <meta name="twitter:image" content="{{site.image}}" />
+    <meta name="twitter:image:alt" content="{{site.imageAlt}}" />
   </head>
   <body>
-    <canvas id="game"></canvas>
-    <div id="ui"></div>
+    <canvas id="game" aria-label="{{site.name}} battlefield"></canvas>
+    <div id="ui"><div class="boot-loading" role="status"><b>{{site.name}}</b><span>Loading battlefield…</span><i aria-hidden="true"></i></div></div>
+    <!-- Readable without scripts, for search engines and link readers. Once the
+         game starts, the briefing shows it as "About this game" (src/about-game.ts). -->
+    <article id="about-game" class="about-game">
+      <h1>{{site.name}}: a First World War trench shooter in your browser</h1>
+      <p>{{site.name}} is a free WW1 shooter that runs in a desktop browser, with no download and no sign-in. Fight in first or third person beside dozens of soldiers on each side, from the Western Front to Gallipoli. Wait out the zero hour bombardment, follow the creeping barrage across no man's land, call in artillery, put on your gas mask, and drag wounded comrades back to the stretcher bearers.</p>
+      <h2>Battlefields</h2>
+      <ul>
+        <li><b>Spring Offensive</b>: St. Quentin, March 1918. German storm troops attack three British trench lines in morning fog, past a ruined village, a hill redoubt and a chalk quarry, with tanks.</li>
+        <li><b>Verdun sector</b>: Fleury and Thiaumont, June 1916. French and German infantry fight through cratered woods under a phosgene barrage.</li>
+        <li><b>Ypres</b>: Frezenberg in the Ypres salient, August 1917. Flooded farmland, farm pillboxes and trench crossings in the rain.</li>
+        <li><b>Ypres at night</b>: a trench raid after dark, lit only by lamps, flares and shell bursts.</li>
+        <li><b>Gallipoli</b>: Anzac, August 1915. ANZAC troops climb from the beach through scrub gullies to the Nek, Lone Pine and Chunuk Bair, with warships firing from offshore.</li>
+        <li><b>Fort Vaux</b>: Verdun, 1916. A close fight through the flooded chambers and vaulted galleries of the fort.</li>
+        <li><b>Village front</b>: village houses, gardens and a manor that can be shelled to rubble.</li>
+        <li><b>Zeppelin</b>: a battle along the keel and top walk of a German airship drifting above the clouds.</li>
+        <li><b>Lighthouse point</b>: an early preview of a coastal town on a cliff-top headland.</li>
+        <li><b>Training grounds</b>: ten guided exercises that teach every control, from gas drill and first aid to driving a tank.</li>
+      </ul>
+      <h2>How you fight</h2>
+      <ul>
+        <li>Rifles with period clip reloads, bayonets, pistols, machine guns that overheat, grenades, trench mortars, flamethrowers and anti-tank rifles, each with its own kit. The <a href="armory/">Armory</a> lists every weapon's damage, rate of fire and muzzle velocity.</li>
+        <li>Capture, domination, attack and defend, and capture the flag, against bots in battles of up to 64 soldiers a side.</li>
+        <li>Buildings lean and collapse, shells leave craters that fill with rain, and every soldier has a name, a battalion and a service record.</li>
+        <li>Play alone, or invite a friend to fight side by side in co-op on any battlefield.</li>
+      </ul>
+      <h2>What you need</h2>
+      <p>A desktop or laptop browser with WebGL 2, a keyboard and a mouse. Headphones help: you hear shells coming before they land. {{site.name}} is open source under the GPL; the <a href="{{site.repository}}">code is on GitHub</a>.</p>
+    </article>
     <script type="module" src="/src/boot.ts"></script>
   </body>
 </html>
