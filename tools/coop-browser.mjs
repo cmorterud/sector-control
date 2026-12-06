@@ -315,7 +315,9 @@ try {
   const afterReload = await waitFor("the original seat and kit after a mid-round tab reload", async () => {
     const view = await state(second);
     return view?.seat === 1 && view.round === 1 && view.phase === "playing" && view.tick > resumed.tick && view;
-  });
+    // Joining a running round after a reload builds the battlefield's live
+    // state too; on a CI runner that takes as long as the first load.
+  }, briefingLoad);
   assert.equal(afterReload.players[1].loadout, "marksman");
 
   const results = await waitFor("both players to finish the round", async () => {
