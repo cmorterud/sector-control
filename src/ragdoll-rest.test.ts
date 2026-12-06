@@ -1,6 +1,6 @@
 import {expect, test, vi} from "vitest";
 import {Entity, Quat, Vec3} from "playcanvas";
-import {RagdollPhysics, type RagdollPart} from "./ragdoll";
+import {RagdollPhysics, ragdollRestRules, type RagdollPart} from "./ragdoll";
 import {TerrainPhysics} from "./physics";
 import {terrainGeometry} from "./terrain-geometry";
 import {Game, TestCollision} from "./simulation";
@@ -62,4 +62,25 @@ test("removing supporting cover wakes a corpse even when terrain height is uncha
   for(let i=0;i<120;i++)f.owner.step(1/60);
   f.doll.read();expect(f.doll.positions[0].y).toBeLessThan(height-.3);
   f.destroy();
+});
+
+test("a corpse creeping downhill settles after a few seconds; one still tumbling does not",()=>{
+  // On a hillside a full rig can creep at a few centimetres a second for its
+  // whole lifetime (Gallipoli). Every body reports that steady drift here.
+  const slide=(speed:number)=>{
+    const f=fixture();
+    for(const body of f.doll.bodies){
+      body.getLinearVelocity=(out:Vec3)=>out.set(speed,0,0);
+      body.getAngularVelocity=(out:Vec3)=>out.set(0,0,0);
+    }
+    let seconds=0;
+    for(;seconds<ragdollRestRules.awakeLimit+3 && !f.doll.frozen;seconds+=1/60)f.owner.step(1/60);
+    const frozen=f.doll.frozen;f.destroy();
+    return {frozen,seconds};
+  };
+  const creeping=slide(.3);
+  expect(creeping.frozen).toBe(true);
+  expect(creeping.seconds).toBeGreaterThanOrEqual(ragdollRestRules.awakeLimit-.05);
+  expect(creeping.seconds).toBeLessThan(ragdollRestRules.awakeLimit+.5);
+  expect(slide(2).frozen).toBe(false);
 });
