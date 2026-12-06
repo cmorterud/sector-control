@@ -275,20 +275,28 @@ try {
         match: await client.evaluate("(() => { const view = window.sectorCoopReview(); return { ...view, players: view.players.slice(0, 2) }; })()"),
         input: await client.evaluate("window.lastReviewInput"),
       })));
-      console.error("Movement state", JSON.stringify(reports));
+      const idleBefore = before.players[other];
+      const near = (await state(first)).players.filter(p => p.id !== other && moved(p, idleBefore) < 4)
+        .map(p => ({ id: p.id, team: p.team, hp: p.hp, x: p.x, z: p.z }));
+      console.error("Movement state", JSON.stringify({ idleBefore, near, reports }));
       throw error;
     } finally {
       await key(browser, "KeyW", "keyup");
     }
     // The guest draws a lagged, buffered view; wait until both screens agree
-    // that this player has stopped before the other one moves.
-    let last;
+    // that this player has stopped before the other one moves. Under load a
+    // screen can go a second without a snapshot while the room still works
+    // through the keys it has queued, so the soldier must stay put across half
+    // a second of server ticks on both screens, not just between two looks.
+    let rest;
     await waitFor(`player ${seat + 1} to come to rest on both screens`, async () => {
       const views = await Promise.all([state(first), state(second)]);
       const at = views.map(view => view.players[seat]);
-      const settled = moved(at[0], at[1]) < .05 && last && at.every((p, i) => moved(p, last[i]) < .02);
-      last = at;
-      return settled;
+      if (moved(at[0], at[1]) >= .05 || !rest || at.some((p, i) => moved(p, rest.at[i]) >= .02)) {
+        rest = { at, ticks: views.map(view => view.tick) };
+        return false;
+      }
+      return views.every((view, i) => view.tick >= rest.ticks[i] + 15);
     }, 8_000);
   }
   const [beforeSalute, watchingSalute] = await Promise.all([state(first), state(second)]);
