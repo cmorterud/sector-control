@@ -92,14 +92,16 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
   },
   // Overcast late morning; green-grey haze between the trees.
   verdun: {
-    sun: { color: "#ece9dc", intensity: 0.95, elevation: 30, azimuth: -20, shadowStrength: 0.6 },
-    sky: { zenith: "#8c989e", horizon: "#adb5ae", ground: "#4a5143", clouds: 0.85, cloud: "#b4b9b5", glow: "#e1e3d9" },
+    // Lifted a little (2026-12-06): brighter cloud light and less vignette;
+    // the overcast grey-green and desaturated grade keep the mood.
+    sun: { color: "#ece9dc", intensity: 1.1, elevation: 30, azimuth: -20, shadowStrength: 0.6 },
+    sky: { zenith: "#8c989e", horizon: "#adb5ae", ground: "#545b4c", clouds: 0.85, cloud: "#b4b9b5", glow: "#e1e3d9" },
     // Long enough to fold the far hills, woods and the fort's ridge into the haze.
     fog: { start: 45, end: 260 },
-    grade: { brightness: 0, contrast: 1.06, saturation: 0.88, tint: "#eef5ec" },
-    vignette: 0.35, exposure: 1.1, ambient: 1.35, farClip: 400,
+    grade: { brightness: 0.02, contrast: 1.06, saturation: 0.88, tint: "#eef5ec" },
+    vignette: 0.28, exposure: 1.2, ambient: 1.55, farClip: 400,
     // Toward noon the cloud thins: the sun climbs, swings south and firms the shadows.
-    sunPath: { seconds: 600, elevation: 42, azimuth: -4, intensity: 1.1, color: "#f2efe4", shadowStrength: 0.72 },
+    sunPath: { seconds: 600, elevation: 42, azimuth: -4, intensity: 1.25, color: "#f2efe4", shadowStrength: 0.72 },
     // Mist lies through the woods across the whole field and pools in the trenches.
     atmosphere: { fieldMist: 0.18, trenchMist: 0.14, fieldWidth: 132 },
   },
