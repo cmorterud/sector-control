@@ -162,3 +162,15 @@ test("the body points come from the drawn weapon: a rifle is long, a pistol shor
   expect(rifle[1].z - rifle[0].z).toBeGreaterThan(1);
   expect(pistol[1].z - pistol[0].z).toBeLessThan(0.5);
 });
+
+// Co-op clients draw the Worker's soldiers: a man whose weapon fell must reach
+// them without it, or he dies still holding a second copy of the dropped one.
+test("co-op soldier snapshots say whose weapon fell", async () => {
+  const { decodeSoldier, soldierSnapshot } = await import("./coop/soldier-snapshot");
+  const g = new Game(new TestCollision(industrialMap), false, 600, 3, undefined, { map: industrialMap, teamSize: 2 });
+  const p = g.players.at(-1)!;
+  p.weaponDropped = true;
+  expect(decodeSoldier(soldierSnapshot(p, g.tick)).weaponDropped).toBe(true);
+  p.weaponDropped = false;
+  expect(decodeSoldier(soldierSnapshot(p, g.tick)).weaponDropped).toBeFalsy();
+});
