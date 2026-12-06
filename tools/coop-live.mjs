@@ -40,7 +40,7 @@ const hide = text => String(text).split(testRoom).join("<room>");
 const profile = await mkdtemp(join(tmpdir(), "sector-control-coop-live-"));
 await mkdir(out, { recursive: true });
 const url = new URL(base);
-url.search = new URLSearchParams({ coop: room, map: mapId, quality: "low", ...(profiling ? { netprofile: "" } : {}) }).toString();
+url.search = new URLSearchParams({ coop: room, map: mapId, quality: "low", ...(profiling ? { netprofile: "", render: "0" } : {}) }).toString();
 const players = [];
 const errors = [];
 const briefingLoad = 90_000;

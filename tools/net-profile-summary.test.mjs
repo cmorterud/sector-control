@@ -71,3 +71,12 @@ test('puts host and guest side by side and compares with an earlier run', () => 
 test('refuses a file that is not a co-op profile', () => {
   assert.throws(() => summarizeProfile({ format: 'other' }), /Not a Bellum Magnum co-op profile/);
 });
+
+test('a profile recorded with drawing off says so instead of blaming the frame rate', () => {
+  const file = sample('host');
+  file.quality = 'low (drawing off)';
+  file.frames.rows = file.frames.rows.map(([t, , tick, gpu], i) => [i * 400, 400, tick, gpu]);
+  const r = summarizeProfile(file);
+  assert.ok(!r.findings.some(f => f.startsWith('Frame rate')));
+  assert.match(markdown([r]), /\| FPS \| [\d.]+ \(drawing off\) \|/);
+});
