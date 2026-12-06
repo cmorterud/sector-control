@@ -5952,7 +5952,7 @@ export class Renderer implements CollisionWorld {
       if (!entity.enabled || !component.enabled || entity.tags.has("far-omit")) continue;
       let piece: BakePart["piece"] = "torso", skip = false;
       for (let node: pc.GraphNode | null = entity; node && node !== root; node = node.parent) {
-        if (node === rig.reloadMagazine || node === rig.gasMask || node === rig.heldGrenade) { skip = true; break; }
+        if (node === rig.reloadMagazine || node === rig.gasMask || node === rig.heldGrenade || (node === rig.rifle && !rifleShown(rig))) { skip = true; break; }
         if (node === rig.legs[0].hip) piece = "left";
         else if (node === rig.legs[1].hip) piece = "right";
       }
@@ -5992,7 +5992,7 @@ export class Renderer implements CollisionWorld {
       )
         continue;
       let carried: pc.GraphNode | null = component.entity;
-      while (carried && carried !== this.soldiers[p.id].reloadMagazine) carried = carried.parent;
+      while (carried && carried !== this.soldiers[p.id].reloadMagazine && !(carried === this.soldiers[p.id].rifle && !rifleShown(this.soldiers[p.id]))) carried = carried.parent;
       if (carried) continue;
       const world = component.entity.getWorldTransform(),
         normalMatrix = world.clone().invert().transpose();
