@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PAGES_BASE_PATH: /${{ github.event.repository.name }}/
+  PAGES_BASE_PATH: /
 
 jobs:
   build:

@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {siteConfig} from './site.mjs';
-import {fillTemplate, headTags, sitemap, structuredData, pages} from './seo-plugin.mjs';
+import {fillTemplate, headTags, sitemap, structuredData, pages, robots} from './seo-plugin.mjs';
 
 const site = siteConfig({});
 
 test('defaults point at the production site and fit search result lengths', () => {
-  assert.equal(site.url, 'https://codymorterud.com/sector-control/');
-  assert.equal(site.displayUrl, 'codymorterud.com/sector-control');
+  assert.equal(site.url, 'https://bellummagnum.com/');
+  assert.equal(site.displayUrl, 'bellummagnum.com');
   assert.ok(site.title.length <= 60, site.title);
   assert.ok(site.description.length >= 120 && site.description.length <= 160, String(site.description.length));
 });
@@ -52,4 +52,8 @@ test('every page template uses only known placeholders and the head slot', async
     assert.doesNotThrow(() => fillTemplate(html, site));
     assert.match(html, /<link rel="canonical" href="\{\{site\.url\}\}/);
   }
+});
+
+test('robots.txt keeps previews out and points at the sitemap', () => {
+  assert.equal(robots(site), 'User-agent: *\nDisallow: /pr-preview/\n\nSitemap: https://bellummagnum.com/sitemap.txt\n');
 });

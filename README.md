@@ -10,18 +10,18 @@ Fight 50 v 50 battles with bots across Ypres, Verdun and seven other maps, with 
 Free, no install, no sign-in.</p>
 
 <p align="center">
-  <a href="https://codymorterud.com/sector-control/"><img alt="Play in your browser" src="https://img.shields.io/badge/%E2%96%B6%20Play%20now-in%20your%20browser-c8a24a?style=for-the-badge"></a>
+  <a href="https://bellummagnum.com/"><img alt="Play in your browser" src="https://img.shields.io/badge/%E2%96%B6%20Play%20now-in%20your%20browser-c8a24a?style=for-the-badge"></a>
 </p>
 <p align="center">
   <a href="https://github.com/cmorterud/sector-control/actions/workflows/production.yml"><img alt="Production deploy" src="https://github.com/cmorterud/sector-control/actions/workflows/production.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/cmorterud/sector-control/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cmorterud/sector-control?sort=date&label=release"></a>
-  <a href="https://github.com/cmorterud/sector-control/actions/workflows/coverage.yml"><img alt="Test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fcodymorterud.com%2Fsector-control%2Fbadges%2Fcoverage.json"></a>
+  <a href="https://github.com/cmorterud/sector-control/actions/workflows/coverage.yml"><img alt="Test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fbellummagnum.com%2Fbadges%2Fcoverage.json"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
-  <a href="https://codymorterud.com/sector-control/"><img alt="War Office tally: shells landed across every battle played" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fsector-control-coop.codymorterud.workers.dev%2Fwar-office%2Fbadge%3Fcount%3Dshells"></a>
+  <a href="https://bellummagnum.com/"><img alt="War Office tally: shells landed across every battle played" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fsector-control-coop.codymorterud.workers.dev%2Fwar-office%2Fbadge%3Fcount%3Dshells"></a>
   <img alt="Built with TypeScript and PlayCanvas" src="https://img.shields.io/badge/built%20with-TypeScript%20%C2%B7%20PlayCanvas-3178c6">
 </p>
 
-<p align="center"><a href="https://codymorterud.com/sector-control/"><img src="docs/media/gameplay.gif" width="720" alt="A British barrage landing on the German line across no man's land at Ypres"></a></p>
+<p align="center"><a href="https://bellummagnum.com/"><img src="docs/media/gameplay.gif" width="720" alt="A British barrage landing on the German line across no man's land at Ypres"></a></p>
 
 ## Why play it
 
@@ -58,7 +58,7 @@ Free, no install, no sign-in.</p>
   </tr>
 </table>
 
-**[Play it in your browser](https://codymorterud.com/sector-control/)**. Use a desktop browser with a keyboard and mouse, and click **Begin operation** to start. Phones and tablets without a mouse see a short notice instead, with a link to share to a computer and a **Try anyway** option; add `?desktop` to the URL to skip it.
+**[Play it in your browser](https://bellummagnum.com/)**. Use a desktop browser with a keyboard and mouse, and click **Begin operation** to start. Phones and tablets without a mouse see a short notice instead, with a link to share to a computer and a **Try anyway** option; add `?desktop` to the URL to skip it.
 
 ## Features
 
@@ -88,7 +88,7 @@ Free, no install, no sign-in.</p>
 - **Tanks.** On Ypres and Spring Offensive (marked **TANKS** on their map cards), tanks are on by default (untick **Tanks** in the briefing or add `?tanks=0` to play without them) and each side fields one tank at a time: a British Mark IV or a German A7V. Verdun has none, since no tanks fought there; the French Saint-Chamond is modelled for a later map. A bot crews it, making for the nearest flag it doesn't hold and shooting at what it can see; walk up to your own and press **E** to take command, and the bot climbs out. **W**/**S** drive, **A**/**D** steer, the mouse lays the guns, the left button fires the machine guns and the right button the main gun, which bears only within its arc (the Mark IV's sponsons fire to the sides, the A7V's gun forward). Tanks are slow, about 1.3 m/s against a soldier's 4.5, cross ordinary trenches and flatten wire. Bullets never wear one down: they splash its vision slits, blurring the crew's view and spoiling their aim. Grenades on or against the plates, artillery and other tanks' guns do the damage; a badly hurt tank throws a track and fights on as a pillbox, a destroyed one leaves a wreck that stops bullets and its crew bail out. Tanks also ditch in gaps too wide to bridge and now and then stall. A replacement arrives 90 seconds after a tank is lost. `?tank=1` starts you in command of your side's tank.
 - **Emplaced machine guns.** Choose Support · Emplacement kit on any map. Press **B** to preview, click to set up, then **E** to mount or dismount. **B** packs your unoccupied gun when you are close to it. The gun keeps its loaded ammunition, reserve and reload progress when you dismount.
 - **Trench mortars.** On maps with artillery, choose Support · Trench mortar: a Stokes 3-inch (Britain), Granatenwerfer 16 (Germany) or lightened 58 mm crapouillot (France), carried with a pistol and one grenade. Press **B** to preview and click to set it up, then **E** to kneel at it. The mouse turns the tube within its 90° arc, **W**/**S** wind the range from 40 to 80 m, and the left button drops a bomb every two seconds; seven bombs a life, refilled on respawn. A cyan ring shows where the next bomb will land: it blooms when you turn the tube, change range or fire, and settles back to ±1.5 m when you hold still. Bombs take 2.5 to 4 seconds to land, burst 8 m wide (between a grenade and a shell), hurt both sides and never land on a deployment line. After each one the HUD reads the splash, such as `SHORT 4 m`.
-- **Armory.** A weapon reference at [`/armory/`](https://codymorterud.com/sector-control/armory/), linked as **Armory** above the map picker: damage by body part (head, chest, stomach, arms, legs), hits and time to kill, rate of fire, muzzle velocity and reloads for each faction's rifle, scoped rifle, pistol and machine gun. The game and reference use the same faction weapon stats in `src/weapon-stats.ts`.
+- **Armory.** A weapon reference at [`/armory/`](https://bellummagnum.com/armory/), linked as **Armory** above the map picker: damage by body part (head, chest, stomach, arms, legs), hits and time to kill, rate of fire, muzzle velocity and reloads for each faction's rifle, scoped rifle, pistol and machine gun. The game and reference use the same faction weapon stats in `src/weapon-stats.ts`.
 - **Readable combat feedback.** Kill confirmations, a team-colored kill feed, directional hit indicators, a brief view toward the last attack, death reports and damage-based assists. The HUD minimap shows your position, heading and flag ownership.
 - **Period factions.** Britain, France and Imperial Germany, with stylized procedural soldier and weapon models.
 - **Solo runs locally.** Soldiers, weapons, terrain and most audio are generated in code; a few landmark buildings are contributed models.
@@ -175,7 +175,7 @@ The README's GIFs are rendered, not recorded: the **README media** workflow (run
 
 A main push deploys to GitHub Pages only after tests, build and every map's browser check pass. Browser errors, missing assets, WebGL initialization failures and failure to progress through gameplay fail the rendered check. The same run then plays the live site, deploys the co-op Worker from that commit and stamps a `vYYYY.MM.DD.N` release. PRs run the build and tests only and deploy nothing. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md) and [CI_PIPELINE.md](docs/CI_PIPELINE.md).
 
-Pages is configured to use **GitHub Actions** as the build source. The game publishes at **https://codymorterud.com/sector-control/**; `https://cmorterud.github.io/sector-control/` redirects there through the account's existing custom domain. No personal token or repository secret is needed. The publish job runs only for `main`, keeps the generated `pages-content` branch and deploys the complete site. For a fork, select **GitHub Actions** in **Settings → Pages** and change `PAGES_SITE_URL` in `ci.yml` to that fork's Pages URL.
+Pages is configured to use **GitHub Actions** as the build source. The game publishes at **https://bellummagnum.com/**, the repository's own Pages custom domain; the old `https://codymorterud.com/sector-control/` and `https://cmorterud.github.io/sector-control/` addresses should redirect there. No personal token or repository secret is needed. The publish job runs only for `main`, keeps the generated `pages-content` branch and deploys the complete site. For a fork, select **GitHub Actions** in **Settings → Pages** and change `PAGES_SITE_URL` in `ci.yml` to that fork's Pages URL.
 
 The workflow builds with `/sector-control/` as Vite's production base (`/sector-control/pr-preview/pr-<number>/` for PR checks), including map previews, voice clips and landmark models. Render checks serve the same base used by the eventual deployment. Ordinary local builds retain `/` for root hosting.
 

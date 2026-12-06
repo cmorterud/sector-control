@@ -47,8 +47,8 @@ permissions:
   contents: read
 
 env:
-  PAGES_SITE_URL: https://codymorterud.com/sector-control/
-  PAGES_BASE_PATH: /${{ github.event.repository.name }}/${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
+  PAGES_SITE_URL: https://bellummagnum.com/
+  PAGES_BASE_PATH: /${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
 jobs:
   # A squash merge of a PR that was tested on top of the current main produces
@@ -245,7 +245,7 @@ jobs:
     with:
       groups: ${{ needs.build.outputs.render-groups }}
       # Same as PAGES_BASE_PATH (a called workflow's inputs can't read env).
-      base-path: /${{ github.event.repository.name }}/${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
+      base-path: /${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
   pr-ready:
     if: always()
@@ -490,7 +490,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
       # The exact browser origin of the live site (scheme and host, no path).
-      COOP_ORIGIN: ${{ vars.COOP_ORIGIN || 'https://codymorterud.com' }}
+      COOP_ORIGIN: ${{ vars.COOP_ORIGIN || 'https://bellummagnum.com,https://codymorterud.com' }}
     steps:
       - name: Skip until Cloudflare is configured
         id: ready

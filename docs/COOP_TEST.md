@@ -48,7 +48,7 @@ One-time setup:
 5. Merge to main, or use **Run workflow** (optionally with Deploy now) on main. The `coop-worker` job's log prints the Worker URL, `https://sector-control-coop.<subdomain>.workers.dev`.
 6. The production build in `ci.yml` points the game at `https://sector-control-coop.codymorterud.workers.dev`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Production deploy** on main. PR builds never connect.
 
-Invite a tester with `https://codymorterud.com/sector-control/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that room (plus `<room>-ci`, where the pipeline's live co-op test plays), and only from the `https://codymorterud.com` origin. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origin, with no path, and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
+Invite a tester with `https://bellummagnum.com/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that room (plus `<room>-ci`, where the pipeline's live co-op test plays), and only from the site's origins: `https://bellummagnum.com` and, while the old address redirects, `https://codymorterud.com`. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origins (comma-separated, scheme and host, no path) and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
 
 
 Run `npm run check:coop` to type-check the Worker, and `npm test -- src/coop src/coop-simulation.test.ts` for room and simulation tests.
@@ -59,7 +59,7 @@ Run `npm run build` followed by `npm run test:coop-browser` to run the automated
 
 Each player records their own side of a real match on the live site, then sends the file.
 
-1. Add `&netprofile` to the invite link, for example `https://codymorterud.com/sector-control/?coop=<room>&map=spring-offensive&netprofile`. Recording starts with the first snapshot of the round, and the file downloads at the final whistle. You can also press **F9** during any co-op match to start recording, then press **F9** again to save. A red "Profiling" timer under the logo shows that a recording is running. A recording stops and saves by itself after 15 minutes or when the room closes.
+1. Add `&netprofile` to the invite link, for example `https://bellummagnum.com/?coop=<room>&map=spring-offensive&netprofile`. Recording starts with the first snapshot of the round, and the file downloads at the final whistle. You can also press **F9** during any co-op match to start recording, then press **F9** again to save. A red "Profiling" timer under the logo shows that a recording is running. A recording stops and saves by itself after 15 minutes or when the room closes.
 2. The download is `sector-control-coop-<host|guest>-<map>-<time>.json.gz`. "host" is the player who joined first and picked the battlefield. The Worker runs the battle for both players.
 3. Put both files in one folder and run `npm run profile:net -- host.json.gz guest.json.gz`. It prints a side-by-side table and writes `profiles/coop-<time>/summary.md` and `summary.json`. Add `--compare <earlier folder>` for a before/after table.
 

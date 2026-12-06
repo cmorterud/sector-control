@@ -22,7 +22,7 @@ const visualOnly=process.env.REVIEW_VISUAL_ONLY==='1';
 const gallipoliSmoke = map === 'gallipoli' && !visualOnly;
 const scenarioTicks = gallipoliSmoke ? 30 : 900;
 const armoryStats=process.env.REVIEW_ARMORY_STATS;
-const sitePath=process.env.PAGES_BASE_PATH??`/${process.env.GITHUB_REPOSITORY?.split('/')[1]??'sector-control'}/`;
+const sitePath=process.env.PAGES_BASE_PATH??'/';
 if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base path');
 await mkdir(out,{recursive:true});
 const profile=await mkdtemp(join(tmpdir(),'sector-control-render-'));

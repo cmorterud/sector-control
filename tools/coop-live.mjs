@@ -6,7 +6,7 @@
 //
 // The live site has no automation hooks (they exist on loopback only), so this
 // drives the page the way a player does and reads only what is on screen.
-//   REVIEW_BASE_URL  the published site, e.g. https://codymorterud.com/sector-control/
+//   REVIEW_BASE_URL  the published site, e.g. https://bellummagnum.com/
 //   COOP_TEST_ROOM   the Worker's test room (a secret: never printed). The
 //                    check plays in its sibling CI room, <room>-ci, so it
 //                    never joins a round real players are in.
