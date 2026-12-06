@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { RateLimit, addCounts, batchProblem, emptyCounts, ratesFrom, tallyKeys,
+import { RateLimit, addCounts, batchProblem, emptyCounts, isTallyKey, ratesFrom, tallyBadge, tallyKeys,
   type TallyBatch, type TallyCounts, type WarOfficeReply } from "../src/war-tally";
 
 // The War Office: one SQLite-backed object adds up every battle's counts
@@ -26,9 +26,41 @@ function cors(origin: string) {
     "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "86400", Vary: "Origin" };
 }
 
-/** Handles /war-office; returns null for any other path. */
+/** The totals as JSON from the 30 s isolate copy; a failing object falls back to the last copy, however old. */
+async function cachedTotals(env: WarOfficeEnv): Promise<string | undefined> {
+  const now = Date.now();
+  if (!cached || now - cached.at > cacheMs) {
+    try { cached = { at: now, body: JSON.stringify(await env.WAR_OFFICE.getByName("war").totals()) }; }
+    catch { /* keep the last copy, if any */ }
+  }
+  return cached?.body;
+}
+
+/**
+ * GET /war-office/badge?count=shells: shields.io endpoint JSON for the README.
+ * Open to any origin (shields fetches it from its own servers) and read-only.
+ * Always answers 200 with a badge, saying "unavailable" when the object fails.
+ */
+async function badgeResponse(url: URL, env: WarOfficeEnv): Promise<Response> {
+  const count = url.searchParams.get("count");
+  const key = isTallyKey(count) ? count : "shells";
+  const body = await cachedTotals(env);
+  let totals;
+  try { totals = body ? (JSON.parse(body) as WarOfficeReply).totals : undefined; } catch { totals = undefined; }
+  const badge = tallyBadge(totals, key);
+  return new Response(JSON.stringify(badge), { headers: {
+    "Content-Type": "application/json", "Access-Control-Allow-Origin": "*",
+    "Cache-Control": `public, max-age=${badge.isError ? 60 : 300}`,
+  } });
+}
+
+/** Handles /war-office and /war-office/badge; returns null for any other path. */
 export async function warOfficeRequest(request: Request, env: WarOfficeEnv): Promise<Response | null> {
   const url = new URL(request.url);
+  if (url.pathname === "/war-office/badge") {
+    if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+    return badgeResponse(url, env);
+  }
   if (url.pathname !== "/war-office") return null;
   const origin = request.headers.get("Origin") ?? "";
   const allowed = env.COOP_ORIGIN ? origin === env.COOP_ORIGIN : localOrigins.has(origin);
@@ -37,13 +69,10 @@ export async function warOfficeRequest(request: Request, env: WarOfficeEnv): Pro
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   const office = env.WAR_OFFICE.getByName("war");
   if (request.method === "GET") {
-    const now = Date.now();
-    if (!cached || now - cached.at > cacheMs) {
-      // A failing object still answers from the last copy, however old; else 503.
-      try { cached = { at: now, body: JSON.stringify(await office.totals()) }; }
-      catch { if (!cached) return new Response("War Office unavailable", { status: 503, headers }); }
-    }
-    return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "public, max-age=30" } });
+    // A failing object still answers from the last copy, however old; else 503.
+    const body = await cachedTotals(env);
+    if (!body) return new Response("War Office unavailable", { status: 503, headers });
+    return new Response(body, { headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "public, max-age=30" } });
   }
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers });
   if (Number(request.headers.get("Content-Length") ?? 0) > 1024) return new Response("Too large", { status: 413, headers });

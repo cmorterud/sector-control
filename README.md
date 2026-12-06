@@ -9,8 +9,10 @@ Free, no install, no sign-in.</p>
 </p>
 <p align="center">
   <a href="https://github.com/cmorterud/sector-control/actions/workflows/production.yml"><img alt="Production deploy" src="https://github.com/cmorterud/sector-control/actions/workflows/production.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/cmorterud/sector-control/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cmorterud/sector-control?sort=date&label=release"></a>
   <a href="https://github.com/cmorterud/sector-control/actions/workflows/coverage.yml"><img alt="Test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fcodymorterud.com%2Fsector-control%2Fbadges%2Fcoverage.json"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
+  <a href="https://codymorterud.com/sector-control/"><img alt="War Office tally: shells landed across every battle played" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fsector-control-coop.codymorterud.workers.dev%2Fwar-office%2Fbadge%3Fcount%3Dshells"></a>
   <img alt="Built with TypeScript and PlayCanvas" src="https://img.shields.io/badge/built%20with-TypeScript%20%C2%B7%20PlayCanvas-3178c6">
 </p>
 

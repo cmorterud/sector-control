@@ -109,6 +109,29 @@ export interface WarOfficeReply {
   at: number;
 }
 
+/** A shields.io endpoint badge: https://shields.io/badges/endpoint-badge */
+export interface ShieldsBadge { schemaVersion: 1; label: string; message: string; color: string; isError?: boolean; cacheSeconds: number }
+
+/** 1234 -> "1,234", 12345 -> "12.3K", 1234567 -> "1.2M". */
+export function compactFigure(n: number): string {
+  const v = Math.max(0, Math.floor(Number.isFinite(n) ? n : 0));
+  if (v < 10_000) return v.toLocaleString("en-GB");
+  const [div, unit] = v >= 1e9 ? [1e9, "B"] : v >= 1e6 ? [1e6, "M"] : [1e3, "K"];
+  const scaled = v / div;
+  // Round down so the badge never claims more than has happened.
+  const shown = scaled >= 100 ? Math.floor(scaled).toString() : (Math.floor(scaled * 10) / 10).toFixed(1).replace(/\.0$/, "");
+  return shown + unit;
+}
+
+/** The README badge for one War Office counter; without totals it says so instead of failing. */
+export function tallyBadge(totals: TallyCounts | undefined, key: TallyKey = "shells"): ShieldsBadge {
+  const label = tallyLabels[key].name;
+  if (!totals) return { schemaVersion: 1, label, message: "unavailable", color: "lightgrey", isError: true, cacheSeconds: 300 };
+  return { schemaVersion: 1, label, message: compactFigure(totals[key]), color: "8a6d3b", cacheSeconds: 300 };
+}
+
+export const isTallyKey = (s: string | null): s is TallyKey => s !== null && (tallyKeys as readonly string[]).includes(s);
+
 /** Recent growth per second from per-minute buckets (oldest first, the last may be partial). */
 export function ratesFrom(minutes: { minute: number; counts: TallyCounts }[], nowMs: number, spanMinutes = 10): TallyCounts {
   const rate = emptyCounts();
