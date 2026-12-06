@@ -103,6 +103,7 @@ import { hillHeight,
   mantleRoute,
   walkSegment,
   terrainPatchSize,
+  terrainResolution,
   playArea,
   inWire,
   type Vec,
@@ -2686,7 +2687,7 @@ export class Game {
       return;
     }
     const bounds = navigationChangeBounds(this.map, change);
-    invalidateNavigationSegments(this.map, change, bounds);
+    invalidateNavigationSegments(this.map, change, navigationChangeBounds(this.map, change, true));
     // Keep the last complete graph available while new checks are scheduled.
     // Completed local checks survive cancellation by overlapping shell edits.
     if (navigationWork.delete(this.map)) battlePerformance.count("navigationRestarts");
@@ -2736,7 +2737,7 @@ export function navigationSegmentTouches(a: Vec, b: Vec, bounds: NavigationBound
   return Math.min(a.x,b.x) - .7 <= bounds.maxX && Math.max(a.x,b.x) + .7 >= bounds.minX &&
     Math.min(a.z,b.z) - .7 <= bounds.maxZ && Math.max(a.z,b.z) + .7 >= bounds.minZ;
 }
-function navigationChangeBounds(map: MapDefinition, change: DestructionChange): NavigationBounds | undefined {
+function navigationChangeBounds(map: MapDefinition, change: DestructionChange, cells = false): NavigationBounds | undefined {
   let minX = Infinity,
     maxX = -Infinity,
     minZ = Infinity,
@@ -2747,7 +2748,15 @@ function navigationChangeBounds(map: MapDefinition, change: DestructionChange): 
     minZ = Math.min(minZ, z0);
     maxZ = Math.max(maxZ, z1);
   };
-  for (const key of change.patches) {
+  // The ground moved only in the cells the blast cut, and a height between
+  // cells is read from its neighbours, so one cell around them is enough.
+  // The 8 m patches around a crater are four to ten times its area, and every
+  // walk check over them was run again for nothing.
+  if (cells && change.terrain?.length) for (const { key } of change.terrain) {
+    const [x, z] = key.split(",").map(Number);
+    include((x - 1) * terrainResolution, (x + 1) * terrainResolution, (z - 1) * terrainResolution, (z + 1) * terrainResolution);
+  }
+  else for (const key of change.patches) {
     const [x, z] = key.split(",").map(Number);
     include(
       x * terrainPatchSize,
@@ -2938,6 +2947,13 @@ function graph(map: MapDefinition, shared = true): NavigationGraph {
   navigationWork.delete(map);
   battlePerformance.end("navigationBuild", start);
   return result;
+}
+// The graph for the map as it is now: from the retained walk checks, as play
+// builds it, or (fresh) from none. Tests compare the two after destruction.
+export function currentNavigationGraph(map: MapDefinition, fresh = false) {
+  if (!fresh) return graph(map, false);
+  const { nodes, nodeKeys } = navigationNodes(map);
+  return { nodes, edges: new NavigationEdges().build(nodes, nodeKeys, map.navSpacing, (a, b) => walkSegment(a, b, map)) };
 }
 // Build the graph ahead of a match, e.g. while the briefing is open. Passing
 // the authored map prepares every later match on it.
