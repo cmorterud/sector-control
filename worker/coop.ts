@@ -64,11 +64,12 @@ export default {
       if (!allowed || !roomPattern.test(statsRoom)) return new Response("Room not found", { status: 404 });
       return env.COOP_ROOMS.getByName(statsRoom).fetch(request);
     }
-    const room = url.pathname.match(/^\/coop\/([^/]+)$/)?.[1];
+    const [, room, setup] = url.pathname.match(/^\/coop\/([^/]+)(\/setup)?$/) ?? [];
     if (!room || !roomPattern.test(room)) return new Response("Room not found", { status: 404 });
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    if (!setup && request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("WebSocket required", { status: 426 });
     }
+    if (setup && request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     const origin = request.headers.get("Origin");
     const localOrigin = origin === "http://127.0.0.1:5173" || origin === "http://localhost:5173" ||
       origin === "http://127.0.0.1:4173" || origin === "http://localhost:4173";
@@ -77,7 +78,11 @@ export default {
       ? origin === env.COOP_ORIGIN && liveRoom(env, room)
       : (url.hostname === "127.0.0.1" || url.hostname === "localhost") && localOrigin;
     if (!allowed) return new Response("Room unavailable", { status: 403 });
-    return env.COOP_ROOMS.getByName(room).fetch(request);
+    if (!setup) return env.COOP_ROOMS.getByName(room).fetch(request);
+    // What the room is fighting, so an invite page opened without it (or on
+    // another battlefield or side) can follow before anyone picks a kit.
+    const answer = await env.COOP_ROOMS.getByName(room).currentSetup();
+    return Response.json({ setup: answer }, { headers: { "Access-Control-Allow-Origin": origin!, "Cache-Control": "no-store", Vary: "Origin" } });
   },
 } satisfies ExportedHandler<Env>;
 
@@ -100,6 +105,12 @@ export class FortVauxRoom extends DurableObject<Env> {
   private startedAt = 0;
   private tally = emptyCounts();
   private tallySentAt = Date.now();
+
+  /** The battlefield, tanks, rain and side of the round or of the player waiting in the lobby. */
+  currentSetup(): CoopSetup | null {
+    return this.room?.setup ?? this.lobbySockets(Date.now())
+      .flatMap(({ state }) => "seat" in state && state.setup ? [state.setup] : [])[0] ?? null;
+  }
 
   async fetch(request: Request) {
     if (new URL(request.url).pathname.endsWith("/stats")) return Response.json(this.report(), { headers: { "Cache-Control": "no-store" } });
@@ -173,8 +184,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       return;
     }
     // Everyone in a room fights on the battlefield and side its first player chose.
-    const roomSetup = this.room?.setup ?? this.lobbySockets(now)
-      .flatMap(({ state }) => "seat" in state && state.setup ? [state.setup] : [])[0];
+    const roomSetup = this.currentSetup();
     if (roomSetup && (roomSetup.map !== map.id || roomSetup.side !== message.setup.side)) {
       this.send(socket, { type: "error", setup: roomSetup,
         message: roomSetup.map !== map.id ? `Your teammate is fighting at ${coopMapNames[roomSetup.map]}. Opening that battlefield…`

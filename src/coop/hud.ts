@@ -13,6 +13,8 @@ export function linkQuality(latencyMs: number | undefined | null, jitterMs = 0, 
 const ms = (value: number | null | undefined) => value == null ? "–" : `${Math.round(value)} ms`;
 
 /** Both players' connection: one line in the corner, a warning when it degrades. */
+// Height above a tank's hull origin for a crewing teammate's marker.
+export const teammateTankRoof = 3.4;
 export function connectionText(stats: ConnectionStats, teammate: number | null, teammateConnected: boolean) {
   const mine = linkQuality(stats.latencyMs, stats.jitterMs, stats.silentMs);
   const theirs = teammateConnected ? linkQuality(teammate) : "poor";
@@ -110,11 +112,18 @@ export class CoopHud {
       : latest === mine ? "You · Hold the line!" : "Teammate · Hold the line!");
   }
 
-  draw(renderer: Renderer, player: Soldier, teammate: Soldier | undefined, tick: number, saluteAt: number) {
+  // tank: the one the teammate crews, if any. The marker rides on its roof
+  // and names it, since the soldier inside can't be seen.
+  draw(renderer: Renderer, player: Soldier, teammate: Soldier | undefined, tick: number, saluteAt: number,
+    tank?: V3 & { name: string }) {
     this.marker.hidden = !teammate || teammate.hp <= 0;
     this.marker.toggleAttribute("data-saluting", !this.marker.hidden && saluteActive(saluteAt, tick));
+    this.marker.toggleAttribute("data-tank", !this.marker.hidden && !!tank);
     if (this.marker.hidden || !teammate) return;
-    this.positionMarker(renderer, player, teammate, renderer.projectSoldier(teammate), this.marker, this.label, this.arrow, "Teammate");
+    if (tank) {
+      const roof = { x: tank.x, y: tank.y + teammateTankRoof, z: tank.z };
+      this.positionMarker(renderer, player, roof, renderer.project(roof), this.marker, this.label, this.arrow, `Teammate · in the ${tank.name}`);
+    } else this.positionMarker(renderer, player, teammate, renderer.projectSoldier(teammate), this.marker, this.label, this.arrow, "Teammate");
   }
 
   drawRally(renderer: Renderer, player: Soldier, point: RallyPoint | null, tick: number) {

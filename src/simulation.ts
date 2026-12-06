@@ -1157,6 +1157,11 @@ export class Game {
   // work stops. The browser sets it once per frame; headless games leave it
   // unlimited so their results don't depend on the machine.
   navigationDeadline = Infinity;
+  // Route-graph checks a tick may spend rebuilding after destruction. The
+  // co-op Worker lowers it: its clock stands still while code runs, so a
+  // deadline can't bound the work there (src/coop/room.ts).
+  navigationChecks = navigationChecksPerTick;
+  navigationSteps = Infinity;
   duration: number;
   phase: "playing" | "ended" = "playing";
   winner: Team | "draw" = "draw";
@@ -1626,7 +1631,7 @@ export class Game {
     advanceMortars(this);
     for (const p of this.players) coolBarrel(p.barrel);
     advanceTanks(this);
-    advanceNavigation(this.map, this.players.filter(p => p.hp > 0), navigationChecksPerTick, this.navigationDeadline);
+    advanceNavigation(this.map, this.players.filter(p => p.hp > 0), this.navigationChecks, this.navigationDeadline, this.navigationSteps);
     this.smokeClouds = this.smokeClouds.filter((s) => {
       if (this.tick < s.expiresAt) return true;
       this.emit({ type: "smokeEnd", cloud: s.id });
@@ -2934,7 +2939,10 @@ export const navigationChecksPerTick = 256;
 // (node sampling, cached rows) pauses too but doesn't count toward it.
 // The browser also passes a wall-clock deadline shared by every tick of one
 // frame, so catch-up ticks after a slow frame don't multiply the work.
-export function advanceNavigation(map: MapDefinition, near: Vec[] = [], budget = navigationChecksPerTick, deadline = Infinity) {
+// maxSteps also caps the bookkeeping steps (the co-op Worker, whose clock
+// can't serve as a deadline).
+export function advanceNavigation(map: MapDefinition, near: Vec[] = [], budget = navigationChecksPerTick, deadline = Infinity,
+  maxSteps = Infinity) {
   const revision = map.destruction?.revision ?? 0;
   const cached = navigation.get(map);
   if (cached?.revision === revision || (!cached && !revision)) return;
@@ -2945,7 +2953,7 @@ export function advanceNavigation(map: MapDefinition, near: Vec[] = [], budget =
       pending = { revision, work: navigationRebuild(map, near) };
       navigationWork.set(map, pending);
     }
-    for (let checks = 0; checks < budget;) {
+    for (let checks = 0, steps = 0; checks < budget && steps < maxSteps; steps++) {
       const result = pending.work.next();
       if (result.done) {
         navigation.set(map, { ...result.value, revision: pending.revision });
