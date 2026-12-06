@@ -427,13 +427,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The co-op Worker, from the same commit and only once the site it serves
-  # is live, so players never meet a "different game version". Skips until
-  # the Cloudflare secrets exist (docs/COOP_TEST.md).
+  # The co-op Worker, from the same commit, as soon as the site it serves is
+  # published, so players never meet a "different game version". It does not
+  # wait for the live check: a site and Worker on different versions breaks
+  # co-op for everyone, which is worse than shipping past a failed smoke
+  # test. A failed live check still fails the run and skips the release.
+  # Skips until the Cloudflare secrets exist (docs/COOP_TEST.md).
   coop-worker:
     name: Deploy co-op Worker
-    needs: live-check
-    if: ${{ !cancelled() && needs.live-check.result == 'success' }}
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     concurrency:
