@@ -47,7 +47,8 @@ it("adds the emplacement binding without resetting an older custom layout", () =
 it("adds the whistle binding to a layout saved before it existed, on Z or the first free letter", () => {
   const original = freshControls();
   expect(original.bindings.whistle).toBe("KeyZ");
-  const { whistle: _missing, ...bindings } = original.bindings;
+  // Older than prone too, as any layout without the whistle is.
+  const { whistle: _missing, prone: _prone, ...bindings } = original.bindings;
   const free = loadControls({ getItem: () => JSON.stringify({ ...original, bindings }) });
   expect(free.bindings.whistle).toBe("KeyZ");
   const taken = loadControls({ getItem: () => JSON.stringify({ ...original, bindings: { ...bindings, crouch: "KeyZ" } }) });
@@ -58,7 +59,7 @@ it("adds the whistle binding to a layout saved before it existed, on Z or the fi
 
 it("adds the gas mask binding to an older layout without taking a key already in use", () => {
   expect(freshControls().bindings.mask).toBe("KeyM");
-  const { mask: _mask, emplace: _emplace, ...bindings } = freshControls().bindings;
+  const { mask: _mask, emplace: _emplace, prone: _prone, ...bindings } = freshControls().bindings;
   const restored = loadControls({ getItem: () => JSON.stringify({ ...freshControls(), bindings: { ...bindings, reload: "KeyM" } }) });
   expect(restored.bindings.reload).toBe("KeyM");
   expect(restored.bindings.emplace).toBe("KeyB");

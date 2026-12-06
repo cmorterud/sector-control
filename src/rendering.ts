@@ -127,7 +127,8 @@ import { duckboardTracks, pillboxConcrete, pillboxScars, worldTrackBoxes, ypresD
 import { SoldierStandIns, standInDue, standInRules, advanceGait, type StandInGait, type BakePart } from "./soldier-standins";
 import { floodAt, rainIntensity } from "./weather";
 import { duckboards, intactBoard } from "./battlefield";
-import { downedDrop, crouchRules } from "./crouch";
+import { downedDrop, crouchRules, proneAmount, proneRules } from "./crouch";
+import { pronePose } from "./prone-pose";
 import { weaponAim, recoilPulse, recoilFeel, feelFor, recoilBuzz } from "./recoil";
 import { WeaponFx } from "./weapon-fx";
 import { BattleFx, battleFxSettings, blastKind, blastMarkRules, earthTint, type BlastKind } from "./battle-fx";
@@ -5820,10 +5821,10 @@ export class Renderer implements CollisionWorld {
     const party = g.stretchers?.parties.length ? partyOf(g, p) : undefined;
     const lifted = party?.liftedAt !== undefined;
     const pose = p.downed ? downedPose(p, tick, rig.crawl, dragged, lifted ? stretcherHeight : undefined)
-      : party && lifted ? bearerPose(party.front === p.id) : rescuerPose(p, tick);
+      : party && lifted ? bearerPose(party.front === p.id) : p.tending ? rescuerPose(p, tick) : pronePose(p, tick, rig.crawl);
     if (!pose) return false;
     rig.feetActive = false; rig.feet = undefined;
-    rig.body.setLocalPosition(0, pose.bodyY, 0);
+    rig.body.setLocalPosition(0, pose.bodyY, pose.bodyZ ?? 0);
     rig.body.setLocalEulerAngles(pose.bodyPitch, 0, pose.bodyRoll);
     rig.hips.setLocalEulerAngles(pose.hipsPitch, 0, 0);
     rig.upper.setLocalEulerAngles(pose.upperPitch, pose.upperTwist, 0);
@@ -5836,7 +5837,8 @@ export class Renderer implements CollisionWorld {
     });
     const grounded = pose.weapon === "ground";
     if (pose.weapon === "aim") {
-      rig.rifle.setLocalPosition(weaponMount.x - 0.02, weaponMount.y - 0.08, weaponMount.z + 0.06);
+      if (pose.weaponAt) rig.rifle.setLocalPosition(pose.weaponAt.x, pose.weaponAt.y, pose.weaponAt.z);
+      else rig.rifle.setLocalPosition(weaponMount.x - 0.02, weaponMount.y - 0.08, weaponMount.z + 0.06);
       rig.rifle.setLocalEulerAngles(pose.weaponPitch, 0, 0);
       const trigger = weaponDesign(p)?.trigger ?? [0, -.03, .14];
       this.poseArm(rig, 1, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...trigger as [number, number, number])), armLengths.upper, armLengths.forearm);
@@ -5847,6 +5849,7 @@ export class Renderer implements CollisionWorld {
     pose.hands.forEach((hand, i) => {
       if (hand) this.poseArm(rig, i, new pc.Vec3(hand.x, hand.y, hand.z), i ? armLengths.upper : supportUpperLength, i ? armLengths.forearm : supportForearmLength);
     });
+    if (pose.support) this.attachSupportArm(rig);
     return grounded;
   }
   // One stretcher per party: two poles and a canvas, on the ground beside
@@ -6992,7 +6995,7 @@ export class Renderer implements CollisionWorld {
       // Far enough away, a living soldier is drawn as a stand-in and its
       // jointed model is hidden and left alone (src/soldier-standins.ts).
       const standKey = `${p.team}|${kit}`;
-      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined && !p.downed && !p.tending && !p.carrying
+      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined && !p.downed && !p.tending && !p.carrying && !p.prone
         && standInDue(Math.hypot(x - eye.x, y + 1 - eye.y, z - eye.z), !!rig.standIn, zoomed, this.standInDistance)) {
         if (!this.distantSoldiers.has(standKey)) this.bakeStandIn(p, standKey);
         if (!rig.standIn) {
@@ -7040,7 +7043,7 @@ export class Renderer implements CollisionWorld {
         this.visualWork.delete(`casualty:${p.id}`);
         this.pendingCasualties.delete(p.id);
         this.animateSoldier(visible, x, z, owed, tick, gesture);
-        const grounded = (visible.downed || visible.tending || visible.carrying) ? this.poseCasualtyCare(g, visible, rig, tick, owed) : false;
+        const grounded = (visible.downed || visible.tending || visible.carrying || proneAmount(visible, tick) > 0) ? this.poseCasualtyCare(g, visible, rig, tick, owed) : false;
         showRifle(rig, p.mountedGun === undefined && !grounded);
         this.applyModelDetail(p,rig);
         this.poseGasMask(rig, maskProgress(p, tick));
@@ -7141,7 +7144,9 @@ export class Renderer implements CollisionWorld {
     const visual = this.people[watched?.id ?? g.localPlayerId].getPosition();
     // Down and bleeding (src/downed.ts), the eye is near the ground.
     const lying = (watched ?? p).downed;
-    const cameraDrop = lying ? downedDrop : crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? g.localPlayerId].crouch);
+    const flat = proneAmount(watched ?? p, g.tick + alpha);
+    const cameraDrop = lying ? downedDrop : flat > 0 ? crouchRules.drop + (proneRules.drop - crouchRules.drop) * flat
+      : crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? g.localPlayerId].crouch);
     // A tank commander looks on from behind and above the hull.
     const tankEye = crewed ? tankCamera({
       x: crewed.previous.x + (crewed.x - crewed.previous.x) * alpha,

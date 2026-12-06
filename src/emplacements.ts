@@ -183,7 +183,7 @@ export function operateGun(g: Game, p: Soldier, gun: Emplacement, c: Command) {
   const arc = angleDelta(gun.baseYaw, c.yaw);
   gun.yaw = gun.baseYaw + Math.max(-emplacementRules.traverse, Math.min(emplacementRules.traverse, arc));
   gun.pitch = Math.max(emplacementRules.pitchMin, Math.min(emplacementRules.pitchMax, c.pitch));
-  Object.assign(p, gun.seat, { yaw: gun.yaw, pitch: gun.pitch, crouched: true, vx: 0, vz: 0, triggerPressed: false, triggerHeld: c.fire });
+  Object.assign(p, gun.seat, { yaw: gun.yaw, pitch: gun.pitch, crouched: true, prone: false, vx: 0, vz: 0, triggerPressed: false, triggerHeld: c.fire });
   const profile = profileFor(gun);
   if ((c.reload || (c.fire && gun.ammo === 0)) && gun.ammo < profile.magazine && gun.reserve > 0 && !gun.reloadAt) {
     gun.reloadAt = g.tick + profile.reloadTicks;

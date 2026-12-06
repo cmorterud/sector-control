@@ -2,13 +2,27 @@ import { groundHeight } from "./map";
 import type { Game, Soldier, Command } from "./simulation";
 
 // Human input stays latched between key presses; bots still send desired stance.
+// Prone latches the same way: crouch from prone kneels, prone from prone stands.
 export class CrouchToggle {
   active = false;
+  prone = false;
   press(repeat = false) {
-    if (!repeat) this.active = !this.active;
+    if (repeat) return;
+    if (this.prone) this.active = true;
+    else this.active = !this.active;
+    this.prone = false;
+  }
+  pressProne(repeat = false) {
+    if (repeat) return;
+    this.prone = !this.prone;
+    this.active = false;
+  }
+  // Hop / mantle from the belly gets up first.
+  rise() {
+    this.prone = this.active = false;
   }
   reset() {
-    this.active = false;
+    this.active = this.prone = false;
   }
 }
 
@@ -18,23 +32,59 @@ export const crouchRules = {
   standingTop: 1.98,
   crouchingTop: 1.37,
 };
+// Prone: flat on the belly, chest and head on the root, legs trailing back.
+// Going down or getting up takes changeTicks, slow and unable to fire.
+export const proneRules = {
+  drop: 1.3,
+  speed: 0.9,
+  changeSpeed: 0.3,
+  changeTicks: 15,
+  // Crown of the prone body: the support walk lets a prone soldier under
+  // anything higher (src/map.ts moveAcrossSupports).
+  top: 0.55,
+  radius: 0.27,
+  // Furthest a hit sphere's surface lies from the root.
+  reach: 1.35,
+  // Along the body from the root (+ ahead), the hit spheres' height above it.
+  hits: [[0.3, 0.27], [-0.15, 0.22], [-0.6, 0.18], [-1.05, 0.14]] as const,
+};
 // A downed soldier (src/downed.ts) lies propped on the ground.
-type Stance = { crouched?: boolean; downed?: unknown };
+type Stance = { crouched?: boolean; prone?: boolean; proneAt?: number; downed?: unknown };
 export const downedDrop = 1.2;
 export const stanceDrop = (p?: Stance) =>
-  p?.downed ? downedDrop : p?.crouched ? crouchRules.drop : 0;
+  p?.prone ? proneRules.drop : p?.downed ? downedDrop : p?.crouched ? crouchRules.drop : 0;
 export const eyeHeightOf = (p?: Stance) => 1.65 - stanceDrop(p);
 export const cameraHeightOf = (p?: Stance) =>
   2.5 - stanceDrop(p);
 const standingHits = [0.6, 1.1, 1.6] as const;
 const crouchingHits = [0.32, 0.67, 1.05] as const;
 const downedHits = [0.18, 0.3, 0.45] as const;
-export const hitHeights = (p: Stance) =>
-  p.downed ? downedHits : p.crouched ? crouchingHits : standingHits;
+const proneHits = proneRules.hits.map(([, y]) => y);
+export const hitHeights = (p: Stance): readonly number[] =>
+  p.prone ? proneHits : p.downed ? downedHits : p.crouched ? crouchingHits : standingHits;
 export const hitRadius = (p: Stance) =>
-  p.crouched || p.downed ? 0.32 : 0.38;
+  p.prone ? proneRules.radius : p.crouched || p.downed ? 0.32 : 0.38;
+type Placed = Stance & { x: number; y: number; z: number; yaw?: number };
+/** World centres of a soldier's hit spheres: a column, or laid along a prone body. */
+export function hitCentres(p: Placed): { x: number; y: number; z: number }[] {
+  if (!p.prone) return hitHeights(p).map((y) => ({ x: p.x, y: p.y + y, z: p.z }));
+  const fx = Math.sin(p.yaw ?? 0), fz = -Math.cos(p.yaw ?? 0);
+  return proneRules.hits.map(([ahead, y]) => ({ x: p.x + fx * ahead, y: p.y + y, z: p.z + fz * ahead }));
+}
+/** 0 upright to 1 flat, eased through the change of stance (presentation and camera). */
+export function proneAmount(p: Stance, tick: number) {
+  const t = Math.max(0, Math.min(1, (tick - (p.proneAt ?? -1e9)) / proneRules.changeTicks));
+  const eased = t * t * (3 - 2 * t);
+  return p.prone ? eased : 1 - eased;
+}
+export const changingStance = (p: Stance, tick: number) =>
+  tick - (p.proneAt ?? -1e9) < proneRules.changeTicks;
 
 export function canStand(g: Game, p: Soldier): boolean {
+  return canRise(g, p, crouchRules.crouchingTop, crouchRules.standingTop);
+}
+// Room overhead to raise the body's crown from `fromTop` to `toTop`.
+export function canRise(g: Game, p: Soldier, fromTop: number, toTop: number): boolean {
   // Check the crown and the horizontal footprint before raising the capsule.
   return [
     [0, 0],
@@ -59,21 +109,33 @@ export function canStand(g: Game, p: Soldier): boolean {
       groundHeight(x, z - 0.025, g.map),
       groundHeight(x, z + 0.025, g.map),
     );
-    const fromY = Math.max(p.y + crouchRules.crouchingTop + 0.01, earth + 0.04);
-    const toY = p.y + crouchRules.standingTop;
+    const fromY = Math.max(p.y + fromTop + 0.01, earth + 0.04);
+    const toY = p.y + toTop;
     return (
       fromY >= toY ||
       g.collision.ray({ x, y: fromY, z }, { x, y: toY, z }) >= 0.999
     );
   });
 }
+// Lying down needs both feet on the ground and the hands free.
+export const canLieDown = (p: Soldier) =>
+  !p.mantle && !p.hop && !p.fall && !p.melee && !p.downed && !p.tending && !p.carrying &&
+  p.mountedGun === undefined && p.tank === undefined;
 export function updateCrouch(g: Game, p: Soldier, c: Command) {
-  let crouched = p.crouched;
-  if (p.mantle || p.hop) crouched = false;
-  else if (c.crouch && !c.mantle) crouched = true;
-  else if (!p.crouched || canStand(g, p)) crouched = false;
-  if (crouched !== p.crouched) {
-    p.crouched = crouched;
-    g.emit({ type: "stance", actor: p.id, crouched });
+  let crouched = p.crouched, prone = p.prone;
+  const settled = !changingStance(p, g.tick);
+  if (p.mantle || p.hop) crouched = prone = false;
+  else {
+    if (!prone && c.prone && !c.mantle && settled && canLieDown(p)) prone = true;
+    // Up from the belly to the knees first; under low wire there's no room.
+    else if (prone && !c.prone && settled && canRise(g, p, proneRules.top, crouchRules.crouchingTop)) prone = false;
+    if (prone) crouched = true;
+    else if (c.crouch && !c.mantle) crouched = true;
+    else if (!p.crouched || canStand(g, p)) crouched = false;
   }
+  if (crouched === p.crouched && prone === p.prone) return;
+  if (prone !== p.prone) p.proneAt = g.tick;
+  p.crouched = crouched;
+  p.prone = prone;
+  g.emit({ type: "stance", actor: p.id, crouched, prone });
 }

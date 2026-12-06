@@ -59,9 +59,9 @@ export const movementMarks = {
   trench: {x:-48, z:49},
   step: {x:-48, z:46},
 };
-// Barbed wire strung on stakes above the crawl lane: high enough to pass
-// crouched, too low to walk under (see crouchRules and moveAcrossSupports).
-export const trainingWire = {x:-60.5, z:58, w:2.4, d:6, baseY:1.45};
+// Barbed wire strung low on stakes above the crawl lane: only a soldier
+// flat on his belly passes under (see proneRules and moveAcrossSupports).
+export const trainingWire = {x:-60.5, z:58, w:2.4, d:6, baseY:0.7};
 export const wireMarks = {
   entry: {x:trainingWire.x, z:trainingWire.z+trainingWire.d/2+1.2},
   exit: {x:trainingWire.x, z:trainingWire.z-trainingWire.d/2-1.2},

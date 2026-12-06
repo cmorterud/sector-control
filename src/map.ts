@@ -764,7 +764,7 @@ export function blocked(
 }
 // Keep the actor's actual vertical position when a tread/floor ends. Only
 // small grounded steps can adjust it immediately; larger drops enter gravity.
-function moveAcrossSupports(p:Vec & {fall?:unknown;hop?:unknown;crouched?:boolean},d:Vec,map:MapDefinition):Vec {
+function moveAcrossSupports(p:Vec & {fall?:unknown;hop?:unknown;crouched?:boolean;prone?:boolean},d:Vec,map:MapDefinition):Vec {
   let x=p.x,z=p.z,feet=p.y??groundHeight(x,z,map);
   const floor=supportHeight(x,z,map,feet+.23,.45);
   let airborne=!!(p.hop||p.fall)||feet-floor>.23;
@@ -778,7 +778,7 @@ function moveAcrossSupports(p:Vec & {fall?:unknown;hop?:unknown;crouched?:boolea
     if(map.terrain?.banks&&!airborne&&next>feet+.00001 && groundHeight(x+Math.sign(nx-x)*.15,z+Math.sign(nz-z)*.15,map)-feet>.23)return;
     const collision=nearbyCover(nx,nz,.45,map).some(b=>{
       const overlap=area(b,nx,nz);
-      if(!overlap || (b.baseY??0)+b.h<=targetFeet+.025 || (b.baseY??0)>=targetFeet+(p.crouched?1.25:1.8)-.025)return false;
+      if(!overlap || (b.baseY??0)+b.h<=targetFeet+.025 || (b.baseY??0)>=targetFeet+(p.prone?.55:p.crouched?1.25:1.8)-.025)return false;
       if(b.walkable && (b.baseY??0)+b.h<=targetFeet+.23)return false;
       // A survivor of a previously embedded state may move OUT of a tread;
       // this never permits entry into another solid or through a brick wall.
@@ -793,7 +793,7 @@ function moveAcrossSupports(p:Vec & {fall?:unknown;hop?:unknown;crouched?:boolea
   return {x,z,y:feet};
 }
 export function moveOnMap(
-  p: Vec & { y?: number; fall?: unknown; hop?: { velocity: number } | null; crouched?: boolean },
+  p: Vec & { y?: number; fall?: unknown; hop?: { velocity: number } | null; crouched?: boolean; prone?: boolean },
   d: Vec,
   map: MapDefinition = industrialMap,
 ): Vec {

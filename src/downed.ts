@@ -95,7 +95,7 @@ export function putDown(g: Game, p: Soldier, wound: Wound, team: Team | null) {
   p.throwAction = null;
   p.throwUntil = 0;
   p.charge = null;
-  p.crouched = false;
+  p.crouched = p.prone = false;
   p.combatReaction = p.combatCover = null;
   p.path = [];
   p.mode = "Downed";
@@ -142,7 +142,7 @@ export function casualtyInReach(g: Game, p: Soldier, reach = downedRules.reach):
 // Interact counts toward giving up. Returns true once they give up.
 export function restrainDowned(g: Game, p: Soldier, c: Command): boolean {
   const d = p.downed!;
-  c.sprint = c.mantle = c.grenade = c.smoke = c.melee = c.crouch = false;
+  c.sprint = c.mantle = c.grenade = c.smoke = c.melee = c.crouch = c.prone = false;
   c.artillery = c.gasStrike = c.flare = undefined;
   c.whistle = c.deployGun = c.packGun = false;
   c.equip = undefined;

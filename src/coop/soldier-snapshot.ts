@@ -4,7 +4,7 @@ import { idle, type Command, type Soldier } from "../simulation";
 type PoseCommand = Partial<Pick<Command, "aim" | "fire" | "sprint" | "firstPerson">>;
 type TransientPose = Pick<Soldier, "melee" | "mantle" | "hop" | "fall" | "combatReaction" |
   "throwAction" | "throwUntil" | "reloadAt" | "recoilPitch" | "recoilYaw" | "recoilShots" |
-  "lastShotAt" | "landedAt" | "staggerAt" | "duckUntil" | "barrel" | "lastHit" | "woundMarks" | "downed" | "tending">;
+  "lastShotAt" | "landedAt" | "staggerAt" | "duckUntil" | "barrel" | "lastHit" | "woundMarks" | "downed" | "tending" | "prone" | "proneAt">;
 
 // Everyone gets the positions, visible actions, and scoreboard. All other
 // simulation state stays at the Worker unless the owning client needs it.
@@ -44,6 +44,8 @@ export function soldierSnapshot(p: Soldier, tick: number): SoldierSnapshot {
     lastHit: p.lastHit && tick - p.lastHit.tick < 24 ? p.lastHit : undefined,
     woundMarks: p.woundMarks?.length ? p.woundMarks : undefined,
     downed: p.downed ?? undefined, tending: p.tending ?? undefined,
+    // Flat on the belly, and when that began, while the change is still easing in.
+    prone: p.prone || undefined, proneAt: tick - p.proneAt < 30 ? p.proneAt : undefined,
     // A dead man whose weapon fell (src/weapon-drops.ts) is drawn without it.
     weaponDropped: p.weaponDropped || undefined,
   };
@@ -81,6 +83,7 @@ export function decodeSoldier(pose: SoldierSnapshot, local?: LocalSoldierSnapsho
     barrel: pose.barrel ?? { heat: 0, overheated: false },
     lastHit: pose.lastHit ?? null, woundMarks: pose.woundMarks ?? [],
     downed: pose.downed ?? null, tending: pose.tending ?? null,
+    prone: pose.prone ?? false, proneAt: pose.proneAt ?? unsetActionTick,
     command: local?.command ?? { ...idle(), ...pose.command },
   };
 }

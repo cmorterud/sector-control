@@ -28,7 +28,8 @@ export function recoverRecoil(p: Soldier) {
 export function kickRecoil(p: Soldier, tick: number) {
   const brace =
     (p.command.aim ? 0.8 : 1) *
-    (p.crouched ? 0.85 : 1) *
+    // Prone, the elbows on the ground take most of the kick.
+    (p.prone ? 0.6 : p.crouched ? 0.85 : 1) *
     (p.weapon === "serviceRifle" ? 1.8 : 1) *
     (heavyRecoil(p) ? 2.4 : 1);
   p.recoilPitch = Math.min(

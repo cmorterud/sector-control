@@ -151,6 +151,10 @@ The renderer blends a 0.55 m drop with a knee angle derived from actual leg leng
 
 Crouched muzzle sweeps additionally use the authoritative simplified map adapter to cover a native mesh ray starting exactly on the parapet face. Actual-Ammo tests include a vertical bank-hit positive control and the flat, low barrel edge case. Standing muzzle behavior is unchanged.
 
+## Prone
+
+A prone soldier is also crouched, so every crouch-aware check treats him as low; `prone`/`proneAt` add the rest (`proneRules` in `crouch.ts`). Going down or getting up takes 0.5 s at 0.3 m/s with the trigger locked; flat, he crawls at 0.9 m/s with less recoil and hip-fire spread. The eye drops 1.3 m. Four hit spheres lie along the body ahead of and behind the root (`hitCentres`), so rounds over the back miss; zones come from how far along the body a round lands. The support walk lets a prone crown (0.55 m) under anything higher, so the Training wire crawl now sits at 0.7 m. Rising checks the room for a crouch first, so a soldier under wire stays down until clear. Co-op sends `prone` in commands and snapshots (protocol 13) and rewinds the prone pose. Bots go to ground on open terrain only (not in the fort or on the airship) when a near blast or heavy fire finds no cover, and at an artillery shelter point still open to the shells; never with a flag. The pose (`prone-pose.ts`) kneels then lies forward onto the elbows with the rifle shouldered; distant prone soldiers keep their full rig instead of a standing stand-in.
+
 ## Compact paired trench layout
 
 The rear line shifts inward 12 m, reducing matching front/rear center spacing from 28 to 16 m while preserving four separate zigzag lines. Rear entrance/spawn/bunker/screen coordinates derive from the rear-line position. The front parapets, firing steps and authored no-man's-land relief retain their positions. Each communication trench uses two offset 4 m wide legs and a short transverse connection; solid earth blocks the old axial shot. Clipped timber generation follows the revised height field. Navigation uses the same height-aware graph and runtime lining checks.

@@ -10,6 +10,8 @@ export type Vec3 = { x: number; y: number; z: number };
 export interface RigPose {
   // Height of the hip joint above the feet's ground.
   bodyY: number;
+  // Hips behind the root (+z), for a body laid out flat (src/prone-pose.ts).
+  bodyZ?: number;
   bodyPitch: number;
   bodyRoll: number;
   // Counter-rotation of the hips, to keep a stooping rescuer's legs upright.
@@ -23,6 +25,10 @@ export interface RigPose {
   weapon: "aim" | "slung" | "ground";
   // Pitch to level the weapon against the lean.
   weaponPitch: number;
+  // Where an aimed weapon sits in the upper body's space (default: the pistol hold).
+  weaponAt?: Vec3;
+  // The left hand goes to the weapon's fore-end.
+  support?: boolean;
 }
 export interface LegPose { hip: number; knee: number; ankle: number }
 
