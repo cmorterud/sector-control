@@ -134,7 +134,7 @@ export function findings(r) {
   if (n.bytes?.mean > 30000) out.push(`Snapshots are large: ${Math.round(n.bytes.mean / 1024)} KB each, ${n.kbInPerSecond} KB/s down.`);
   if (r.inputs.heldBack) out.push(`${r.inputs.heldBack} inputs were held back because the upload was backed up.`);
   if (s && (s.folded.you > 30 || s.backlogMax.you > 4)) out.push(`Your inputs bunched up at the room: ${s.folded.you} folded together, backlog up to ${s.backlogMax.you}.`);
-  if (f && f.fps < 50) out.push(`Frame rate ${f.fps} FPS (p95 ${f.frameMs?.p95} ms${f.gpuMs ? `, GPU p50 ${f.gpuMs.p50} ms` : ''}).`);
+  if (f && f.fps < 50 && !/drawing off/.test(r.quality ?? '')) out.push(`Frame rate ${f.fps} FPS (p95 ${f.frameMs?.p95} ms${f.gpuMs ? `, GPU p50 ${f.gpuMs.p50} ms` : ''}).`);
   const lost = r.marks.filter(m => /connection lost|resync|tab hidden|lost focus/.test(m.label));
   if (lost.length) out.push(`Interruptions: ${lost.map(m => `${m.label} at ${r1(m.t / 1000)} s`).slice(0, 6).join(', ')}.`);
   if (!out.length) out.push('Nothing stands out: snapshots on time, the room kept up and frames were smooth.');
@@ -153,7 +153,8 @@ export function markdown(results, before) {
   row('Build · protocol', r => `${r.build} · ${r.protocol}`);
   row('Browser · GPU', r => `${r.browser} · ${r.gpu ?? '?'}`);
   row('Network (browser estimate)', r => r.connection ? `${r.connection.effectiveType ?? ''} ${r.connection.rttMs ?? '?'} ms` : null);
-  row('FPS', r => r.frames?.fps);
+  // With drawing off (the CI profile) the frame loop still runs, without the GPU.
+  row('FPS', r => /drawing off/.test(r.quality ?? '') ? `${fmt(r.frames?.fps)} (drawing off)` : r.frames?.fps);
   row('Frame ms p50 / p95 / max', r => d(r.frames?.frameMs));
   row('Frames > 33 ms', r => r.frames ? `${r.frames.over33ms}%` : null);
   row('GPU ms p50 / p95 / max', r => d(r.frames?.gpuMs));

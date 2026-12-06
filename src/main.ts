@@ -337,6 +337,10 @@ battlePerformance.enabled = params.has("perf") || params.has("playtest");
 // ?netprofile records from the first snapshot and saves at the final whistle;
 // F9 starts or saves one in any co-op match. Built on first use only.
 const netProfileAuto = coopMode && params.has("netprofile");
+// &render=0 (the CI profile): draw a frame only every few seconds. A software
+// GPU took 7 s a frame, and snapshots and inputs waited behind it, so the
+// round trip and jitter it measured were the page's, not the network's.
+const drawingOff = coopMode && params.get("render") === "0";
 const perfAlwaysOn = battlePerformance.enabled;
 let netProfile: NetProfileRecorder | undefined;
 let coopRoomSetup: CoopSetup | undefined, coopRoomTeamSize = 0;
@@ -357,7 +361,7 @@ function saveNetProfile(reason: string) {
   const file = netProfile.finish({
     build: buildVersionLabel(), protocol: coopProtocol, seat: seat === 1 ? 1 : 0,
     setup: coopRoomSetup ?? coopSetup(map.id as CoopMapId, tanksOn, rainOn, playerSide()),
-    teamSize: coopRoomTeamSize, quality: activeQuality(),
+    teamSize: coopRoomTeamSize, quality: drawingOff ? `${activeQuality()} (drawing off)` : activeQuality(),
   }, battlePerformance.summary());
   battlePerformance.enabled = perfAlwaysOn;
   coopHud?.recording(undefined);
@@ -2583,7 +2587,8 @@ try {
   };
   // The co-op smoke check runs two clients on a software GPU. Keep the normal
   // input, network and HUD frame loop, with GPU submission covered by render review.
-  if (coopSmoke) renderer.app.autoRender = false;
+  if (coopSmoke || drawingOff) renderer.app.autoRender = false;
+  if (drawingOff) setInterval(() => { renderer!.app.renderNextFrame = true; }, 5000);
   // ?standIns=0 draws every soldier in full; ?standIns=<metres> moves the switch.
   // ?profile: per-frame GPU and draw statistics for `npm run profile`.
   if (params.has("profile")) {
