@@ -66,7 +66,14 @@ jobs:
             echo "::error::Set the COOP_TEST_ROOM secret (see docs/DEPLOY.md)."
             exit 1
           fi
-          export COOP_PROFILE_SECONDS=$(( SECONDS_ASKED < 30 ? 30 : SECONDS_ASKED > 270 ? 270 : SECONDS_ASKED ))
+          # A number input arrives as "180.0"; bash arithmetic takes integers only.
+          asked=${SECONDS_ASKED%%.*}
+          if ! [[ "$asked" =~ ^[0-9]+$ ]]; then
+            echo "::error::Seconds to play must be a whole number, got \"$SECONDS_ASKED\"."
+            exit 1
+          fi
+          export COOP_PROFILE_SECONDS=$(( asked < 30 ? 30 : asked > 270 ? 270 : asked ))
+          echo "Profiling $COOP_MAP for $COOP_PROFILE_SECONDS s."
           node tools/coop-live.mjs playtest-artifacts/coop-profile
       - name: Summary
         if: always()
