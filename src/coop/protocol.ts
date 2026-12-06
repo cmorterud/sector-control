@@ -2,13 +2,13 @@ import type { DestructionChange } from "../destruction";
 import type { Emplacement } from "../emplacements";
 import { loadoutIds, type Loadout } from "../loadouts";
 import type { MapDefinition } from "../map";
-import { idle, resolveTeamSize, type Command, type Event, type Game, type V3 } from "../simulation";
+import { idle, resolveTeamSize, type Command, type Event, type Game, type Team, type V3 } from "../simulation";
 import { supportsTanks } from "../tanks";
 import { supportsRain } from "../weather";
 import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 10;
+export const coopProtocol = 11;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -37,9 +37,10 @@ export const isCoopMap = (id: unknown): id is CoopMapId => coopMapIds.includes(i
 export const coopMaxTeamSize = 32;
 export const coopTeamSize = (map: MapDefinition) => Math.min(coopMaxTeamSize, resolveTeamSize(map));
 // What the first player in a room chose on the briefing; the room plays it.
-export type CoopSetup = { map: CoopMapId; tanks: boolean; rain: boolean };
-export function coopSetup(map: CoopMapId, tanks: boolean, rain: boolean): CoopSetup {
-  return { map, tanks: tanks && supportsTanks({ id: map }), rain: rain && supportsRain({ id: map }) };
+// side: the army both players fight for (the map's first army is blue).
+export type CoopSetup = { map: CoopMapId; tanks: boolean; rain: boolean; side: Team };
+export function coopSetup(map: CoopMapId, tanks: boolean, rain: boolean, side: Team = "blue"): CoopSetup {
+  return { map, tanks: tanks && supportsTanks({ id: map }), rain: rain && supportsRain({ id: map }), side };
 }
 
 // Includes authored collision, spawns, sectors and geometry in the handshake.
@@ -99,8 +100,8 @@ export type RoomMessage =
       // After a (re)join: every destruction change of the round so far, in order.
       history?: DestructionChange[] }
   | { type: "rematch"; round: number; ready: Presence; connected: Presence; kit: Loadout | null }
-  // map: the room is fighting there; the client opens that battlefield instead.
-  | { type: "error"; message: string; map?: string };
+  // setup: the room fights there, on that side; the client opens that briefing instead.
+  | { type: "error"; message: string; setup?: CoopSetup };
 
 // Positions, angles and timers to the millimetre or thousandth: about a fifth
 // smaller on the wire, and far below anything a screen shows. Destruction
@@ -141,7 +142,7 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
     if (!isCoopMap(setup.map)) return;
     return { type: "join", version: value.version, mapRevision: value.mapRevision,
       kit: value.kit as Loadout, resume: value.resume,
-      setup: coopSetup(setup.map, setup.tanks === true, setup.rain === true) };
+      setup: coopSetup(setup.map, setup.tanks === true, setup.rain === true, setup.side === "red" ? "red" : "blue") };
   }
   if (value.type !== "input" || !roundNumber(value.round) || !roundNumber(value.sequence) ||
       !record(value.command)) return;
