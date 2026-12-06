@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { Game, TestCollision, idle, type Event } from "../simulation";
 import { applyCoopDestruction, applyCoopSnapshot } from "./client";
-import { coopMapIds, coopMapNames, coopSeats, coopSetup, coopTeamSize, encodeState, readClientMessage } from "./protocol";
+import { allCopies, coopMapIds, coopMapNames, coopSeats, coopSetup, coopTeamSize, encodeState, readChange, readClientMessage, ReceivedCopies, wireEvents, wireSnapshot } from "./protocol";
 import { battlefields } from "../battlefields";
 import { loadCoopMap } from "./maps";
 import { CoopRoom } from "./room";
 
 // A client's copy of the battlefield, built the way the browser builds it.
 function clientGame(room: CoopRoom, seat: 0 | 1) {
-  const snapshot = JSON.parse(encodeState(room.snapshot()));
+  // A player joining again: the snapshot as sent plus every copy.
+  const full = room.snapshot();
+  const snapshot = new ReceivedCopies().read(JSON.parse(encodeState(wireSnapshot(full))), JSON.parse(encodeState(allCopies(full))))!;
   const map = battlefields.find(b => b.id === snapshot.setup.map)!;
   const game = new Game(new TestCollision(map), true, snapshot.duration, 12345, undefined,
     { map, humanPlayerIds: coopSeats, teamSize: snapshot.teamSize, tanks: snapshot.setup.tanks, rain: snapshot.setup.rain });
@@ -19,7 +21,8 @@ function clientGame(room: CoopRoom, seat: 0 | 1) {
 function world(game: Game) {
   const d = game.map.destruction!;
   return {
-    revision: d.revision, cuts: d.cuts, craters: d.craters.map(c => [c.id, c.x, c.z, c.radius]), wire: d.wire ?? {},
+    // Dug ground travels to the micrometre (src/coop/protocol.ts wireChange).
+    revision: d.revision, cuts: Object.fromEntries(Object.entries(d.cuts).map(([k, v]) => [k, Math.round(v * 1e6)])), craters: d.craters.map(c => [c.id, c.x, c.z, c.radius]), wire: d.wire ?? {},
     objects: Object.values(d.objects).map(o => [o.id, o.hp, o.stage]),
     boxes: game.map.boxes.map(b => [b.id, b.h, b.baseY]),
   };
@@ -45,7 +48,8 @@ describe.each(coopMapIds)("co-op on %s", id => {
     // and catches up from the round's history.
     const live = clientGame(room, 0);
     const enemy = g.players.find(p => p.team === "red")!;
-    let sequence = 0, now = 0, packets = 0;
+    let sequence = 0, now = 0, packets = 0, wireBytes = 0;
+    const copies = new ReceivedCopies();
     const events: Event[] = [];
     for (let tick = 0; tick < Number(process.env.COOP_TEST_SECONDS ?? 20) * 30; tick++) {
       now += 1000 / 30;
@@ -62,8 +66,15 @@ describe.each(coopMapIds)("co-op on %s", id => {
       packets++;
       const batch = room.takeEvents();
       events.push(...batch);
-      applyCoopSnapshot(live, JSON.parse(encodeState(room.snapshot())), JSON.parse(JSON.stringify(room.localSnapshot(0))));
-      const changes = JSON.parse(JSON.stringify(batch)).flatMap((e: Event) => e.type === "destruction" ? [e.change] : []);
+      const { snapshot: full, wire } = room.publishSnapshot();
+      const sent = encodeState(wire);
+      wireBytes += sent.length;
+      const shown = copies.read(JSON.parse(sent));
+      if (!shown) throw Error("a card or still weapon went missing");
+      // Made whole again, the snapshot is the one the room would have sent in full.
+      if (packets % 10 === 0) expect(JSON.parse(encodeState(shown))).toEqual(JSON.parse(encodeState(full)));
+      applyCoopSnapshot(live, shown, JSON.parse(JSON.stringify(room.localSnapshot(0))));
+      const changes = JSON.parse(JSON.stringify(wireEvents(batch))).flatMap((e: Event) => e.type === "destruction" ? [readChange(e.change)] : []);
       expect(applyCoopDestruction(live, changes)).toBe(true);
     }
     expect(packets).toBeGreaterThan(250);
@@ -86,5 +97,7 @@ describe.each(coopMapIds)("co-op on %s", id => {
     }
     // A snapshot stays a size two home connections carry 15 times a second.
     expect(encodeState(room.snapshot()).length).toBeLessThan(48_000);
+    // Cards and still weapons only when they change: about half of that.
+    expect(wireBytes / packets).toBeLessThan(.6 * encodeState(room.snapshot()).length);
   }, 120_000);
 });

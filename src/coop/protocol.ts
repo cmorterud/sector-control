@@ -8,7 +8,7 @@ import { supportsRain } from "../weather";
 import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 14;
+export const coopProtocol = 15;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -115,9 +115,99 @@ export type RoomStats = {
   inputs: [number, number]; folded: [number, number]; backlogMax: [number, number]; bufferedMax: [number, number];
   soldiers: number; projectiles: number; events: number;
 };
+// What seldom changes goes out only when it does, and each client keeps the
+// last copy: a soldier's side, kit, weapon, score and wounds (his "card"), and
+// a fallen weapon once it lies still. At 32 a side on Spring Offensive these
+// were about 60% of every snapshot. A player who joins again gets every copy.
+export const cardKeys = ["team", "teamIndex", "faction", "loadout", "unarmed", "weapon", "weaponId", "weaponChange",
+  "equippedSlot", "mountedGun", "tank", "gasMask", "periscope", "kills", "assists", "deaths", "captures", "woundMarks",
+  "weaponDropped"] as const;
+type CardKey = typeof cardKeys[number];
+export type SoldierCard = Pick<SoldierSnapshot, CardKey>;
+export type WireSoldier = Omit<SoldierSnapshot, CardKey>;
+export type WireSnapshot = Omit<Snapshot, "players" | "weaponDrops"> & {
+  players: WireSoldier[];
+  // Cards that changed since the last snapshot, by soldier id.
+  cards?: [number, SoldierCard][];
+  // list: weapons still moving; resting: ids of those lying still; settled:
+  // the ones that came to rest (or changed) since the last snapshot.
+  weaponDrops: { list: WireDrop[]; sequence: number; resting: number[]; settled?: WireDrop[] };
+};
+export type Copies = { cards: [number, SoldierCard][]; drops: WireDrop[] };
+/** The last copy of each card or still weapon a room sent, as JSON. */
+export class SentCopies {
+  private readonly sent = new Map<number, string>();
+  changed(id: number, value: unknown) {
+    const json = JSON.stringify(value, compactNumber);
+    if (this.sent.get(id) === json) return false;
+    this.sent.set(id, json);
+    return true;
+  }
+  keepOnly(ids: Set<number>) { for (const id of this.sent.keys()) if (!ids.has(id)) this.sent.delete(id); }
+}
+function splitSoldier(pose: SoldierSnapshot): [WireSoldier, SoldierCard] {
+  const hot: Record<string, unknown> = { ...pose }, card: Record<string, unknown> = {};
+  for (const key of cardKeys) {
+    if (hot[key] !== undefined) card[key] = hot[key];
+    delete hot[key];
+  }
+  return [hot as WireSoldier, card as SoldierCard];
+}
+/** A snapshot as sent. sent: what this room sent before; without it, everything goes. */
+export function wireSnapshot(snapshot: Snapshot, sent?: { cards: SentCopies; drops: SentCopies }): WireSnapshot {
+  const { players: poses, weaponDrops, ...rest } = snapshot;
+  const cards: [number, SoldierCard][] = [];
+  const players = poses.map(pose => {
+    const [hot, card] = splitSoldier(pose);
+    if (!sent || sent.cards.changed(pose.id, card)) cards.push([pose.id, card]);
+    return hot;
+  });
+  const list: WireDrop[] = [], resting: number[] = [], settled: WireDrop[] = [];
+  for (const drop of weaponDrops.list) {
+    if (!drop.resting) { list.push(drop); continue; }
+    resting.push(drop.id);
+    if (!sent || sent.drops.changed(drop.id, drop)) settled.push(drop);
+  }
+  sent?.drops.keepOnly(new Set(resting));
+  return { ...rest, players, ...(cards.length ? { cards } : {}),
+    weaponDrops: { list, sequence: weaponDrops.sequence, resting, ...(settled.length ? { settled } : {}) } };
+}
+/** Every card and still weapon in a full snapshot, for a player who joins again. */
+export function allCopies(snapshot: Snapshot): Copies {
+  return {
+    cards: snapshot.players.map(pose => [pose.id, splitSoldier(pose)[1]]),
+    drops: snapshot.weaponDrops.list.filter(drop => drop.resting),
+  };
+}
+/** A client's copies: turns each snapshot as sent back into the whole snapshot. */
+export class ReceivedCopies {
+  private readonly cards = new Map<number, SoldierCard>();
+  private readonly drops = new Map<number, WireDrop>();
+  clear() { this.cards.clear(); this.drops.clear(); }
+  /** undefined when a copy is missing, so the client rejoins for all of them. */
+  read(wire: WireSnapshot, copies?: Copies): Snapshot | undefined {
+    if (copies) {
+      this.clear();
+      for (const [id, card] of copies.cards) this.cards.set(id, card);
+      for (const drop of copies.drops) this.drops.set(drop.id, drop);
+    }
+    const { players: hot, cards, weaponDrops: { list: moving, sequence, resting, settled }, ...rest } = wire;
+    for (const [id, card] of cards ?? []) this.cards.set(id, card);
+    for (const drop of settled ?? []) this.drops.set(drop.id, drop);
+    const still = new Set(resting);
+    for (const id of this.drops.keys()) if (!still.has(id)) this.drops.delete(id);
+    if (this.drops.size !== still.size || hot.some(pose => !this.cards.has(pose.id))) return;
+    const list = [...moving, ...this.drops.values()].sort((a, b) => a.id - b.id);
+    const players = hot.map(pose => ({ ...this.cards.get(pose.id)!, ...pose }) as SoldierSnapshot);
+    return { ...rest, players, weaponDrops: { list, sequence } };
+  }
+}
+
 export type RoomMessage =
   | { type: "waiting"; seat: Seat; token: string; ack: number }
-  | { type: "state"; round: number; state: Snapshot; local: LocalSoldierSnapshot; ack: number; events: Event[];
+  | { type: "state"; round: number; state: WireSnapshot; local: LocalSoldierSnapshot; ack: number; events: Event[];
+      // After a (re)join: every soldier's card and every weapon lying still.
+      copies?: Copies;
       connected: Presence; pings: Pings;
       // After a (re)join: every destruction change of the round so far, in order.
       history?: DestructionChange[];
@@ -132,7 +222,7 @@ export type RoomMessage =
 // changes travel as events, exactly, since clients replay them.
 const compactNumber = (_key: string, value: unknown) =>
   typeof value === "number" && !Number.isInteger(value) && Number.isFinite(value) ? Math.round(value * 1000) / 1000 : value;
-export const encodeState = (state: Snapshot) => JSON.stringify(state, compactNumber);
+export const encodeState = (state: WireSnapshot | Copies | Snapshot) => JSON.stringify(state, compactNumber);
 
 // A shell's crater lists every ground cell it dug, as {"key":"-46,-201","depth":1.7496885576105425}:
 // 93% of a round's destruction bytes (4.7 MB of history after 200 s of
@@ -170,8 +260,11 @@ export function readChange(change: WireChange): DestructionChange {
   return { ...rest, terrain };
 }
 /** Events as the room sends them: destruction changes in their wire form. */
-export const wireEvents = (events: readonly Event[]) =>
-  events.map(e => e.type === "destruction" ? { ...e, change: wireChange(e.change) } : e);
+// Bots' attention and positioning notes are for solo playtests and tests; no
+// screen draws them, so they stay on the server (about 3 KB a second).
+const serverOnlyEvents = new Set<Event["type"]>(["botAttention", "botPosition"]);
+export const wireEvents = (events: readonly Event[]) => events.flatMap(e => serverOnlyEvents.has(e.type) ? []
+  : [e.type === "destruction" ? { ...e, change: wireChange(e.change) } : e]);
 
 const booleanKeys = [
   "sprint", "aim", "fire", "reload", "mantle", "grenade", "smoke", "melee", "crouch", "prone",

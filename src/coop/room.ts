@@ -5,7 +5,7 @@ import type { MapDefinition } from "../map";
 import { HitHistory, rewindTicks } from "../lag-compensation";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
 import { coopSeats, coopTeamSize, coopTickRate, rallyCooldownTicks, rallyVisibleTicks,
-  saluteCooldownTicks, snapshotTicks, wireChange, wireDrop, type CoopSetup, type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
+  saluteCooldownTicks, snapshotTicks, SentCopies, wireChange, wireDrop, wireSnapshot, type CoopSetup, type Input, type RallyPoint, type Seat, type Snapshot, type WireSnapshot } from "./protocol";
 import { beckonDurationTicks, beckonHandsFree, saluteActive, saluteHandsFree } from "./salute";
 import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
@@ -51,6 +51,7 @@ export class CoopRoom {
   readonly history: DestructionChange[] = [];
   // The same changes as sent, each serialized once (see historyJson).
   private readonly historyWire: string[] = [];
+  private readonly sent = { cards: new SentCopies(), drops: new SentCopies() };
   readonly setup: CoopSetup;
 
   // map: the battlefield setup.map names (src/coop/maps.ts loads it).
@@ -168,6 +169,12 @@ export class CoopRoom {
   ack(seat: Seat) { return this.inputs[seat].applied; }
   takeEvents() { return this.events.splice(0); }
   localSnapshot(seat: Seat) { return localSoldierSnapshot(this.game.players[seat]); }
+
+  /** The next snapshot as sent: cards and still weapons only where they changed since the last. */
+  publishSnapshot(): { snapshot: Snapshot; wire: WireSnapshot } {
+    const snapshot = this.snapshot();
+    return { snapshot, wire: wireSnapshot(snapshot, this.sent) };
+  }
 
   snapshot(): Snapshot {
     const g = this.game;
