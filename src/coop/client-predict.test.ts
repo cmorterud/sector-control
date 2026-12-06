@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { battlefields } from "../battlefields";
+import { gunAim, type Emplacement } from "../emplacements";
 import { Game, TestCollision, idle, type Command } from "../simulation";
 import { CoopClient, applyCoopSnapshot } from "./client";
 import { loadCoopMap } from "./maps";
@@ -105,4 +106,31 @@ it("draws the walking player smoothly at 120 frames a second and eases out a ser
   // The shove is in the drawn path by the end, not eased away forever.
   const last = drawn[drawn.length - 1];
   expect(Math.abs(last.z - truth.z)).toBeLessThan(.02);
+});
+
+it("lays a mounted machine gun and a tank's aim with the mouse at once, within the gun's arc", async () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const setup = coopSetup("spring-offensive", false, false);
+  const map = battlefields.find(b => b.id === setup.map)!;
+  const game = new Game(new TestCollision(map), true, 14400, 12345, undefined, { map, humanPlayerIds: coopSeats });
+  game.localPlayerId = 1;
+  const client = new CoopClient(new URL("wss://example.test/coop/t"), "rifleman", {
+    waiting() {}, rematch() {}, reconnecting() {}, error(message) { throw new Error(message); }, state() {},
+  }, map, setup);
+  const p = game.localPlayer;
+  // The server's copy of the gun still points where it did a round trip ago.
+  const gun = { owner: 1, baseYaw: 1, yaw: 1, pitch: 0, at: { x: p.x, y: p.y, z: p.z }, seat: { x: p.x, y: p.y, z: p.z } } as unknown as Emplacement;
+  game.emplacements.set(1, gun);
+  p.mountedGun = 1;
+  const drawn = client.predict(game, 1.3, .1, true)!;
+  expect(drawn.yaw).toBeCloseTo(1.3);
+  expect(drawn.pitch).toBeCloseTo(.1);
+  expect(gun.yaw).toBeCloseTo(1.3);
+  // Past the traverse the gun stops at its edge.
+  const far = client.predict(game, 1 + 3, 0, true)!;
+  expect(far.yaw).toBeCloseTo(gunAim(gun, 4, 0).yaw);
+  expect(far.yaw).toBeLessThan(4);
+  p.mountedGun = undefined;
+  p.tank = 0;
+  expect(client.predict(game, 2.5, .2, true)).toMatchObject({ yaw: 2.5, pitch: .2 });
 });

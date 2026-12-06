@@ -178,11 +178,22 @@ export function emplacementCommand(g: Game, p: Soldier, c: Command, interactPres
   return true;
 }
 
+/**
+ * Where a mounted gun or mortar points for a look: held within its traverse
+ * either side of where it was set up, and its elevation limits. The co-op
+ * page lays its own gun with this at once instead of waiting for the server.
+ */
+export function gunAim(gun: Pick<Emplacement, "baseYaw" | "mortar">, yaw: number, pitch: number) {
+  const arc = angleDelta(gun.baseYaw, yaw);
+  return {
+    yaw: gun.baseYaw + Math.max(-emplacementRules.traverse, Math.min(emplacementRules.traverse, arc)),
+    pitch: gun.mortar ? Math.max(-0.45, Math.min(0.5, pitch)) : Math.max(emplacementRules.pitchMin, Math.min(emplacementRules.pitchMax, pitch)),
+  };
+}
+
 export function operateGun(g: Game, p: Soldier, gun: Emplacement, c: Command) {
   Object.assign(c, { x: 0, z: 0, sprint: false, crouch: true });
-  const arc = angleDelta(gun.baseYaw, c.yaw);
-  gun.yaw = gun.baseYaw + Math.max(-emplacementRules.traverse, Math.min(emplacementRules.traverse, arc));
-  gun.pitch = Math.max(emplacementRules.pitchMin, Math.min(emplacementRules.pitchMax, c.pitch));
+  ({ yaw: gun.yaw, pitch: gun.pitch } = gunAim(gun, c.yaw, c.pitch));
   Object.assign(p, gun.seat, { yaw: gun.yaw, pitch: gun.pitch, crouched: true, prone: false, vx: 0, vz: 0, triggerPressed: false, triggerHeld: c.fire });
   const profile = profileFor(gun);
   if ((c.reload || (c.fire && gun.ammo === 0)) && gun.ammo < profile.magazine && gun.reserve > 0 && !gun.reloadAt) {
