@@ -610,14 +610,32 @@ jobs:
           day="v$(date -u +%Y.%m.%d)"
           n=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$day.?per_page=100" \
             --jq '[.[].ref | split(".")[-1] | tonumber? // 0] | max // 0')
+          release() {
+            gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$1" -f target_commitish="$HEAD" -f name="$1" \
+              -F generate_release_notes=true -F draft=false -F prerelease=false \
+              -f body="Deployed to $URL from \`${HEAD:0:7}\` (the version in the game's corner). [Pipeline run]($RUN_URL)." 2>&1
+          }
           for attempt in 1 2 3 4 5; do
             tag="$day.$((n + attempt))"
-            if gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$HEAD" -f name="$tag" \
-              -F generate_release_notes=true -F draft=false -F prerelease=false \
-              -f body="Deployed to $URL from \`${HEAD:0:7}\` (the version in the game's corner). [Pipeline run]($RUN_URL)." \
-              --jq .html_url > release-url; then
-              echo "## Released [$tag]($(cat release-url))" >> "$GITHUB_STEP_SUMMARY"
+            if out=$(release "$tag"); then
+              url=$(printf '%s' "$out" | jq -r .html_url)
+              echo "## Released [$tag]($url)" >> "$GITHUB_STEP_SUMMARY"
               exit 0
+            fi
+            # Print GitHub's whole answer (message, errors, documentation link).
+            echo "Creating release $tag failed: $out"
+            # Some refusals (HTTP 403) come from creating the tag itself. Try
+            # the tag on its own, which names its own reason, then release
+            # from it.
+            if ref=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$HEAD" 2>&1); then
+              if out=$(release "$tag"); then
+                url=$(printf '%s' "$out" | jq -r .html_url)
+                echo "## Released [$tag]($url) (tag created first)" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              echo "Releasing from the new tag $tag failed: $out"
+            else
+              echo "Creating tag $tag failed: $ref"
             fi
             echo "::warning::Could not create $tag, trying the next number."
           done
