@@ -19,7 +19,10 @@ test('a rebrand changes the name and address everywhere', () => {
   assert.equal(next.displayUrl, 'overthebags.com');
   assert.equal(next.image, 'https://overthebags.com/social-preview.png');
   assert.match(next.title, /^Over the Bags:/);
-  assert.equal(sitemap(next), 'https://overthebags.com/\nhttps://overthebags.com/armory/\n');
+  const xml = sitemap(next, new Date('2026-12-06T12:00:00Z'));
+  assert.match(xml, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www.sitemaps.org\/schemas\/sitemap\/0.9">/);
+  assert.deepEqual([...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]), ['https://overthebags.com/', 'https://overthebags.com/armory/']);
+  assert.equal([...xml.matchAll(/<lastmod>2026-12-06<\/lastmod>/g)].length, 2);
   assert.throws(() => siteConfig({SITE_URL: 'http://example.com/'}));
 });
 
@@ -55,5 +58,5 @@ test('every page template uses only known placeholders and the head slot', async
 });
 
 test('robots.txt keeps previews out and points at the sitemap', () => {
-  assert.equal(robots(site), 'User-agent: *\nDisallow: /pr-preview/\n\nSitemap: https://bellummagnum.com/sitemap.txt\n');
+  assert.equal(robots(site), 'User-agent: *\nDisallow: /pr-preview/\n\nSitemap: https://bellummagnum.com/sitemap.xml\n');
 });

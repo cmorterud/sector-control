@@ -3,7 +3,7 @@
 //   - {{site.name}}, {{site.url}}, {{site.title}}, {{site.description}},
 //     {{site.image}}, {{site.imageAlt}} in index.html and armory/index.html
 //   - <!--seo:head--> becomes the robots tag and structured data (JSON-LD)
-//   - sitemap.txt lists both pages (the Pages publisher serves .txt, not .xml)
+//   - sitemap.xml lists both pages, with the build date as lastmod
 //   - robots.txt at the root points crawlers at it and keeps PR previews out
 // PR previews (base under /pr-preview/) say noindex, so search engines only
 // ever list the production site.
@@ -60,14 +60,18 @@ export function headTags(site, base, page) {
   return tags.join('\n    ');
 }
 
-export function sitemap(site) {
-  return pages.map(p => new URL(p.path, site.url).href).join('\n') + '\n';
+// A standard XML sitemap (sitemaps.org 0.9). Each deploy is a new build, so
+// the build date is an honest lastmod for both pages.
+export function sitemap(site, date = new Date()) {
+  const day = date.toISOString().slice(0, 10);
+  const urls = pages.map(p => `  <url>\n    <loc>${new URL(p.path, site.url).href.replace(/&/g, '&amp;')}</loc>\n    <lastmod>${day}</lastmod>\n  </url>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
 }
 
 // robots.txt counts only at the domain root, which the site owns on its own domain.
 // PR previews stay out of search (they also carry noindex).
 export function robots(site) {
-  return `User-agent: *\nDisallow: ${new URL('pr-preview/', site.url).pathname}\n\nSitemap: ${new URL('sitemap.txt', site.url).href}\n`;
+  return `User-agent: *\nDisallow: ${new URL('pr-preview/', site.url).pathname}\n\nSitemap: ${new URL('sitemap.xml', site.url).href}\n`;
 }
 
 export function seoPlugin(env = process.env) {
@@ -84,7 +88,7 @@ export function seoPlugin(env = process.env) {
       },
     },
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'sitemap.txt', source: sitemap(site) });
+      this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: sitemap(site) });
       // A preview build lives under /pr-preview/, never the root, so only the site build writes robots.txt.
       if (!base.includes('/pr-preview/')) this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robots(site) });
     },
