@@ -50,7 +50,8 @@ jobs:
           REQUESTED: ${{ inputs.pieces }}
         run: |
           node --input-type=module -e '
-            const {setPieces}=await import("./tools/readme-set-pieces.mjs");
+            // Stills for the link preview (social: true) are filmed by hand: see tools/brand-images.mjs.
+            const setPieces=(await import("./tools/readme-set-pieces.mjs")).setPieces.filter(p=>!p.social);
             const asked=(process.env.REQUESTED??"").split(/\s+/).filter(Boolean);
             const unknown=asked.filter(n=>!setPieces.some(p=>p.name===n));
             if(unknown.length)throw Error("Unknown set piece: "+unknown.join(", "));
