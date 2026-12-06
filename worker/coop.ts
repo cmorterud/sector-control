@@ -17,6 +17,8 @@ interface Env extends BoardEnv, WarOfficeEnv {
   COOP_ORIGIN?: string;
   COOP_TEST_ROOM?: string;
   COOP_TEST_SECONDS?: string;
+  // Local test rooms only: how long a dropped seat is held (default 30 s).
+  COOP_TEST_RETURN_SECONDS?: string;
 }
 type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string; setup: CoopSetup };
 type Pending = { joinBy: number; lobbyUntil: number };
@@ -139,12 +141,13 @@ export class FortVauxRoom extends DurableObject<Env> {
       this.reject(socket, "This client has a different game version. Refresh both tabs.");
       return;
     }
-    // Everyone in a room fights on the battlefield its first player chose.
-    const roomMap = this.room?.setup.map ?? this.lobbySockets(now)
-      .flatMap(({ state }) => "seat" in state && state.setup ? [state.setup.map] : [])[0];
-    if (roomMap && roomMap !== map.id) {
-      this.send(socket, { type: "error", map: roomMap,
-        message: `Your teammate is fighting at ${coopMapNames[roomMap]}. Opening that battlefield…` });
+    // Everyone in a room fights on the battlefield and side its first player chose.
+    const roomSetup = this.room?.setup ?? this.lobbySockets(now)
+      .flatMap(({ state }) => "seat" in state && state.setup ? [state.setup] : [])[0];
+    if (roomSetup && (roomSetup.map !== map.id || roomSetup.side !== message.setup.side)) {
+      this.send(socket, { type: "error", setup: roomSetup,
+        message: roomSetup.map !== map.id ? `Your teammate is fighting at ${coopMapNames[roomSetup.map]}. Opening that battlefield…`
+          : "Your teammate picked the other side. Joining them…" });
       socket.close(1008, "Room policy");
       return;
     }
@@ -224,12 +227,19 @@ export class FortVauxRoom extends DurableObject<Env> {
   private drop(session: PlayerSession) {
     session.socket = undefined;
     session.ping = undefined;
-    session.returnBy = Date.now() + reconnectMs;
+    session.returnBy = Date.now() + this.returnMs();
     this.room?.clearInput(session.claim.seat);
     if (this.room?.game.phase === "ended" && this.rematchUntil) {
       this.publishRematch();
       this.scheduleRematchExpiry();
     }
+  }
+
+  // A software-rendered CI browser can take longer than 30 s to rebuild a big
+  // battlefield after a tab reload, so a local test room may hold the seat longer.
+  private returnMs() {
+    const seconds = Number(this.env.COOP_TEST_RETURN_SECONDS);
+    return !this.env.COOP_ORIGIN && Number.isInteger(seconds) && seconds >= 30 && seconds <= 120 ? seconds * 1000 : reconnectMs;
   }
 
   private connected(): Presence {

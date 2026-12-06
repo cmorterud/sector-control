@@ -51,8 +51,8 @@ type Callbacks = {
   state(packet: StatePacket, newRound: boolean): void;
   rematch(packet: Extract<RoomMessage, { type: "rematch" }>): void;
   reconnecting(): void;
-  // map: the room fights on another battlefield; open that one to join.
-  error(message: string, map?: string): void;
+  // setup: the room fights on another battlefield or side; open that briefing to join.
+  error(message: string, setup?: CoopSetup): void;
 };
 // Enough unconfirmed inputs to replay a ~250 ms round trip plus the playout
 // delay; older ones would be confirmed before they could matter.
@@ -121,7 +121,7 @@ export class CoopClient {
       catch { this.fail("The test server sent an unreadable message."); return; }
       if (!packet || typeof packet !== "object") return;
       if (packet.type === "error") {
-        this.fail(packet.message, packet.map);
+        this.fail(packet.message, packet.setup);
       } else if (packet.type === "waiting") {
         if (!resume) clearTimeout(this.socketTimer);
         this.token = packet.token;
@@ -244,9 +244,9 @@ export class CoopClient {
     this.socket?.close();
   }
 
-  private fail(message: string, map?: string) {
+  private fail(message: string, setup?: CoopSetup) {
     this.disconnect();
-    this.callbacks.error(message, map);
+    this.callbacks.error(message, setup);
   }
 
   /** Rejoins the seat, which sends the round's whole destruction history again. */
