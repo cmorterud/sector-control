@@ -4,9 +4,11 @@
 // falling shell takes over. Presentation only.
 //
 // A gun is two meshes shared by all eight guns (carriage and barrel), so the
-// batteries cost 16 draw calls; shells in flight come from a fixed pool.
+// batteries cost 16 draw calls; shells in flight are streaks in the pooled
+// battle effects, drawn as the simulation's own falling shells are.
 import * as pc from "playcanvas";
-import { BatteryPlan, batteryGuns, batteryRules, shotPosition, shotVelocity, type BatteryShot } from "./artillery-battery";
+import { BatteryPlan, batteryGuns, batteryRules, isShotShell, shotPosition, shotVelocity, type BatteryShot } from "./artillery-battery";
+import { shellStreak } from "./shell-streak";
 import { factionFor } from "./loadouts";
 import type { MapDefinition } from "./map";
 import type { Game, V3 } from "./simulation";
@@ -16,6 +18,8 @@ import type { BattleFx } from "./battle-fx";
 
 // Two missions of eight, two gas strikes of four and a stray, with room over.
 const shellPool = 28;
+// For how long after leaving the muzzle a shell trails propellant smoke.
+const wakeSeconds = 0.4;
 
 type Geometry = { positions: number[]; normals: number[]; colors: number[]; indices: number[] };
 const linear = (hex: string, shade = 1) => {
@@ -122,8 +126,9 @@ function barrelGeometry(hex: { body: string; dark: string }): Geometry {
   const geo: Geometry = { positions: [], normals: [], colors: [], indices: [] };
   const length = batteryRules.barrel;
   box(geo, 0, -0.12, -0.2, 0.26, 0.2, 1.9, hex.body);
-  cylinder(geo, 0, 0, -length / 2 + 0.35, 0.085, length + 0.7, "z", hex.dark, 10);
-  cylinder(geo, 0, 0, -length + 0.08, 0.11, 0.16, "z", hex.dark, 10);
+  // A howitzer's short, wide tube, laid high.
+  cylinder(geo, 0, 0, -length / 2 + 0.35, 0.11, length + 0.7, "z", hex.dark, 12);
+  cylinder(geo, 0, 0, -length + 0.08, 0.135, 0.18, "z", hex.dark, 12);
   box(geo, 0, 0, 0.5, 0.3, 0.3, 0.42, hex.dark);
   return geo;
 }
@@ -150,7 +155,6 @@ interface GunView {
 export class BatteryView {
   private plan = new BatteryPlan();
   private guns: GunView[] = [];
-  private shells: pc.Entity[] = [];
   private fired = new Set<string>();
   private map?: MapDefinition;
   private root?: pc.Entity;
@@ -161,7 +165,6 @@ export class BatteryView {
   stats = { shots: 0, inFlight: 0 };
   constructor(
     private app: pc.AppBase,
-    private shellModel: (parent: pc.Entity) => pc.Entity,
     private fx: () => WeaponFx,
     private battle?: () => BattleFx,
   ) {}
@@ -204,22 +207,14 @@ export class BatteryView {
       this.root.addChild(root);
       this.guns.push({ root, pivot, barrel, yaw: gun.yaw, pitch: 0.3, firedAt: -Infinity });
     }
-    for (let i = 0; i < shellPool; i++) {
-      const e = new pc.Entity("battery shell");
-      this.shellModel(e);
-      e.enabled = false;
-      this.root.addChild(e);
-      this.shells.push(e);
-    }
   }
 
   reset() {
     this.fired.clear();
     for (const gun of this.guns) gun.firedAt = -Infinity;
-    for (const e of this.shells) e.enabled = false;
   }
 
-  draw(g: Game, alpha: number, dt: number) {
+  draw(g: Game, alpha: number, dt: number, eye?: V3) {
     if (!g.artillery.enabled || g.map.sky) {
       if (this.root) this.root.enabled = false;
       return;
@@ -262,19 +257,28 @@ export class BatteryView {
       gun.barrel.setLocalPosition(0, 0, recoil);
     });
     let used = 0;
+    const core = this.battle?.().core;
     for (const shot of shots) {
-      if (tick < shot.fireTick || tick >= shot.handoffTick || used >= this.shells.length) continue;
-      const e = this.shells[used++], seconds = (tick - shot.fireTick) / 30;
+      if (tick < shot.fireTick || tick >= shot.endTick || used >= shellPool) continue;
+      // Past the hand-off a warship's shell is drawn only while the match's
+      // shell is still falling: one that burst early on a crest is gone.
+      if (shot.toBurst && g.tick > shot.handoffTick && !g.artillery.shells.some((s) => isShotShell(shot, s, g.tick))) continue;
+      used++;
+      const seconds = (tick - shot.fireTick) / 30;
       const p = shotPosition(shot, seconds, this.position), v = shotVelocity(shot, seconds, this.velocity);
-      e.enabled = true;
-      e.setPosition(p.x, p.y, p.z);
-      e.lookAt(p.x + v.x, p.y + v.y, p.z + v.z);
-      // The hot streak stretches with speed, about a frame and a half long.
-      const speed = Math.hypot(v.x, v.y, v.z);
-      e.setLocalScale(1.4, 1.4, Math.max(1, speed / 55));
+      if (!core) continue;
+      core.streaks.push(shellStreak(p, v, eye));
+      // Propellant smoke dragged out of the bore, left hanging on the climb.
+      if (seconds < wakeSeconds) core.shellWake(p, Math.floor(tick * 3.7) + shot.gun * 131, 1 - seconds / wakeSeconds);
     }
     this.stats.inFlight = used;
-    for (let i = used; i < this.shells.length; i++) this.shells[i].enabled = false;
+  }
+
+  // Whether the battery draws this simulation shell itself (a warship's flat
+  // shot flies on to the burst), so the shell's own steep drop is not drawn.
+  owns(g: Game, shell: Parameters<typeof isShotShell>[1]) {
+    if (!g.artillery.enabled || g.map.sky || this.map !== g.map) return false;
+    return this.plan.shots.some((shot) => shot.toBurst && isShotShell(shot, shell, g.tick));
   }
 
   private fire(shot: BatteryShot) {
@@ -287,7 +291,8 @@ export class BatteryView {
       at: shot.muzzle, dir, right: { x: -shot.v0.z / flat, y: 0, z: shot.v0.x / flat },
       weaponId: fieldGunMuzzle, mounted: true, heat: 0, seed: shot.fireTick * 7.31 + shot.gun, near: false,
     });
-    this.battle?.().core.gunBlast(shot.muzzle, dir, shot.fireTick * 7.31 + shot.gun);
+    // A warship's turret gun is far heavier than a field howitzer: a bigger flash and cloud.
+    this.battle?.().core.gunBlast(shot.muzzle, dir, shot.fireTick * 7.31 + shot.gun, shot.toBurst ? 1.8 : 1);
   }
 
   destroy() {
@@ -298,7 +303,6 @@ export class BatteryView {
     this.material?.destroy();
     this.material = undefined;
     this.guns = [];
-    this.shells = [];
     this.fired.clear();
     this.map = undefined;
   }

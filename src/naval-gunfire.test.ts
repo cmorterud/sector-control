@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { artilleryRules, artilleryTargetReason } from "./artillery";
-import { BatteryPlan, batteryGuns, batteryRules } from "./artillery-battery";
+import { BatteryPlan, batteryGuns, batteryRules, shotPosition, shotVelocity, type BatteryShot } from "./artillery-battery";
 import { artillerySectors } from "./artillery-sectors";
 import { gallipoliShips, gallipoliTurrets } from "./backdrop";
 import { gallipoliMap } from "./gallipoli-map";
@@ -62,6 +62,44 @@ it("refuses a fire mission into dead ground and fires one onto the ridge from th
   const shots = new BatteryPlan().update(g).filter((s) => s.team === "blue");
   expect(shots.length).toBeGreaterThan(0);
   for (const s of shots) expect(s.muzzle.x).toBeLessThan(-200);
+});
+
+it("fires the warships flat and fast all the way to where each shell bursts", () => {
+  const map = gallipoliMap;
+  const g = new Game(new TestCollision(map), true, 480 * 30, 5, undefined, { map, ambientArtillery: false, teamSize: 3, zeroHour: false });
+  g.commandOverride = () => idle();
+  const human = g.players[0];
+  Object.assign(human, { x: 40, z: 0, y: groundHeight(40, 0, map), vx: 0, vz: 0, protectedUntil: 0 });
+  g.tick = artilleryRules.initialDelay;
+  const flag = map.sectors.find((s) => s.id === "E")!;
+  g.step({ ...idle(), artillery: { x: flag.x, z: flag.z, area: true } });
+  const plan = new BatteryPlan(), seen = new Map<string, BatteryShot>(), bursts = new Map<number, { x: number; y: number; z: number; tick: number }>();
+  const born = new Map<number, number>();
+  for (let i = 0; i < artilleryRules.warning + artilleryRules.barrageDuration + 40; i++) {
+    for (const shot of plan.update(g)) seen.set(shot.key, shot);
+    g.step(idle());
+    for (const s of g.artillery.shells) if (!born.has(s.id)) born.set(s.id, s.bornAt);
+    for (const e of g.events) if (e.type === "artilleryImpact") bursts.set(e.shell, { ...e.at, tick: g.tick });
+  }
+  const shots = [...seen.values()].filter((s) => s.key.startsWith("m"));
+  expect(shots).toHaveLength(artilleryRules.shellCount);
+  expect(bursts.size).toBe(artilleryRules.shellCount);
+  for (const [id, burst] of bursts) {
+    const shot = shots.find((s) => s.handoffTick === born.get(id) && Math.hypot(s.handoff.x - burst.x, s.handoff.z - burst.z) < 13)!;
+    expect(shot, `shell ${id}`).toBeDefined();
+    expect(shot.toBurst).toBe(true);
+    expect(shot.endTick).toBe(burst.tick);
+    const seconds = (shot.endTick - shot.fireTick) / 30, end = shotPosition(shot, seconds), v = shotVelocity(shot, seconds);
+    expect(Math.hypot(end.x - burst.x, end.y - (burst.y - 0.025), end.z - burst.z)).toBeLessThan(0.05);
+    // Flat: it comes down at the shallow angle a ship's gun gives, never
+    // climbing far over the line, and fast.
+    const fall = (Math.atan2(-v.y, Math.hypot(v.x, v.z)) * 180) / Math.PI;
+    expect(fall).toBeCloseTo(navalRules.descent + batteryRules.navalDescentMargin, 4);
+    let apex = -Infinity;
+    for (let t = 0; t <= seconds; t += 1 / 30) apex = Math.max(apex, shotPosition(shot, t).y);
+    expect(apex - burst.y).toBeLessThan(30);
+    expect(Math.hypot(shot.v0.x, shot.v0.y, shot.v0.z)).toBeGreaterThan(250);
+  }
 });
 
 it("hits a quarter harder and wider than field artillery, for the fleet's side only", () => {

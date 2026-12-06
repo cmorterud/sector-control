@@ -126,9 +126,19 @@ export function mortarSound(weaponId: string | undefined): ShellSound {
 export type PathPoint = { t: number; at: V3 };
 
 // Points along a battery shell's flight from `fromTick` to its burst: the
-// plan's arc up to the hand-off, then the simulation's 16-tick drop.
+// plan's arc up to the hand-off, then the simulation's 16-tick drop (a
+// warship's flat shot: the plan's flight all the way).
 export function batteryPath(shot: BatteryShot, fromTick: number, dropTicks: number, points = 6): PathPoint[] {
   const impactTick = shot.handoffTick + dropTicks;
+  // A warship's shell is the battery's all the way to the burst.
+  if (shot.toBurst) {
+    const start = Math.max(shot.fireTick, Math.min(fromTick, shot.endTick)), out: PathPoint[] = [];
+    for (let i = 0; i <= points; i++) {
+      const tick = start + ((shot.endTick - start) * i) / points;
+      out.push({ t: (tick - start) / 30, at: shotPosition(shot, (tick - shot.fireTick) / 30) });
+    }
+    return out;
+  }
   const start = Math.max(shot.fireTick, Math.min(fromTick, impactTick));
   const handoff = (shot.handoffTick - shot.fireTick) / 30;
   const h = shotPosition(shot, handoff), v = shotVelocity(shot, handoff);
