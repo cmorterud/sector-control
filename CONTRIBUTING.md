@@ -25,7 +25,7 @@ Push fixes to the same branch. A newer PR revision cancels its older CI run. To 
 
 ## Review and assets
 
-The merge requirements are `pr-ready` and resolved conversations; see [CI_PIPELINE.md](docs/CI_PIPELINE.md). Workflow and deployment changes require particular care because they control publication and permissions.
+The merge requirements are `checks-passed` and resolved conversations; see [CI_PIPELINE.md](docs/CI_PIPELINE.md). Workflow and deployment changes require particular care because they control publication and permissions.
 
 Keep deployment tokens out of PR builds, do not introduce `pull_request_target` jobs that run contributor code, and keep deployment jobs restricted to `main`. Never commit credentials, private playtest data or generated browser profiles.
 

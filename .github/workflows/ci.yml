@@ -4,7 +4,7 @@ name: PR checks
 # the map renders join with the `render-maps` label) and manual branch runs,
 # which never deploy. "Production deploy" (production.yml) calls this same
 # file for every push to main and for Deploy now, with production: true:
-# build, tests and map renders, then pr-ready, then one Cloudflare deploy of
+# build, tests and map renders, then checks-passed, then one Cloudflare deploy of
 # the site and co-op Worker, both live tests, forwarding the old address and
 # a vYYYY.MM.DD.N release. So the Actions list shows
 # PR checks and production deploys as two workflows.
@@ -266,7 +266,7 @@ jobs:
       # Same as PAGES_BASE_PATH (a called workflow's inputs can't read env).
       base-path: /${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
-  pr-ready:
+  checks-passed:
     if: always()
     needs: [prior, build, tests, coop-browser, render]
     runs-on: ubuntu-latest
@@ -337,9 +337,9 @@ jobs:
   # site and co-op server are always the same version.
   publish:
     name: Deploy to Cloudflare
-    needs: [prior, pr-ready]
+    needs: [prior, checks-passed]
     if: >-
-      ${{ !cancelled() && inputs.production && needs.pr-ready.result == 'success' && github.event_name != 'pull_request' &&
+      ${{ !cancelled() && inputs.production && needs.checks-passed.result == 'success' && github.event_name != 'pull_request' &&
           github.ref == 'refs/heads/main' && needs.prior.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15

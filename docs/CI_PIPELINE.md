@@ -5,7 +5,7 @@ One pipeline definition, `.github/workflows/ci.yml`, shows up as two workflows i
 - **PR checks** runs it for pull requests (and manual runs on any branch, which deploy nothing).
 - **Production deploy** (`.github/workflows/production.yml`) calls the same file with `production: true` for every push to main and for Deploy now. Every run there is a production deployment, and its graph shows the whole path. Its jobs are named `Pipeline / <job>`.
 
-The required check for merging is still `pr-ready`, from PR checks.
+The required check for merging is `checks-passed` (named `pr-ready` before 2026-12-06), from PR checks.
 
 | Job | PR checks | Production deploy |
 |---|---|---|
@@ -14,7 +14,7 @@ The required check for merging is still `pr-ready`, from PR checks.
 | `tests` (3 shards) | yes, beside the build: they test the source, not the bundle | yes, unless reused |
 | `coop-browser` (Fort Vaux and Ypres) | yes: two browsers play a local co-op round on the build, in parallel jobs after it | — |
 | `render` (every map, `render-maps.yml`) | only with the `render-maps` label | yes, unless **Deploy now** |
-| `pr-ready` (the required check) | build, tests and co-op rounds (and renders with the label) | everything above |
+| `checks-passed` (the required check) | build, tests and co-op rounds (and renders with the label) | everything above |
 | `publish` (**Deploy to Cloudflare**) | — | Records the build as live on `pages-content`, then one `wrangler deploy` ships the site (as static assets) and the co-op Worker from the same commit to `https://bellummagnum.com/`. |
 | `live-check` (**Live site test (solo)**) | — | Hashes every published asset and plays Industrial on the live site, as soon as Cloudflare serves it. |
 | `live-coop` (**Live site test (co-op)**) | — | Right after the deploy, two browsers join the live Worker's CI room (`<COOP_TEST_ROOM>-ci`, so never a round real players are in) and must see each other in the round. Fails on a "different game version". |
@@ -31,14 +31,14 @@ To publish main right away, open **Actions → Production deploy → Run workflo
 
 ## Reusing passed checks of the same source
 
-When `pr-ready` passes in any run (PR, main or manual), it uploads `tested-tree-<tree SHA>` if the test shards ran and passed, and `rendered-tree-<tree SHA>` if every map render ran and passed. A later run whose commit has the same git tree (the squash merge of a PR last tested on the current main, a re-run, a label change, a Deploy now of an already-tested main) skips those jobs and links the run it reused in its summary. The build, publish, Worker deploy and both live site tests always run. Records last 14 days. The lookup is `tools/prior-checks.mjs`, unit-tested in `tools/prior-checks.test.mjs`.
+When `checks-passed` passes in any run (PR, main or manual), it uploads `tested-tree-<tree SHA>` if the test shards ran and passed, and `rendered-tree-<tree SHA>` if every map render ran and passed. A later run whose commit has the same git tree (the squash merge of a PR last tested on the current main, a re-run, a label change, a Deploy now of an already-tested main) skips those jobs and links the run it reused in its summary. The build, publish, Worker deploy and both live site tests always run. Records last 14 days. The lookup is `tools/prior-checks.mjs`, unit-tested in `tools/prior-checks.test.mjs`.
 
 ## Setup and safety
 
 Secrets, variables and the one-time Cloudflare and GitHub setup are in [DEPLOY.md](DEPLOY.md), with recovery steps.
 
 - The site is at `PAGES_SITE_URL` in `ci.yml` (`https://bellummagnum.com/`), served by the Worker in `worker/wrangler.jsonc`; the build base is `/`. `worker/_headers` lets browsers keep the hashed files in `assets/` for a year. GitHub Pages (source: **GitHub Actions**) only serves the old address's forwarding page.
-- Protect `main` with a ruleset that requires a PR and the `pr-ready` check.
+- Protect `main` with a ruleset that requires a PR and the `checks-passed` check.
 - Deployment jobs run only for `main` in this repository and never for `pull_request`. Don't add `pull_request_target` triggers.
 - Re-running only a failed `publish`, `live-check`, `live-coop` or `release` job retries it with the same build.
 - Don't edit `pages-content` by hand. Each publication rewrites it.

@@ -1,6 +1,6 @@
 // Finds an earlier run of this pipeline that already passed the tests or the
 // map renders on this exact source tree, so the current run can skip them
-// (ci.yml's "prior" job). pr-ready uploads tested-tree-<tree> or
+// (ci.yml's "prior" job). checks-passed uploads tested-tree-<tree> or
 // rendered-tree-<tree> only after its own checks passed, for jobs that ran.
 //
 // A record counts only if it is unexpired, from a run of ci.yml or
