@@ -143,6 +143,17 @@ describe("sleeve insignia", () => {
     for (const p of parts) expect(p.at[0]).toBeGreaterThan(0.04);
     expect(insigniaParts({ woundStripes: 0, serviceChevrons: 0, crossedRifles: 0 })).toEqual([]);
   });
+  it("keeps the crossed rifles low enough to be seen, below any chevrons", () => {
+    const parts = insigniaParts({ woundStripes: 2, serviceChevrons: 3, crossedRifles: 1 });
+    const rifles = parts.filter((p) => p.name.startsWith("crossed rifles"));
+    expect(rifles).toHaveLength(4);
+    // The forearm leaves the screen about 15 cm up from the wrist.
+    for (const p of rifles) expect(p.at[1] + p.size[1] / 2).toBeLessThan(0.15);
+    const lowestChevron = Math.min(...parts.filter((p) => p.name === "service chevron").map((p) => p.at[1]));
+    expect(lowestChevron).toBeGreaterThan(Math.max(...rifles.map((p) => p.at[1])) + 0.02);
+    const lowestStripe = Math.min(...parts.filter((p) => p.name === "wound stripe").map((p) => p.at[1]));
+    expect(lowestStripe).toBeGreaterThan(lowestChevron + 2 * 0.016);
+  });
 });
 
 describe("course gold badge", () => {
