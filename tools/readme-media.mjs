@@ -7,7 +7,8 @@
 // Options: --dist <dir> (default dist), --out <dir> (default docs/media),
 // --clips <dir> (default public/clips: the landing page's muted MP4 clip and
 // poster for every moving piece; off in --preview and --keyframes),
-// --gpu (use the machine's GPU instead of SwiftShader: much faster where
+// --social (the link preview's stills into docs/media/social, for
+// tools/brand-images.mjs), --gpu (use the machine's GPU instead of SwiftShader: much faster where
 // there is one), --frames (also keep each piece's PNG frames).
 // Set pieces live in tools/readme-set-pieces.mjs. Each one is a seeded
 // battle filmed through sectorRenderReview.film(): the simulation advances
@@ -29,8 +30,9 @@ const names=argv.filter(a=>!a.startsWith('--')&&!optionValues.has(a));
 const keyArg=[...flags].find(f=>f.startsWith('--keyframes')),keyframes=keyArg?Math.max(2,Number(keyArg.split('=')[1]??3)):0,preview=flags.has('--preview')||keyframes,gpu=flags.has('--gpu'),keepFrames=flags.has('--frames');
 const unknown=names.filter(n=>!setPieces.some(p=>p.name===n));
 if(unknown.length)throw Error(`Unknown set piece ${unknown.join(', ')}; known: ${setPieces.map(p=>p.name).join(', ')}`);
-const chosen=names.length?setPieces.filter(p=>names.includes(p.name)):setPieces;
-const dist=resolve(option('--dist')??'dist'),out=resolve(option('--out')??(preview?'playtest-artifacts/readme-media':'docs/media'));
+const chosen=names.length?setPieces.filter(p=>names.includes(p.name)):setPieces.filter(p=>!!p.social===flags.has('--social'));
+const social=chosen.every(p=>p.social);
+const dist=resolve(option('--dist')??'dist'),out=resolve(option('--out')??(preview?'playtest-artifacts/readme-media':social?'docs/media/social':'docs/media'));
 const clips=preview?undefined:resolve(option('--clips')??'public/clips');
 const sitePath=process.env.PAGES_BASE_PATH??'/sector-control/';
 if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base path');

@@ -160,3 +160,16 @@
   .war-office li b { font-size: 20px; }
 }
 @media (max-width: 700px) { .war-office h2 span { display: block; margin-bottom: 3px; } }
+/* Choose your side: one tile per army, the default preselected. */
+.side-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.side-tile { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 12px; align-items: center; padding: 12px 14px; background: #172626; border: 1px solid #b5b39a33; border-left: 3px solid transparent; cursor: pointer; transition: background .12s, border-color .12s; }
+.side-tile:hover { background: #1f3332; border-color: #b5b39a66; }
+.side-tile input { position: absolute; opacity: 0; pointer-events: none; }
+.side-tile:has(input:focus-visible) { outline: 2px solid #f3d49a; outline-offset: 2px; }
+.side-tile.selected { background: linear-gradient(90deg, #c8ba8a26, #c8ba8a08); border-color: #c8ba8a; border-left-color: #f3d49a; }
+.side-swatch { grid-row: 1 / span 2; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #0d1919; box-shadow: 0 0 0 1px #b5b39a66; }
+.side-tile.selected .side-swatch { box-shadow: 0 0 0 2px #f3d49a; }
+.side-name { font-size: 16px; font-weight: 700; color: #edf0e7; }
+.side-tile.selected .side-name { color: #f6e6b6; }
+.side-role { font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase; color: #a9ad9c; min-height: 1em; }
+@media (max-width: 420px) { .side-list { grid-template-columns: 1fr; } }

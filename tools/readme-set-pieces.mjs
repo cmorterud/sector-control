@@ -62,4 +62,47 @@ export const setPieces=[
   size:[480,270],fps:15,frames:60,ticks:2,warm:600,
   shot:()=>({x:2,y:2.6,z:-4,tx:-14,ty:0.6,tz:0,fov:55,follow:{soldier:70,fixed:true}}),
  },
+ // Stills for the link preview (tools/brand-images.mjs), filmed with
+ // `node tools/readme-media.mjs --social` into docs/media/social. Kept in the
+ // repository so the preview can be re-composited with a new name in seconds.
+ {
+  // The hero: zero hour on the Spring Offensive, the bombardment on the
+  // British line and the storm troops climbing out behind it.
+  name:'social-zerohour',social:true,file:'zero-hour.jpg',budget:400_000,map:'spring-offensive',query:{tanks:'0'},
+  size:[1280,640],warm:780,
+  shot:()=>({x:8,y:4.4,z:5,tx:-22,ty:0,tz:-3,fov:58,follow:{soldier:74,fixed:true}}),
+ },
+ {
+  // Verdun: Fleury's rubble field, wall stumps and heaps along the old street,
+  // the French line among the snapped trees.
+  name:'social-verdun',social:true,file:'verdun.jpg',map:'verdun',
+  size:[640,400],warm:600,
+  shot:()=>({x:-28,y:6,z:14,tx:-48,ty:0.4,tz:28,fov:55}),
+ },
+ {
+  // Ypres in the rain: a flooded trench and soldiers slogging through it.
+  name:'social-ypres',social:true,file:'ypres.jpg',map:'trenches',
+  size:[640,400],warm:300,
+  setup:async review=>{await review('flood(360)');return {};},
+  shot:()=>({x:-4,y:4.5,z:5,tx:2,ty:0.3,tz:-2,fov:55,follow:{soldier:3,fixed:true}}),
+ },
+ {
+  // Gallipoli at midday: over the beach to the pier, small craft and the fleet.
+  name:'social-gallipoli',social:true,file:'gallipoli.jpg',map:'gallipoli',
+  size:[640,400],warm:600,
+  shot:()=>({x:-70,y:6,z:30,tx:-120,ty:0,tz:-4,fov:55}),
+ },
+ {
+  // Stretcher bearers carrying a wounded man back across the trench line.
+  name:'social-stretcher',social:true,file:'stretcher.jpg',map:'trenches',query:{rain:'0'},
+  size:[640,400],warm:300,
+  setup:async review=>{
+   // Out in the open, where the trench walls do not hide the party.
+   await review('stand(-3,-25,-2.297)');
+   await review('stretcher(5)');
+   return {x:await review('local().x'),z:await review('local().z'),h:await review('local().yaw')};
+  },
+  // Low and close, off to the right of the party five metres ahead of the player.
+  shot:(t,{x,z,h})=>{const ax=Math.sin(h),az=-Math.cos(h),cx=Math.cos(h),cz=Math.sin(h);return {x:x+ax*0.8+cx*1.8,y:1.2,z:z+az*0.8+cz*1.8,tx:x+ax*5-cx*0.3,ty:0.8,tz:z+az*5-cz*0.3,fov:58};},
+ },
 ];

@@ -239,7 +239,7 @@ export interface LoadoutPickerOptions {
 export class LoadoutPicker {
   readonly element: HTMLElement;
   onchange: ((event?: Event) => void) | null = null;
-  private kits: Loadout[];
+  private kits: Loadout[] = [];
   private faction: FactionId;
   private current: Loadout = "rifleman";
   private tanksOn: boolean;
@@ -247,19 +247,34 @@ export class LoadoutPicker {
   constructor(private setup: LoadoutPickerOptions) {
     this.faction = setup.faction ?? factionFor(setup.map, "blue");
     this.tanksOn = setup.tanksOn;
-    this.kits = (setup.kits ?? issuedKits(setup.map, this.faction)).filter(id => issuedKits(setup.map, this.faction).includes(id));
     const el = this.element = document.createElement("section");
     const id = setup.id ?? "loadout";
     el.className = "loadout-screen"; el.id = id; el.setAttribute("aria-labelledby", `${id}-title`);
+    this.render();
+    this.value = setup.chosen;
+    this.fillThumbnails();
+    activePicker = this;
+  }
+  private render() {
+    const { setup, element: el } = this, id = setup.id ?? "loadout";
+    this.kits = (setup.kits ?? issuedKits(setup.map, this.faction)).filter(kit => issuedKits(setup.map, this.faction).includes(kit));
     el.innerHTML = `<div class="loadout-head"><h2 id="${id}-title" class="step-head">${setup.heading ? escape(setup.heading) : `<span class="step" aria-hidden="true"></span> Choose your kit`}</h2><small>${escape(factions[this.faction].name)} · ${escape(setup.caption)}</small></div>
-      <div class="loadout-body"><div class="kit-list" role="radiogroup" aria-label="Kit">${this.kits.map((id, i) => this.tile(id, i)).join("")}</div>
+      <div class="loadout-body"><div class="kit-list" role="radiogroup" aria-label="Kit">${this.kits.map((kit, i) => this.tile(kit, i)).join("")}</div>
       <article class="kit-detail" aria-live="polite"></article></div>`;
     for (const input of Array.from(el.querySelectorAll<HTMLInputElement>('input[name="loadout"]')))
       input.addEventListener("change", () => { if (input.checked) this.pick(input.value as Loadout, true); });
     this.setTanks(this.tanksOn);
-    this.value = setup.chosen;
+    if (this.disabled) this.disabled = true;
+  }
+  /** Re-issue the kits in another army's equipment, keeping the kit where that army has it. */
+  setFaction(faction: FactionId) {
+    if (faction === this.faction) return;
+    const keep = this.current;
+    this.faction = faction; this.details.clear();
+    this.render();
+    const kept = this.kits.includes(keep) && !this.input(keep)?.disabled;
+    this.pick(kept ? keep : "rifleman", !kept);
     this.fillThumbnails();
-    activePicker = this;
   }
   /** Pick a kit as the player would, telling onchange. */
   choose(id: Loadout) {
