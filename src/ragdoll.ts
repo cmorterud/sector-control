@@ -27,6 +27,14 @@ function jointSettings(spec: RagdollPart): Settings {
   };
 }
 
+// A corpse settles when it holds still for a moment, but on a hillside a
+// trunk can creep downhill at a few centimetres a second for its whole
+// lifetime and keep every one of its bodies in the solver: on Gallipoli most
+// corpses did, which cost a co-op player's page about a third of its time.
+// After this long awake, a corpse that is only creeping (no faster than
+// creepSpeed) settles where it lies; one still tumbling or falling keeps going.
+export const ragdollRestRules = { awakeLimit: 3, creepSpeed: 0.6 };
+
 export class Ragdoll {
   readonly bodies: Body[] = [];
   readonly joints: Joint[] = [];
@@ -38,6 +46,8 @@ export class Ragdoll {
   private age = 0;
   private restClock = 0;
   private quietTime = 0;
+  // Seconds in the solver since it was made or last woken.
+  private awake = 0;
   private velocity = new Vec3();
   constructor(readonly owner: RagdollPhysics, readonly parts: RagdollPart[], velocity: Vec3) {
     this.bind = parts.map(p => new Mat4().setTRS(p.position, p.rotation, Vec3.ONE));
@@ -83,9 +93,10 @@ export class Ragdoll {
   }
   readyToFreeze(dt: number) {
     if (this.frozen) return false;
-    this.age += dt; this.restClock += dt;
+    this.age += dt; this.restClock += dt; this.awake += dt;
     if (this.age < 1.25 || this.restClock < .15) return false;
     const elapsed = this.restClock; this.restClock = 0;
+    if (this.awake >= ragdollRestRules.awakeLimit && this.creeping()) return true;
     for (let i = 0; i < this.bodies.length; i++) {
       const body = this.bodies[i], core = this.parts[i].name === "torso" || this.parts[i].name === "pelvis";
       body.getLinearVelocity(this.velocity);
@@ -101,6 +112,17 @@ export class Ragdoll {
     this.quietTime += Math.min(elapsed, .2);
     return this.quietTime >= .75;
   }
+  // Every body slower than creepSpeed: sliding or twitching, not falling.
+  private creeping() {
+    const limit = ragdollRestRules.creepSpeed ** 2;
+    for (const body of this.bodies) {
+      body.getLinearVelocity(this.velocity);
+      if (this.velocity.lengthSq() > limit) return false;
+    }
+    return true;
+  }
+  // Keeps Bullet from leaving it asleep over ground that has just changed.
+  activate() { for (const body of this.bodies) body.activate(); }
   read() {
     if (this.frozen) return;
     this.poseVersion++;
@@ -136,7 +158,7 @@ export class Ragdoll {
       this.connect(); this.owner.reactivated(this);
       battlePerformance.count("ragdollsWoken");
     }
-    this.quietTime = this.restClock = 0;
+    this.quietTime = this.restClock = this.awake = 0;
     for (const body of this.bodies) body.activate();
   }
   destroy() {
@@ -186,7 +208,13 @@ export class RagdollPhysics {
     const centers = [...this.ragdolls].map(d => {
       d.read();
       const old = this.supports.get(d);
-      if (!d.frozen || !old || terrainRevision !== this.terrainRevision) {
+      const dug = terrainRevision !== this.terrainRevision;
+      // A corpse still in the solver already lies on the new ground; waking it
+      // would restart its rest clock, and on a busy front (Gallipoli's naval
+      // guns dig every few seconds) it would never settle. Its support heights
+      // also change as it slides, so they only matter once it has frozen.
+      if (!d.frozen) { if (dug) d.activate(); }
+      else if (!old || dug) {
         const heights = d.positions.map(p => supportHeight(p.x, p.z, this.map, p.y));
         if (old && heights.some((h, i) => Math.abs(h - old[i]) > 0.025)) d.wake();
         this.supports.set(d, heights);
