@@ -6,7 +6,7 @@ import { Game, TestCollision, idle, type Event } from "../simulation";
 import { reloadMotion, throwBody } from "../soldier-presentation";
 import { weaponAim } from "../recoil";
 import { applyCoopDestruction, applyCoopSnapshot } from "./client";
-import { coopSeats, rallyCooldownTicks, rallyVisibleTicks, readChange, readClientMessage, saluteCooldownTicks, coopSetup, wireChange, wireEvents } from "./protocol";
+import { coopIdleKickMs, coopIdleWarnMs, coopSeats, rallyCooldownTicks, rallyVisibleTicks, readChange, readClientMessage, saluteCooldownTicks, coopSetup, wireChange, wireEvents } from "./protocol";
 import { CoopRoom } from "./room";
 import { beckonDurationTicks, coopGesture, saluteDurationTicks } from "./salute";
 
@@ -69,6 +69,28 @@ it("seats third and fourth players in bots' places mid-round and hands an empty 
   expect(room.ack(1)).toBe(1);
   expect(room.game.players[1].command.x).toBe(-1);
   expect(room.game.players.slice(0, 4).every(p => p.team === "blue")).toBe(true);
+});
+
+it("tells an idle player from one who moves, looks, presses or calls", () => {
+  const room = testRoom();
+  room.markActive(0, 0);
+  room.markActive(1, 0);
+  let sequence = 0;
+  const send = (seat: 0 | 1, now: number, command = {}, extra = {}) =>
+    room.input(seat, { type: "input", sequence: ++sequence, command: { ...idle(), ...command }, ...extra }, now);
+  // Crouched in first person and aiming, the same view every time: still idle.
+  for (let now = 1000; now <= 50_000; now += 1000) send(0, now, { crouch: true, firstPerson: true, aim: true });
+  expect(room.idleMs(0, 50_000)).toBe(50_000);
+  send(0, 51_000, { yaw: 0.3 });
+  expect(room.idleMs(0, 52_000)).toBe(1000);
+  send(0, 60_000, { yaw: 0.3, fire: true });
+  send(0, 61_000, { yaw: 0.3, x: 1 });
+  expect(room.idleMs(0, 61_000)).toBe(0);
+  send(1, 30_000, {}, { salute: true });
+  expect(room.idleMs(1, 40_000)).toBe(10_000);
+  // No inputs at all (a paused or hidden tab) counts as idle too.
+  expect(room.idleMs(0, 151_000)).toBe(90_000);
+  expect(coopIdleKickMs).toBeGreaterThan(coopIdleWarnMs);
 });
 
 it("replicates destructible cover and its collision from the round's history", () => {

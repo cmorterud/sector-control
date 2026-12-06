@@ -154,6 +154,8 @@ try {
     "node_modules/wrangler/bin/wrangler.js", "dev", "--local", "--config", "worker/wrangler.jsonc",
     "--ip", "127.0.0.1", "--port", "8787", "--persist-to", join(profile, "worker"), "--var", `COOP_TEST_SECONDS:${roundSeconds}`,
     "--var", `COOP_TEST_RETURN_SECONDS:${returnSeconds}`,
+    // Players here wait on each other for long stretches; idle detection has unit tests.
+    "--var", `COOP_TEST_IDLE_SECONDS:${process.env.COOP_TEST_IDLE_SECONDS ?? 600}`,
   ]);
   // Fort Vaux also seats a third and fourth player in the running rematch.
   const dropIn = mapId === "fort-vaux";

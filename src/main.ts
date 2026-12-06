@@ -862,7 +862,7 @@ function joinCoop() {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for another player…`; },
-    state: ({ state: snapshot, local, events, connected, pings, history }, newRound) => {
+    state: ({ state: snapshot, local, events, connected, pings, history, idle }, newRound) => {
       coopRoomSetup = snapshot.setup;
       coopRoomTeamSize = snapshot.teamSize;
       if (netProfileAuto && newRound && snapshot.phase === "playing" && !netProfile?.recording) startNetProfile();
@@ -877,7 +877,9 @@ function joinCoop() {
       coopConnected = connected;
       coopSalutes = snapshot.salutes;
       const away = mates(client.seat!, coopHumans, connected, coopPings).find(m => !m.connected);
-      coopHud?.status(snapshot.phase === "playing" && away ? `${away.name} disconnected · Waiting for them to rejoin` : "");
+      coopHud?.status(snapshot.phase !== "playing" ? ""
+        : idle !== undefined ? `You seem to be away · A bot takes over your soldier in ${idle} s unless you move`
+        : away ? `${away.name} disconnected · Waiting for them to rejoin` : "");
       if (newRound) {
         game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: [...coopHumans],
           teamSize: snapshot.teamSize, tanks: snapshot.setup.tanks, rain: snapshot.setup.rain, humanTeam: snapshot.setup.side });
@@ -948,7 +950,8 @@ function joinCoop() {
       clear();
       document.exitPointerLock();
       audio?.pause();
-      menu("Co-op room closed", "Reload the invite link to join a new round.", "Return to briefing", () => location.reload());
+      menu(message.startsWith("You were idle") ? "Moved out for being idle" : "Co-op room closed",
+        "Reload the invite link to join a new round.", "Return to briefing", () => location.reload());
       el("menu").querySelector("p")!.textContent = message;
     },
   }, map, coopSetup(map.id as CoopMapId, tanksOn, rainOn, playerSide()));

@@ -4,7 +4,7 @@ import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
 import { loadCoopMap } from "../src/coop/maps";
 import type { MapDefinition } from "../src/map";
-import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopStartPlayers, coopTickRate, readClientMessage, reconnectMs, roomPattern, wireChange, wireEvents, wireSnapshot, allCopies,
+import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopIdleKickMs, coopIdleWarnMs, coopSeats, coopStartPlayers, coopTickRate, readClientMessage, reconnectMs, roomPattern, wireChange, wireEvents, wireSnapshot, allCopies,
   type CoopMapId, type CoopSetup, type Join, type Pings, type Presence, type Rematch, type RoomMessage, type RoomStats, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 import { leaderboardRequest, type BoardEnv } from "./leaderboard";
@@ -20,6 +20,9 @@ interface Env extends BoardEnv, WarOfficeEnv {
   COOP_TEST_SECONDS?: string;
   // Local test rooms only: how long a dropped seat is held (default 30 s).
   COOP_TEST_RETURN_SECONDS?: string;
+  // Local test rooms only: seconds of doing nothing before a bot takes over
+  // (default 90; the warning comes at two thirds of it).
+  COOP_TEST_IDLE_SECONDS?: string;
 }
 type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string; setup: CoopSetup };
 type Pending = { joinBy: number; lobbyUntil: number };
@@ -261,6 +264,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     session.ping = undefined;
     const { seat, token } = session.claim;
     room.clearInput(seat);
+    room.markActive(seat, now);
     socket.serializeAttachment(session.claim);
     if (previous?.readyState === WebSocket.OPEN) this.reject(previous, "You rejoined this seat in another connection.");
     this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
@@ -289,6 +293,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     sessions[seat] = session;
     this.nextKits[seat] = null;
     room.join(seat, message.kit);
+    room.markActive(seat, now);
     this.totals.joins++;
     this.send(socket, { type: "waiting", seat, token: claim.token, ack: room.ack(seat) });
     if (room.game.phase === "ended") {
@@ -356,6 +361,25 @@ export class FortVauxRoom extends DurableObject<Env> {
   private releaseExpired(now: number) {
     for (const player of this.players())
       if (player.returnBy !== undefined && now >= player.returnBy) this.release(player.claim.seat);
+  }
+
+  private idleLimits() {
+    const seconds = Number(this.env.COOP_TEST_IDLE_SECONDS);
+    if (this.env.COOP_ORIGIN || !Number.isInteger(seconds) || seconds < 6 || seconds > 900)
+      return { warn: coopIdleWarnMs, kick: coopIdleKickMs };
+    return { warn: seconds * 2000 / 3, kick: seconds * 1000 };
+  }
+
+  // Idle detection: a connected player who has done nothing for the limit
+  // gives their soldier back to its bot, as if they had left. (A dropped
+  // connection has its own 30 seconds to come back.)
+  private releaseIdle(room: CoopRoom, now: number) {
+    if (room.game.phase !== "playing") return;
+    const { kick } = this.idleLimits();
+    for (const player of this.players())
+      if (player.socket?.readyState === WebSocket.OPEN && room.idleMs(player.claim.seat, now) >= kick)
+        this.release(player.claim.seat,
+          `You were idle for ${Math.round(kick / 1000)} seconds, so a bot took over your soldier. Open the invite again to rejoin.`);
   }
 
   private publishRematch() {
@@ -449,6 +473,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     const shortLocalRound = !this.env.COOP_ORIGIN && Number.isInteger(seconds) && seconds >= 10 && seconds <= 480;
     this.room = new CoopRoom(kits, shortLocalRound ? seconds : undefined, setup, this.maps[setup.map]);
     this.startedAt = Date.now();
+    for (const player of this.players()) this.room.markActive(player.claim.seat, this.startedAt);
     this.stats = new RoomStatsWindow(this.startedAt);
     this.publish(this.room);
     this.timer = setInterval(() => {
@@ -456,6 +481,7 @@ export class FortVauxRoom extends DurableObject<Env> {
         const room = this.room!;
         const now = Date.now();
         this.releaseExpired(now);
+        if (this.room === room) this.releaseIdle(room, now);
         if (this.room !== room) return;
         const due = Math.floor((now - this.startedAt) * coopTickRate / 1000) - room.game.tick;
         const steps = Math.max(0, Math.min(4, due));
@@ -521,7 +547,10 @@ export class FortVauxRoom extends DurableObject<Env> {
           session.slack = history.length;
           historyBytes += history.length;
         }
-        const extra = (session.profileUntil ?? 0) > now ? stats : "";
+        let extra = (session.profileUntil ?? 0) > now ? stats : "";
+        // Only an idle player hears how long they have left.
+        const idle = room.game.phase === "playing" ? room.idleMs(seat, now) : 0, limits = this.idleLimits();
+        if (idle >= limits.warn) extra += ',"idle":' + Math.max(0, Math.ceil((limits.kick - idle) / 1000));
         socket.send(body + history + extra + ',"local":' + JSON.stringify(room.localSnapshot(seat)) + ',"ack":' + room.ack(seat) + '}');
       }
     }

@@ -32,10 +32,22 @@ export function foldInputs(older: Input, newer: Input): Input {
   if (older.rally) input.rally = true;
   return input;
 }
+// Held stances and views (crouch, prone, first person, aim) don't count: a
+// player can hold those and walk away. Movement, looking round, any press,
+// a call or a kit change does.
+const activePresses = ["sprint", "fire", "reload", "mantle", "grenade", "smoke", "melee", "interact",
+  "deployGun", "packGun", "redeploy", "whistle"] as const;
+export function activeInput({ command: c, salute, rally }: Input, view: { yaw: number; pitch: number }) {
+  return c.x !== 0 || c.z !== 0 || salute || rally || activePresses.some(key => c[key]) ||
+    !!(c.equip || c.loadout || c.artillery || c.flare || c.gasStrike || c.drive?.throttle || c.drive?.turn) ||
+    Math.abs(c.yaw - view.yaw) > 0.002 || Math.abs(c.pitch - view.pitch) > 0.002;
+}
 const inputState = () => ({
   pending: [] as Input[], received: 0, applied: 0, lastReceivedAt: -Infinity, last: idle(),
   // Ticks the player's screen trails the server, from their latest input.
   lag: 0,
+  // When the player last did anything (src/coop/protocol.ts coopIdleWarnMs).
+  activeAt: -Infinity, view: { yaw: 0, pitch: 0 },
   // Since the room opened, for src/coop/room-stats.ts.
   arrived: 0, folded: 0, backlogMax: 0,
 });
@@ -105,9 +117,17 @@ export class CoopRoom {
 
   seated(seat: Seat) { return this.game.humanPlayerIds.includes(seat); }
 
+  /** Starts a seat's idle clock afresh: a round, a join or a return. */
+  markActive(seat: Seat, now: number) { this.inputs[seat].activeAt = now; }
+
+  /** How long the player in a seat has done nothing, in ms. */
+  idleMs(seat: Seat, now: number) { return Math.max(0, now - this.inputs[seat].activeAt); }
+
   input(seat: Seat, input: Input, now: number) {
     const state = this.inputs[seat];
     if (input.sequence <= state.received) return;
+    if (activeInput(input, state.view)) state.activeAt = now;
+    state.view = { yaw: input.command.yaw, pitch: input.command.pitch };
     state.received = input.sequence;
     state.lastReceivedAt = now;
     state.arrived++;

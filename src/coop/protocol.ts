@@ -22,6 +22,11 @@ export const rallyVisibleTicks = 8 * coopTickRate;
 export const coopSeats = [0, 1, 2, 3] as const;
 export type Seat = typeof coopSeats[number];
 export const coopStartPlayers = 2;
+// Idle detection: a connected player whose inputs change nothing (no move,
+// look, press or kit change) is warned after a minute, and after 90 seconds
+// a bot takes their soldier and the seat is freed for someone else.
+export const coopIdleWarnMs = 60_000;
+export const coopIdleKickMs = 90_000;
 export const isSeat = (value: unknown): value is Seat => coopSeats.includes(value as Seat);
 export const roomPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -218,6 +223,8 @@ export type RoomMessage =
       // After a (re)join: every soldier's card and every weapon lying still.
       copies?: Copies;
       connected: Presence; pings: Pings;
+      // To an idle player only: whole seconds until a bot takes their soldier.
+      idle?: number;
       // After a (re)join: every destruction change of the round so far, in order.
       history?: DestructionChange[];
       // Once a second, to a player recording a profile: how the room kept up.
