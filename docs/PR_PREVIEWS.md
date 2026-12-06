@@ -49,3 +49,9 @@ After enabling protection, verify it with a deliberately failing draft PR: both 
 ## Deploy now
 
 To publish main right away, skipping the map renders, open **Actions → Build, test, render and publish → Run workflow** on `main` and tick both **Deploy now** and **I understand this deploys straight to production without the map render checks**. The build and all test shards still run, and nothing publishes if they fail. If the confirmation box isn't ticked, the run fails in its first step. Once it passes, the usual publisher (`pages.yml`) deploys that commit to production and runs the deployed browser check, and `coop-worker.yml` deploys the co-op Worker from the same commit. It goes through the same publication queue, so a newer main commit still takes precedence. Running the workflow needs write access to the repository.
+
+## Telling runs apart, and releases
+
+Each **Deploy production site and PR previews** run is named for what it is: `🚀 Production · <commit title>`, `PR preview #<n> · <PR title>`, `PR CI finished, nothing to deploy · …`, `Republish CI run <id>` or `Sweep closed PR previews`. A production run can still find that main has moved on, and then it deploys nothing; the first lines of its summary say what it deployed, or why it didn't.
+
+Every production deploy that passes the deployed browser check gets a GitHub release, `vYYYY.MM.DD.N`, tagged on the deployed commit. Its notes list the PRs merged since the previous release. The game's corner label shows that commit's short SHA. Releases created this way don't trigger the README media workflow, because events from the workflow token start no workflows.

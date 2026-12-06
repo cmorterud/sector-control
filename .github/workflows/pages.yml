@@ -1,4 +1,13 @@
 name: Deploy production site and PR previews
+# Each run says what it is in the Actions list. "Production" runs may still
+# find a newer main and skip; the run summary says whether it deployed, and a
+# deployed production build gets a vYYYY.MM.DD.N release (job "release").
+run-name: >-
+  ${{ github.event_name == 'schedule' && 'Sweep closed PR previews' ||
+      github.event_name == 'workflow_dispatch' && (inputs.run_id && format('Republish CI run {0}', inputs.run_id) || 'Sweep closed PR previews') ||
+      github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.name == 'Build PR preview' && format('PR preview #{0} · {1}', github.event.workflow_run.pull_requests[0].number, github.event.workflow_run.display_title) ||
+      github.event.workflow_run.event == 'pull_request' && format('PR CI finished, nothing to deploy · {0}', github.event.workflow_run.display_title) ||
+      format('🚀 Production · {0}', github.event.workflow_run.display_title) }}
 
 on:
   # Production comes from a passing "Build, test, render and publish" run on
@@ -76,6 +85,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node tools/pages-preview.mjs resolve
+      - name: Say what this run deploys
+        env:
+          PUBLISH: ${{ steps.context.outputs.publish }}
+          PR: ${{ steps.context.outputs.pr }}
+          HEAD: ${{ steps.context.outputs.head }}
+          REASON: ${{ steps.context.outputs.reason }}
+          URL: ${{ steps.context.outputs.url }}
+        run: |
+          if [ "$PUBLISH" = true ] && [ -z "$PR" ]; then
+            echo "## 🚀 Deploying \`${HEAD:0:7}\` to production: $URL" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$PUBLISH" = true ]; then
+            echo "## Deploying the preview of PR #$PR (\`${HEAD:0:7}\`): $URL" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Nothing deployed: ${REASON:-no build to publish}" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Download static files from the validated CI run
         if: steps.context.outputs.publish == 'true' && steps.context.outputs.run != ''
         uses: actions/download-artifact@v8
@@ -328,3 +352,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BATCH: ${{ needs.publish.outputs.batch }}
         run: node tools/pages-preview.mjs report-batch
+
+  # Stamps each production build that passed its deployed browser check with
+  # a release: tag vYYYY.MM.DD.N on the deployed commit, notes generated from
+  # the PRs merged since the previous release. The game's corner label shows
+  # the same commit. A commit already released (republished) is skipped.
+  release:
+    needs: [publish, verify]
+    if: >-
+      ${{ !cancelled() && needs.verify.result == 'success' && needs.publish.outputs.pr == '' &&
+          needs.publish.outputs.cleanup != 'true' && needs.publish.outputs.head != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency:
+      group: production-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Tag and release the deployed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ needs.publish.outputs.head }}
+          URL: ${{ needs.publish.outputs.url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[].target_commitish' | grep -qx "$HEAD"; then
+            echo "\`${HEAD:0:7}\` already has a release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          day="v$(date -u +%Y.%m.%d)"
+          n=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$day.?per_page=100" --jq length)
+          tag="$day.$((n + 1))"
+          gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$HEAD" -f name="$tag" \
+            -F generate_release_notes=true \
+            -f body="Deployed to $URL from \`${HEAD:0:7}\` (the version in the game's corner). [Deployment run]($RUN_URL)." \
+            --jq .html_url > release-url
+          echo "## Released [$tag]($(cat release-url))" >> "$GITHUB_STEP_SUMMARY"
