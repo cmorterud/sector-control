@@ -923,6 +923,8 @@ a.armory-link:hover { background: #3f5856; }
 .tactical-grid {
   position: relative;
   display: grid;
+  /* The landing circle and reach ring stop at the map's edge. */
+  overflow: hidden;
   background: #665d3c;
 }
 .tactical-grid button {
@@ -1393,3 +1395,67 @@ b.behind, span.behind { color: #e0907e; }
 .war-after {margin:0 0 12px; padding-bottom:10px; border-bottom:1px dashed #c8ba8a55;}
 .war-after p {margin:5px 0 8px !important; font-size:13px !important;}
 @media (max-width: 900px) { .service-record {grid-template-columns:1fr;} .service-record > .the-war {grid-column:1; grid-row:auto;} .war-strip {grid-template-columns:repeat(3,1fr);} }
+
+/* Artillery prompts (src/artillery-prompt.ts): a banner when the battery has
+   reloaded, and one that follows your own strike until the shells land. */
+#artillery-banner {
+  position: absolute;
+  left: 50%;
+  top: 29%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 22px 9px;
+  border: 1px solid #f3d16a;
+  border-left-width: 4px;
+  border-right-width: 4px;
+  background: #1b2412d9;
+  color: #fff1b7;
+  text-align: center;
+  letter-spacing: 0.12em;
+  text-shadow: 0 2px 4px #000;
+  pointer-events: none;
+  white-space: nowrap;
+  animation: artillery-banner-in 0.35s ease-out;
+}
+#artillery-banner[hidden] { display: none; }
+#artillery-banner strong { font-size: 17px; }
+#artillery-banner small { font-size: 11px; letter-spacing: 0.08em; color: #e9dfb8; }
+#artillery-banner.banner-ready { animation: artillery-banner-in 0.35s ease-out, artillery-banner-pulse 1.1s ease-in-out 0.35s 3; }
+#artillery-banner.banner-ally { border-color: #9fc9cf; color: #dff1f2; background: #15222bd9; }
+@keyframes artillery-banner-in { from { opacity: 0; transform: translate(-50%, -10px) scale(1.06); } }
+@keyframes artillery-banner-pulse { 50% { box-shadow: 0 0 18px 2px #f3d16a88; } }
+#ammo small.artillery-ready { color: #f3d16a; font-weight: 700; }
+/* Targeting on the tactical map: where the shells fall, how far you can call them. */
+.map-impact, .map-reach {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.map-impact {
+  border: 2px solid #f3d16a;
+  background: radial-gradient(circle, #f3d16a55 0 12%, #f3d16a26 13% 100%);
+  box-shadow: 0 0 0 1px #0008;
+  animation: map-impact-pulse 1.2s ease-in-out infinite;
+}
+.map-impact.blocked { border-color: #db875d; background: #db875d22; animation: none; }
+@keyframes map-impact-pulse { 50% { border-color: #fff1b7; } }
+.map-reach { border: 1px dashed #e9e4d1a0; }
+.map-reach[hidden] { display: none; }
+#tactical-map p.can-fire { color: #f3d16a; font-weight: 700; }
+#tactical-map p.map-keys { margin: -6px 0 12px; color: #d8d3bd; letter-spacing: 0.06em; white-space: pre-wrap; }
+#tactical-map .map-keys kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid #e9e4d1a0;
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  font: inherit;
+  font-weight: 700;
+  color: #fff1b7;
+  background: #ffffff14;
+}

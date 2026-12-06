@@ -5,10 +5,10 @@ import { keyLabel, type ControlAction, type ControlSettings } from "./controls";
 // cloud) come first and are marked `context`, so they can be drawn bold.
 export interface ControlHint { text: string; context?: boolean }
 export type HintSituation =
-  | { kind: "foot"; scoped?: boolean; antiTank?: boolean; flame?: boolean; emplacement?: "carry" | "placed" | "preview"; mortar?: boolean; gas?: boolean; pickup?: string }
+  | { kind: "foot"; scoped?: boolean; antiTank?: boolean; flame?: boolean; emplacement?: "carry" | "placed" | "preview"; mortar?: boolean; gas?: boolean; pickup?: string; artillery?: boolean }
+  | { kind: "tank"; artillery?: boolean }
   | { kind: "gun" }
-  | { kind: "mortar" }
-  | { kind: "tank" };
+  | { kind: "mortar" };
 
 export function controlHints(settings: Pick<ControlSettings, "bindings">, s: HintSituation = { kind: "foot" }): ControlHint[] {
   const key = (action: ControlAction) => keyLabel(settings.bindings[action]);
@@ -17,7 +17,7 @@ export function controlHints(settings: Pick<ControlSettings, "bindings">, s: Hin
   const plain = (text: string): ControlHint => ({ text });
   if (s.kind === "tank") return [
     special(`${move} DRIVE`), special("LMB MACHINE GUNS"), special("RMB MAIN GUN"), special(`${key("interact")} CLIMB OUT`),
-    plain(`${key("tactical")} TACTICAL MAP`),
+    s.artillery ? special(`${key("tactical")} CALL ARTILLERY`) : plain(`${key("tactical")} TACTICAL MAP`),
   ];
   if (s.kind === "mortar") return [
     special("MOUSE TRAVERSE"), special(`${key("forward")}/${key("backward")} RANGE`), special("LMB DROP BOMB"), special(`${key("interact")} STAND UP`),
@@ -28,6 +28,8 @@ export function controlHints(settings: Pick<ControlSettings, "bindings">, s: Hin
   const context: ControlHint[] = [];
   if (s.pickup) context.push(special(`${key("interact")} TAKE ${s.pickup.toUpperCase()}`));
   if (s.gas) context.push(special(`${key("mask")} GAS MASK`));
+  // The battery has reloaded: the map key leads the bar until it is used.
+  if (s.artillery) context.push(special(`${key("tactical")} CALL ARTILLERY`));
   const kit = s.mortar ? "MORTAR" : "GUN";
   if (s.emplacement === "preview") context.push(special(`LMB SET UP ${kit}`), special(`${key("emplace")} CANCEL`));
   else if (s.emplacement === "carry") context.push(special(`${key("emplace")} SET UP ${s.mortar ? "MORTAR" : "MACHINE GUN"}`));
@@ -41,6 +43,6 @@ export function controlHints(settings: Pick<ControlSettings, "bindings">, s: Hin
     plain(`${key("reload")} RELOAD`), plain(`${key("melee")} MELEE`), plain(`${key("sprint")} + ${key("melee")} BAYONET CHARGE`), plain(`${key("whistle")} WHISTLE`),
     plain(`${key("grenade")} GRENADE`), plain(`${key("smoke")} SMOKE`),
     plain(`${key("crouch")} CROUCH`), plain(`${key("mantle")} HOP / MANTLE`), plain(`${key("view")} CHANGE VIEW`),
-    plain(`${key("primary")} / ${key("sidearm")} WEAPONS`), plain(`${key("interact")} INTERACT`), plain(`${key("tactical")} TACTICAL MAP`),
+    plain(`${key("primary")} / ${key("sidearm")} WEAPONS`), plain(`${key("interact")} INTERACT`), ...(s.artillery ? [] : [plain(`${key("tactical")} TACTICAL MAP`)]),
   ];
 }
