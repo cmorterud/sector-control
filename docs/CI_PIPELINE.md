@@ -1,0 +1,35 @@
+# CI pipeline
+
+Everything runs in one workflow, **Build, test, render and publish** (`.github/workflows/ci.yml`). Each run shows the whole path as one graph.
+
+| Job | Pull requests | Main and manual runs |
+|---|---|---|
+| `prior` | skipped | Skips a run a newer main push supersedes. Reuses a PR's passed tests when the merged tree is identical. |
+| `build` | yes (no co-op server, no play counts; plays a local co-op round) | yes (production settings) |
+| `tests` (3 shards) | yes | yes, unless reused |
+| `render` (every map, `render-maps.yml`) | only with the `render-maps` label | yes, unless **Deploy now** |
+| `pr-ready` (the required check) | build and tests (and renders with the label) | everything above |
+| `publish` | — | Stages the build into `pages-content` and deploys GitHub Pages. |
+| `live-check` | — | Hashes every published asset and plays Industrial on the live site. |
+| `coop-worker` | — | Deploys the co-op Worker from the same commit, only once the site is live. Skips until the Cloudflare secrets exist. |
+| `release` | — | Tags and releases `vYYYY.MM.DD.N` on the deployed commit, with notes from the PRs merged since the last one. |
+
+PRs deploy nothing: there are no PR previews. Play a PR locally (`npm run dev`) or trust its CI. Adding the `render-maps` label starts a run with the renders, and so does any push while the label is on. Any other label also starts a fresh run.
+
+Runs are named for what they are: `PR #<n> · <title>`, `🚀 Production · <sha>`, `🚀 Deploy now · main` or `Manual run · <branch>`. A production run publishes whenever its commit is newer than what's live, even if main has moved on since, so a burst of merges still ships. It deploys nothing only when the live site already has this commit or a newer one, and its summary says so.
+
+## Deploy now
+
+To publish main right away, open **Actions → Build, test, render and publish → Run workflow** on `main`. Tick **Deploy now** and **I understand this deploys straight to production without the map render checks**. The renders are skipped and the tests still run. Also tick **With Deploy now, also skip the game tests** to build and deploy only. Without the confirmation box ticked, the run fails at once. Running a workflow needs write access to the repository.
+
+## Main reuse of a PR's tests
+
+When `pr-ready` passes on a PR, it uploads a `tested-tree-<tree SHA>` artifact. A squash merge of a PR last tested on top of the current main has exactly that tree, so main skips its test shards. The renders always run on main before anything publishes.
+
+## Setup and safety
+
+- Pages uses **GitHub Actions** as its source. The site is at `PAGES_SITE_URL` in `ci.yml` (`https://codymorterud.com/sector-control/`).
+- Protect `main` with a ruleset that requires a PR and the `pr-ready` check.
+- Deployment jobs run only for `main` in this repository and never for `pull_request`. Don't add `pull_request_target` triggers.
+- Re-running only a failed `publish`, `live-check`, `coop-worker` or `release` job retries it with the same build.
+- Don't edit `pages-content` by hand. Each publication rewrites it.
