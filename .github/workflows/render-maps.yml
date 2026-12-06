@@ -2,7 +2,7 @@ name: Render maps
 
 # The map render checks: headless Chrome plays each map from the
 # production-build artifact the caller uploaded in the same run. ci.yml calls
-# it on main; render-pr.yml calls it on a PR labelled `render-maps`.
+# it on main and on a PR labelled `render-maps`.
 on:
   workflow_call:
     inputs:

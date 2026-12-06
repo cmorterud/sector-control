@@ -46,12 +46,12 @@ export class CoopRoom {
 
   // map: the battlefield setup.map names (src/coop/maps.ts loads it).
   constructor(kits: readonly [Loadout, Loadout], seconds = 480,
-    setup: CoopSetup = { map: "fort-vaux", tanks: false, rain: false }, map: MapDefinition = fortVauxMap) {
+    setup: CoopSetup = { map: "fort-vaux", tanks: false, rain: false, side: "blue" }, map: MapDefinition = fortVauxMap) {
     if (map.id !== setup.map) throw Error(`Room set up for ${setup.map} was given ${map.id}`);
     this.setup = setup;
     this.game = new Game(new TestCollision(map), true, seconds * coopTickRate, 12345,
       { difficulty: "regular" }, { map, humanPlayerIds: coopSeats, teamSize: coopTeamSize(map),
-        tanks: setup.tanks, rain: setup.rain });
+        tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side });
     for (const seat of coopSeats) this.game.selectLoadout(this.game.players[seat], kits[seat]);
   }
 

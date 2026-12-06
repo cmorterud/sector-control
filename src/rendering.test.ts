@@ -845,3 +845,12 @@ it("redraws the near shadow cascade every frame and never all three in one frame
   expect(frames.filter((due) => due.includes(1))).toHaveLength(8);
   expect(frames.filter((due) => due.includes(2))).toHaveLength(4);
 });
+
+// Switching a soldier's weapon off and on (downed, dead, on a mounted gun)
+// took it out of and back into the soldiers' batch, and every change rebuilt
+// the whole batch: 100+ ms frames at 64 a side. It is hidden by scale.
+it("never hides a soldier's weapon with enabled", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("./rendering.ts", import.meta.url), "utf8");
+  expect(source.match(/\brifle\.enabled\s*=[^=]/g) ?? []).toEqual([]);
+});

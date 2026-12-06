@@ -363,10 +363,12 @@ let campaignChapter = careerCounts ? campaignChapterFor(params, map.id, career.c
 const careerRank = () => careerCounts ? rankFor(career.merit) : undefined;
 // The side the player fights for, picked on the briefing and remembered per
 // battlefield. Blue (the map's first army) is the default; The War's chapters,
-// co-op, training and demos keep it.
+// training and demos keep it. In co-op the room's first player picks it for
+// both seats, and the invite link (?side=) brings the teammate to it.
 const sideStorageKey = "sector-control-side";
-const sideChoosable = () => !training && !coopMode && !demo && campaignChapter === undefined;
+const sideChoosable = () => !training && (coopMode || !demo) && campaignChapter === undefined;
 let chosenSide: "blue" | "red" = (() => {
+  if (coopMode && params.has("side")) return params.get("side") === "red" ? "red" : "blue";
   try { return (JSON.parse(localStorage.getItem(sideStorageKey) ?? "{}") as Record<string, string>)[map.id] === "red" ? "red" : "blue"; } catch { return "blue"; }
 })();
 const playerSide = (): "blue" | "red" => sideChoosable() ? chosenSide : "blue";
@@ -386,7 +388,8 @@ function sideChoiceHTML() {
     const role = map.offensive ? (map.offensive.attacker === team ? "Attacking" : "Defending") : "";
     return `<label class="side-tile${team === chosenSide ? " selected" : ""}" data-side="${team}"><input type="radio" name="side" value="${team}"${team === chosenSide ? " checked" : ""}><i class="side-swatch" style="background:${army.shirt}" aria-hidden="true"></i><span class="side-name">${army.name}</span><span class="side-role">${[role, team === "blue" ? "Default" : ""].filter(Boolean).join(" · ")}</span></label>`;
   };
-  return `<section class="side-choice" aria-labelledby="side-title"><h2 class="step-head" id="side-title"><span class="step" aria-hidden="true"></span> Choose your side</h2><div class="side-list" role="radiogroup" aria-label="Side">${tile("blue")}${tile("red")}</div></section>`;
+  const note = coopMode ? `<p class="side-note">The room's first player picks the side; the invite link brings your teammate to it.</p>` : "";
+  return `<section class="side-choice" aria-labelledby="side-title"><h2 class="step-head" id="side-title"><span class="step" aria-hidden="true"></span> Choose your side</h2>${note}<div class="side-list" role="radiogroup" aria-label="Side">${tile("blue")}${tile("red")}</div></section>`;
 }
 let woundedThisMatch = false;
 Object.assign(viewInsignia, careerCounts ? insigniaFor(career) : { woundStripes: 0, serviceChevrons: 0 });
@@ -715,15 +718,22 @@ function presentMatch(operationStart: number | undefined, walkingKeys: readonly 
   sound(500, 0.3);
 }
 function bindCoopInvite(room: string) {
-  const invite = new URL(location.origin);
-  invite.pathname = location.pathname;
-  invite.searchParams.set("coop", room);
-  invite.searchParams.set("map", map.id);
+  // The side is read when the link is copied: it may change on the briefing.
+  const link = () => {
+    const invite = new URL(location.origin);
+    invite.pathname = location.pathname;
+    invite.searchParams.set("coop", room);
+    invite.searchParams.set("map", map.id);
+    invite.searchParams.set("side", playerSide());
+    return invite;
+  };
   const copy = el("coop-copy-invite") as HTMLButtonElement;
   const field = el("coop-invite-url") as HTMLInputElement;
   const status = el("coop-invite-status");
-  field.value = invite.href;
+  field.value = link().href;
   copy.onclick = async () => {
+    const invite = link();
+    field.value = invite.href;
     try {
       await navigator.clipboard.writeText(invite.href);
       field.hidden = true;
@@ -777,7 +787,7 @@ function joinCoop() {
         ? "Teammate disconnected · Waiting for them to rejoin" : "");
       if (newRound) {
         game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: coopSeats,
-          teamSize: snapshot.teamSize, tanks: snapshot.setup.tanks, rain: snapshot.setup.rain });
+          teamSize: snapshot.teamSize, tanks: snapshot.setup.tanks, rain: snapshot.setup.rain, humanTeam: snapshot.setup.side });
         game.localPlayerId = client.seat!;
         applyCoopSnapshot(game, snapshot, local);
         presentMatch(battlePerformance.begin(), []);
@@ -811,13 +821,14 @@ function joinCoop() {
       } else if (started) coopHud?.status("Connection lost · Rejoining your seat…");
       else status.textContent = "Rejoining your seat…";
     },
-    error: (message, roomMap) => {
+    error: (message, room) => {
       coopClient = undefined;
-      // The room fights elsewhere: open that battlefield's briefing in the same room.
-      if (roomMap && roomMap !== map.id && coopMapFor(roomMap) && !started) {
+      // The room fights elsewhere or for the other side: open that briefing in the same room.
+      if (room && (room.map !== map.id || room.side !== playerSide()) && coopMapFor(room.map) && !started) {
         status.textContent = message;
         const next = new URLSearchParams(params);
-        next.set("map", roomMap);
+        next.set("map", room.map);
+        next.set("side", room.side);
         location.replace(`?${next}${location.hash}`);
         return;
       }
@@ -846,7 +857,7 @@ function joinCoop() {
       menu("Co-op room closed", "Reload the invite link to join a new round.", "Return to briefing", () => location.reload());
       el("menu").querySelector("p")!.textContent = message;
     },
-  }, map, coopSetup(map.id as CoopMapId, tanksOn, rainOn));
+  }, map, coopSetup(map.id as CoopMapId, tanksOn, rainOn, playerSide()));
   coopClient = client;
 }
 function showCoopDebrief() {
@@ -2346,8 +2357,8 @@ try {
   if (coopReview) Object.assign(window, {
     sectorCoopReview: () => !started ? null : {
       seat: game.localPlayerId, round: coopClient?.round, tick: game.tick, phase: game.phase,
-      players: game.players.map(({ id, x, z, yaw, hp, ammo, loadout, reloadAt }) =>
-        ({ id, x, z, yaw, hp, ammo, loadout, reloadAt })),
+      players: game.players.map(({ id, team, faction, x, z, yaw, hp, ammo, loadout, reloadAt }) =>
+        ({ id, team, faction, x, z, yaw, hp, ammo, loadout, reloadAt })),
       scores: game.scores, cover: game.map.destruction!.revision, map: game.map.id,
       craters: game.map.destruction!.craters.length, cuts: Object.keys(game.map.destruction!.cuts).length,
       tanks: game.tanks.list.length, offensive: game.offensive?.phase, frames: reviewFrames, paused,
@@ -2358,7 +2369,7 @@ try {
   });
   menu(
     coopMode ? `${map.name} · co-op` : map.id !== "industrial" ? map.name : "Sector Control",
-    (coopMode ? `Two players fight side by side for ${factions[factionFor(map, "blue")].name}, in one room from two desktop browsers. See Controls for “Hold the line!” and “On me.” ` : "") + (training
+    (coopMode ? `Two players fight side by side, in one room from two desktop browsers. See Controls for “Hold the line!” and “On me.” ` : "") + (training
       ? "Meet the training sergeant and follow the gold markers through ten field exercises. Walk the camp road between stations. Choose Free practice in the Training menu to explore the camp with your own kit."
       : ctfMode
       ? `Capture the flag across the trench lines. Raid any of the enemy's three flags, carry it back to your support trench and defend your own. ${teamSize} soldiers per team · first to ${ctfRules.captureLimit} captures or eight minutes.${map.night ? " After dark you see about fifteen meters." : ""}`
