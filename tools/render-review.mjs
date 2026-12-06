@@ -32,7 +32,7 @@ const ground=modes.includes('ground'),overview=modes.includes('overview');
 const scenarioTicks = gallipoliSmoke ? 30 : 900;
 const armoryStats=process.env.REVIEW_ARMORY_STATS;
 const sitePath=process.env.PAGES_BASE_PATH??'/';
-if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base path');
+if(!/^\/([a-zA-Z0-9_-]+\/)*$/.test(sitePath))throw Error('Invalid deployment base path');
 await mkdir(out,{recursive:true});
 const profile=await mkdtemp(join(tmpdir(),'sector-control-render-'));
 const chrome=process.env.CHROME_PATH??'/usr/bin/google-chrome';

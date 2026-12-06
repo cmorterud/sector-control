@@ -1,5 +1,5 @@
 // Renders the README's GIFs and screenshots from a production build.
-//   npm run build -- --base /sector-control/
+//   npm run build -- --base /
 //   node tools/readme-media.mjs                      every set piece into docs/media
 //   node tools/readme-media.mjs collapse tank        only these
 //   node tools/readme-media.mjs --preview collapse   half size, every third frame, into playtest-artifacts/readme-media
@@ -34,8 +34,8 @@ const chosen=names.length?setPieces.filter(p=>names.includes(p.name)):setPieces.
 const social=chosen.every(p=>p.social);
 const dist=resolve(option('--dist')??'dist'),out=resolve(option('--out')??(preview?'playtest-artifacts/readme-media':social?'docs/media/social':'docs/media'));
 const clips=preview?undefined:resolve(option('--clips')??'public/clips');
-const sitePath=process.env.PAGES_BASE_PATH??'/sector-control/';
-if(!/^\/[a-zA-Z0-9_/-]+\/$/.test(sitePath))throw Error('Invalid deployment base path');
+const sitePath=process.env.PAGES_BASE_PATH??'/';
+if(!/^\/([a-zA-Z0-9_-]+\/)*$/.test(sitePath))throw Error('Invalid deployment base path');
 const chromePath=process.env.CHROME_PATH??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.jpg':'image/jpeg','.png':'image/png','.glb':'model/gltf-binary','.wav':'audio/wav','.json':'application/json','.webmanifest':'application/manifest+json'};
 execFileSync('ffmpeg',['-version'],{stdio:'ignore'});
