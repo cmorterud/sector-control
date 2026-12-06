@@ -11,8 +11,16 @@
 //                    check plays in its sibling CI room, <room>-ci, so it
 //                    never joins a round real players are in.
 //   COOP_MAP         battlefield to join (default fort-vaux)
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+//
+// Profile mode (.github/workflows/coop-profile.yml): COOP_PROFILE_SECONDS set
+// plays that long in a third room, <room>-profile, with &netprofile on both
+// players, then saves both match profiles (src/coop/net-profile.ts) and
+// summarises them with tools/net-profile.mjs. COOP_URL (the Worker) adds the
+// room's own /stats. The runners draw with SwiftShader, so frame rate there
+// says nothing about players' machines; the snapshot timing, round trip and
+// the room's tick rate are the Cloudflare side and are real.
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,9 +28,11 @@ import { CDP } from "./cdp.mjs";
 
 const base = process.env.REVIEW_BASE_URL;
 const testRoom = process.env.COOP_TEST_ROOM ?? "";
-const room = `${testRoom}-ci`;
+const profileSeconds = Number(process.env.COOP_PROFILE_SECONDS ?? 0);
+const profiling = profileSeconds > 0;
+const room = `${testRoom}-${profiling ? "profile" : "ci"}`;
 const mapId = process.env.COOP_MAP ?? "fort-vaux";
-const out = process.argv[2] ?? "playtest-artifacts/coop-live";
+const out = process.argv[2] ?? (profiling ? "playtest-artifacts/coop-profile" : "playtest-artifacts/coop-live");
 if (!base) throw Error("Set REVIEW_BASE_URL to the published site.");
 if (testRoom.length < 24) throw Error("Set COOP_TEST_ROOM to the Worker's test room.");
 const hide = text => String(text).split(testRoom).join("<room>");
@@ -30,7 +40,7 @@ const hide = text => String(text).split(testRoom).join("<room>");
 const profile = await mkdtemp(join(tmpdir(), "sector-control-coop-live-"));
 await mkdir(out, { recursive: true });
 const url = new URL(base);
-url.search = new URLSearchParams({ coop: room, map: mapId, quality: "low" }).toString();
+url.search = new URLSearchParams({ coop: room, map: mapId, quality: "low", ...(profiling ? { netprofile: "" } : {}) }).toString();
 const players = [];
 const errors = [];
 const briefingLoad = 90_000;
@@ -54,7 +64,8 @@ async function open(name) {
   const userData = join(profile, name);
   const chrome = spawn(process.env.CHROME_PATH ?? "/usr/bin/google-chrome", [
     "--headless=new", `--user-data-dir=${userData}`, "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
-    "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--mute-audio", "--window-size=960,640",
+    "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--mute-audio", `--window-size=${profiling ? "320,200" : "960,640"}`,
+    ...(profiling ? ["--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows"] : []),
     "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "about:blank",
   ], { stdio: ["ignore", "ignore", "ignore"] });
   const player = { name, chrome };
@@ -82,6 +93,11 @@ async function open(name) {
   await client.send("Network.enable");
   await client.send("Page.enable");
   await client.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  if (profiling) {
+    player.downloads = join(out, name.toLowerCase());
+    await mkdir(player.downloads, { recursive: true });
+    await client.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: player.downloads });
+  }
   await client.send("Page.navigate", { url: url.href });
   await waitFor(`${name}'s briefing`, () => client.evaluate("Boolean(document.querySelector('#primary:not(:disabled)'))"), briefingLoad);
   return client;
@@ -97,6 +113,73 @@ async function noRefusal(name, client) {
   return text;
 }
 
+const saved = async player => (await readdir(player.downloads)).find(f => /^sector-control-coop-.*\.json(\.gz)?$/.test(f));
+const key = (client, type, code, keyName = code) => client.send("Input.dispatchKeyEvent", { type, code, key: keyName,
+  windowsVirtualKeyCode: { KeyW: 87, KeyA: 65, KeyD: 68, F9: 120 }[code] });
+
+// Both players play for profileSeconds (walking on and off so inputs flow and
+// the room has movement to send), then F9 saves each profile, unless the round
+// ended first and &netprofile already saved it at the final whistle.
+async function playAndProfile(host, guest) {
+  const clients = [host, guest];
+  const until = Date.now() + profileSeconds * 1000;
+  let step = 0, stats;
+  // The runner's own round trip to the Worker, apart from the browsers' frame
+  // loop: a plain HTTPS request to the room's /stats every few seconds.
+  const statsUrl = process.env.COOP_URL && new URL(`coop/${room}/stats`, process.env.COOP_URL.replace(/\/?$/, "/"));
+  const rtts = [];
+  const probe = async () => {
+    if (!statsUrl) return;
+    const t = performance.now();
+    try {
+      const response = await fetch(statsUrl, { cache: "no-store" });
+      const body = response.ok ? await response.json() : undefined;
+      rtts.push(performance.now() - t);
+      if (body) stats = body;
+    } catch (error) { console.error("Worker stats unavailable: " + hide(error)); }
+  };
+  console.log(`Profiling ${profileSeconds} s on ${mapId}…`);
+  while (Date.now() < until) {
+    for (const p of players) if (p.chrome.exitCode !== null) throw Error(`${p.name}'s Chrome exited while profiling`);
+    if ((await Promise.all(players.map(saved))).every(Boolean)) break;
+    await noRefusal("Host", host);
+    await noRefusal("Guest", guest);
+    await probe();
+    const move = ["KeyW", "KeyA", "KeyW", "KeyD"][step++ % 4];
+    await Promise.all(clients.map(c => key(c, "keyDown", move, move.slice(3).toLowerCase())));
+    await delay(Math.min(3000, Math.max(0, until - Date.now())));
+    await Promise.all(clients.map(c => key(c, "keyUp", move, move.slice(3).toLowerCase())));
+    await delay(Math.min(2000, Math.max(0, until - Date.now())));
+  }
+  // The room keeps five minutes of one-second windows: read them while it still has players.
+  await probe();
+  if (stats) await writeFile(join(out, "worker-stats.json"), hide(JSON.stringify({ ...stats, runnerRoundTripMs: rtts.map(Math.round) }, null, 1)));
+  for (const [i, p] of players.entries()) if (!(await saved(p))) {
+    await key(clients[i], "keyDown", "F9");
+    await key(clients[i], "keyUp", "F9");
+  }
+  const files = await waitFor("both profiles to download", async () => {
+    const names = await Promise.all(players.map(saved));
+    return names.every(n => n && !n.endsWith(".crdownload")) && names.map((n, i) => join(players[i].downloads, n));
+  }, 60_000);
+  execFileSync(process.execPath, [new URL("./net-profile.mjs", import.meta.url).pathname, ...files, "--out", out], { stdio: "inherit" });
+  if (stats?.lastFiveMinutes) {
+    const s = stats.lastFiveMinutes;
+    const lines = ["", "## The Worker's own view (/stats, last five minutes)", "",
+      `- ${s.seconds} s of one-second windows, ${s.soldiers} soldiers at most.`,
+      `- Ticks a second: mean ${s.ticksPerSecond.mean}, worst second ${s.ticksPerSecond.min} (30 due). Ticks owed at most ${s.behindMaxTicks}, timer gap at most ${s.timerGapMaxMs} ms, ${s.lateTimers} late timers.`,
+      `- Snapshots ${s.snapshotsPerSecond} a second, ${Math.round(s.snapshotBytes.mean / 1024)} KB mean (max ${Math.round(s.snapshotBytes.max / 1024)} KB), ${s.kbOutPerSecondPerPlayer} KB/s to each player.`,
+      `- Inputs a second (host / guest): ${s.inputsPerSecond.join(" / ")}; folded ${s.folded.join(" / ")}; backlog max ${s.backlogMax.join(" / ")}. Real players send up to 45; the headless players send one an animation frame, so the room carries a lighter input load here.`];
+    if (rtts.length) {
+      const sorted = rtts.toSorted((a, b) => a - b), at = q => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]);
+      lines.push(`- The runner's HTTPS round trip to the Worker (${rtts.length} requests, not tied to the browsers' frames): p50 ${at(.5)} ms, p95 ${at(.95)} ms, max ${at(1)} ms.`);
+    }
+    lines.push("", "Reading this run: the runners draw with SwiftShader at about one frame a second, so FPS, frame times and inputs a second above are not a player's. Snapshot gaps, sizes, the room's ticks and the runner's round trip are the live Worker.");
+    await writeFile(join(out, "summary.md"), (await readFile(join(out, "summary.md"), "utf8")) + lines.join("\n") + "\n");
+  }
+  console.log(`Co-op profile written to ${join(out, "summary.md")}.`);
+}
+
 let passed = false;
 try {
   const host = await open("Host");
@@ -109,9 +192,10 @@ try {
     await noRefusal("Guest", guest);
     return (await teammate(host)).includes("Teammate") && (await teammate(guest)).includes("Teammate");
   }, 60_000);
+  if (profiling) await playAndProfile(host, guest);
   if (errors.length) throw Error(`${errors.length} browser errors`);
   passed = true;
-  console.log(`Live co-op passed on ${mapId}: both browsers joined the deployed Worker's room and saw each other.`);
+  if (!profiling) console.log(`Live co-op passed on ${mapId}: both browsers joined the deployed Worker's room and saw each other.`);
 } catch (error) {
   for (const { name, client } of players) if (client) {
     try {
@@ -130,6 +214,6 @@ try {
   }
   await delay(500);
   for (const { client, chrome } of players) { try { client?.close(); } catch { /* */ } chrome.kill("SIGTERM"); }
-  await writeFile(join(out, "report.json"), JSON.stringify({ map: mapId, passed, errors: errors.map(hide) }, null, 2));
+  await writeFile(join(out, "report.json"), JSON.stringify({ map: mapId, passed, ...(profiling ? { profileSeconds } : {}), errors: errors.map(hide) }, null, 2));
   await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

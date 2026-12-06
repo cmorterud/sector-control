@@ -40,12 +40,13 @@ const rematchTimeoutMs = 60_000;
 const maxPending = 2;
 const maxQueuedBytes = 512 * 1024;
 
-// The live test room, plus a sibling room for the pipeline's live co-op test
-// (<room>-ci) so CI never joins a round real players are in. Both need the
-// private room code.
+// The live test room, plus sibling rooms for the pipeline's live co-op test
+// (<room>-ci) and its co-op profiling run (<room>-profile), so CI never joins
+// a round real players are in, and the two pipelines never join each other's.
+// All need the private room code.
 function liveRoom(env: Env, room: string) {
   const test = env.COOP_TEST_ROOM ?? "";
-  return test.length >= 24 && (room === test || room === `${test}-ci`);
+  return test.length >= 24 && (room === test || room === `${test}-ci` || room === `${test}-profile`);
 }
 
 export default {
