@@ -9,12 +9,12 @@
   folded, as its last section (`src/about-game.ts`). A new battlefield belongs in it
   (`src/about-game.test.ts` checks).
 - Builds under `/pr-preview/` say `noindex`, so only the production site is listed.
-- The build writes `sitemap.txt` (the Pages publisher serves `.txt`, not `.xml`).
+- The build writes `sitemap.xml` (both pages, build date as `lastmod`), and `robots.txt` points to it.
 
 ## By hand (site owner)
 
 1. Google Search Console: add the Domain property `bellummagnum.com` (DNS TXT record at Cloudflare), then submit
-   `https://bellummagnum.com/sitemap.txt`. Do the same in Bing Webmaster Tools
+   `https://bellummagnum.com/sitemap.xml`. Do the same in Bing Webmaster Tools
    (it can import from Search Console).
 2. `robots.txt` is built with the site now that it owns the domain root: it lists the sitemap
    and keeps `/pr-preview/` out of search. Nothing to do by hand.
