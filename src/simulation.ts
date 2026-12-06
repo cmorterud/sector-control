@@ -1140,6 +1140,8 @@ export class Game {
       wounds?: boolean;
       // Attack and defend's opening bombardment and barrages (src/zero-hour.ts); on by default.
       zeroHour?: boolean;
+      // The side the first players (the human seats) fight for; blue by default.
+      humanTeam?: Team;
     } = {},
   ) {
     this.wounds = options.wounds ?? true;
@@ -1193,7 +1195,8 @@ export class Game {
     this.duration = this.map.id === "training" ? Number.MAX_SAFE_INTEGER :
       this.map.offensive ? offensiveDuration(this.map.offensive) + 1 + (this.offensive?.zeroHour?.at ?? 0) : duration;
     for (let i = 0; i < (bots ? this.teamSize * 2 : 1); i++) {
-      const team: Team = i < this.teamSize ? "blue" : "red";
+      const first: Team = options.humanTeam ?? "blue";
+      const team: Team = i < this.teamSize ? first : first === "blue" ? "red" : "blue";
       this.players.push({
         id: i,
         weapon: rosterWeapon(

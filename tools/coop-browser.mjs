@@ -35,6 +35,9 @@ function launch(name, command, args) {
   processes.push(entry);
 }
 
+// Waiting for a briefing means a full battlefield build: on a shared CI runner,
+// with the other browser playing, that can take well over 20 s.
+const briefingLoad = 45_000;
 async function waitFor(label, check, timeout = 20_000) {
   const until = Date.now() + timeout;
   while (Date.now() < until) {
@@ -122,7 +125,7 @@ async function openBrowser(port, player, url, lag) {
   ` });
   await client.send("Page.navigate", { url: url.href });
   await waitFor(`${player}'s briefing`, () =>
-    client.evaluate("Boolean(document.querySelector('#primary:not(:disabled)') && window.sectorCoopReview)"), 45_000);
+    client.evaluate("Boolean(document.querySelector('#primary:not(:disabled)') && window.sectorCoopReview)"), briefingLoad);
   return client;
 }
 
@@ -303,9 +306,11 @@ try {
     moved(resumed.players[1], (await state(first)).players[1]) > .65, 6_000);
   await key(second, "KeyW", "keyup");
 
+  // A reload rebuilds the whole battlefield, as the first load does, while the
+  // host's round keeps running, so it gets the first load's time.
   await second.send("Page.reload");
   await waitFor("the refreshed briefing during the round", async () =>
-    second.evaluate("Boolean(document.querySelector('#coop-status') && document.querySelector('#primary:not(:disabled)'))"));
+    second.evaluate("Boolean(document.querySelector('#coop-status') && document.querySelector('#primary:not(:disabled)'))"), briefingLoad);
   await joinRound(second);
   const afterReload = await waitFor("the original seat and kit after a mid-round tab reload", async () => {
     const view = await state(second);
@@ -345,7 +350,7 @@ try {
     (await text(second, "#primary")) === "Cancel ready");
   await second.send("Page.reload");
   await waitFor("the refreshed guest briefing", async () =>
-    second.evaluate("Boolean(document.querySelector('#coop-status') && document.querySelector('#primary:not(:disabled)'))"));
+    second.evaluate("Boolean(document.querySelector('#coop-status') && document.querySelector('#primary:not(:disabled)'))"), briefingLoad);
   await joinRound(second);
   await waitFor("the guest's final score and ready selection to survive reload", async () =>
     (await state(second))?.phase === "ended" && (await text(second, "#primary")) === "Cancel ready" &&

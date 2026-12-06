@@ -311,7 +311,7 @@ const renderReview = autoplay && params.has("playtest") && params.has("renderRev
 // page load, the same one for every screenshot of a render review.
 const recordSeed = renderReview || params.has("record") ? Number(params.get("record")) || 1 : Math.floor(Math.random() * 1e6);
 let matchSerial = 0, lives: SoldierIdentity[] = [];
-const firstSoldier = () => soldierIdentity(map, "blue", recordSeed + matchSerial, 0, careerRank());
+const firstSoldier = () => soldierIdentity(map, playerSide(), recordSeed + matchSerial, 0, careerRank());
 // Graphics quality: ?quality= wins, then the stored choice, then Auto. Auto
 // stores the level it settles on as "auto:<level>" so later visits start there.
 const storedQuality = (() => { try { return localStorage.getItem(qualityStorageKey); } catch { return null; } })();
@@ -361,6 +361,33 @@ if (tallyReports) addEventListener("pagehide", () => { try { tallyReporter?.flus
 // A ?campaign link to the next chapter of The War plays that chapter.
 let campaignChapter = careerCounts ? campaignChapterFor(params, map.id, career.campaign.chapter) : undefined;
 const careerRank = () => careerCounts ? rankFor(career.merit) : undefined;
+// The side the player fights for, picked on the briefing and remembered per
+// battlefield. Blue (the map's first army) is the default; The War's chapters,
+// co-op, training and demos keep it.
+const sideStorageKey = "sector-control-side";
+const sideChoosable = () => !training && !coopMode && !demo && campaignChapter === undefined;
+let chosenSide: "blue" | "red" = (() => {
+  try { return (JSON.parse(localStorage.getItem(sideStorageKey) ?? "{}") as Record<string, string>)[map.id] === "red" ? "red" : "blue"; } catch { return "blue"; }
+})();
+const playerSide = (): "blue" | "red" => sideChoosable() ? chosenSide : "blue";
+function saveSide(side: "blue" | "red") {
+  chosenSide = side;
+  try {
+    const all = JSON.parse(localStorage.getItem(sideStorageKey) ?? "{}") as Record<string, string>;
+    if (side === "blue") delete all[map.id]; else all[map.id] = side;
+    localStorage.setItem(sideStorageKey, JSON.stringify(all));
+  } catch { /* per-viewer convenience only */ }
+}
+// Two tiles, one per army; attack and defend names each side's role.
+function sideChoiceHTML() {
+  if (!sideChoosable()) return "";
+  const tile = (team: "blue" | "red") => {
+    const army = factions[factionFor(map, team)];
+    const role = map.offensive ? (map.offensive.attacker === team ? "Attacking" : "Defending") : "";
+    return `<label class="side-tile${team === chosenSide ? " selected" : ""}" data-side="${team}"><input type="radio" name="side" value="${team}"${team === chosenSide ? " checked" : ""}><i class="side-swatch" style="background:${army.shirt}" aria-hidden="true"></i><span class="side-name">${army.name}</span><span class="side-role">${[role, team === "blue" ? "Default" : ""].filter(Boolean).join(" · ")}</span></label>`;
+  };
+  return `<section class="side-choice" aria-labelledby="side-title"><h2 class="step-head" id="side-title"><span class="step" aria-hidden="true"></span> Choose your side</h2><div class="side-list" role="radiogroup" aria-label="Side">${tile("blue")}${tile("red")}</div></section>`;
+}
 let woundedThisMatch = false;
 Object.assign(viewInsignia, careerCounts ? insigniaFor(career) : { woundStripes: 0, serviceChevrons: 0 });
 root.classList.toggle("training-active",!!training);
@@ -436,7 +463,7 @@ function clear() {
 }
 function addLoadoutChoice(chosen: Loadout, caption: string) {
   // The loadout screen (src/loadout-picker.ts); a kit this army doesn't issue falls back to the rifle.
-  const picker = loadoutPicker = new LoadoutPicker({ map, chosen, caption, tanksOn });
+  const picker = loadoutPicker = new LoadoutPicker({ map, chosen, caption, tanksOn, faction: factionFor(map, started && game ? game.localPlayer.team : playerSide()) });
   const slot = document.getElementById("kit-slot");
   if (slot) slot.replaceChildren(picker.element); else el("controls-settings").before(picker.element);
   picker.element.addEventListener("kitchange", updateDeploySummary);
@@ -451,7 +478,7 @@ function updateDeploySummary() {
   if (!kit) { summary.innerHTML = `<b>${map.name}</b>`; return; }
   const weapon = kit.carried ? kit.sidearm : kit.primary;
   const picture = kit.carried ? undefined : weaponPicture(weapon.kind, weapon.id, 150, 44, 1.95);
-  summary.innerHTML = `${picture ? `<img src="${picture}" alt="">` : ""}<span><small>${map.name.toUpperCase()} · ${factions[factionFor(map, "blue")].name.toUpperCase()}</small><b>${kit.name} · ${kit.carried?.name ?? kit.primary.id}</b></span>`;
+  summary.innerHTML = `${picture ? `<img src="${picture}" alt="">` : ""}<span><small>${map.name.toUpperCase()} · ${factions[factionFor(map, started && game ? game.localPlayer.team : playerSide())].name.toUpperCase()}</small><b>${kit.name} · ${kit.carried?.name ?? kit.primary.id}</b></span>`;
 }
 function menu(
   title: string,
@@ -470,7 +497,7 @@ function menu(
   const landing = !started && action === start && !coopMode;
   const beginButton = renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`;
   el("menu").innerHTML =
-    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${trainingLink()}<a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${extra}${training?trainingMenu(training,started):""}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div><div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
+    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${trainingLink()}<a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${extra}${training?trainingMenu(training,started):""}${started ? "" : sideChoiceHTML()}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div><div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
   if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
   if (!training && warOfficeBoard) runWarOffice(document, warOffice);
   // The orders follow the choices.
@@ -498,6 +525,15 @@ function menu(
   } else if (!coopMode || !started) {
   const select = addLoadoutChoice(chosenLoadout, started ? "Changes apply on your next spawn" : "Choose before deployment");
   chosenLoadout = select.value as Loadout;
+  // Picking a side re-issues the kits in that army's equipment.
+  for (const input of Array.from(el("menu").querySelectorAll<HTMLInputElement>('input[name="side"]')))
+    input.onchange = () => {
+      if (!input.checked) return;
+      saveSide(input.value === "red" ? "red" : "blue");
+      for (const tile of Array.from(el("menu").querySelectorAll<HTMLElement>(".side-tile"))) tile.classList.toggle("selected", tile.dataset.side === chosenSide);
+      select.setFaction(factionFor(map, chosenSide));
+      updateDeploySummary();
+    };
   if (supportsTanks(map)) {
     const armour = document.createElement("div"); armour.className = "loadout-choice";
     armour.innerHTML = tankChoice(map, tanksOn) + (started ? "<small>Takes effect when you restart the match</small>" : "");
@@ -615,7 +651,7 @@ function start(arrival?: TrainingArrival) {
     ),
     12345,
     training ? undefined : { difficulty },
-    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0],ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn, zeroHour: params.get("zerohour") !== "0",
+    { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0], humanTeam: playerSide(),ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn, zeroHour: params.get("zerohour") !== "0",
       // Scripted reviews assert deaths; the wounded/stretcher hooks set downs by hand.
       wounds: renderReview ? false : undefined },
   );
@@ -817,7 +853,7 @@ function showCoopDebrief() {
   paused = true;
   clear();
   document.exitPointerLock();
-  const result = game.winner === "draw" ? "Draw" : game.winner === "blue" ? "Victory" : "Defeat";
+  const result = game.winner === "draw" ? "Draw" : game.winner === game.localPlayer.team ? "Victory" : "Defeat";
   const score = `${factions[factionFor(map,"blue")].name} ${game.scores.blue} / ${factions[factionFor(map,"red")].name} ${game.scores.red}`;
   menu(result, `Operation complete · ${score}`, "Ready for rematch", () => {},
     (lives.length ? casualtyReturn(game, lives) : "") + table() +
@@ -1174,7 +1210,7 @@ function handle(e: Event) {
     paused = true;
     document.exitPointerLock();
     const result =
-      e.winner === "draw" ? "Draw" : e.winner === "blue" ? "Victory" : "Defeat";
+      e.winner === "draw" ? "Draw" : e.winner === game.localPlayer.team ? "Victory" : "Defeat";
     if (!training) countEvent(eventName("finish", map.id, gameMode, result));
     if (tallyReporter) { tallyReporter.flush(performance.now()); tallyAdded = { ...tallyReporter.battle }; }
     const reason = offensiveEndReason(game) || reinforcementEndReason(game, teamName);
