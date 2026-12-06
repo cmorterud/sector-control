@@ -2,7 +2,9 @@ import { issuedKits } from "./loadout-picker";
 import {describe,it,expect} from "vitest";
 import {Game,TestCollision,idle,type Command} from "./simulation";
 import {trainingWire,wireMarks,trainingMap,trainingStations,trainingYaw,movementMarks,demolitionMarks,trainingRoutes,trainingTrenchExit,trainingInstructor,trainingAid,trainingTank,trainingFinale} from "./training-map";
-import {TrainingSession,trainingLessons} from "./training";
+import {TrainingSession,benchDrills,mortarDrill,trainingLessons} from "./training";
+import {mortarRules} from "./mortar-stats";
+import {mortarSpread} from "./mortar";
 import {blocked,dist,mantleLanding,groundHeight} from "./map";
 import {artilleryExplosionProfile} from "./destruction";
 import {trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
@@ -11,7 +13,7 @@ import {trainingMarkerPosition} from "./training-markers";
 import {cloudPosition,gasStrikeRules,gasRules} from "./gas";
 import {crewTank,nearbyTank} from "./tanks";
 import {artillerySector} from "./artillery-sectors";
-import {placementFor} from "./emplacements";
+import {emplacementRules,placementFor} from "./emplacements";
 import {architecturePieces} from "./architecture-geometry";
 import {dominationRules} from "./domination";
 import {BattlefieldFeedback,type SoundCue} from "./battlefield";
@@ -139,9 +141,9 @@ describe("training grounds",()=>{
   });
   it("returns a killed trainee to the selected checkpoint with the selected faction and kit",()=>{
     const session=freePractice();session.faction="french";session.loadout="marksman";
-    const {g,p,step}=exercise(4,session);
+    const {g,p,step}=exercise(5,session);
     g.redeploy();session.observe(g,idle());expect(p.hp).toBe(0);expect(session.resupply(g)).toBe(false);
-    step({},60);expect(p.hp).toBe(100);expect(dist(p,trainingStations[4])).toBeLessThan(.1);
+    step({},60);expect(p.hp).toBe(100);expect(dist(p,trainingStations[5])).toBeLessThan(.1);
     expect(p.faction).toBe("french");expect(p.loadout).toBe("marksman");expect(p.weaponId).toBe("Scoped Lebel");
   });
   it("credits real rifle hits and reloads, not merely firing at the backstop",()=>{
@@ -217,11 +219,47 @@ describe("training grounds",()=>{
     const {g,p,step,done}=exercise(3,session);Object.assign(p,{x:48,z:19,yaw:0});
     step({melee:true});step({},40);expect(g.players[4].hp).toBeLessThan(100);expect(done.has("thrust")).toBe(false);
   });
-  it("calls real artillery and observes its delayed impacts",()=>{
-    const {g,step,done}=exercise(4);
-    step({artillery:{...trainingStations[4].target,area:true}});expect(done.has("call")).toBe(true);
-    expect(done.has("impact")).toBe(false);step({},330);
-    expect(done.has("impact")).toBe(true);expect(g.map.destruction!.craters.length).toBeGreaterThan(0);
+  it("runs a trench mortar fire mission from the pit onto the target house",()=>{
+    const {g,p,session,step,done}=exercise(4,new TrainingSession());
+    expect(p.loadout).toBe("mortar");
+    expect(session.nextGoal).toBe("mortarSet");
+    const house=session.station.target;
+    // Set up short of the pit, too close to range on the house: it does not count.
+    Object.assign(p,{x:-12,z:20});
+    let yaw=Math.atan2(house.x-p.x,p.z-house.z);
+    step({deployGun:true,yaw});
+    expect(g.emplacements.get(0)?.mortar).toBeDefined();
+    expect(done.has("mortarSet")).toBe(false);
+    expect(trainingPrompt(session,g,freshControls())).toContain("pack it");
+    step({yaw},emplacementRules.setupTicks+1);step({packGun:true,yaw});
+    expect(g.emplacements.has(0)).toBe(false);
+    Object.assign(p,{...mortarDrill.pit});
+    yaw=Math.atan2(house.x-p.x,p.z-house.z);
+    step({deployGun:true,yaw});
+    expect(session.nextGoal).toBe("mortarFire");
+    const tube=g.emplacements.get(0)!;
+    step({yaw},emplacementRules.setupTicks+1);step({interact:true,yaw});step({yaw});
+    expect(p.mountedGun).toBe(0);
+    // A ranging bomb laid well off the line, then correct onto the house.
+    const off=yaw+.35;
+    step({yaw:off},60);
+    step({fire:true,yaw:off});step({yaw:off},mortarRules.flightTicks[1]+5);
+    expect(session.nextGoal).toBe("mortarHit");
+    const range=dist(tube.at,house);
+    expect(range).toBeGreaterThan(mortarRules.minRange);
+    step({yaw,mortarRange:range},150);
+    expect(Math.abs(tube.mortar!.range-range)).toBeLessThan(.2);
+    expect(mortarSpread(tube)).toBeLessThan(mortarDrill.hitRadius);
+    for(let shot=0;shot<6 && !session.passed;shot++){step({fire:true,yaw,mortarRange:range});step({yaw,mortarRange:range},mortarRules.flightTicks[1]+60);}
+    expect(session.passed).toBe(true);
+  });
+  it("brings a fresh load of bombs once the last one has landed",()=>{
+    const {g,p,step}=exercise(4,new TrainingSession());
+    Object.assign(p,{...mortarDrill.pit});
+    step({deployGun:true,yaw:.8});
+    const tube=g.emplacements.get(0)!;tube.ammo=0;
+    step();
+    expect(tube.ammo).toBe(mortarRules.bombs);
   });
   it("credits real structural breaches, fallen trees and craters; reset restores authored geometry",()=>{
     const {g,session,p}=exercise(5);
@@ -371,14 +409,28 @@ describe("training grounds",()=>{
     const route=followRoute(exerciseState);
     expect(route).toEqual({next:1,visited:[...trainingTrenchExit,...trainingRoutes[0]]});
   });
-  it("issues the range kits as the guided drill advances",()=>{
+  it("lays the range weapons on the ready-line benches for the guided drill to take up",()=>{
     const {g,p,session,step,fireAt}=exercise(1,new TrainingSession());
+    const take=(goal:"scope"|"machineGun"|"semi")=>{
+      const bench=benchDrills[goal].bench;
+      expect(trainingCue(session,g)).toMatchObject({at:bench,label:benchDrills[goal].label});
+      Object.assign(p,{x:bench.x,z:bench.z-1,y:0,yaw:Math.PI});step({},2);
+      expect(trainingPrompt(session,g,freshControls())).toContain("<kbd>E</kbd> to take");
+      step({interact:true});step({},20);
+      expect(p.weaponId).toBe(session.benchWeapon(goal).id);
+      Object.assign(p,{x:0,z:72,y:0});
+    };
     expect(session.nextGoal).toBe("rifle");
+    // Three weapons wait on the benches; the trainee starts with the service rifle.
+    expect(g.weaponDrops.list.map(d=>d.weapon.id).sort()).toEqual(["scope","machineGun","semi"].map(goal=>session.benchWeapon(goal as "scope").id).sort());
+    expect(g.weaponDrops.list.every(d=>d.resting)).toBe(true);
     fireAt();step({reload:true});step({},90);
-    expect(session.nextGoal).toBe("scope");expect(p.loadout).toBe("marksman");
-    fireAt();expect(session.nextGoal).toBe("machineGun");expect(p.loadout).toBe("support");
+    expect(session.nextGoal).toBe("scope");expect(p.loadout).toBe("rifleman");
+    take("scope");expect(p.loadout).toBe("marksman");
+    fireAt();expect(session.nextGoal).toBe("machineGun");
+    take("machineGun");expect(p.loadout).toBe("support");
     for(let i=0;i<5 && session.nextGoal==="machineGun";i++) fireAt(g.players[4].hp>0?4:5);
-    expect(session.nextGoal).toBe("pistol");expect(p.loadout).toBe("rifleman");
+    expect(session.nextGoal).toBe("pistol");
     step({equip:"sidearm"});step({},30);
     for(let i=0;i<3 && session.nextGoal==="pistol";i++) fireAt(g.players[4].hp>0?4:5);
     expect(session.nextGoal).toBe("flame");expect(trainingCue(session,g)?.at).toEqual(g.flames.kits[0].at);
@@ -392,12 +444,23 @@ describe("training grounds",()=>{
     expect(kit.at).toEqual(kit.home);
     step({interact:true});step({},20);
     expect(p.ammo).toBe(240);
-    step({fire:true});
+    step({fire:true});step();
     expect(session.nextGoal).toBe("semi");
-    expect(p.weapon).toBe("rifle");
     expect(p.flameKit).toBeUndefined();
-    expect(p.flamePrimary).toBeUndefined();
     expect(kit.carrier).toBeNull();
+    take("semi");expect(p.weapon).toBe("rifle");
+    fireAt(g.players[4].hp>0?4:5);
+    expect(session.nextGoal).toBe("deployGun");expect(p.loadout).toBe("emplacement");
+  });
+  it("puts a bench weapon back after the trainee dies without finishing its drill",()=>{
+    const {g,p,session,step}=exercise(1,new TrainingSession());
+    for(const goal of ["rifle","reload"] as const)session.progress[1].add(goal);
+    const bench=benchDrills.scope.bench;
+    Object.assign(p,{x:bench.x,z:bench.z-1,y:0});step({},2);step({interact:true});step({},20);
+    expect(g.weaponDrops.list.some(d=>d.weapon.id===session.benchWeapon("scope").id)).toBe(false);
+    p.hp=0;p.respawnAt=g.tick+1;step({},60);
+    expect(p.hp).toBeGreaterThan(0);
+    expect(g.weaponDrops.list.filter(d=>d.weapon.id===session.benchWeapon("scope").id && d.resting && Math.abs(d.points[0].z-bench.z)<1.5)).toHaveLength(1);
   });
   it("requires a gas call on the marked sector, then a properly sealed mask and that strike landing",()=>{
     const {g,p,session,step,done}=exercise(6,new TrainingSession());
@@ -515,21 +578,6 @@ describe("training grounds",()=>{
     Object.assign(p,trainingFinale.approach);
     step();
     expect(session.nextGoal).toBe("clear");
-  });
-
-  it("credits only the requested tactical-map grid on the fire-support lesson",()=>{
-    const wrong=exercise(4,new TrainingSession());
-    const correct=exercise(4,new TrainingSession());
-    const target=correct.session.station.target;
-    const grid=artillerySector(correct.g.map,target);
-    expect(trainingPrompt(correct.session,correct.g,freshControls())).toContain(grid.name);
-    wrong.step({artillery:{x:grid.x-15,z:grid.z,area:true}});
-    expect(wrong.g.events.some(event=>event.type==="artilleryCall")).toBe(true);
-    expect(wrong.session.nextGoal).toBe("call");
-    correct.step({artillery:{...grid,area:true}});
-    expect(correct.session.nextGoal).toBe("impact");
-    correct.step({},300);
-    expect(correct.session.passed).toBe(true);
   });
 
   it("allows another gas strike when the cloud fades before exposure",()=>{

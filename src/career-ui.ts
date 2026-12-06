@@ -36,13 +36,19 @@ export function warStrip(record: ServiceRecord) {
   }).join("")}</ol>`;
 }
 
+/** Under a gold Training run, the first time: the badge it unlocks. */
+export function courseGoldHTML() {
+  const u = unlocks.find((x) => x.id === "crossedRifles")!;
+  return `<p class="course-gold" role="status"><b>Now worn: ${escape(u.name)}</b> · ${escape(u.how)}</p>`;
+}
+
 /** The briefing's service record card. */
 export function recordCard(record: ServiceRecord, faction: FactionId, firstPerson: boolean) {
   const rank = rankFor(record.merit), next = nextRank(record.merit), insignia = insigniaFor(record);
   const link = campaignLink(record.campaign.chapter, firstPerson), chapter = campaignChapters[record.campaign.chapter];
   const worn = unlocks.map((u) => {
     const have = insignia[u.id];
-    const label = have ? `${u.name} · ${have}` : u.name;
+    const label = have && u.id !== "crossedRifles" ? `${u.name} · ${have}` : u.name;
     return `<li class="${have ? "worn" : "locked"}" title="${escape(u.how)}">${escape(label)}</li>`;
   }).join("");
   return `<section class="service-record" aria-label="Service record">

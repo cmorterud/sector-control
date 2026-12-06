@@ -230,7 +230,7 @@ export function resupplyEmplacement(g: Game, p: Soldier) {
   p.emplacementLost = false;
   p.packedEmplacement = undefined;
   const gun = g.emplacements.get(p.id);
-  if (gun) Object.assign(gun, supply(gun.weaponId), { hp: emplacementRules.durability, reloadAt: 0, barrel: { heat: 0, overheated: false } });
+  if (gun) Object.assign(gun, supply(gun.weaponId, !!gun.mortar), { hp: emplacementRules.durability, reloadAt: 0, barrel: { heat: 0, overheated: false } });
 }
 
 export function emplacementView(gun: Emplacement) {

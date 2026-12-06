@@ -136,11 +136,26 @@ describe("The War", () => {
 
 describe("sleeve insignia", () => {
   it("wears chevrons and wound stripes on the visible left forearm", () => {
-    const parts = insigniaParts({ woundStripes: 3, serviceChevrons: 2 });
+    const parts = insigniaParts({ woundStripes: 3, serviceChevrons: 2, crossedRifles: 0 });
     expect(parts.filter((p) => p.name === "wound stripe")).toHaveLength(3);
     expect(parts.filter((p) => p.name === "service chevron")).toHaveLength(4);
     // On the top of the sleeve, toward the camera, and clear of each other up the arm.
     for (const p of parts) expect(p.at[0]).toBeGreaterThan(0.04);
-    expect(insigniaParts({ woundStripes: 0, serviceChevrons: 0 })).toEqual([]);
+    expect(insigniaParts({ woundStripes: 0, serviceChevrons: 0, crossedRifles: 0 })).toEqual([]);
+  });
+});
+
+describe("course gold badge", () => {
+  it("unlocks the crossed rifles once and keeps them across reloads", async () => {
+    const { awardCourseGold } = await import("./career");
+    const first = awardCourseGold(freshRecord());
+    expect(first.unlocked).toBe(true);
+    expect(insigniaFor(first.record).crossedRifles).toBe(1);
+    expect(awardCourseGold(first.record).unlocked).toBe(false);
+    const store = new Map<string, string>(), storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    saveRecord(first.record, storage);
+    expect(loadRecord(storage).courseGold).toBe(true);
+    expect(insigniaParts(insigniaFor(first.record)).filter((p) => p.name === "crossed rifles")).toHaveLength(2);
+    expect(insigniaFor(freshRecord()).crossedRifles).toBe(0);
   });
 });
