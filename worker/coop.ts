@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { requestOrigin } from "./origins";
-import { liveRoom, roomAllowed, type AccessEnv } from "./access";
+import { liveRoom, roomAllowed, squadsOpen, type AccessEnv } from "./access";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
@@ -68,11 +68,11 @@ export default {
     const squads = await lobbyRequest(request, env);
     if (squads) return squads;
     const url = new URL(request.url);
-    // GET /coop/<room>/stats: how the room is keeping up. Knowing the private
-    // room code is the key, as it is for joining; it shows timings and counts only.
+    // GET /coop/<room>/stats: how the room is keeping up. Knowing the room's
+    // name is the key, as it is for joining; it shows timings and counts only.
     const statsRoom = url.pathname.match(/^\/coop\/([^/]+)\/stats$/)?.[1];
     if (statsRoom && request.method === "GET") {
-      const allowed = env.COOP_ORIGIN ? liveRoom(env, statsRoom)
+      const allowed = env.COOP_ORIGIN ? liveRoom(env, statsRoom) || (squadsOpen(env) && isSquadRoom(statsRoom))
         : url.hostname === "127.0.0.1" || url.hostname === "localhost";
       if (!allowed || !roomPattern.test(statsRoom)) return new Response("Room not found", { status: 404 });
       return env.COOP_ROOMS.getByName(statsRoom).fetch(request);

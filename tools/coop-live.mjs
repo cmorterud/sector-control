@@ -1,24 +1,24 @@
-// Live co-op check: two headless Chrome players join the deployed site's test
-// room through the deployed Cloudflare Worker and must see each other in the
-// same round. It runs after both the Pages deploy and the Worker deploy, so a
-// site and Worker on different game versions ("This client has a different
-// game version") fail the pipeline instead of reaching players.
+// Live co-op check: two headless Chrome players play co-op on the deployed
+// site through the deployed Cloudflare Worker, the way anyone does: the host
+// opens the landing page and clicks Raise a co-op squad, unticks Open squad so
+// the test squad stays off the public Join a squad list, and joins; the guest
+// opens the host's invite link and joins. Both must see each other in the
+// same round. It runs after the site and Worker deploy, so a site and Worker
+// on different game versions ("This client has a different game version")
+// fail the pipeline instead of reaching players.
 //
 // The live site has no automation hooks (they exist on loopback only), so this
 // drives the page the way a player does and reads only what is on screen.
 //   REVIEW_BASE_URL  the published site, e.g. https://bellummagnum.com/
-//   COOP_TEST_ROOM   the Worker's test room (a secret: never printed). The
-//                    check plays in its sibling CI room, <room>-ci, so it
-//                    never joins a round real players are in.
-//   COOP_MAP         battlefield to join (default fort-vaux)
+//   COOP_MAP         battlefield to raise the squad on (default fort-vaux)
 //
 // Profile mode (.github/workflows/coop-profile.yml): COOP_PROFILE_SECONDS set
-// plays that long in a third room, <room>-profile, with &netprofile on both
-// players, then saves both match profiles (src/coop/net-profile.ts) and
-// summarises them with tools/net-profile.mjs. COOP_URL (the Worker) adds the
-// room's own /stats. The runners draw with SwiftShader, so frame rate there
-// says nothing about players' machines; the snapshot timing, round trip and
-// the room's tick rate are the Cloudflare side and are real.
+// plays that long with &netprofile on both players, then saves both match
+// profiles (src/coop/net-profile.ts) and summarises them with
+// tools/net-profile.mjs. COOP_URL (the Worker) adds the squad's own /stats.
+// The runners draw with SwiftShader, so frame rate there says nothing about
+// players' machines; the snapshot timing, round trip and the room's tick rate
+// are the Cloudflare side and are real.
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,20 +27,26 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CDP } from "./cdp.mjs";
 
 const base = process.env.REVIEW_BASE_URL;
-const testRoom = process.env.COOP_TEST_ROOM ?? "";
 const profileSeconds = Number(process.env.COOP_PROFILE_SECONDS ?? 0);
 const profiling = profileSeconds > 0;
-const room = `${testRoom}-${profiling ? "profile" : "ci"}`;
 const mapId = process.env.COOP_MAP ?? "fort-vaux";
 const out = process.argv[2] ?? (profiling ? "playtest-artifacts/coop-profile" : "playtest-artifacts/coop-live");
 if (!base) throw Error("Set REVIEW_BASE_URL to the published site.");
-if (testRoom.length < 24) throw Error("Set COOP_TEST_ROOM to the Worker's test room.");
-const hide = text => String(text).split(testRoom).join("<room>");
+// The squad's name, once raised. The run logs are public, so it is never printed.
+let room = "";
+const hide = text => room ? String(text).split(room).join("<squad>") : String(text);
 
 const profile = await mkdtemp(join(tmpdir(), "sector-control-coop-live-"));
 await mkdir(out, { recursive: true });
-const url = new URL(base);
-url.search = new URLSearchParams({ coop: room, map: mapId, quality: "low", ...(profiling ? { netprofile: "", render: "0" } : {}) }).toString();
+// The page settings these headless players use on top of a player's link.
+const testParams = { quality: "low", ...(profiling ? { netprofile: "", render: "0" } : {}) };
+const withTestParams = href => {
+  const link = new URL(href, base);
+  for (const [k, v] of Object.entries(testParams)) link.searchParams.set(k, v);
+  return link.href;
+};
+const landing = new URL(base);
+landing.search = new URLSearchParams({ map: mapId, ...testParams }).toString();
 const players = [];
 const errors = [];
 const briefingLoad = 90_000;
@@ -60,7 +66,7 @@ async function waitFor(label, check, timeout = 30_000) {
   throw Error("Timed out waiting for " + label);
 }
 
-async function open(name) {
+async function open(name, address) {
   const userData = join(profile, name);
   const chrome = spawn(process.env.CHROME_PATH ?? "/usr/bin/google-chrome", [
     "--headless=new", `--user-data-dir=${userData}`, "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
@@ -98,9 +104,13 @@ async function open(name) {
     await mkdir(player.downloads, { recursive: true });
     await client.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: player.downloads });
   }
-  await client.send("Page.navigate", { url: url.href });
-  await waitFor(`${name}'s briefing`, () => client.evaluate("Boolean(document.querySelector('#primary:not(:disabled)'))"), briefingLoad);
+  await goTo(client, name, address);
   return client;
+}
+
+async function goTo(client, name, address) {
+  await client.send("Page.navigate", { url: address });
+  await waitFor(`${name}'s briefing`, () => client.evaluate("Boolean(document.querySelector('#primary:not(:disabled)'))"), briefingLoad);
 }
 
 const status = client => client.evaluate("document.querySelector('#coop-status')?.textContent ?? ''");
@@ -182,10 +192,21 @@ async function playAndProfile(host, guest) {
 
 let passed = false;
 try {
-  const host = await open("Host");
+  // The host raises a squad from the landing page, as a player does.
+  const host = await open("Host", landing.href);
+  const raise = await waitFor("the Raise a co-op squad link", () => host.evaluate("document.querySelector('a.squad-link')?.getAttribute('href') ?? ''"));
+  room = new URL(raise, base).searchParams.get("coop") ?? "";
+  if (!/^sq-/.test(room)) throw Error("The Raise a co-op squad link opened no squad.");
+  await goTo(host, "Host", withTestParams(raise));
+  // Invite-only: the test squad stays off the public Join a squad list.
+  const listed = await host.evaluate("(() => { const box = document.querySelector('#squad-open'); if (!box) return null; if (box.checked) box.click(); return box.checked; })()");
+  if (listed !== false) throw Error("The squad briefing has no Open squad box to untick.");
+  const invite = await host.evaluate("document.querySelector('#coop-invite-url')?.value ?? ''");
+  if (!invite.includes(room)) throw Error("The squad briefing shows no invite link.");
   await host.evaluate("document.querySelector('#primary').click()");
   await waitFor("the host to hold a seat", async () => /Waiting/.test(await noRefusal("Host", host)), 30_000);
-  const guest = await open("Guest");
+  // The guest follows the host's invite link.
+  const guest = await open("Guest", withTestParams(invite));
   await guest.evaluate("document.querySelector('#primary').click()");
   await waitFor("both players to see their teammate in the round", async () => {
     await noRefusal("Host", host);
@@ -195,7 +216,7 @@ try {
   if (profiling) await playAndProfile(host, guest);
   if (errors.length) throw Error(`${errors.length} browser errors`);
   passed = true;
-  if (!profiling) console.log(`Live co-op passed on ${mapId}: both browsers joined the deployed Worker's room and saw each other.`);
+  if (!profiling) console.log(`Live co-op passed on ${mapId}: the host raised an invite-only squad, the guest joined by its invite link, and both saw each other.`);
 } catch (error) {
   for (const { name, client } of players) if (client) {
     try {

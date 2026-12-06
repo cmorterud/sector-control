@@ -1,9 +1,9 @@
 name: Co-op profile (live)
 
 # Profiles a real co-op match against the live site and the live Cloudflare
-# Worker: two headless browsers join the Worker's profiling room
-# (<COOP_TEST_ROOM>-profile, never the players' room or the deploy pipeline's
-# <room>-ci), play for a few minutes with &netprofile on, and save both match
+# Worker: the host raises an invite-only squad from the landing page as a
+# player does, the guest joins by its invite link, they play for a few minutes
+# with &netprofile on, and save both match
 # profiles. tools/net-profile.mjs turns them into the summary on the run page;
 # the raw profiles, the Worker's /stats and the summary are the artifact.
 #
@@ -54,18 +54,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "26"
-      - name: Two players profile a match in the live profiling room
+      - name: Two players raise an invite-only squad and profile a match in it
         env:
           REVIEW_BASE_URL: ${{ vars.LIVE_SITE_URL || 'https://bellummagnum.com/' }}
           COOP_URL: ${{ vars.VITE_COOP_URL || 'https://bellummagnum.com' }}
-          COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
           COOP_MAP: ${{ inputs.map || 'fort-vaux' }}
           SECONDS_ASKED: ${{ inputs.seconds || 180 }}
         run: |
-          if [ "${#COOP_TEST_ROOM}" -lt 24 ]; then
-            echo "::error::Set the COOP_TEST_ROOM secret (see docs/DEPLOY.md)."
-            exit 1
-          fi
           # A number input arrives as "180.0"; bash arithmetic takes integers only.
           asked=${SECONDS_ASKED%%.*}
           if ! [[ "$asked" =~ ^[0-9]+$ ]]; then
