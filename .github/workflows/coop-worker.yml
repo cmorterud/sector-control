@@ -20,12 +20,13 @@ concurrency:
 jobs:
   # Secrets stay out of anything a fork or PR controls: only a CI run for a
   # push to this repository's own main (code already merged by a maintainer),
+  # a manual CI run on main (including "Deploy now"),
   # or a manual run by someone with write access, reaches this job.
   deploy:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
