@@ -140,12 +140,14 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
     // still pool, but the far end of a gallery reads.
     vignette: 0.2, exposure: 1.1, ambient: 1.1,
   },
+  // Full, even daylight (2026-12-06): a stronger sky fill and a lighter
+  // ground bounce so shaded berm faces and walls don't read as lit by one lamp.
   training: {
-    sun: { color: "#fff0d6", intensity: 1.5, elevation: 45, azimuth: -35, shadowStrength: 0.85 },
-    sky: { zenith: "#7c98b4", horizon: "#c3c7c1", ground: "#5a594b", clouds: 0.45, cloud: "#e6e6df", glow: "#fbeed5" },
+    sun: { color: "#fff0d6", intensity: 1.45, elevation: 50, azimuth: -35, shadowStrength: 0.68 },
+    sky: { zenith: "#7c98b4", horizon: "#c3c7c1", ground: "#7d7a66", clouds: 0.45, cloud: "#e6e6df", glow: "#fbeed5" },
     fog: { start: 50, end: 170 },
-    grade: { brightness: 0, contrast: 1.04, saturation: 1, tint: "#ffffff" },
-    vignette: 0.25, exposure: 1.05, ambient: 1.35,
+    grade: { brightness: 0.01, contrast: 1, saturation: 1, tint: "#ffffff" },
+    vignette: 0.16, exposure: 1.1, ambient: 2.1,
   },
 };
 
