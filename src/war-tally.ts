@@ -144,23 +144,101 @@ export function boardAllowed(env: Pick<ReportEnv, "endpoint" | "search" | "webdr
   return !reviewParams.some(name => name !== "coop" && params.has(name));
 }
 
-export class TallyClient {
-  constructor(private base: string | undefined, private fetcher: typeof fetch = (...a) => fetch(...a)) {}
-  get available() { return !!this.base; }
-  private url() { return new URL("/war-office", this.base); }
-  async totals(): Promise<WarOfficeReply> {
-    if (!this.base) throw Error("No War Office server");
-    const response = await this.fetcher(this.url(), { headers: { Accept: "application/json" } });
-    if (!response.ok) throw Error(await response.text() || `War Office error ${response.status}`);
-    return response.json();
+/** Is this a reply the board can show? Anything else counts as the server being unreachable. */
+export function replyProblem(r: unknown): string | null {
+  if (!r || typeof r !== "object") return "Not a reply";
+  const { totals, perSecond } = r as Partial<WarOfficeReply>;
+  for (const counts of [totals, perSecond]) {
+    if (!counts || typeof counts !== "object") return "Missing counts";
+    for (const key of tallyKeys) if (typeof counts[key] !== "number" || !Number.isFinite(counts[key]) || counts[key] < 0) return `Bad ${key}`;
   }
-  /** Sends a batch. text/plain keeps it a simple request: no CORS preflight, half the Worker calls. */
-  send(batch: TallyBatch): void {
-    if (!this.base || batchProblem(batch)) return;
+  return null;
+}
+
+type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const downKey = "sector-control-war-office-down";
+/**
+ * Waits longer after each failure (30 s, 1, 2, 4… up to 30 minutes) and
+ * remembers it for the browser tab, so an unreachable War Office (offline,
+ * blocked, down) costs a page at most one failed request per wait.
+ */
+export class Backoff {
+  private failures = 0;
+  private until = 0;
+  constructor(private storage?: Store, readonly firstMs = 30_000, readonly maxMs = 30 * 60_000) {
     try {
-      void this.fetcher(this.url(), { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(batch), keepalive: true })
-        .catch(() => undefined);
-    } catch { /* The tally must never disturb the game. */ }
+      const saved = JSON.parse(storage?.getItem(downKey) ?? "null") as { until: number; failures: number } | null;
+      if (saved && Number.isFinite(saved.until) && Number.isInteger(saved.failures)) ({ until: this.until, failures: this.failures } = saved);
+    } catch { /* Storage can be blocked or hold anything. */ }
+  }
+  /** Wall clock, since the wait is shared across page loads. */
+  ready(now = Date.now()) { return now >= this.until; }
+  fail(now = Date.now()) {
+    this.failures++;
+    this.until = now + Math.min(this.maxMs, this.firstMs * 2 ** (this.failures - 1));
+    try { this.storage?.setItem(downKey, JSON.stringify({ until: this.until, failures: this.failures })); } catch { /* ignore */ }
+  }
+  succeed() {
+    if (!this.failures) return;
+    this.failures = 0;
+    this.until = 0;
+    try { this.storage?.removeItem(downKey); } catch { /* ignore */ }
+  }
+}
+
+const sessionStore = (): Store | undefined => { try { return globalThis.sessionStorage; } catch { return undefined; } };
+
+/**
+ * Talks to the War Office. Nothing here throws into the game or waits on the
+ * network: a server that is unreachable, slow, erroring or answering
+ * nonsense only hides the board and drops reports until the backoff passes.
+ */
+export class TallyClient {
+  private readonly endpoint: URL | undefined;
+  constructor(base: string | undefined, private fetcher: typeof fetch = (...a) => fetch(...a),
+    readonly backoff = new Backoff(sessionStore()), readonly timeoutMs = 8_000) {
+    try { this.endpoint = base ? new URL("/war-office", base) : undefined; } catch { this.endpoint = undefined; }
+  }
+  get available() { return !!this.endpoint; }
+  /** The totals, or undefined when the War Office can't be reached now. Never rejects. */
+  async totals(): Promise<WarOfficeReply | undefined> {
+    if (!this.endpoint || !this.backoff.ready()) return undefined;
+    const abort = typeof AbortController === "function" ? new AbortController() : undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A hung connection gives up after timeoutMs, even if the fetch ignores the abort.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => { abort?.abort(); reject(Error("War Office timed out")); }, this.timeoutMs);
+    });
+    try {
+      const response = await Promise.race([
+        this.fetcher(this.endpoint, { headers: { Accept: "application/json" }, signal: abort?.signal }),
+        timeout,
+      ]);
+      if (!response.ok) throw Error(`War Office error ${response.status}`);
+      const reply: unknown = await response.json();
+      if (replyProblem(reply)) throw Error("Unreadable War Office reply");
+      this.backoff.succeed();
+      return reply as WarOfficeReply;
+    } catch {
+      this.backoff.fail();
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  /**
+   * Sends a batch, or drops it while the War Office is unreachable. text/plain
+   * keeps it a simple request: no CORS preflight, half the Worker calls.
+   */
+  send(batch: TallyBatch): void {
+    try {
+      if (!this.endpoint || batchProblem(batch) || !this.backoff.ready()) return;
+      const sent = this.fetcher(this.endpoint, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(batch), keepalive: true });
+      void Promise.resolve(sent).then(response => {
+        // 422 is a batch the server judged, not an outage; 429 and 5xx mean wait.
+        if (response.ok || response.status === 422) this.backoff.succeed(); else this.backoff.fail();
+      }, () => this.backoff.fail()).catch(() => undefined);
+    } catch { this.backoff.fail(); }
   }
 }
 
@@ -178,7 +256,9 @@ export class TallyReporter {
   private since: number;
   constructor(private sendBatch: (b: TallyBatch) => void, now: number) { this.since = now; }
   observe(events: readonly TallyEvent[]) {
-    for (const e of events) { tallyEvent(this.pending, e); tallyEvent(this.battle, e); }
+    try {
+      for (const e of events) { tallyEvent(this.pending, e); tallyEvent(this.battle, e); }
+    } catch { /* The tally must never disturb the game. */ }
   }
   /** Call each frame or so; sends when a minute has passed. */
   tick(now: number) { if (now - this.since >= reportEveryMs) this.flush(now); }
@@ -189,7 +269,7 @@ export class TallyReporter {
     if (countsTotal(this.pending) === 0) return;
     const counts = clampToCaps(this.pending);
     this.pending = emptyCounts();
-    this.sendBatch({ v: tallyVersion, seconds, counts });
+    try { this.sendBatch({ v: tallyVersion, seconds, counts }); } catch { /* Dropped: the tally is best effort. */ }
   }
   /** Restarts the clock without sending (after a pause), so a paused minute can't bunch up. */
   resume(now: number) { if (now - this.since > reportEveryMs) this.flush(now); this.since = now; }

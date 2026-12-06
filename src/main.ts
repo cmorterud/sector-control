@@ -360,7 +360,7 @@ const tallyReports = !training && !coopMode && reportingAllowed({
 const warOfficeBoard = boardAllowed({ endpoint: coopEndpoint, search: location.search, webdriver: navigator.webdriver === true });
 let tallyReporter: TallyReporter | undefined;
 let tallyAdded: TallyCounts | undefined;
-if (tallyReports) addEventListener("pagehide", () => tallyReporter?.flush(performance.now()));
+if (tallyReports) addEventListener("pagehide", () => { try { tallyReporter?.flush(performance.now()); } catch { /* best effort */ } });
 // A ?campaign link to the next chapter of The War plays that chapter.
 let campaignChapter = careerCounts ? campaignChapterFor(params, map.id, career.campaign.chapter) : undefined;
 const careerRank = () => careerCounts ? rankFor(career.merit) : undefined;

@@ -36,24 +36,28 @@ export function runWarOffice(root: ParentNode, client: TallyClient): void {
     }
     return true;
   };
+  // An unreachable War Office leaves the board hidden (or showing its last
+  // figures) and the client backs off; nothing here can stop the briefing.
   const refresh = () => {
     const now = performance.now();
     if (fetching || now - lastFetch < pollMs || document.visibilityState !== "visible") return;
     lastFetch = now;
     fetching = client.totals()
-      .then(reply => { ticker.update(reply, performance.now()); paint(); })
+      .then(reply => { if (reply) { ticker.update(reply, performance.now()); paint(); } })
       .catch(() => undefined)
       .finally(() => { fetching = undefined; });
   };
-  const slow = matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  let slow = false;
+  try { slow = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { /* ignore */ }
   const timer = setInterval(() => {
-    if (!boards().length) { clearInterval(timer); running = false; return; }
-    refresh();
-    paint();
+    try {
+      if (!boards().length) { clearInterval(timer); running = false; return; }
+      refresh();
+      paint();
+    } catch { /* The board is decoration; never let it throw into the page. */ }
   }, slow ? 1000 : 120);
   running = true;
-  refresh();
-  paint();
+  try { refresh(); paint(); } catch { /* ignore */ }
 }
 let running = false;
 /** True while a board is being kept up to date. */
