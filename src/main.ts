@@ -79,6 +79,7 @@ import {
   type Difficulty,
   type Event,
   type Soldier,
+  mantleLook,
 } from "./simulation";
 import { calloutText } from "./squads";
 import { chargePromptReady, whistleNotice, whistleReadyIn } from "./charge";
@@ -860,6 +861,7 @@ function joinCoop() {
           game.map.destruction!.revision < snapshot.world) client.resync();
       const p = game.localPlayer;
       if (p.melee || p.mountedGun !== undefined) yaw = p.yaw;
+      else if (p.mantle) yaw = mantleLook(p.mantle, yaw);
       if (p.mountedGun !== undefined) pitch = p.pitch;
       if (p.hp <= 0) placingGun = false;
       game.events = events;
@@ -1817,6 +1819,7 @@ function stepSimulation() {
     yaw=player.yaw;pitch=player.pitch;crouchInput.reset();
   }
   if (player.melee || player.mountedGun !== undefined) yaw = player.yaw;
+  else if (player.mantle) yaw = mantleLook(player.mantle, yaw);
   if (player.mountedGun !== undefined) pitch = player.pitch;
   if (player.hp <= 0) placingGun = false;
   const eventStart = battlePerformance.begin();
