@@ -482,6 +482,21 @@ export async function awaitPublishedManifest(base, expected = {}, {attempts = 12
   }
 }
 
+// The live check confirms at the start that the site serves its own build,
+// then plays it. If a newer production run publishes while it plays (merges
+// in a burst), the closing check sees that newer build instead. That is not a
+// failure of this build: say which run replaced it and pass.
+export async function newerPublication(base, expected, fetcher = fetch) {
+  const url = new URL('revision.json', base);
+  url.searchParams.set('check', String(Date.now()));
+  const response = await fetcher(url, {cache: 'no-store', signal: AbortSignal.timeout(30000)});
+  if (!response.ok) return null;
+  const live = await response.json();
+  const newer = live?.repository === repositoryName() && live.pr === 0 && Number.isSafeInteger(live.run) &&
+    live.run > expected.run && live.head !== expected.head;
+  return newer ? live : null;
+}
+
 export async function verifyPublished(base, head, pr, fetcher = fetch, build = {}) {
   if (!shaPattern.test(head)) throw Error('Invalid verification target');
   const url = new URL(base);
