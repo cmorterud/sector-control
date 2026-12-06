@@ -554,21 +554,25 @@ export function botArtilleryTarget(g: Game, p: Soldier): Vec | null {
   const armour = g.tanks?.list.find((t) => t.team !== p.team && t.state !== "wreck" &&
     dist(p, t) >= 35 && dist(p, t) <= 70 && dist(p, t) < sightLimit(g, t) && !artilleryTargetReason(g, p, t));
   if (armour) return { x: armour.x, z: armour.z };
+  // A spotter 35 m off and more can't pick out men lying flat: he calls fire
+  // on those he can see standing or crouched (src/bot-contact.ts puts
+  // halted soldiers down).
   const targets = g.players.filter(
     (q) =>
       q.hp > 0 &&
       q.tank === undefined &&
       q.team !== p.team &&
+      !q.prone &&
       g.tick >= q.protectedUntil &&
       dist(p, q) >= 35 &&
       dist(p, q) <= 70,
   );
   targets.sort(
     (a, b) =>
-      g.players.filter((q) => q.hp > 0 && q.team !== p.team && dist(q, b) < 10)
+      g.players.filter((q) => q.hp > 0 && !q.prone && q.team !== p.team && dist(q, b) < 10)
         .length -
         g.players.filter(
-          (q) => q.hp > 0 && q.team !== p.team && dist(q, a) < 10,
+          (q) => q.hp > 0 && !q.prone && q.team !== p.team && dist(q, a) < 10,
         ).length || dist(p, a) - dist(p, b),
   );
   // At night a spotter must be able to see what it calls fire onto: lit by a
