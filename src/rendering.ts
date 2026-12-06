@@ -3298,6 +3298,15 @@ export class Renderer implements CollisionWorld {
       yield "ground texture";
     }
   }
+  // Textures a battle can first need when buildings break (each costs a
+  // 100+ ms bake on the main thread). Only maps with kit-built architecture.
+  private *prepareBreakageSurfaces(): Work {
+    const objects = Object.values(this.map.destruction?.objects ?? {});
+    if (!objects.some(object => object.original.architecture)) return;
+    const kinds: (SurfaceKind | ArchitecturalTexture)[] = ["plaster", "floorboards", "wood",
+      ...architecturalTextures.filter(kind => this.map.fort || !kind.startsWith("fort-"))];
+    for (const kind of kinds) if (!this.textures.has(`${kind}-diffuse`)) { yield* this.prepareSurface(kind); yield "surfaces"; }
+  }
   private surfaceMaterial(kind: SurfaceKind | ArchitecturalTexture, tint: string) {
     const key = `surface-${kind}-${tint}`;
     if (!this.materials.has(key)) {
@@ -6422,6 +6431,9 @@ export class Renderer implements CollisionWorld {
     yield "weapon effects";
     this.battle();
     yield "battle effects";
+    // Broken kit buildings show surfaces (brick, plaster, floorboards…) the
+    // intact village may not: bake them now, not on the first shell to land.
+    yield* this.prepareBreakageSurfaces();
     this.skyLife();
     this.scatterBudget = 60;
     try { this.draw(g, 1, 0, false); } finally { this.scatterBudget = 1.5; }

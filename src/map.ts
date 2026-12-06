@@ -564,13 +564,11 @@ function sampleTerrainCuts(
   // Untouched cells cannot need the eroded-cliff correction below. Most floor
   // and movement probes still land on four zero cuts, even late in a match.
   if (a === 0 && b === 0 && c === 0 && d === 0) return 0;
-  const interpolate = (a: number, b: number, c: number, d: number) =>
-    tx <= tz
-      ? a + (d - c) * tx + (c - a) * tz
-      : a + (b - a) * tx + (d - b) * tz;
   // Keep intact authored cliffs vertical. Once their upper samples erode,
   // interpolate final heights rather than cuts measured from different bases.
   // Otherwise a collapsed sample can have a 2.4 m lip a few microns beside it.
+  // This runs for every ground probe (movement, bots, rays), so it allocates
+  // nothing: no closures, arrays or spreads (they fed long GC pauses).
   const terrain = runtimeMap?.terrain;
   const cliffCell =
     terrain &&
@@ -585,43 +583,46 @@ function sampleTerrainCuts(
     (Math.max(a, b, c, d) - Math.min(a, b, c, d) > 0.3 ||
       (cliffCell && Math.max(a, b, c, d) > 0.15))
   ) {
-    const bases = [
-      [ix, iz],
-      [ix + 1, iz],
-      [ix, iz + 1],
-      [ix + 1, iz + 1],
-    ].map(([gx, gz]) =>
-      localBaseHeight(
-        gx * terrainResolution,
-        gz * terrainResolution,
-        runtimeMap,
-      ),
-    );
-    const low = Math.min(...bases);
-    if (Math.max(...bases) - low > 0.3) {
-      const heights = [a, b, c, d].map((cut, i) => {
-        const dx = i % 2,
-          dz = Math.floor(i / 2);
-        // A partly cut bank can still stand above its neighboring floor/ramp.
-        // Cap each shared sample to this cell's side of the authored cliff;
-        // otherwise interpolation tries to raise the floor, then a query-time
-        // clamp creates a curved lip that disagrees with the mesh triangles.
-        const sideBase = localBaseHeight(
-          (ix + dx) * terrainResolution + (dx ? -0.00001 : 0.00001),
-          (iz + dz) * terrainResolution + (dz ? -0.00001 : 0.00001),
-          runtimeMap,
-        );
-        return Math.max(-0.9, Math.min(sideBase, bases[i] - cut));
-      });
-      if (bases.some((base, i) => base > low + 0.3 && heights[i] < base - 0.15))
+    const x0 = ix * terrainResolution,
+      x1 = (ix + 1) * terrainResolution,
+      z0 = iz * terrainResolution,
+      z1 = (iz + 1) * terrainResolution;
+    const base0 = localBaseHeight(x0, z0, runtimeMap),
+      base1 = localBaseHeight(x1, z0, runtimeMap),
+      base2 = localBaseHeight(x0, z1, runtimeMap),
+      base3 = localBaseHeight(x1, z1, runtimeMap);
+    const low = Math.min(base0, base1, base2, base3);
+    if (Math.max(base0, base1, base2, base3) - low > 0.3) {
+      // A partly cut bank can still stand above its neighboring floor/ramp.
+      // Cap each shared sample to this cell's side of the authored cliff;
+      // otherwise interpolation tries to raise the floor, then a query-time
+      // clamp creates a curved lip that disagrees with the mesh triangles.
+      const h0 = cliffSide(x0 + 0.00001, z0 + 0.00001, base0, a, runtimeMap),
+        h1 = cliffSide(x1 - 0.00001, z0 + 0.00001, base1, b, runtimeMap),
+        h2 = cliffSide(x0 + 0.00001, z1 - 0.00001, base2, c, runtimeMap),
+        h3 = cliffSide(x1 - 0.00001, z1 - 0.00001, base3, d, runtimeMap);
+      if (
+        (base0 > low + 0.3 && h0 < base0 - 0.15) ||
+        (base1 > low + 0.3 && h1 < base1 - 0.15) ||
+        (base2 > low + 0.3 && h2 < base2 - 0.15) ||
+        (base3 > low + 0.3 && h3 < base3 - 0.15)
+      )
         return Math.max(
           0,
           localBaseHeight(x, z, runtimeMap) -
-            interpolate(heights[0], heights[1], heights[2], heights[3]),
+            interpolateCell(tx, tz, h0, h1, h2, h3),
         );
     }
   }
-  return interpolate(a, b, c, d);
+  return interpolateCell(tx, tz, a, b, c, d);
+}
+function interpolateCell(tx: number, tz: number, a: number, b: number, c: number, d: number) {
+  return tx <= tz
+    ? a + (d - c) * tx + (c - a) * tz
+    : a + (b - a) * tx + (d - b) * tz;
+}
+function cliffSide(x: number, z: number, base: number, cut: number, map: MapDefinition) {
+  return Math.max(-0.9, Math.min(localBaseHeight(x, z, map), base - cut));
 }
 const coverLookup = new WeakMap<
   MapDefinition,

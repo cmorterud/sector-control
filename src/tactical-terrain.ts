@@ -4,18 +4,22 @@ import { hullRadius } from "./zeppelin-map";
 
 // Sample real, excavated terrain only when its revision changes. No actor data.
 export function tacticalRelief(map: MapDefinition, size = 256) {
-  const width = size, height = Math.round(size * playArea(map).depth / playArea(map).width);
+  const area = playArea(map);
+  const width = size, height = Math.round(size * area.depth / area.width);
   const pixels = new Uint8ClampedArray(width * height * 4);
+  // Texels are written one channel at a time: a temporary array per texel
+  // (tens of thousands per redraw) fed garbage-collection pauses mid-battle.
+  const put = (i: number, r: number, g: number, b: number) => { pixels[i] = r; pixels[i + 1] = g; pixels[i + 2] = b; pixels[i + 3] = 255; };
   for (let z = 0; z < height; z++) for (let x = 0; x < width; x++) {
-    const wx = (x / width - 0.5) * playArea(map).width, wz = (z / height - 0.5) * playArea(map).depth;
+    const wx = (x / width - 0.5) * area.width, wz = (z / height - 0.5) * area.depth;
     const ground = groundHeight(wx, wz, map), hill = hillHeight(wx, wz, map);
     const i = (z * width + x) * 4;
-    if (map.coast && coastDistance(wx, wz, map) < 0) { pixels.set([62, 86, 98, 255], i); continue; }
+    if (map.coast && coastDistance(wx, wz, map) < 0) { put(i, 62, 86, 98); continue; }
     // Trenches read against the local ground; a hillside (Gallipoli) adds a
     // gentle wash that lightens with height, so the climb shows too.
     const h = ground - hill, slope = groundHeight(wx + 0.5, wz - 0.5, map) - ground;
     const shade = Math.max(-40, Math.min(35, h * 8 + slope * 22)) + (hill ? Math.max(-24, Math.min(24, hill * 0.9 - 18)) : 0);
-    pixels.set([108 + shade, 105 + shade, 78 + shade, 255], i);
+    put(i, 108 + shade, 105 + shade, 78 + shade);
   }
   return { width, height, pixels };
 }
