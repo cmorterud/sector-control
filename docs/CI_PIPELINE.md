@@ -34,6 +34,8 @@ When `pr-ready` passes in any run (PR, main or manual), it uploads `tested-tree-
 
 ## Setup and safety
 
+Secrets, variables and the one-time Cloudflare and GitHub setup are in [DEPLOY.md](DEPLOY.md), with recovery steps.
+
 - Pages uses **GitHub Actions** as its source. The site is at `PAGES_SITE_URL` in `ci.yml` (`https://codymorterud.com/sector-control/`).
 - Protect `main` with a ruleset that requires a PR and the `pr-ready` check.
 - Deployment jobs run only for `main` in this repository and never for `pull_request`. Don't add `pull_request_target` triggers.
