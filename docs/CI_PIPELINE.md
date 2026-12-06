@@ -16,11 +16,11 @@ Everything runs in one workflow, **Build, test, render and publish** (`.github/w
 
 PRs deploy nothing: there are no PR previews. Play a PR locally (`npm run dev`) or trust its CI. Adding the `render-maps` label starts a run with the renders, and so does any push while the label is on. Any other label also starts a fresh run.
 
-Runs are named for what they are: `PR #<n> · <title>`, `🚀 Production · <sha>`, `🚀 Deploy now · main` or `Manual run · <branch>`. A production run can still find that main has moved on by the time it would publish. Then `publish` deploys nothing, its summary says why, and the newer run deploys.
+Runs are named for what they are: `PR #<n> · <title>`, `🚀 Production · <sha>`, `🚀 Deploy now · main` or `Manual run · <branch>`. A production run publishes whenever its commit is newer than what's live, even if main has moved on since, so a burst of merges still ships. It deploys nothing only when the live site already has this commit or a newer one, and its summary says so.
 
 ## Deploy now
 
-To publish main right away, open **Actions → Build, test, render and publish → Run workflow** on `main`. Tick both **Deploy now** and **I understand this deploys straight to production without the map render checks**. Build and tests still run, and the renders are skipped. Without the confirmation box ticked, the run fails at once. Running a workflow needs write access to the repository.
+To publish main right away, open **Actions → Build, test, render and publish → Run workflow** on `main`. Tick **Deploy now** and **I understand this deploys straight to production without the map render checks**. The renders are skipped and the tests still run. Also tick **With Deploy now, also skip the game tests** to build and deploy only. Without the confirmation box ticked, the run fails at once. Running a workflow needs write access to the repository.
 
 ## Main reuse of a PR's tests
 
