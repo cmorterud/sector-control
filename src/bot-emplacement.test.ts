@@ -19,4 +19,5 @@ it("emplacement bots set their guns down, sit behind them and fire", () => {
   expect(seen.has("deploy")).toBe(true);
   expect(seen.has("mount")).toBe(true);
   expect(gunShots).toBeGreaterThan(0);
-}, 30000);
+  // About 22 s alone; CI runs every core at once, which makes it ~1.7x slower.
+}, 90_000);
