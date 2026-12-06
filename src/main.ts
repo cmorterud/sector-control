@@ -515,6 +515,7 @@ function menu(
         <span id="coop-invite-status" role="status"></span>
       </div>`);
     bindCoopInvite(coopRoom);
+    followCoopRoom(coopRoom);
   }
   if(training){
     bindTrainingMenu(el("menu"), training, {
@@ -717,6 +718,32 @@ function presentMatch(operationStart: number | undefined, walkingKeys: readonly 
   resume(coopMode);
   sound(500, 0.3);
 }
+// An invite opened without the battlefield and side (an older link), or with
+// others, follows the room as soon as the briefing shows, before anyone picks
+// a kit. A refused join that names the room's setup does the same (joinCoop).
+let followedRoom = false;
+function followCoopRoom(room: string) {
+  if (followedRoom || !coopEndpoint) return;
+  followedRoom = true;
+  let url: URL;
+  try { url = new URL(`/coop/${room}/setup`, coopEndpoint); } catch { return; }
+  void fetch(url, { cache: "no-store" }).then(response => response.ok ? response.json() : null).then(answer => {
+    const setup = answer?.setup as { map?: string; side?: string } | null | undefined;
+    if (started || coopClient || !setup || !coopMapFor(setup.map)) return;
+    if (setup.map === map.id && (setup.side ?? "blue") === playerSide()) return;
+    openCoopSetup(setup.map!, setup.side === "red" ? "red" : "blue",
+      setup.map === map.id ? "Your teammate picked the other side. Joining them…"
+        : `Your teammate is fighting at ${coopMapFor(setup.map)!.name}. Opening that battlefield…`);
+  }).catch(() => { /* the join still checks */ });
+}
+function openCoopSetup(mapId: string, side: "blue" | "red", message: string) {
+  const status = document.getElementById("coop-status");
+  if (status) status.textContent = message;
+  const next = new URLSearchParams(params);
+  next.set("map", mapId);
+  next.set("side", side);
+  location.replace(`?${next}${location.hash}`);
+}
 function bindCoopInvite(room: string) {
   // The side is read when the link is copied: it may change on the briefing.
   const link = () => {
@@ -825,11 +852,7 @@ function joinCoop() {
       coopClient = undefined;
       // The room fights elsewhere or for the other side: open that briefing in the same room.
       if (room && (room.map !== map.id || room.side !== playerSide()) && coopMapFor(room.map) && !started) {
-        status.textContent = message;
-        const next = new URLSearchParams(params);
-        next.set("map", room.map);
-        next.set("side", room.side);
-        location.replace(`?${next}${location.hash}`);
+        openCoopSetup(room.map, room.side, message);
         return;
       }
       coopHud?.status("");
@@ -1898,8 +1921,9 @@ function frame(now: number) {
         hearSignal ? seat => battlefield.coopVoice(game, seat, "hold-line") : undefined);
       const showMarkers = playing &&
         !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
+      const crewed = game.players[other]?.tank;
       coopHud.draw(renderer, player, showMarkers && coopConnected[other] ? game.players[other] : undefined,
-        game.tick - 1 + alpha, coopSalutes[other]);
+        game.tick - 1 + alpha, coopSalutes[other], crewed === undefined ? undefined : game.tanks.list.find(t => t.id === crewed));
       coopHud.drawRally(renderer, player, showMarkers && hearSignal ? coopRallies[other] : null, game.tick - 1 + alpha);
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
       coopHud.connection(coopClient && game.phase === "playing" ? coopClient.connection(now) : undefined,

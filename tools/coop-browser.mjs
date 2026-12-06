@@ -55,7 +55,7 @@ async function waitFor(label, check, timeout = 20_000) {
       const result = await check();
       if (result) return result;
     } catch (error) {
-      if (!/context was destroyed|Cannot find context|Cannot find default execution context/.test(String(error))) throw error;
+      if (!/context was destroyed|Cannot find context|Cannot find default execution context|Inspected target navigated or closed/.test(String(error))) throw error;
     }
     await delay(100);
   }
@@ -220,8 +220,9 @@ try {
   if (mapId !== "fort-vaux") { bare.searchParams.delete("map"); bare.searchParams.delete("side"); }
   const second = await openBrowser(guestPort, "Guest", bare, guestLag);
   if (mapId !== "fort-vaux") {
-    await joinRound(second);
-    await waitFor("the guest to be sent to the room's battlefield", async () =>
+    // The briefing asks the room what it's fighting and follows it before the
+    // guest touches anything.
+    await waitFor("the guest to be sent to the room's battlefield before joining", async () =>
       new URL(await second.evaluate("location.href")).searchParams.get("map") === mapId &&
       new URL(await second.evaluate("location.href")).searchParams.get("side") === side &&
       second.evaluate("Boolean(document.querySelector('#primary:not(:disabled)') && window.sectorCoopReview)"), 45_000);
