@@ -1,32 +1,38 @@
-import { setCoverDamage } from "../destruction";
+import { replayDestruction, type DestructionChange } from "../destruction";
 import type { Loadout } from "../loadouts";
 import { supportHeight } from "../map";
 import { advanceSoldierStride, type Command, type Game, type Soldier } from "../simulation";
-import { coopMapRevision, coopProtocol, reconnectMs, type RoundInput, type Presence, type RoomMessage,
+import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
+import { readDrop } from "./protocol";
+import type { MapDefinition } from "../map";
 import { Playout } from "./playout";
 import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
 export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSoldierSnapshot) {
-  const { emplacements, cover, players, salutes, rallies, ...state } = snapshot;
+  const { emplacements, players, salutes, rallies, setup, teamSize, tanks, artillery, world, weaponDrops, ...state } = snapshot;
   Object.assign(game, state);
+  game.weaponDrops = { list: weaponDrops.list.map(readDrop), sequence: weaponDrops.sequence };
+  Object.assign(game.tanks, tanks);
+  Object.assign(game.artillery, artillery);
   game.players = players.map(pose => decodeSoldier(pose, pose.id === game.localPlayerId ? local : undefined));
   game.emplacements = new Map(emplacements);
-  const world = game.map.destruction!;
-  if (world.revision === cover.revision) return;
-  // Fort Vaux uses finite, authored timber cover. A cumulative list lets a
-  // client catch up after it skips snapshots, without replaying old effects.
-  const changed = cover.objects.filter(change => {
-    const object = world.objects[change.id];
-    if (!object || (object.stage === change.stage && object.hp === change.hp)) return false;
-    setCoverDamage(game.map, object, change);
-    return true;
-  });
-  world.revision = cover.revision;
-  if (changed.length) game.collision.updateWorld?.({
-    revision: cover.revision, kind: "network", geometry: true, at: { x: 0, y: 0, z: 0 },
-    crater: null, terrain: [], patches: [], objects: changed,
-  });
+}
+
+/**
+ * Replays the server's destruction changes the client's map hasn't seen, in
+ * order: craters, cut wire, broken cover and fallen buildings. Returns false
+ * when a change is missing, so the caller can ask for the whole history.
+ */
+export function applyCoopDestruction(game: Game, changes: readonly DestructionChange[]) {
+  const state = game.map.destruction!;
+  for (const change of changes) {
+    if (change.revision <= state.revision) continue;
+    if (change.revision !== state.revision + 1) return false;
+    replayDestruction(game.map, change, game.tick);
+    game.collision.updateWorld?.(change);
+  }
+  return true;
 }
 
 type StatePacket = Extract<RoomMessage, { type: "state" }>;
@@ -45,7 +51,8 @@ type Callbacks = {
   state(packet: StatePacket, newRound: boolean): void;
   rematch(packet: Extract<RoomMessage, { type: "rematch" }>): void;
   reconnecting(): void;
-  error(message: string): void;
+  // map: the room fights on another battlefield; open that one to join.
+  error(message: string, map?: string): void;
 };
 // Enough unconfirmed inputs to replay a ~250 ms round trip plus the playout
 // delay; older ones would be confirmed before they could matter.
@@ -81,7 +88,9 @@ export class CoopClient {
   private ended = false;
   private closed = false;
 
-  constructor(private endpoint: URL, private kit: Loadout, private callbacks: Callbacks) {
+  // map: the battlefield setup.map names, which this page has built.
+  constructor(private endpoint: URL, private kit: Loadout, private callbacks: Callbacks,
+    private map: MapDefinition, private setup: CoopSetup) {
     try { this.token = sessionStorage.getItem(this.sessionKey) ?? undefined; } catch { /* In-memory reconnect remains available. */ }
     this.connect();
   }
@@ -102,7 +111,8 @@ export class CoopClient {
     this.socketTimer = setTimeout(() => this.lost(socket), Math.max(0, Math.min(handshakeMs, remaining)));
     socket.addEventListener("open", () => {
       if (socket !== this.socket || this.closed) return;
-      socket.send(JSON.stringify({ type: "join", version: coopProtocol, mapRevision: coopMapRevision, kit: this.kit, resume }));
+      socket.send(JSON.stringify({ type: "join", version: coopProtocol, mapRevision: coopMapRevision(this.map), kit: this.kit,
+        resume, setup: this.setup }));
     });
     socket.addEventListener("message", ({ data }) => {
       if (socket !== this.socket || this.closed) return;
@@ -111,7 +121,7 @@ export class CoopClient {
       catch { this.fail("The test server sent an unreadable message."); return; }
       if (!packet || typeof packet !== "object") return;
       if (packet.type === "error") {
-        this.fail(packet.message);
+        this.fail(packet.message, packet.map);
       } else if (packet.type === "waiting") {
         if (!resume) clearTimeout(this.socketTimer);
         this.token = packet.token;
@@ -234,9 +244,14 @@ export class CoopClient {
     this.socket?.close();
   }
 
-  private fail(message: string) {
+  private fail(message: string, map?: string) {
     this.disconnect();
-    this.callbacks.error(message);
+    this.callbacks.error(message, map);
+  }
+
+  /** Rejoins the seat, which sends the round's whole destruction history again. */
+  resync() {
+    if (this.socket && !this.closed) this.lost(this.socket);
   }
 
   leave() {
@@ -284,7 +299,9 @@ export class CoopClient {
 
   predict(game: Game, yaw: number, pitch: number, firstPerson: boolean): Soldier | undefined {
     const base = game.localPlayer;
-    if (base.hp <= 0 || base.mantle || base.hop || base.fall || base.melee || base.mountedGun !== undefined) return;
+    // Riding in a tank, down and crawling, or tending a comrade, the server's pose is drawn as it comes.
+    if (base.hp <= 0 || base.mantle || base.hop || base.fall || base.melee || base.mountedGun !== undefined ||
+        base.tank !== undefined || base.downed || base.tending) return;
     const player = { ...base, yaw, pitch, command: { ...base.command, firstPerson } };
     const movement = { tick: game.tick, map: game.map, collision: game.collision, rain: game.rain, rainSince: game.rainSince };
     for (const { command } of this.pending.slice(0, maxReplay)) {

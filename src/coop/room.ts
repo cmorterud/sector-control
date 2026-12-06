@@ -1,8 +1,10 @@
-import { fortVauxMap } from "../fort-vaux-map";
+import { recordShapes, type DestructionChange } from "../destruction";
 import type { Loadout } from "../loadouts";
+import { fortVauxMap } from "../fort-vaux-map";
+import type { MapDefinition } from "../map";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
-import { coopSeats, coopTickRate, rallyCooldownTicks, rallyVisibleTicks, saluteCooldownTicks, snapshotTicks,
-  type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
+import { coopSeats, coopTeamSize, coopTickRate, rallyCooldownTicks, rallyVisibleTicks,
+  saluteCooldownTicks, snapshotTicks, wireDrop, type CoopSetup, type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
 import { beckonDurationTicks, beckonHandsFree, saluteActive, saluteHandsFree } from "./salute";
 import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
@@ -19,6 +21,9 @@ export function foldInputs(older: Input, newer: Input): Input {
   const command: Command = { ...newer.command };
   for (const key of pressKeys) if (older.command[key]) command[key] = true;
   command.equip = newer.command.equip ?? older.command.equip;
+  for (const key of ["artillery", "flare", "gasStrike", "loadout"] as const)
+    if (!command[key] && older.command[key]) Object.assign(command, { [key]: older.command[key] });
+  if (older.command.gasMask) command.gasMask = true;
   const input: Input = { ...newer, command };
   if (older.salute) input.salute = true;
   if (older.rally) input.rally = true;
@@ -34,10 +39,19 @@ export class CoopRoom {
   private readonly salutes: [number, number] = [-saluteCooldownTicks, -saluteCooldownTicks];
   private readonly rallies: [RallyPoint | null, RallyPoint | null] = [null, null];
   private events: Event[] = [];
+  // Every destruction change of the round, in order, for a player who joins
+  // again (src/destruction.ts replayDestruction).
+  readonly history: DestructionChange[] = [];
+  readonly setup: CoopSetup;
 
-  constructor(kits: readonly [Loadout, Loadout], seconds = 480) {
-    this.game = new Game(new TestCollision(fortVauxMap), true, seconds * coopTickRate, 12345,
-      { difficulty: "regular" }, { map: fortVauxMap, humanPlayerIds: coopSeats });
+  // map: the battlefield setup.map names (src/coop/maps.ts loads it).
+  constructor(kits: readonly [Loadout, Loadout], seconds = 480,
+    setup: CoopSetup = { map: "fort-vaux", tanks: false, rain: false }, map: MapDefinition = fortVauxMap) {
+    if (map.id !== setup.map) throw Error(`Room set up for ${setup.map} was given ${map.id}`);
+    this.setup = setup;
+    this.game = new Game(new TestCollision(map), true, seconds * coopTickRate, 12345,
+      { difficulty: "regular" }, { map, humanPlayerIds: coopSeats, teamSize: coopTeamSize(map),
+        tanks: setup.tanks, rain: setup.rain });
     for (const seat of coopSeats) this.game.selectLoadout(this.game.players[seat], kits[seat]);
   }
 
@@ -108,6 +122,10 @@ export class CoopRoom {
     }
     this.game.stepPlayers(commands);
     this.events.push(...this.game.events);
+    for (const e of this.game.events) if (e.type === "destruction") {
+      recordShapes(this.game.map, e.change);
+      this.history.push(e.change);
+    }
   }
 
   updateDue() { return this.game.tick % snapshotTicks === 0 || this.game.phase === "ended"; }
@@ -117,21 +135,22 @@ export class CoopRoom {
 
   snapshot(): Snapshot {
     const g = this.game;
-    const world = g.map.destruction!;
+    const { readyAt, missions, shells, reports, boundary } = g.artillery;
     const visible = (point: RallyPoint | null) => point && g.tick - point.tick < rallyVisibleTicks ? point : null;
     return {
+      setup: this.setup, teamSize: g.teamSize,
       tick: g.tick, duration: g.duration, phase: g.phase, winner: g.winner, scores: g.scores,
       players: g.players.map(p => soldierSnapshot(p, g.tick)),
       sectors: g.sectors, projectiles: g.projectiles, grenades: g.grenades,
-      smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, weaponDrops: g.weaponDrops, gas: g.gas,
+      smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, gas: g.gas,
+      weaponDrops: { list: g.weaponDrops.list.map(wireDrop), sequence: g.weaponDrops.sequence },
       mortars: g.mortars, reinforcements: g.reinforcements, stretchers: g.stretchers, emplacements: [...g.emplacements],
+      flares: g.flares, fires: g.fires, offensive: g.offensive, rainSince: g.rainSince,
+      tanks: { list: g.tanks.list, shells: g.tanks.shells },
+      artillery: { readyAt, missions, shells, reports, boundary },
+      world: g.map.destruction!.revision,
       salutes: [...this.salutes],
       rallies: [visible(this.rallies[0]), visible(this.rallies[1])],
-      cover: {
-        revision: world.revision,
-        objects: Object.values(world.objects).filter(o => o.hp !== o.maxHp || o.stage !== 0)
-          .map(({ id, hp, stage }) => ({ id, hp, stage })),
-      },
     };
   }
 }

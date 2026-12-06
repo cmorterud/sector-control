@@ -1,11 +1,14 @@
 import type { DestructionChange } from "../destruction";
 import type { Emplacement } from "../emplacements";
-import { fortVauxMap } from "../fort-vaux-map";
 import { loadoutIds, type Loadout } from "../loadouts";
-import { idle, type Command, type Event, type Game, type V3 } from "../simulation";
+import type { MapDefinition } from "../map";
+import { idle, resolveTeamSize, type Command, type Event, type Game, type V3 } from "../simulation";
+import { supportsTanks } from "../tanks";
+import { supportsRain } from "../weather";
+import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 9;
+export const coopProtocol = 10;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -17,13 +20,42 @@ export const coopSeats = [0, 1] as const;
 export type Seat = typeof coopSeats[number];
 export const roomPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
-// Includes authored collision, spawns, sectors and geometry in the handshake.
-let hash = 2166136261;
-const authoredMap = JSON.stringify(fortVauxMap);
-for (let i = 0; i < authoredMap.length; i++) hash = Math.imul(hash ^ authoredMap.charCodeAt(i), 16777619);
-export const coopMapRevision = (hash >>> 0).toString(16);
+// Every battlefield but the Training Grounds can be fought in co-op, in the
+// map's own mode (attack and defend where it plans one, else domination).
+// Names only: src/coop/maps.ts loads the maps themselves.
+export const coopMapNames = {
+  "fort-vaux": "Fort Vaux", zeppelin: "Zeppelin", trenches: "Ypres", "night-raid": "Ypres at night", village: "Village front",
+  verdun: "Verdun sector", "spring-offensive": "Spring Offensive", gallipoli: "Gallipoli", headland: "Lighthouse point",
+} as const;
+export type CoopMapId = keyof typeof coopMapNames;
+export const coopMapIds = Object.keys(coopMapNames) as CoopMapId[];
+export const defaultCoopMapId: CoopMapId = "fort-vaux";
+export const isCoopMap = (id: unknown): id is CoopMapId => coopMapIds.includes(id as CoopMapId);
+// The Worker runs the whole battle for both players, and every soldier goes
+// to both screens 15 times a second, so the big fronts fight 32 a side in
+// co-op (about 22 KB a snapshot on Spring Offensive, 45 KB at 64).
+export const coopMaxTeamSize = 32;
+export const coopTeamSize = (map: MapDefinition) => Math.min(coopMaxTeamSize, resolveTeamSize(map));
+// What the first player in a room chose on the briefing; the room plays it.
+export type CoopSetup = { map: CoopMapId; tanks: boolean; rain: boolean };
+export function coopSetup(map: CoopMapId, tanks: boolean, rain: boolean): CoopSetup {
+  return { map, tanks: tanks && supportsTanks({ id: map }), rain: rain && supportsRain({ id: map }) };
+}
 
-export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string };
+// Includes authored collision, spawns, sectors and geometry in the handshake.
+const revisions = new Map<string, string>();
+export function coopMapRevision(map: MapDefinition) {
+  let revision = revisions.get(map.id);
+  if (revision) return revision;
+  let hash = 2166136261;
+  const authoredMap = JSON.stringify(map);
+  for (let i = 0; i < authoredMap.length; i++) hash = Math.imul(hash ^ authoredMap.charCodeAt(i), 16777619);
+  revisions.set(map.id, revision = (hash >>> 0).toString(16));
+  return revision;
+}
+
+export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string;
+  setup: CoopSetup };
 // ping: the sender's measured input round trip in ms, sent now and then so
 // each player can see the other's connection.
 export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true; ping?: number };
@@ -33,23 +65,49 @@ export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
 export type Presence = readonly [boolean, boolean];
 export type Pings = readonly [number | null, number | null];
 export const maxReportedPing = 9999;
-export type Cover = { revision: number; objects: DestructionChange["objects"] };
 export type Snapshot = Pick<Game,
   "tick" | "duration" | "phase" | "winner" | "sectors" | "scores" |
-  "projectiles" | "grenades" | "smokeClouds" | "charges" | "flames" | "weaponDrops" | "gas" |
-  "mortars" | "reinforcements" | "stretchers"> & {
+  "projectiles" | "grenades" | "smokeClouds" | "charges" | "flames" | "gas" |
+  "mortars" | "reinforcements" | "stretchers" | "flares" | "fires" | "offensive" | "rainSince"> & {
+  setup: CoopSetup;
+  teamSize: number;
+  // Fallen weapons without their physics; a resting one without last tick's pose.
+  weaponDrops: { list: WireDrop[]; sequence: number };
   emplacements: [number, Emplacement][];
-  cover: Cover;
+  // The parts of these the screens draw; their callbacks and timers stay on the server.
+  tanks: Pick<Game["tanks"], "list" | "shells">;
+  artillery: Pick<Game["artillery"], "readyAt" | "missions" | "shells" | "reports" | "boundary">;
+  // The newest destruction revision; changes arrive as destruction events.
+  world: number;
   players: SoldierSnapshot[];
   salutes: readonly [number, number];
   rallies: readonly [RallyPoint | null, RallyPoint | null];
 };
+export type WireDrop = Omit<DroppedWeapon, "previous" | "velocity" | "quiet" | "local"> & { previous?: DroppedWeapon["previous"] };
+export function wireDrop({ previous, velocity: _velocity, quiet: _quiet, local: _local, ...drop }: DroppedWeapon): WireDrop {
+  return drop.resting ? drop : { ...drop, previous };
+}
+const still = (): V3 => ({ x: 0, y: 0, z: 0 });
+export function readDrop(drop: WireDrop): DroppedWeapon {
+  return { ...drop, previous: drop.previous ?? drop.points, velocity: [still(), still(), still()], quiet: 0,
+    local: dropShape(drop.weapon.kind, drop.weapon.id) };
+}
 export type RoomMessage =
   | { type: "waiting"; seat: Seat; token: string; ack: number }
   | { type: "state"; round: number; state: Snapshot; local: LocalSoldierSnapshot; ack: number; events: Event[];
-      connected: Presence; pings: Pings }
+      connected: Presence; pings: Pings;
+      // After a (re)join: every destruction change of the round so far, in order.
+      history?: DestructionChange[] }
   | { type: "rematch"; round: number; ready: Presence; connected: Presence; kit: Loadout | null }
-  | { type: "error"; message: string };
+  // map: the room is fighting there; the client opens that battlefield instead.
+  | { type: "error"; message: string; map?: string };
+
+// Positions, angles and timers to the millimetre or thousandth: about a fifth
+// smaller on the wire, and far below anything a screen shows. Destruction
+// changes travel as events, exactly, since clients replay them.
+const compactNumber = (_key: string, value: unknown) =>
+  typeof value === "number" && !Number.isInteger(value) && Number.isFinite(value) ? Math.round(value * 1000) / 1000 : value;
+export const encodeState = (state: Snapshot) => JSON.stringify(state, compactNumber);
 
 const booleanKeys = [
   "sprint", "aim", "fire", "reload", "mantle", "grenade", "smoke", "melee", "crouch",
@@ -78,8 +136,12 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
       typeof value.kit === "string" && loadoutIds.includes(value.kit as Loadout)) {
     if (value.resume !== undefined &&
         (typeof value.resume !== "string" || !/^[0-9a-f-]{36}$/.test(value.resume))) return;
+    // A client from before maps were offered fights at Fort Vaux.
+    const setup = record(value.setup) ? value.setup : { map: defaultCoopMapId };
+    if (!isCoopMap(setup.map)) return;
     return { type: "join", version: value.version, mapRevision: value.mapRevision,
-      kit: value.kit as Loadout, resume: value.resume };
+      kit: value.kit as Loadout, resume: value.resume,
+      setup: coopSetup(setup.map, setup.tanks === true, setup.rain === true) };
   }
   if (value.type !== "input" || !roundNumber(value.round) || !roundNumber(value.sequence) ||
       !record(value.command)) return;
@@ -92,6 +154,25 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
     if (typeof source[key] === "boolean") command[key] = source[key];
   }
   if (source.equip === "primary" || source.equip === "sidearm") command.equip = source.equip;
+  if (typeof source.loadout === "string" && loadoutIds.includes(source.loadout as Loadout)) command.loadout = source.loadout as Loadout;
+  // Fire missions, flares and gas shells called on the tactical map.
+  for (const key of ["artillery", "flare", "gasStrike"] as const) {
+    const target = source[key];
+    if (target === undefined) continue;
+    if (!record(target) || !numberWithin(target.x, -2000, 2000) || !numberWithin(target.z, -2000, 2000) ||
+        (target.area !== undefined && typeof target.area !== "boolean")) return;
+    command[key] = { x: target.x, z: target.z, ...(target.area ? { area: true } : {}) };
+  }
+  if (source.gasMask !== undefined) {
+    if (typeof source.gasMask !== "boolean") return;
+    command.gasMask = source.gasMask;
+  }
+  // A tank's driving keys, or a mortar's range wheel.
+  if (source.drive !== undefined) {
+    const drive = source.drive;
+    if (!record(drive) || !numberWithin(drive.throttle, -1, 1) || !numberWithin(drive.turn, -1, 1)) return;
+    command.drive = { throttle: drive.throttle, turn: drive.turn };
+  }
   const input: RoundInput = { type: "input", round: value.round, sequence: value.sequence, command };
   if (value.salute === true) input.salute = true;
   if (value.rally === true) input.rally = true;

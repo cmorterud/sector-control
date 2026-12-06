@@ -120,6 +120,13 @@ jobs:
         if: github.event_name == 'pull_request'
         run: npm run test:coop-browser
 
+      # The same round on Ypres: tanks, shellfire and craters both screens must agree on.
+      - name: Play a local co-op round on another battlefield
+        if: github.event_name == 'pull_request'
+        env:
+          COOP_MAP: trenches
+        run: npm run test:coop-browser
+
       - name: Record tested revision and asset hashes
         run: node tools/pages-preview.mjs stamp
 

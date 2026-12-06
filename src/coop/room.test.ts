@@ -4,7 +4,7 @@ import { fortVauxMap } from "../fort-vaux-map";
 import { Game, TestCollision, idle } from "../simulation";
 import { reloadMotion, throwBody } from "../soldier-presentation";
 import { weaponAim } from "../recoil";
-import { applyCoopSnapshot } from "./client";
+import { applyCoopDestruction, applyCoopSnapshot } from "./client";
 import { coopSeats, rallyCooldownTicks, rallyVisibleTicks, readClientMessage, saluteCooldownTicks } from "./protocol";
 import { CoopRoom } from "./room";
 import { beckonDurationTicks, coopGesture, saluteDurationTicks } from "./salute";
@@ -36,7 +36,7 @@ it("acknowledges independent seat inputs and clears stale movement without eject
   expect(second.command.x).toBe(-1);
 });
 
-it("replicates destructible cover and its collision after skipped snapshots", () => {
+it("replicates destructible cover and its collision from the round's history", () => {
   const room = testRoom();
   const client = new Game(new TestCollision(fortVauxMap), true, 14400, 12345, undefined,
     { map: fortVauxMap, humanPlayerIds: coopSeats });
@@ -46,11 +46,15 @@ it("replicates destructible cover and its collision after skipped snapshots", ()
   const from = { x: box.x, y: .5, z: box.z - .6 };
   const to = { x: box.x, y: .5, z: box.z + .6 };
   expect(client.collision.ray(from, to)).toBeLessThan(1);
+  // Blasts set off outside a tick: the room keeps the changes a tick emits.
   for (let i = 0; i < 3; i++) room.game.explode({ ...from, y: 1 }, 0, "blue", grenadeExplosionProfile);
-  const { state, local } = JSON.parse(JSON.stringify({ state: room.snapshot(), local: room.localSnapshot(1) }));
+  room.history.push(...room.game.events.flatMap(e => e.type === "destruction" ? [e.change] : []));
+  const { state, local, history } = JSON.parse(JSON.stringify({ state: room.snapshot(), local: room.localSnapshot(1), history: room.history }));
   applyCoopSnapshot(client, state, local);
+  expect(applyCoopDestruction(client, history.slice(1))).toBe(false);
+  expect(applyCoopDestruction(client, history)).toBe(true);
   expect(client.localPlayer.id).toBe(1);
-  expect(client.map.destruction!.revision).toBeGreaterThan(0);
+  expect(client.map.destruction!.revision).toBe(state.world);
   expect(client.map.destruction!.objects[coverId].stage).toBe(2);
   expect(client.map.boxes.map(b => [b.id, b.h])).toEqual(room.game.map.boxes.map(b => [b.id, b.h]));
   expect(client.collision.ray(from, to)).toBe(1);
@@ -230,7 +234,7 @@ it.each([
 });
 
 it("rejects malformed moves and keeps actor IDs and bot actions out of the wire input", () => {
-  const command = { ...idle(), x: 1, throwSpeed: 100, artillery: { x: 0, z: 0 } };
+  const command = { ...idle(), x: 1, throwSpeed: 100, mortarRange: 80 };
   const valid = { type: "input", round: 1, sequence: 2, seat: 1, command };
   expect(readClientMessage(JSON.stringify(valid))).toEqual({
     type: "input", round: 1, sequence: 2, command: { ...idle(), x: 1 },
@@ -242,6 +246,17 @@ it("rejects malformed moves and keeps actor IDs and bot actions out of the wire 
   expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, fire: 1 } }))).toBeUndefined();
   expect(readClientMessage(JSON.stringify({ ...valid, sequence: 0.1 }))).toBeUndefined();
   expect(readClientMessage(JSON.stringify({ ...valid, round: undefined }))).toBeUndefined();
+});
+
+it("passes the tactical map's calls, the gas mask, tank driving and a kit change, and rejects bad ones", () => {
+  const command = { ...idle(), artillery: { x: 12.5, z: -4, area: true }, flare: { x: 1, z: 2 }, gasStrike: { x: -3, z: 9 },
+    gasMask: true, drive: { throttle: 1, turn: -.5 }, loadout: "antiTank" };
+  const valid = { type: "input", round: 1, sequence: 2, command };
+  expect(readClientMessage(JSON.stringify(valid))).toEqual({ type: "input", round: 1, sequence: 2, command: { ...idle(), ...command } });
+  for (const bad of [{ artillery: { x: "1", z: 0 } }, { flare: { x: 1e6, z: 0 } }, { gasMask: 1 },
+    { drive: { throttle: 3, turn: 0 } }, { drive: null }])
+    expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, ...bad } }))).toBeUndefined();
+  expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, loadout: "general" } }))?.type).toBe("input");
 });
 
 it("accepts a kit or a ready cancellation for a specific finished round", () => {
