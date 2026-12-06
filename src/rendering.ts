@@ -7991,7 +7991,8 @@ export class Renderer implements CollisionWorld {
       : { x: p.x, y: p.y + (p.crouched ? 1.5 : 1.9), z: p.z });
   }
   reviewGestureHands() {
-    const world = this.soldiers[1 - this.localPlayerId], view = this.firstPersonRig;
+    // The host watches seat 1; every other seat watches the host.
+    const world = this.soldiers[this.localPlayerId === 0 ? 1 : 0], view = this.firstPersonRig;
     const height = (rig: Pick<SoldierRig, "arms">, root: pc.Entity) => {
       const hand = rig.arms[1].elbow.getWorldTransform().transformPoint(new pc.Vec3(0, -armLengths.forearm, 0));
       return root.getWorldTransform().clone().invert().transformPoint(hand).y;

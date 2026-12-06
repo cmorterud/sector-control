@@ -1221,7 +1221,8 @@ export class Game {
   private grenadeCollision: TestCollision;
   botSettings: BotSettings;
   readonly teamSize: number;
-  readonly humanPlayerIds: readonly number[];
+  // Co-op rooms (src/coop/room.ts) add and remove seats as people join and leave.
+  readonly humanPlayerIds: number[];
   events: Event[] = [];
   sequence = 0;
   seed: number;

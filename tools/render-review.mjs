@@ -487,11 +487,12 @@ try {
   report.trainingGas.aidAndNextStation=true;
   await client.evaluate(`(()=>{
    const b=window.sectorRenderReview,press=code=>{window.dispatchEvent(new KeyboardEvent('keydown',{code,bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));};
-   b.training(4);b.advance(2);press('KeyQ');
+   // Artillery calls are taught at the demolition yard; fire support is a mortar mission (#265).
+   b.training(5);b.advance(2);press('KeyQ');
    if(document.querySelector('#tactical-map .exercise-mode'))press('KeyF');
    const map=document.getElementById('tactical-map');
-   if(!/Find grid [A-Z]+[0-9]+/.test(map.textContent) || map.querySelector('.exercise-sector'))
-    throw Error('Fire support should ask the player to find a grid coordinate');
+   if(!/Click highlighted sector [A-Z]+[0-9]+/.test(map.textContent) || !map.querySelector('.exercise-sector'))
+    throw Error('The demolition yard should highlight the sector to shell');
   })()`);
   await screenshot('training-artillery-map');
   await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:600,deviceScaleFactor:0.75,mobile:false});

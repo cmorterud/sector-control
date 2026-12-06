@@ -8,7 +8,7 @@ import { supportsRain } from "../weather";
 import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 15;
+export const coopProtocol = 16;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -16,8 +16,18 @@ export const saluteCooldownTicks = 4 * coopTickRate;
 export const saluteVisibleTicks = 3 * coopTickRate;
 export const rallyCooldownTicks = 5 * coopTickRate;
 export const rallyVisibleTicks = 8 * coopTickRate;
-export const coopSeats = [0, 1] as const;
+// Up to four people fight in one room. A round starts once two have joined;
+// the others can join it at any time, taking over a bot of their side where
+// it stands, and a seat left empty goes back to its bot.
+export const coopSeats = [0, 1, 2, 3] as const;
 export type Seat = typeof coopSeats[number];
+export const coopStartPlayers = 2;
+// Idle detection: a connected player whose inputs change nothing (no move,
+// look, press or kit change) is warned after a minute, and after 90 seconds
+// a bot takes their soldier and the seat is freed for someone else.
+export const coopIdleWarnMs = 60_000;
+export const coopIdleKickMs = 90_000;
+export const isSeat = (value: unknown): value is Seat => coopSeats.includes(value as Seat);
 export const roomPattern = /^[A-Za-z0-9_-]{1,64}$/;
 
 // Every battlefield but the Training Grounds can be fought in co-op, in the
@@ -31,8 +41,8 @@ export type CoopMapId = keyof typeof coopMapNames;
 export const coopMapIds = Object.keys(coopMapNames) as CoopMapId[];
 export const defaultCoopMapId: CoopMapId = "fort-vaux";
 export const isCoopMap = (id: unknown): id is CoopMapId => coopMapIds.includes(id as CoopMapId);
-// The Worker runs the whole battle for both players, and every soldier goes
-// to both screens 15 times a second, so the big fronts fight 32 a side in
+// The Worker runs the whole battle for every player, and every soldier goes
+// to every screen 15 times a second, so the big fronts fight 32 a side in
 // co-op (about 22 KB a snapshot on Spring Offensive, 45 KB at 64).
 export const coopMaxTeamSize = 32;
 export const coopTeamSize = (map: MapDefinition) => Math.min(coopMaxTeamSize, resolveTeamSize(map));
@@ -68,8 +78,9 @@ export type Input = { type: "input"; sequence: number; command: Command; salute?
 export type RallyPoint = { tick: number; at: V3; beckon?: true };
 export type RoundInput = Input & { round: number };
 export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
-export type Presence = readonly [boolean, boolean];
-export type Pings = readonly [number | null, number | null];
+// One entry per seat (coopSeats).
+export type Presence = readonly boolean[];
+export type Pings = readonly (number | null)[];
 export const maxReportedPing = 9999;
 export type Snapshot = Pick<Game,
   "tick" | "duration" | "phase" | "winner" | "sectors" | "scores" |
@@ -86,8 +97,11 @@ export type Snapshot = Pick<Game,
   // The newest destruction revision; changes arrive as destruction events.
   world: number;
   players: SoldierSnapshot[];
-  salutes: readonly [number, number];
-  rallies: readonly [RallyPoint | null, RallyPoint | null];
+  // The seats with a player in them now, in seat order; the rest are bots.
+  humans: readonly number[];
+  // Per seat.
+  salutes: readonly number[];
+  rallies: readonly (RallyPoint | null)[];
 };
 export type WireDrop = Omit<DroppedWeapon, "previous" | "velocity" | "quiet" | "local"> & { previous?: DroppedWeapon["previous"] };
 export function wireDrop({ previous, velocity: _velocity, quiet: _quiet, local: _local, ...drop }: DroppedWeapon): WireDrop {
@@ -112,7 +126,7 @@ export type RoomStats = {
   historyBytes: number;
   // Per seat: inputs received, inputs folded together (a backlog), the
   // deepest backlog and the most bytes the socket held unsent.
-  inputs: [number, number]; folded: [number, number]; backlogMax: [number, number]; bufferedMax: [number, number];
+  inputs: number[]; folded: number[]; backlogMax: number[]; bufferedMax: number[];
   soldiers: number; projectiles: number; events: number;
 };
 // What seldom changes goes out only when it does, and each client keeps the
@@ -209,11 +223,14 @@ export type RoomMessage =
       // After a (re)join: every soldier's card and every weapon lying still.
       copies?: Copies;
       connected: Presence; pings: Pings;
+      // To an idle player only: whole seconds until a bot takes their soldier.
+      idle?: number;
       // After a (re)join: every destruction change of the round so far, in order.
       history?: DestructionChange[];
       // Once a second, to a player recording a profile: how the room kept up.
       server?: RoomStats }
-  | { type: "rematch"; round: number; ready: Presence; connected: Presence; kit: Loadout | null }
+  // seated: the seats with a player in the room, connected or not.
+  | { type: "rematch"; round: number; ready: Presence; connected: Presence; seated: Presence; kit: Loadout | null }
   // setup: the room fights there, on that side; the client opens that briefing instead.
   | { type: "error"; message: string; setup?: CoopSetup };
 

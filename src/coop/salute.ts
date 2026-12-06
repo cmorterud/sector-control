@@ -10,7 +10,7 @@ const voiceOnsetTicks = 3;
 const voiceLatestTicks = 11;
 
 export class CoopVoices {
-  private seen: [number, number] = [-1, -1];
+  private seen: number[] = coopSeats.map(() => -1);
 
   reset(salutes: Snapshot["salutes"]) {
     this.seen = [...salutes];
@@ -19,7 +19,7 @@ export class CoopVoices {
   step(tick: number, salutes: Snapshot["salutes"], play?: (seat: Seat) => void) {
     for (const seat of coopSeats) {
       const start = salutes[seat], age = tick - start;
-      if (start < 0 || start <= this.seen[seat] || age < voiceOnsetTicks) continue;
+      if (start === undefined || start < 0 || start <= this.seen[seat] || age < voiceOnsetTicks) continue;
       this.seen[seat] = start;
       if (age <= voiceLatestTicks) play?.(seat);
     }

@@ -4,8 +4,8 @@ import { crownLevel } from "./vegetation";
 import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopDestruction, applyCoopSnapshot, CoopClient } from "./coop/client";
-import { CoopHud } from "./coop/hud";
-import { coopProtocol, coopSeats, coopSetup, coopTeamSize, isCoopMap, roomPattern, type CoopMapId, type CoopSetup, type Pings, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
+import { CoopHud, mates } from "./coop/hud";
+import { coopProtocol, coopSeats, coopSetup, coopTeamSize, isCoopMap, roomPattern, type CoopMapId, type CoopSetup, type Pings, type Presence, type RallyPoint, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { downloadNetProfile, maxNetProfileMs, NetProfileRecorder } from "./coop/net-profile";
 import { buildVersionLabel } from "./build-version";
 import { CoopVoices } from "./coop/salute";
@@ -323,11 +323,13 @@ const bots = coopMode || params.get("bots") !== "0";
 const autoplay = !coopMode && params.has("autoplay");
 const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
 let coopClient: CoopClient | undefined;
-let coopConnected: Presence = [false, false];
-let coopPings: Pings = [null, null];
-let coopSalutes: Snapshot["salutes"] = [-1, -1];
-let coopRallies: Snapshot["rallies"] = [null, null];
-let coopRallyTicks: Snapshot["salutes"] = [-1, -1];
+let coopConnected: Presence = coopSeats.map(() => false);
+let coopPings: Pings = coopSeats.map(() => null);
+// The seats with a player in them; the rest of the soldiers are bots.
+let coopHumans: readonly number[] = [];
+let coopSalutes: Snapshot["salutes"] = coopSeats.map(() => -1);
+let coopRallies: Snapshot["rallies"] = coopSeats.map(() => null);
+let coopRallyTicks: Snapshot["salutes"] = coopSeats.map(() => -1);
 const coopSaluteVoices = new CoopVoices(), coopRallyVoices = new CoopVoices();
 battlePerformance.enabled = params.has("perf") || params.has("playtest");
 // A profile of this player's side of a live co-op match (src/coop/net-profile.ts):
@@ -859,30 +861,36 @@ function joinCoop() {
   }
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
-    waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
-    state: ({ state: snapshot, local, events, connected, pings, history }, newRound) => {
+    waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for another player…`; },
+    state: ({ state: snapshot, local, events, connected, pings, history, idle }, newRound) => {
       coopRoomSetup = snapshot.setup;
       coopRoomTeamSize = snapshot.teamSize;
       if (netProfileAuto && newRound && snapshot.phase === "playing" && !netProfile?.recording) startNetProfile();
-      coopPings = pings ?? [null, null];
+      coopPings = pings ?? coopSeats.map(() => null);
+      coopHumans = snapshot.humans ?? coopSeats;
       coopRallies = snapshot.rallies;
-      coopRallyTicks = [coopRallies[0]?.tick ?? -1, coopRallies[1]?.tick ?? -1];
+      coopRallyTicks = coopSeats.map(seat => coopRallies[seat]?.tick ?? -1);
       if (newRound || !coopConnected[client.seat!]) {
         coopSaluteVoices.reset(snapshot.salutes);
         coopRallyVoices.reset(coopRallyTicks);
       }
       coopConnected = connected;
       coopSalutes = snapshot.salutes;
-      coopHud?.status(snapshot.phase === "playing" && !connected[1 - client.seat!]
-        ? "Teammate disconnected · Waiting for them to rejoin" : "");
+      const away = mates(client.seat!, coopHumans, connected, coopPings).find(m => !m.connected);
+      coopHud?.status(snapshot.phase !== "playing" ? ""
+        : idle !== undefined ? `You seem to be away · A bot takes over your soldier in ${idle} s unless you move`
+        : away ? `${away.name} disconnected · Waiting for them to rejoin` : "");
       if (newRound) {
-        game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: coopSeats,
+        game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: [...coopHumans],
           teamSize: snapshot.teamSize, tanks: snapshot.setup.tanks, rain: snapshot.setup.rain, humanTeam: snapshot.setup.side });
         game.localPlayerId = client.seat!;
         applyCoopSnapshot(game, snapshot, local);
         presentMatch(battlePerformance.begin(), []);
       } else {
         renderer.remember(game);
+        // Players join and leave mid-round; their soldiers change hands with bots.
+        if (game.humanPlayerIds.join() !== coopHumans.join()) game.humanPlayerIds.splice(0, Infinity, ...coopHumans);
+        game.localPlayerId = client.seat!;
         applyCoopSnapshot(game, snapshot, local);
       }
       // Craters, cut wire, broken cover and fallen buildings, replayed on this
@@ -904,7 +912,7 @@ function joinCoop() {
     reconnecting: () => {
       clear();
       accumulator = 0;
-      coopConnected = [false, false];
+      coopConnected = coopSeats.map(() => false);
       const rematch = document.getElementById("coop-rematch-status");
       if (rematch) {
         rematch.textContent = "Connection lost · Rejoining your seat…";
@@ -942,7 +950,8 @@ function joinCoop() {
       clear();
       document.exitPointerLock();
       audio?.pause();
-      menu("Co-op room closed", "Reload the invite link to join a new round.", "Return to briefing", () => location.reload());
+      menu(message.startsWith("You were idle") ? "Moved out for being idle" : "Co-op room closed",
+        "Reload the invite link to join a new round.", "Return to briefing", () => location.reload());
       el("menu").querySelector("p")!.textContent = message;
     },
   }, map, coopSetup(map.id as CoopMapId, tanksOn, rainOn, playerSide()));
@@ -968,10 +977,14 @@ function updateCoopRematch(packet: Extract<RoomMessage, { type: "rematch" }>, se
   if (!status) return;
   const button = el("primary") as HTMLButtonElement;
   const select = loadoutPicker!;
-  const ready = packet.ready[seat], other = 1 - seat;
-  status.textContent = !packet.connected[other] ? "Teammate disconnected · Waiting for them to rejoin"
-    : ready ? "You’re ready · Waiting for your teammate"
-    : packet.ready[other] ? "Your teammate is ready" : "Both players must ready up within one minute.";
+  const ready = packet.ready[seat];
+  const others = mates(seat, coopSeats.filter(id => packet.seated?.[id] ?? id < 2), packet.connected, []);
+  const away = others.find(m => !m.connected), waiting = others.filter(m => !packet.ready[m.seat]);
+  const solo = others.length === 1;
+  status.textContent = away ? `${away.name} disconnected · Waiting for them to rejoin`
+    : ready ? (waiting.length ? `You’re ready · Waiting for ${solo ? "your teammate" : waiting.map(m => m.name).join(", ")}` : "You’re ready")
+    : others.length && !waiting.length ? (solo ? "Your teammate is ready" : "Everyone else is ready")
+    : solo ? "Both players must ready up within one minute." : "Everyone must ready up within one minute.";
   if (packet.kit) select.value = packet.kit;
   select.disabled = ready;
   button.textContent = ready ? "Cancel ready" : "Ready for rematch";
@@ -2000,7 +2013,7 @@ function frame(now: number) {
     updateTrainingMarker();
     if (coopHud) {
       const player = game.localPlayer;
-      const other = 1 - player.id;
+      const others = mates(player.id, coopHumans, coopConnected, coopPings);
       const playing = !paused && !held("scoreboard") && !tacticalMap.open && player.hp > 0;
       const hearSignal = !paused && game.phase === "playing" && coopConnected[player.id];
       coopRallyVoices.step(game.tick - 1 + alpha, coopRallyTicks,
@@ -2009,13 +2022,15 @@ function frame(now: number) {
         hearSignal ? seat => battlefield.coopVoice(game, seat, "hold-line") : undefined);
       const showMarkers = playing &&
         !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
-      const crewed = game.players[other]?.tank;
-      coopHud.draw(renderer, player, showMarkers && coopConnected[other] ? game.players[other] : undefined,
-        game.tick - 1 + alpha, coopSalutes[other], crewed === undefined ? undefined : game.tanks.list.find(t => t.id === crewed));
-      coopHud.drawRally(renderer, player, showMarkers && hearSignal ? coopRallies[other] : null, game.tick - 1 + alpha);
-      coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
-      coopHud.connection(coopClient && game.phase === "playing" ? coopClient.connection(now) : undefined,
-        coopPings[other], coopConnected[other]);
+      coopHud.draw(renderer, player, others.map(mate => {
+        const soldier = game.players[mate.seat], crewed = soldier.tank;
+        return { mate, soldier, tank: crewed === undefined ? undefined : game.tanks.list.find(t => t.id === crewed) };
+      }), game.tick - 1 + alpha, coopSalutes, showMarkers);
+      // The newest regroup call among the other players.
+      const rally = others.map(m => coopRallies[m.seat]).reduce<RallyPoint | null>((a, r) => r && (!a || r.tick > a.tick) ? r : a, null);
+      coopHud.drawRally(renderer, player, showMarkers && hearSignal ? rally : null, game.tick - 1 + alpha);
+      coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id], others);
+      coopHud.connection(coopClient && game.phase === "playing" ? coopClient.connection(now) : undefined, others);
       if (netProfile?.recording) {
         if (netProfile.elapsedMs > maxNetProfileMs) saveNetProfile("15 minute limit");
         else coopHud.recording(netProfile.elapsedMs);
@@ -2489,7 +2504,7 @@ try {
   });
   menu(
     coopMode ? `${map.name} · co-op` : map.id !== "industrial" ? map.name : "Bellum Magnum",
-    (coopMode ? `Two players fight side by side, in one room from two desktop browsers. See Controls for “Hold the line!” and “On me.” ` : "") + (training
+    (coopMode ? `Two to four players fight side by side, each from their own desktop browser; more can join while a round runs. See Controls for “Hold the line!” and “On me.” ` : "") + (training
       ? "Meet the training sergeant and follow the gold markers through ten field exercises. Walk the camp road between stations. Choose Free practice in the Training menu to explore the camp with your own kit."
       : ctfMode
       ? `Capture the flag across the trench lines. Raid any of the enemy's three flags, carry it back to your support trench and defend your own. ${teamSize} soldiers per team · first to ${ctfRules.captureLimit} captures or eight minutes.${map.night ? " After dark you see about fifteen meters." : ""}`

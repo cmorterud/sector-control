@@ -20,8 +20,9 @@ const side = mapId === "fort-vaux" ? "blue" : "red";
 // A CI runner's software renderer can take most of the 45 s briefing allowance
 // to rebuild the battlefield after the guest's mid-round tab reload (longer on
 // a big one), so the round must outlast that reload and the room holds the
-// guest's seat longer than the live 30 s (local test rooms only).
-const roundSeconds = mapId === "fort-vaux" ? 75 : 90;
+// guest's seat longer than the live 30 s (local test rooms only). On Fort
+// Vaux the rematch round also has to hold a third and fourth player joining.
+const roundSeconds = mapId === "fort-vaux" ? 105 : 90;
 const returnSeconds = mapId === "fort-vaux" ? 60 : 75;
 const match = new URL(base, frontend);
 match.search = new URLSearchParams({ coop: room, map: mapId, coopReview: "smoke", quality: "low" });
@@ -154,8 +155,12 @@ try {
     "node_modules/wrangler/bin/wrangler.js", "dev", "--local", "--config", "worker/wrangler.jsonc",
     "--ip", "127.0.0.1", "--port", "8787", "--persist-to", join(profile, "worker"), "--var", `COOP_TEST_SECONDS:${roundSeconds}`,
     "--var", `COOP_TEST_RETURN_SECONDS:${returnSeconds}`,
+    // Players here wait on each other for long stretches; idle detection has unit tests.
+    "--var", `COOP_TEST_IDLE_SECONDS:${process.env.COOP_TEST_IDLE_SECONDS ?? 600}`,
   ]);
-  const players = ["Host", "Guest"];
+  // Fort Vaux also seats a third and fourth player in the running rematch.
+  const dropIn = mapId === "fort-vaux";
+  const players = dropIn ? ["Host", "Guest", "Third", "Fourth"] : ["Host", "Guest"];
   const ports = players.map(player => {
     const userData = join(profile, player);
     launch(`${player} Chrome`, process.env.CHROME_PATH ?? "/usr/bin/google-chrome", [
@@ -168,7 +173,7 @@ try {
       catch { return false; }
     });
   });
-  const [hostPort, guestPort] = await Promise.all([
+  const [hostPort, guestPort, ...waiting] = await Promise.all([
     ...ports,
     waitFor("the production preview", () => status(match, 200)),
     waitFor("the local Worker", () => status(worker + "/coop/" + room, 426)),
@@ -401,6 +406,10 @@ try {
     assert.equal(view.cover, 0);
     assert.deepEqual(view.players.slice(0, 2).map(player => player.loadout), ["marksman", "rifleman"]);
   }
+  // The third and fourth briefings build (slow on a CI runner) while the two
+  // play on, so they can join well inside the round.
+  const extra = dropIn ? Promise.all([openBrowser(waiting[0], "Third", invite), openBrowser(waiting[1], "Fourth", invite)]) : undefined;
+  extra?.catch(() => {}); // Awaited below; this keeps an early failure from going unhandled.
   await key(first, "KeyW");
   await waitFor("fresh input accepted after the round tick and sequence resets", async () =>
     moved(rematch[0].players[0], (await state(second)).players[0]) > .65);
@@ -449,9 +458,51 @@ try {
   await waitFor("both regroup markers to expire", async () =>
     !(await text(first, "#coop-rally")) && !(await text(second, "#coop-rally")), 12_000);
 
+  if (dropIn) {
+    // A third and fourth player open the invite while the round runs: each
+    // takes a bot's place on the host's side, and everyone sees them.
+    const [third, fourth] = await extra;
+    await joinRound(third);
+    const joined = await waitFor("a third player in the running round, named on every screen", async () => {
+      const view = await state(third);
+      const [host, guest] = await Promise.all([text(first, "#coop-ping span"), text(second, "#coop-ping span")]);
+      return view?.seat === 2 && view.round === 2 && view.phase === "playing" &&
+        host?.includes("Player 3") && guest?.includes("Player 3") && view;
+    }, 60_000);
+    assert.equal(joined.players[2].team, side);
+    await joinRound(fourth);
+    await waitFor("four players, each seeing the other three", async () => {
+      const views = await Promise.all([state(first), state(second), state(third), state(fourth)]);
+      const lines = await Promise.all([first, second, third, fourth].map(b => text(b, "#coop-ping span")));
+      return views[3]?.seat === 3 && views.every(view => view?.round === 2) &&
+        lines.every(line => (line?.match(/Player \d/g) ?? []).length === 3);
+    }, 60_000);
+    if (process.env.COOP_SCREENSHOTS) {
+      const { data } = await first.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(join(process.env.COOP_SCREENSHOTS, "four-players-host.png"), Buffer.from(data, "base64"));
+    }
+    const before = (await state(first)).players[2];
+    await key(third, "KeyW");
+    try {
+      await waitFor("the host sees the third player move", async () => moved(before, (await state(first)).players[2]) > .65);
+    } finally {
+      await key(third, "KeyW", "keyup");
+    }
+    // Leave test room, from the pause menu, hands the seat back to its bot;
+    // the room plays on for the rest.
+    await press(third, "Escape");
+    await waitFor("the third player's pause menu", () => third.evaluate("Boolean(document.querySelector('#leave-room'))"));
+    await third.evaluate("document.querySelector('#leave-room').click()");
+    await waitFor("the third seat emptied on the others' screens", async () => {
+      const [host, last] = await Promise.all([text(first, "#coop-ping span"), text(fourth, "#coop-ping span")]);
+      return host?.includes("Player 4") && !host.includes("Player 3") && last?.includes("Player 1") && !last.includes("Player 3");
+    }, 20_000);
+    assert.equal((await state(first)).phase, "playing");
+  }
+
   assert.deepEqual(browserErrors, []);
   console.log(`Co-op browser test passed on ${mapId}:`, results[0].cover, "destruction changes on both screens.");
-  console.log("Co-op browser test passed: invite copying and fallback, joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats.");
+  console.log(`Co-op browser test passed: invite copying and fallback, joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats${mapId === "fort-vaux" ? ", and third and fourth players joining the running round and one leaving" : ""}.`);
 } catch (error) {
   try {
     for (const [name, client] of [["host", clients[0]], ["guest", clients[1]]]) if (client) console.error("DIAG", name, JSON.stringify(

@@ -158,6 +158,11 @@ describe("training grounds",()=>{
     const {p,fireAt,done}=exercise(1,session);fireAt();
     expect(p.loadout).toBe(loadout);expect(done.has(loadout==="marksman"?"scope":"machineGun")).toBe(true);
   });
+  it("keeps the Armory pick in free practice at the mortar station",()=>{
+    const session=freePractice();session.loadout="marksman";
+    expect(exercise(4,session).p.loadout).toBe("marksman");
+    expect(exercise(4,new TrainingSession()).p.loadout).toBe("mortar");
+  });
   it("offers faction-specific kit and pistol switching without changing ordinary matches",()=>{
     for(const faction of ["british","german","french"] as const){
       const session=freePractice();session.faction=faction;

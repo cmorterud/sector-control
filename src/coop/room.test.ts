@@ -6,7 +6,7 @@ import { Game, TestCollision, idle, type Event } from "../simulation";
 import { reloadMotion, throwBody } from "../soldier-presentation";
 import { weaponAim } from "../recoil";
 import { applyCoopDestruction, applyCoopSnapshot } from "./client";
-import { coopSeats, rallyCooldownTicks, rallyVisibleTicks, readChange, readClientMessage, saluteCooldownTicks, coopSetup, wireChange, wireEvents } from "./protocol";
+import { coopIdleKickMs, coopIdleWarnMs, coopSeats, rallyCooldownTicks, rallyVisibleTicks, readChange, readClientMessage, saluteCooldownTicks, coopSetup, wireChange, wireEvents } from "./protocol";
 import { CoopRoom } from "./room";
 import { beckonDurationTicks, coopGesture, saluteDurationTicks } from "./salute";
 
@@ -35,6 +35,62 @@ it("acknowledges independent seat inputs and clears stale movement without eject
   room.step(566);
   expect(room.ack(1)).toBe(4);
   expect(second.command.x).toBe(-1);
+});
+
+it("seats third and fourth players in bots' places mid-round and hands an empty seat back to its bot", () => {
+  const room = new CoopRoom(["rifleman", "marksman"]);
+  // Bots walk a marked pace, so a soldier's controller can be told apart.
+  room.game.commandOverride = () => ({ ...idle(), z: 0.25 });
+  expect(coopSeats).toHaveLength(4);
+  expect(room.snapshot().humans).toEqual([0, 1]);
+  room.step(33);
+  const third = room.game.players[2];
+  expect(third.command.z).toBe(0.25);
+
+  room.join(2, "marksman");
+  expect(room.snapshot().humans).toEqual([0, 1, 2]);
+  expect(third.loadout).toBe("marksman");
+  expect(room.ack(2)).toBe(0);
+  room.input(2, { type: "input", sequence: 1, command: { ...idle(), x: 1 } }, 40);
+  room.step(66);
+  expect(third.command).toMatchObject({ x: 1, z: 0 });
+  expect(room.ack(2)).toBe(1);
+
+  room.join(3, "rifleman");
+  room.leave(1);
+  expect(room.snapshot().humans).toEqual([0, 2, 3]);
+  room.step(99);
+  expect(room.game.players[1].command.z).toBe(0.25);
+  // A newcomer in the emptied seat counts inputs from one again.
+  room.input(1, { type: "input", sequence: 900, command: idle() }, 100);
+  room.join(1, "rifleman");
+  room.input(1, { type: "input", sequence: 1, command: { ...idle(), x: -1 } }, 120);
+  room.step(133);
+  expect(room.ack(1)).toBe(1);
+  expect(room.game.players[1].command.x).toBe(-1);
+  expect(room.game.players.slice(0, 4).every(p => p.team === "blue")).toBe(true);
+});
+
+it("tells an idle player from one who moves, looks, presses or calls", () => {
+  const room = testRoom();
+  room.markActive(0, 0);
+  room.markActive(1, 0);
+  let sequence = 0;
+  const send = (seat: 0 | 1, now: number, command = {}, extra = {}) =>
+    room.input(seat, { type: "input", sequence: ++sequence, command: { ...idle(), ...command }, ...extra }, now);
+  // Crouched in first person and aiming, the same view every time: still idle.
+  for (let now = 1000; now <= 50_000; now += 1000) send(0, now, { crouch: true, firstPerson: true, aim: true });
+  expect(room.idleMs(0, 50_000)).toBe(50_000);
+  send(0, 51_000, { yaw: 0.3 });
+  expect(room.idleMs(0, 52_000)).toBe(1000);
+  send(0, 60_000, { yaw: 0.3, fire: true });
+  send(0, 61_000, { yaw: 0.3, x: 1 });
+  expect(room.idleMs(0, 61_000)).toBe(0);
+  send(1, 30_000, {}, { salute: true });
+  expect(room.idleMs(1, 40_000)).toBe(10_000);
+  // No inputs at all (a paused or hidden tab) counts as idle too.
+  expect(room.idleMs(0, 151_000)).toBe(90_000);
+  expect(coopIdleKickMs).toBeGreaterThan(coopIdleWarnMs);
 });
 
 it("replicates destructible cover and its collision from the round's history", () => {
@@ -99,7 +155,7 @@ it("sends only the owning seat's detail and restores remote poses after skipped 
 it("keeps sampled Fort Vaux packets under a 12.5 KB average per seat", () => {
   const room = new CoopRoom(["rifleman", "marksman"]);
   const encoder = new TextEncoder();
-  const bytes: [number, number] = [0, 0];
+  const bytes = coopSeats.map(() => 0);
   let samples = 0;
   for (let tick = 1; tick <= 900; tick++) {
     room.step(tick * 1000 / 30);
@@ -108,7 +164,7 @@ it("keeps sampled Fort Vaux packets under a 12.5 KB average per seat", () => {
     for (const seat of coopSeats) {
       bytes[seat] += encoder.encode(JSON.stringify({
         type: "state", round: 1, state, local: room.localSnapshot(seat),
-        events, connected: [true, true], ack: room.ack(seat),
+        events, connected: coopSeats.map(() => true), ack: room.ack(seat),
       })).length;
     }
     samples++;
@@ -142,11 +198,11 @@ it("lets either seat answer a salute and enforces cooldown per seat", () => {
   signal(0, 1);
   signal(1, 1);
   signal(0, 2);
-  expect(room.snapshot().salutes).toEqual([0, 1]);
+  expect(room.snapshot().salutes).toEqual([0, 1, -saluteCooldownTicks, -saluteCooldownTicks]);
   expect(room.takeEvents().some(event => event.type === "whistle")).toBe(false);
   while (room.game.tick < saluteCooldownTicks) room.step(0);
   signal(0, 3);
-  expect(room.snapshot().salutes).toEqual([saluteCooldownTicks, 1]);
+  expect(room.snapshot().salutes).toEqual([saluteCooldownTicks, 1, -saluteCooldownTicks, -saluteCooldownTicks]);
 });
 
 it("pins On me to each caller, expires the marker, and preserves movement and fire", () => {
@@ -164,14 +220,14 @@ it("pins On me to each caller, expires the marker, and preserves movement and fi
   const guestStart = position(guest);
   signal(1, 1);
   signal(0, 2);
-  expect(room.snapshot().rallies).toEqual([{ tick: 0, at: start }, { tick: 1, at: guestStart, beckon: true }]);
+  expect(room.snapshot().rallies).toEqual([{ tick: 0, at: start }, { tick: 1, at: guestStart, beckon: true }, null, null]);
 
   while (room.game.tick < rallyCooldownTicks) room.step(600);
   const newStart = position(host);
   signal(0, 3);
   expect(room.snapshot().rallies[0]).toEqual({ tick: rallyCooldownTicks, at: newStart, beckon: true });
   while (room.game.tick < rallyCooldownTicks + rallyVisibleTicks) room.step(600);
-  expect(room.snapshot().rallies).toEqual([null, null]);
+  expect(room.snapshot().rallies).toEqual([null, null, null, null]);
 
   signal(0, 4, { ...idle(), redeploy: true });
   expect(room.snapshot().rallies[0]).toBeNull();

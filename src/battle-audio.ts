@@ -275,8 +275,8 @@ export class BattleAudio {
     if (cue.kind === "incoming") return this.incoming(cue);
     const speech = cue.kind === "voice";
     const voiceVariant = Math.abs(cue.seed) % 2;
-    // The two player voices can overlap when a teammate answers immediately.
-    const channel = `coop-${voiceVariant}`;
+    // Each seat's voice can overlap the others when a teammate answers immediately.
+    const channel = `coop-${Math.abs(cue.seed) % 4}`;
     const background = ["forestWind","forestCreak","distantBattle","wireWind","distantGun","crow"].includes(cue.kind);
     const forest = forestVoice(cue.kind);
     if (speech && this.speech.has(channel)) return;
@@ -287,7 +287,9 @@ export class BattleAudio {
       this.stats.voiceMissing++;
       return;
     }
-    const speechRate = 0.97 + (Math.abs(cue.seed) % 5) * 0.012;
+    // Seats 3 and 4 reuse the two recorded voices, pitched down and up.
+    const seat = Math.abs(cue.seed) % 4;
+    const speechRate = 0.97 + (Math.abs(cue.seed) % 5) * 0.012 + (speech && seat >= 2 ? (seat === 2 ? -0.09 : 0.09) : 0);
     const important =
       speech ||
       (cue.local && !background) ||

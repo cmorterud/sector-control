@@ -63,10 +63,10 @@ it("sums a second of the room's ticks, snapshots and each seat's inputs, then st
   const first = stats.take(1000, [room.inputCounts(0), room.inputCounts(1)], 64, 7);
   expect(first).toMatchObject({ windowMs: 1000, ticks: 6, publishes: 2, behindMax: 2, burstMax: 4, timerGapMaxMs: 107,
     lateTimers: 1, snapshotBytes: { mean: 22000, max: 24000 }, historyBytes: 5000, inputs: [10, 1], folded: [2, 0],
-    backlogMax: [9, 1], bufferedMax: [0, 4096], soldiers: 64, projectiles: 7, events: 4 });
+    backlogMax: [9, 1], bufferedMax: [0, 4096, 0, 0], soldiers: 64, projectiles: 7, events: 4 });
   room.input(0, { type: "input", sequence: 11, command: idle() }, 1100);
   const second = stats.take(2000, [room.inputCounts(0), room.inputCounts(1)], 64, 0);
-  expect(second).toMatchObject({ ticks: 0, publishes: 0, inputs: [1, 0], folded: [1, 0], bufferedMax: [0, 0] });
+  expect(second).toMatchObject({ ticks: 0, publishes: 0, inputs: [1, 0], folded: [1, 0], bufferedMax: [0, 0, 0, 0] });
 });
 
 it("sums a stretch of room windows for the stats endpoint and the Worker log", () => {
@@ -76,5 +76,5 @@ it("sums a stretch of room windows for the stats endpoint and the Worker log", (
   expect(summarizeWindows([])).toBeNull();
   expect(summarizeWindows([{ ...base, ticks: 30 }, { ...base, ticks: 24, behindMax: 5, folded: [3, 0] }])).toMatchObject({
     seconds: 2, ticksPerSecond: { mean: 27, min: 24 }, behindMaxTicks: 5, snapshotsPerSecond: 15,
-    snapshotBytes: { mean: 20000, max: 21000 }, kbOutPerSecondPerPlayer: 293, inputsPerSecond: [30, 30], folded: [3, 0], soldiers: 64 });
+    snapshotBytes: { mean: 20000, max: 21000 }, kbOutPerSecondPerPlayer: 293, inputsPerSecond: [30, 30, 0, 0], folded: [3, 0, 0, 0], soldiers: 64 });
 });
