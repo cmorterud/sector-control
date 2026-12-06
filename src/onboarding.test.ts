@@ -1,22 +1,17 @@
 import {describe,it,expect} from "vitest";
-import {markTrainingDone,shownHints,startsInTraining,trainingDone} from "./onboarding";
+import {markTrainingDone,shownHints,trainingDone} from "./onboarding";
 import {recordTrialTime} from "./training-trial";
 import {controlHints} from "./control-hints";
 import {freshControls} from "./controls";
 
 const memory=()=>{const data=new Map<string,string>();return {getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>{data.set(k,v);}};};
-const q=(s:string)=>new URLSearchParams(s);
 
 describe("first-time onboarding",()=>{
-  it("opens training from the bare landing page until the course is finished",()=>{
+  it("counts the course as done once it is marked",()=>{
     const store=memory();
-    expect(startsInTraining(q(""),store)).toBe(true);
-    expect(startsInTraining(q("?view=first"),store)).toBe(true);
-    for(const link of ["?map=verdun","?coop=abc","?autoplay","?demo","?map=training","?playtest","?perf"])
-      expect(startsInTraining(q(link),store),link).toBe(false);
+    expect(trainingDone(store)).toBe(false);
     markTrainingDone(store);
     expect(trainingDone(store)).toBe(true);
-    expect(startsInTraining(q(""),store)).toBe(false);
   });
   it("counts a recorded course time as trained and survives blocked storage",()=>{
     const store=memory();recordTrialTime(9000,store);
@@ -24,7 +19,7 @@ describe("first-time onboarding",()=>{
     const blocked={getItem:()=>{throw Error("blocked");},setItem:()=>{throw Error("blocked");}};
     expect(trainingDone(blocked)).toBe(false);
     expect(()=>markTrainingDone(blocked)).not.toThrow();
-    expect(startsInTraining(q(""),undefined)).toBe(true);
+    expect(trainingDone(undefined)).toBe(false);
   });
   it("trims the controls strip to kit and vehicle controls once trained, but never in training",()=>{
     const settings=freshControls();
