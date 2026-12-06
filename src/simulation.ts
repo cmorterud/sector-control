@@ -136,6 +136,7 @@ import { terrainRayCeiling } from "./terrain-ray-bounds";
 import { advanceOffensive, createOffensive, objectiveOpen, offensiveDuration, respawnTicks, teamSpawn, type OffensiveState } from "./offensive";
 import { advanceReinforcements, createReinforcements, reinforcementsLeft, takeReinforcement, type ReinforcementState } from "./reinforcements";
 import type { Work } from "./sliced-work";
+import type { HitHistory, HitPose } from "./lag-compensation";
 import {
   advanceTactics, audible, checkCorners, collapseEscape, createTactics, dangerCost, formUp, grenadeCommand, heard, listen,
   observeTactics, overwatchHold, reloadCallout, reportContact, squadContact, squadObjective, stackAtDoor,
@@ -295,6 +296,9 @@ export interface Projectile extends V3 {
   bornAt: number;
   // Set once a round has passed through a timber partition.
   penetrated?: boolean;
+  // Co-op: judged against the soldiers as they stood this many ticks ago,
+  // where the shooter's screen showed them (src/lag-compensation.ts).
+  rewind?: number;
 }
 export interface Mantle {
   vault?: boolean;
@@ -1037,6 +1041,28 @@ export function capture(
   return null;
 }
 // Shared by the authoritative step and the client replay of grounded input.
+// How close to the muzzle cover may stop a round the sights see over.
+export const sightLiftReach = 1.5;
+/**
+ * Where a round should start when the barrel's line to the aim point meets
+ * cover within sightLiftReach of the muzzle but the eye's line clears it: on
+ * the eye's line, as far from the eye as the muzzle is. Undefined when the
+ * barrel's line is clear, the cover is further off, or the eye is blocked too.
+ */
+export function sightLine(collision: Pick<CollisionWorld, "ray">, eye: V3, muzzle: V3, aim: V3): V3 | undefined {
+  const barrel = Math.hypot(aim.x - muzzle.x, aim.y - muzzle.y, aim.z - muzzle.z);
+  if (barrel < 1e-3) return;
+  const near = collision.ray(muzzle, aim) * barrel;
+  if (near >= barrel - 0.05 || near > sightLiftReach) return;
+  const sight = Math.hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z);
+  if (sight < 1e-3) return;
+  const reach = Math.min(sight, Math.hypot(muzzle.x - eye.x, muzzle.y - eye.y, muzzle.z - eye.z));
+  // The eye's line must carry well past where the barrel's stopped.
+  const clear = collision.ray(eye, aim) * sight;
+  if (clear < Math.min(sight - 0.05, reach + near + 0.5)) return;
+  const k = reach / sight;
+  return { x: eye.x + (aim.x - eye.x) * k, y: eye.y + (aim.y - eye.y) * k, z: eye.z + (aim.z - eye.z) * k };
+}
 export function advanceSoldierStride(g: Pick<Game, "tick" | "map" | "collision" | "rain" | "rainSince">, p: Soldier, c: Command, meleeSpeed?: number) {
   const len = Math.max(1, Math.hypot(c.x, c.z));
   const stride = p.downed ? downedRules.crawlSpeed : p.tending?.dragging ? downedRules.dragSpeed : p.carrying ? stretcherRules.carrySpeed :
@@ -1085,6 +1111,10 @@ export class Game {
   localPlayerId = 0;
   get localPlayer() { return this.players[this.localPlayerId]; }
   projectiles: Projectile[] = [];
+  // Co-op only: where soldiers stood each tick, and how many ticks behind the
+  // server each player's screen is (src/lag-compensation.ts).
+  hitHistory?: HitHistory;
+  viewLag = new Map<number, number>();
   grenades: Grenade[] = [];
   artillery = createArtilleryState();
   flares = createFlareState();
@@ -2066,18 +2096,24 @@ export class Game {
       z: camera.z + dir.z * projectileRange,
     };
     let first = Math.min(this.collision.ray(camera, aim), this.tanks.list.length ? rayTanks(this, camera, aim).t : 1);
+    // A co-op player's sights were on the soldiers their screen showed.
+    const rewind = gun ? 0 : this.viewLag.get(p.id) ?? 0;
+    const past = rewind ? this.hitHistory?.at(this.tick - rewind) : undefined;
     for (const q of this.players)
-      if (q !== p && q.hp > 0 && q.tank === undefined)
-        for (const y of hitHeights(q))
+      if (q !== p && q.hp > 0 && q.tank === undefined) {
+        const s: HitPose | Soldier | undefined = past ? past[q.id] : q;
+        if (!s || (past && !past[q.id]?.alive)) continue;
+        for (const y of hitHeights(s))
           first = Math.min(
             first,
             raySphere(
               camera,
               aim,
-              { x: q.x, y: q.y + y, z: q.z },
-              hitRadius(q),
+              { x: s.x, y: s.y + y, z: s.z },
+              hitRadius(s),
             ),
           );
+      }
     aim = {
       x: camera.x + (aim.x - camera.x) * first,
       y: camera.y + (aim.y - camera.y) * first,
@@ -2085,11 +2121,19 @@ export class Game {
     };
     const muzzle = profile.muzzle;
     // A raised periscope rifle's sights and muzzle are on the mirror's line.
-    const from = pose?.muzzle ?? (periscopeRaised(p) ? { x: pivot.x + dir.x * 0.6, y: pivot.y + dir.y * 0.6, z: pivot.z + dir.z * 0.6 } : firstPerson ? viewMuzzle(p, this.tick) : {
+    let from = pose?.muzzle ?? (periscopeRaised(p) ? { x: pivot.x + dir.x * 0.6, y: pivot.y + dir.y * 0.6, z: pivot.z + dir.z * 0.6 } : firstPerson ? viewMuzzle(p, this.tick) : {
       x: p.x + Math.cos(yaw) * weaponMount.x + dir.x * muzzle,
       y: p.y + rifleHeight(this.map, p) + periscopeLift(p),
       z: p.z + Math.sin(yaw) * weaponMount.x + dir.z * muzzle,
     });
+    // The barrel sits below the eye, so a round aimed just over a parapet
+    // the sights clear would bury itself in the lip a hand's width from the
+    // muzzle. When the eye's line clears what the barrel's meets that close,
+    // the round flies the eye's line, as a rifleman would lift his muzzle.
+    if (playerControlled && !gun) {
+      const start = sightLine(this.collision, pivot, from, aim);
+      if (start) from = start;
+    }
     const length = Math.max(
       0.001,
       Math.hypot(aim.x - from.x, aim.y - from.y, aim.z - from.z),
@@ -2107,6 +2151,7 @@ export class Game {
       vz: ((aim.z - from.z) / length) * speed,
       remaining: weapon === "pistol" && !equippedStats(p) ? 25 : projectileRange,
       bornAt: this.tick,
+      ...(past ? { rewind } : {}),
     };
     const barrel = gun?.barrel ?? p.barrel;
     const overheated = addShotHeat(barrel, gun ? "emplaced" : p.weapon);
@@ -2175,6 +2220,7 @@ export class Game {
         else cells.set(key, [p]);
       }
     const mirrors = this.players.filter((p) => p.periscope && !p.periscope.broken && p.periscope.lift > 0.05);
+    this.hitHistory?.record(this.tick, this.players);
     for (const shot of this.projectiles) {
       // A newly fired round starts at the muzzle at this tick's boundary.
       if (shot.bornAt === this.tick) {
@@ -2195,7 +2241,24 @@ export class Game {
       // Rounds stop on a tank's plates and only splash it.
       const armour = this.tanks.list.length ? rayTanks(this, from, to) : { t: 1 };
       if (armour.t < nearest) nearest = armour.t;
-      for (
+      // A co-op player's round meets soldiers where that player's screen
+      // showed them; the wound lands on the soldier where he is now.
+      const past = shot.rewind ? this.hitHistory?.at(this.tick - shot.rewind) : undefined;
+      let shift: V3 | undefined;
+      if (past) {
+        for (const q of this.players) {
+          const s = past[q.id];
+          if (q.id === shot.actor || q.hp <= 0 || q.tank !== undefined || !s?.alive) continue;
+          for (const y of hitHeights(s)) {
+            const t = raySphere(from, to, { x: s.x, y: s.y + y, z: s.z }, hitRadius(s));
+            if (t < nearest) {
+              nearest = t;
+              victim = q;
+              shift = { x: q.x - s.x, y: q.y - s.y, z: q.z - s.z };
+            }
+          }
+        }
+      } else for (
         let cx = Math.floor((Math.min(from.x, to.x) - 0.38) / 4);
         cx <= Math.floor((Math.max(from.x, to.x) + 0.38) / 4);
         cx++
@@ -2225,6 +2288,7 @@ export class Game {
         nearest = mirror.t;
         victim = undefined;
       }
+      if (!victim) shift = undefined;
       shot.x = from.x + (to.x - from.x) * nearest;
       shot.y = from.y + (to.y - from.y) * nearest;
       shot.z = from.z + (to.z - from.z) * nearest;
@@ -2263,7 +2327,7 @@ export class Game {
         bulletOnTank(this, armour.tank, shot);
         this.emit({ type: "impact", actor: shot.actor, projectile: shot.id, at: { x: shot.x, y: shot.y, z: shot.z }, target: null, hit: false, tank: armour.tank.id });
       } else if (nearest < 1)
-        this.impact(shot, { x: shot.x, y: shot.y, z: shot.z }, victim, from);
+        this.impact(shot, shift ? { x: shot.x + shift.x, y: shot.y + shift.y, z: shot.z + shift.z } : { x: shot.x, y: shot.y, z: shot.z }, victim, from);
       else if (shot.remaining > 0) active.push(shot);
     }
     this.projectiles = active;

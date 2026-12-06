@@ -1095,14 +1095,19 @@ a.armory-link:hover { background: #3f5856; }
 .periscope-notice {position:absolute; left:50%; top:62%; transform:translateX(-50%); z-index:4; max-width:70vw; padding:6px 14px; background:#231b12e0; border-bottom:2px solid #b8925a; color:#f3e3c2; font-size:13px; font-weight:700; letter-spacing:.06em; pointer-events:none; text-align:center;}
 .periscope-notice:empty {display:none;}
 /* Through the scope the view is the sight picture alone: every HUD element
-   steps aside until the rifle comes down. Only the scope's own crosshair and
-   the full-screen effects of being hit, suppressed or masked stay. The build
+   steps aside until the rifle comes down. Only the scope's own crosshair, the
+   full-screen effects of being hit, suppressed or masked, and the kill
+   confirmation and kill feed stay (so a scoped kill still pops up). The build
    label sits outside #ui on purpose, so scoped screenshots still name their build. */
-#ui.scoped #hud > :not(#reticle, #damage, #suppression, .gas-lens, .gas-haze),
-#ui.scoped :is(#training-lesson, #training-action, #training-marker),
+#ui.scoped #hud > :not(#reticle, #damage, #suppression, .gas-lens, .gas-haze, .kill-notice, .battle-sidebar),
+#ui.scoped :is(#training-lesson, #training-action, #training-marker, #minimap),
 /* The periscope's mirror the same way, keeping its own notice. */
-#ui.periscope #hud > :not(#reticle, #damage, #suppression, .gas-lens, .gas-haze, .periscope-notice),
-#ui.periscope :is(#training-lesson, #training-action, #training-marker) {display:none !important;}
+#ui.periscope #hud > :not(#reticle, #damage, #suppression, .gas-lens, .gas-haze, .periscope-notice, .kill-notice, .battle-sidebar),
+#ui.periscope :is(#training-lesson, #training-action, #training-marker, #minimap) {display:none !important;}
+/* Above the scope's black ring and the periscope's wooden frame, with a
+   firmer backing so the text reads against either. */
+#ui:is(.scoped, .periscope) :is(.kill-notice, .battle-sidebar) {z-index:5;}
+#ui:is(.scoped, .periscope) :is(.kill-notice, .kill-feed-entry) {background:#101a19f2; box-shadow:0 1px 6px #0009;}
 .panel {width:min(760px,90vw);}
 :is(.map-choice, .mode-choice) {grid-template-columns:repeat(2,minmax(0,1fr));}
 @media(max-width:650px) {:is(.map-choice, .mode-choice) {grid-template-columns:1fr;}}

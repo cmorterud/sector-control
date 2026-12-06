@@ -1303,10 +1303,14 @@ function hud(now: number) {
   staged.combat=playing?combatFeedback.html(game,renderer.deathView?.yaw??weaponAim(p).yaw,p.hp<=0?deploymentChoice(p):"",p.hp<=0&&lives.length?casualtyNote(lives.at(-1)!,game.map):""):"";
   const identityText = playing && !tacticalMap.open && p.hp > 0 && lives.length > 0 && game.tick < identityNoticeUntil ? deployNotice(lives.at(-1)!) : "";
   if (identityText !== displayedIdentity) identityNotice.innerHTML = displayedIdentity = identityText;
-  battleSidebar.hidden = !clearHUD || aimingScope || periscopeView || frontLine;
+  // Through a scope or periscope the kill feed stays (players asked to see
+  // their kills land); the stylesheet hides the minimap there instead.
+  battleSidebar.hidden = !clearHUD || frontLine;
   if (!battleSidebar.hidden) {
-    minimap.update(game, game.scoring !== "eliminations" && (!training || training.combat));
-    minimapGas.update(game, el("minimap"));
+    if (!aimingScope && !periscopeView) {
+      minimap.update(game, game.scoring !== "eliminations" && (!training || training.combat));
+      minimapGas.update(game, el("minimap"));
+    }
     const feed = (game.ctf ? ctfAnnouncer.killFeed(game) : "") + combatFeedback.killFeed(game);
     if (feed !== displayedFeed) {
       killFeed.innerHTML = displayedFeed = feed;
