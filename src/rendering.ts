@@ -134,6 +134,7 @@ import { weaponAim, recoilPulse, recoilFeel, feelFor, recoilBuzz } from "./recoi
 import { WeaponFx } from "./weapon-fx";
 import { BattleFx, battleFxSettings, blastKind, blastMarkRules, earthTint, type BlastKind } from "./battle-fx";
 import { BatteryView } from "./battery-render";
+import { shellStreak } from "./shell-streak";
 import { tankGunMuzzle, tracerEvery, tracerRound } from "./muzzle-blast";
 import { heatRules } from "./weapon-heat";
 import { firstPersonView, sighted, sightHeight, scopeFov, viewWeaponPosition, weaponPullback, barrelEnd, viewDirection } from "./player-view";
@@ -7014,7 +7015,7 @@ export class Renderer implements CollisionWorld {
     this.frameDt = dt;
     this.drawEmplacements(g, alpha);
     const batteryStart = battlePerformance.begin();
-    (this.batteryView ??= new BatteryView(this.app, (root) => this.shellModel(root), () => this.fx(), () => this.battle())).draw(g, alpha, dt);
+    (this.batteryView ??= new BatteryView(this.app, () => this.fx(), () => this.battle())).draw(g, alpha, dt, this.camera?.getPosition());
     battlePerformance.end("batteries", batteryStart);
     if (g.tanks?.list.length || this.tankView)
       (this.tankView ??= new TankView(this.app, (...a) => this.cube(...a), (c) => this.material(c))).draw(g, alpha);
@@ -7513,13 +7514,6 @@ export class Renderer implements CollisionWorld {
       }
     }
   }
-  // An artillery shell in flight: its body and a hot streak behind it.
-  private shellModel(root: pc.Entity) {
-    this.cube("shell body", 0, 0, 0, 0.28, 0.28, 0.8, "#443d2a", false, root);
-    const trail = this.cube("shell hot trail", 0, 0, 1.5, 0.16, 0.16, 2.4, "#ffc874", false, root);
-    trail.render!.material = this.tracerMaterial("tracer");
-    return root;
-  }
   private drawArtillery(g: Game, alpha: number) {
     const markers: {
       id: number;
@@ -7595,14 +7589,15 @@ export class Renderer implements CollisionWorld {
         entity.destroy();
         this.shells.delete(id);
       }
-    // Shells in flight: a dark body and a faint hot streak, from the pool.
+    // Shells in flight, drawn as the battery draws them on the way up.
+    const eye = this.camera?.getPosition();
     for (const shell of g.artillery.shells) {
+      if (this.batteryView?.owns(g, shell)) continue;
       const previous = this.previousShells.get(shell.id) ?? shell;
       const x = previous.x + (shell.x - previous.x) * alpha,
         y = previous.y + (shell.y - previous.y) * alpha,
         z = previous.z + (shell.z - previous.z) * alpha;
-      const speed = Math.hypot(shell.vx, shell.vy, shell.vz) || 1;
-      this.battle().core.streaks.push({ x, y, z, dx: shell.vx / speed, dy: shell.vy / speed, dz: shell.vz / speed, length: 3, kind: "shell" });
+      this.battle().core.streaks.push(shellStreak({ x, y, z }, { x: shell.vx, y: shell.vy, z: shell.vz }, eye));
     }
   }
   // Every burst, from a grenade to a heavy shell, is drawn from the pooled

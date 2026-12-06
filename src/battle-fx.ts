@@ -112,7 +112,8 @@ export type MarkKind = "scorch" | "splash" | "char";
 type Mark = Omit<Hole, "roll"> & { kind: MarkKind; frame: number; alpha: number };
 type HazeCell = { x: number; z: number; y: number; level: number; carry: number };
 // A streak drawn this frame only: a round or shell in flight.
-export type Streak = { x: number; y: number; z: number; dx: number; dy: number; dz: number; length: number; kind: "tracer" | "ball" | "snap" | "shell" };
+// `width` thickens it (a far shell is drawn wider so it stays a visible speck).
+export type Streak = { x: number; y: number; z: number; dx: number; dy: number; dz: number; length: number; kind: "tracer" | "ball" | "snap" | "shell"; width?: number };
 
 const blank = (): Particle => ({
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0, size: 0, grow: 0, frame: 0, roll: 0, spin: 0,
@@ -437,16 +438,30 @@ export class BattleFxCore {
     else this.add("smoke", { ...at, size: 0.08, grow: 0.35, life: 0.9, drag: 1, wind: 0.6, frame: smokeFrames.wisp[seed & 1], r: 0.75, g: 0.74, b: 0.72, alpha: 0.28, fadeIn: 0.05 });
   }
 
-  // A field gun firing behind the lines: a fireball blown out of the muzzle,
+  // The propellant smoke a shell drags out of the muzzle for its first few
+  // tens of metres: soft grey puffs left hanging along its line, which mark
+  // the climb out of the battery and drift off on the wind.
+  shellWake(at: V3, seed: number, strength = 1) {
+    if (this.options.night) return;
+    this.add("smoke", { ...at, vx: 0, vy: 0.4, vz: 0, size: 0.7 + hash(seed, 1) * 0.5, grow: 2.2 + hash(seed, 2), life: 2.2 + hash(seed, 3) * 1.2, drag: 1.2, wind: 0.9,
+      frame: smokeFrames.wisp[seed & 1], roll: hash(seed, 4) * 6.28, spin: 0.15, r: 0.7, g: 0.69, b: 0.66, alpha: 0.32 * strength, fadeIn: 0.03 });
+  }
+
+  // A field gun firing behind the lines (`scale` up for a warship's big gun):
+  // a fireball blown out of the muzzle,
   // a ring of dust ripped off the ground round the gun, and a cloud of smoke
   // that hangs over the battery and drifts off.
-  gunBlast(at: V3, dir: V3, seed: number) {
+  gunBlast(at: V3, dir: V3, seed: number, scale = 1) {
     const r = (salt: number) => hash(seed, salt), [er, eg, eb] = this.options.earth, floor = this.ground(at.x, at.z);
     this.stats.gunBlasts++;
+    // The flash itself: a short, wide burst of light at the muzzle that reads
+    // from across the field, then the fireball blown out along the bore.
+    this.add("fire", { x: at.x + dir.x * 2, y: at.y + dir.y * 2, z: at.z + dir.z * 2, vx: dir.x * 6, vy: dir.y * 6, vz: dir.z * 6,
+      size: 9 * scale, grow: 10 * scale, life: 0.12, drag: 4, frame: flashFrames.glow, roll: r(9) * 6.28, r: 1, g: 0.9, b: 0.62, r2: 1, g2: 0.5, b2: 0.15, fadeIn: 0.001 });
     for (let i = 0; i < this.count(7); i++) {
-      const v = 18 + r(i) * 22, side = (r(10 + i) - 0.5) * 8;
+      const v = (18 + r(i) * 22) * scale, side = (r(10 + i) - 0.5) * 8;
       this.add("fire", { x: at.x + dir.x, y: at.y + dir.y, z: at.z + dir.z, vx: dir.x * v - dir.z * side, vy: dir.y * v + r(20 + i) * 4, vz: dir.z * v + dir.x * side,
-        size: 3.5, grow: 7 + r(30 + i) * 4, life: 0.2 + r(40 + i) * 0.2, drag: 6, frame: i % 2 ? flashFrames.glow : flashFrames.blast[i % flashFrames.blast.length],
+        size: 3.5 * scale, grow: (7 + r(30 + i) * 4) * scale, life: 0.2 + r(40 + i) * 0.2, drag: 6, frame: i % 2 ? flashFrames.glow : flashFrames.blast[i % flashFrames.blast.length],
         roll: r(50 + i) * 6.28, r: 1, g: 0.8, b: 0.45, r2: 1, g2: 0.35, b2: 0.08, fadeIn: 0.001 });
     }
     for (let i = 0, n = this.count(16); i < n; i++) {
@@ -458,7 +473,7 @@ export class BattleFxCore {
     for (let i = 0; i < this.count(10); i++) {
       const v = 6 + r(110 + i) * 12;
       this.add("smoke", { x: at.x + dir.x * 2, y: at.y + dir.y * 2, z: at.z + dir.z * 2, vx: dir.x * v, vy: dir.y * v + 2 + r(150 + i) * 1.5, vz: dir.z * v,
-        size: 4, grow: 13 + r(120 + i) * 8, life: 16 + r(130 + i) * 10, drag: 1.4, wind: 1, frame: i % 2 ? smokeFrames.dense : smokeFrames.puff[i],
+        size: 4 * scale, grow: (13 + r(120 + i) * 8) * scale, life: 16 + r(130 + i) * 10, drag: 1.4, wind: 1, frame: i % 2 ? smokeFrames.dense : smokeFrames.puff[i],
         roll: r(140 + i) * 6.28, spin: 0.05, r: 0.5, g: 0.49, b: 0.46, alpha: 0.7, fadeIn: 0.02 });
     }
     this.shake(at, 0.5);
@@ -691,8 +706,11 @@ export class BattleFxCore {
         fire.axial(s.x - s.dx * s.length * 0.8, s.y - s.dy * s.length * 0.8, s.z - s.dz * s.length * 0.8, s.dx, s.dy, s.dz, s.length * 0.8, 0.09, flashFrames.glow, 1, lin(0.9), lin(0.65));
         fire.sprite(s.x, s.y, s.z, 0.55, 0.55, 0, flashFrames.glow, 1, lin(0.5), lin(0.25));
       } else if (s.kind === "shell") {
-        smoke.axial(s.x - s.dx * 0.8, s.y - s.dy * 0.8, s.z - s.dz * 0.8, s.dx, s.dy, s.dz, 0.8, 0.26, smokeFrames.clod, lin(0.2), lin(0.19), lin(0.15), 1);
-        fire.axial(s.x - s.dx * s.length, s.y - s.dy * s.length, s.z - s.dz * s.length, s.dx, s.dy, s.dz, s.length, 0.35, flashFrames.glow, lin(0.6), lin(0.4), lin(0.2));
+        // A dark shell body ahead of a hot shimmer: the shape of a shell
+        // blurred along its flight, warm enough to pick out against the sky.
+        const w = s.width ?? 1, body = Math.min(s.length, 0.8 * w);
+        smoke.axial(s.x - s.dx * body, s.y - s.dy * body, s.z - s.dz * body, s.dx, s.dy, s.dz, body, 0.26 * w, smokeFrames.clod, lin(0.2), lin(0.19), lin(0.15), 1);
+        fire.axial(s.x - s.dx * s.length, s.y - s.dy * s.length, s.z - s.dz * s.length, s.dx, s.dy, s.dz, s.length, 0.38 * w, flashFrames.glow, lin(0.8), lin(0.52), lin(0.26));
       } else {
         const snap = s.kind === "snap";
         smoke.axial(s.x - s.dx * s.length, s.y - s.dy * s.length, s.z - s.dz * s.length, s.dx, s.dy, s.dz, s.length, snap ? 0.05 : 0.025, smokeFrames.streak, lin(0.92), lin(0.9), lin(0.86), snap ? 0.55 : 0.22);

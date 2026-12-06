@@ -6,7 +6,7 @@ import { Game, TestCollision, botCommand, idle, type Soldier } from "./simulatio
 import { offensiveTicks, phaseSpawn } from "./offensive";
 import { OffensiveNotices, offensiveBrief } from "./offensive-hud";
 import { spawnLineDistance } from "./spawn-front";
-import { BatteryPlan } from "./artillery-battery";
+import { BatteryPlan, batteryRules } from "./artillery-battery";
 import {
   activeBarrage, attackLimit, attackSign, barrageBand, barrageShells, barrageTarget, upcomingBarrageShells,
   zeroHourBotCommand, zeroHourRules,
@@ -154,7 +154,7 @@ describe("zero hour", () => {
   it("lets the batteries fire each barrage shell before it hands off", () => {
     const g = match();
     run(g, 60);
-    const ahead = upcomingBarrageShells(g, 68);
+    const ahead = upcomingBarrageShells(g, batteryRules.maxFlightTicks + 2);
     expect(ahead.length).toBeGreaterThan(3);
     const plan = new BatteryPlan();
     const shots = plan.update(g).filter((s) => s.key.startsWith("z"));

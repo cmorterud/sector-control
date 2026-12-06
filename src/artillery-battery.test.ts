@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { artilleryRules } from "./artillery";
-import { BatteryPlan, batteryGuns, batteryRules, shotPosition, shotVelocity, type BatteryShot } from "./artillery-battery";
+import { BatteryPlan, ballisticFlight, batteryGuns, batteryRules, shotPosition, shotVelocity, type BatteryShot } from "./artillery-battery";
 import { groundHeight } from "./map";
 import { Game, TestCollision, idle, type Event } from "./simulation";
 import { trenchMap } from "./trench-map";
@@ -85,10 +85,25 @@ it("fires every fire-mission shell from its own side's guns, arriving exactly wh
     expect(v.x).toBeCloseTo(shell.vx, 6);
     expect(v.y).toBeCloseTo(shell.vy, 6);
     expect(v.z).toBeCloseTo(shell.vz, 6);
-    // High into the sky on the way.
-    let apex = -Infinity;
-    for (let t = 0; t <= seconds; t += 1 / 30) apex = Math.max(apex, shotPosition(shot, t).y);
-    expect(apex - guns[shot.gun].y).toBeGreaterThan(40);
+    // High into the sky on the way, on a real shell's lopsided arc: it tops
+    // out past the middle of its range and comes down steeper than it went up.
+    let apex = -Infinity, apexAt = 0;
+    for (let t = 0; t <= seconds; t += 1 / 30) {
+      const p = shotPosition(shot, t);
+      if (p.y > apex) (apex = p.y), (apexAt = Math.hypot(p.x - shot.muzzle.x, p.z - shot.muzzle.z));
+    }
+    expect(apex - guns[shot.gun].y).toBeGreaterThan(70);
+    expect(apexAt / Math.hypot(at.x - shot.muzzle.x, at.z - shot.muzzle.z)).toBeGreaterThan(0.5);
+    const climb = Math.atan2(shot.v0.y, Math.hypot(shot.v0.x, shot.v0.z)), fall = Math.atan2(-v.y, Math.hypot(v.x, v.z));
+    expect(climb).toBeGreaterThan((40 * Math.PI) / 180);
+    expect(fall).toBeGreaterThan(climb);
+    // The air slows it all the way: the speed along the range only ever falls.
+    let last = Infinity;
+    for (let t = 0; t <= seconds; t += 1 / 30) {
+      const w = shotVelocity(shot, t), level = Math.hypot(w.x, w.z);
+      expect(level).toBeLessThanOrEqual(last + 1e-9);
+      last = level;
+    }
     // Fast: well over 100 m/s out of the muzzle.
     expect(Math.hypot(shot.v0.x, shot.v0.y, shot.v0.z)).toBeGreaterThan(100);
   }
@@ -121,6 +136,23 @@ it("fires gas shells and the strays from the guns too", () => {
     expect(shot, `shell ${launch.shell}`).toBeDefined();
     expect(shot!.fireTick).toBeLessThan(shot!.handoffTick - batteryRules.minFlightTicks + 1);
   }
+});
+
+it("solves a drag flight that ends where and how fast it was asked to", () => {
+  const from = { x: -120, y: 4, z: 6 }, to = { x: 20, y: 36, z: -30 }, v1 = { x: 22.5, y: -63, z: 0 };
+  const flight = ballisticFlight(from, to, v1, 3)!;
+  expect(flight).not.toBeNull();
+  expect(flight.k).toBeGreaterThan(0);
+  expect(flight.g).toBeGreaterThan(9.8);
+  const shot = { key: "t", team: "blue", gun: 0, fireTick: 0, handoffTick: 90, gas: false, muzzle: from, ...flight } as BatteryShot;
+  const end = shotPosition(shot, 3), v = shotVelocity(shot, 3), start = shotVelocity(shot, 0);
+  for (const axis of ["x", "y", "z"] as const) {
+    expect(end[axis]).toBeCloseTo(to[axis], 6);
+    expect(v[axis]).toBeCloseTo(v1[axis], 6);
+    expect(start[axis]).toBeCloseTo(flight.v0[axis], 9);
+  }
+  // Too short a range for the time asked: no drag flight can shed the speed.
+  expect(ballisticFlight(from, { x: -60, y: 36, z: 6 }, v1, 3)).toBeNull();
 });
 
 it("only reads the match: planning shells changes nothing in it", () => {
