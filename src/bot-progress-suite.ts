@@ -32,7 +32,7 @@ export const botProgressCases = battlefields.filter((map) => !skipped.has(map.id
 // gun and mortar crews in action, and capture the flag guards beside the
 // flag they guard. Anyone else still at the spawn is stranded.
 function atPost(g: Game, p: Game["players"][number], barrages: Set<number>) {
-  if (p.mountedGun !== undefined || p.mode === "Laying mortar") return true;
+  if (p.mountedGun !== undefined || p.mode === "Laying mortar" || p.mode === "Siting gun" || p.mode === "Setting up gun") return true;
   // Gone to ground under zero hour's barrage, as a defender should.
   if (p.artilleryEvade && barrages.has(p.artilleryEvade.mission)) return true;
   const role = g.ctf?.roles[p.id];
@@ -72,7 +72,9 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number) 
       if (!life) lives.set(p.id, life = { at: { x: p.x, z: p.z }, tick: g.tick, left: false });
       if (life.left) continue;
       // Time spent wounded, or bandaging (src/downed.ts), stops the clock.
-      if (p.downed || p.tending || p.dressing) { life.tick++; continue; }
+      // So does time under zero hour's opening bombardment, sheltering as a
+      // defender should: in a forward trench it can last most of the window.
+      if (p.downed || p.tending || p.dressing || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
       if (dist(p, life.at) >= botProgressRules.leave) life.left = true;
       else if (g.tick - life.tick === limit && !atPost(g, p, barrages))
         stranded.push(`${p.team} ${p.id} (${p.weapon}, ${p.mode}) spawned at ${life.at.x.toFixed(1)},${life.at.z.toFixed(1)}, now ${p.x.toFixed(1)},${p.z.toFixed(1)}`);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Game, botCommand } from "./simulation";
 import { industrialMap } from "./map";
 import { respectTarget } from "./bot-engage";
+import { boundMover } from "./bot-contact";
 
 const raiseSights = (p: { aimMotion?: unknown }) => { p.aimMotion = { tick: 0, from: 1, to: 1, duration: 6 }; };
 
@@ -53,12 +54,27 @@ describe("bots engaging a target", () => {
     expect(Math.abs(c.x)).toBeLessThan(0.05);
   });
 
-  it("still closes on an enemy ahead", () => {
+  // A lone bot at range rushes and holds in turn (src/bot-contact.ts): tick
+  // 46 falls in one of its rushes, tick 31 in a hold.
+  it("still closes on an enemy ahead on its turn to move up", () => {
     const { g, p } = scene({ x: 50, z: 0 });
-    routeTick(g);
+    expect(boundMover({ ...g, tick: 46 } as Game, p)).toBe(true);
+    g.tick = 46;
     const c = botCommand(g, p);
     expect(p.target).toBe(0);
     expect(c.x).toBeGreaterThan(0.1);
+  });
+
+  it("holds low and keeps firing at an enemy ahead while the others move", () => {
+    const { g, p } = scene({ x: 50, z: 0 });
+    routeTick(g);
+    expect(boundMover(g, p)).toBe(false);
+    const c = botCommand(g, p);
+    expect(p.target).toBe(0);
+    expect(c.aim).toBe(true);
+    expect(Math.hypot(c.x, c.z)).toBe(0);
+    expect(c.crouch).toBe(true);
+    expect(p.mode).toBe("Holding the line");
   });
 
   it("keeps sideways cover moves but drops the part away from the enemy", () => {

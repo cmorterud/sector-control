@@ -154,6 +154,8 @@ it("plays a 100-soldier battle in which both sides fight, capture and deploy for
   // the shared infantry speed; 2103 tipped to a red sweep after that change.
   // With wounded soldiers and stretcher bearers seed 2 tipped red, seed 3 held;
   // prone plus headcount-scaled capture tipped seed 3 red, seeds 4-7 all hold.
+  // Bots fighting on the approach (src/bot-contact.ts) tipped 5 red and
+  // left 8 short of captures; 4, 6, 7 and 9-11 hold.
   const g = scene(true, undefined, [], 4);
   let shots = 0, deaths = 0, captures = 0;
   for (let i = 0; i < 120 * 30; i++) {

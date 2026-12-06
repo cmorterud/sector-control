@@ -20,6 +20,8 @@ import { antiTankBotAim, antiTankHunt, blockAntiTankHunt } from "./anti-tank";
 import { emplacementBotCommand } from "./bot-emplacement";
 import { mortarBotCommand } from "./bot-mortar";
 import { respectTarget } from "./bot-engage";
+import { holdStance, holdsUnderContact } from "./bot-contact";
+import { unstick } from "./bot-unstick";
 import { advanceMortars, createMortarState, mortarMap, operateMortar, type MortarState } from "./mortar";
 import { floodAt, rainPace, supportsRain } from "./weather";
 import { advanceTanks, bulletOnTank, createTanks, crewOnRespawn, crewTank, explosionOnTanks, keepClearOfTanks, leave as leaveTank, operateTank, rayTanks, tankBotCommand, tankInteraction, type TankEvent, type TankState } from "./tanks";
@@ -3349,8 +3351,9 @@ export function botCommand(g: Game, p: Soldier): Command {
 // dresses the wound.
 function pickBotCommand(g: Game, p: Soldier): Command {
   if (p.downed) return downedBotCommand(chooseBotCommand(g, p));
+  // A bot wedged where its route can't leave from steps off (src/bot-unstick.ts).
   return stretcherBotCommand(g, p, () => chooseBotCommand(g, p)) ?? rescueBotCommand(g, p, () => chooseBotCommand(g, p)) ?? dressBotCommand(g, p) ??
-    zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p))));
+    unstick(g, p, zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p)))));
 }
 function chooseBotCommand(g: Game, p: Soldier): Command {
   const evasion = evadeArtillery(g, p);
@@ -3466,10 +3469,16 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
         { x: q.x, y: q.y + exposedAimHeight(g.map, q), z: q.z },
       ) > 0.99;
     const existing = g.players.find((q) => q.id === p.target);
-    const candidates = g.players.filter((q) => q.team !== p.team && targetable(g, q) && dist(q, p) < range);
+    // Each enemy's distance once, not again at every comparison of the sort.
+    const ranged: { q: Soldier; d: number }[] = [];
+    for (const q of g.players) {
+      if (q.team === p.team || Math.abs(q.x - p.x) >= range || Math.abs(q.z - p.z) >= range || !targetable(g, q)) continue;
+      const d = dist(q, p);
+      if (d < range) ranged.push({ q, d });
+    }
     // With squad tactics, the most dangerous visible enemy among the nearest
     // few comes first; otherwise the nearest.
-    const near = candidates.sort((a, b) => dist(a, p) - dist(b, p)).slice(0, 6);
+    const near = ranged.sort((a, b) => a.d - b.d).slice(0, 6).map((r) => r.q);
     if (g.tactics) near.sort((a, b) => threatScore(g, p, a) - threatScore(g, p, b));
     const target = existing && visible(existing) ? existing : near.find(visible);
     if ((target?.id ?? -1) !== p.target)
@@ -3551,12 +3560,15 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
         : "Capture";
     if (station) c.yaw = p.team === "blue" ? Math.PI / 2 : -Math.PI / 2;
   }
+  const personal = station ? 0.75 : 1.4;
   for (const q of g.players)
     if (
       (!p.villagePlan || q.team !== p.team) &&
       q !== p &&
       q.hp > 0 &&
-      dist(p, q) < (station ? 0.75 : 1.4)
+      // A box test first: the exact distance only for those close by.
+      Math.abs(p.x - q.x) < personal && Math.abs(p.z - q.z) < personal &&
+      dist(p, q) < personal
     ) {
       const d = Math.max(0.1, dist(p, q));
       c.x += ((p.x - q.x) / d) * 0.7;
@@ -3567,6 +3579,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
   const lapsed = !target && !station && g.tick < p.distractedUntil
     ? g.players.find((q) => q.id === p.distractedFrom && q.hp > 0)
     : undefined;
+  let holding = false;
   if (lapsed) {
     if (!p.villagePlan) {
       c.x *= 0.2;
@@ -3574,6 +3587,8 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       c.sprint = false;
     }
     respectTarget(p, lapsed, c, !!p.villagePlan);
+    const range = dist(p, lapsed);
+    if (!raid && holdsUnderContact(g, p, range)) { holding = true; holdStance(g, p, c, range); }
   }
   if (target) {
     p.mode = "Engage";
@@ -3661,13 +3676,18 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
         c.pitch += (awarenessSample(p, g.tick, 409) * 2 - 1) * scatter;
       }
     }
+    // At range, half a squad holds and fires while the other half moves up
+    // (src/bot-contact.ts); close in, the old footwork.
+    // Raiders after an enemy flag or tank keep going (src/ctf.ts pressOn).
+    holding = !station && !raid && holdsUnderContact(g, p, d);
     const advance =
       p.villagePlan && dist(p, p.villagePlan.goal) > 1.4 ? 0.75 : 0.2;
     c.x *= advance;
     c.z *= advance;
     // Don't creep on along the route past (or away from) the man being shot at.
     if (!station) respectTarget(p, target, c, !!p.villagePlan);
-    if (!station && !p.villagePlan && g.tick % 90 < 30) {
+    if (holding) holdStance(g, p, c, d);
+    else if (!station && !p.villagePlan && g.tick % 90 < 30) {
       c.x += Math.cos(c.yaw) * 0.5;
       c.z += Math.sin(c.yaw) * 0.5;
       p.mode = "Reposition";
@@ -3719,7 +3739,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     c.mantle = !!landing && dist(landing, objective) + 0.3 < dist(p, objective);
   }
   if (usesVillageTactics(g.map)) {
-    villageSteering(g, p, c, target ? dist(p, target) : Infinity);
+    villageSteering(g, p, c, target ? dist(p, target) : Infinity, holding);
     screenCrossing(g, p, c, objective);
   }
   // The anti-tank kit turns on an enemy tank in sight (src/anti-tank.ts).

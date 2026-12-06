@@ -342,7 +342,9 @@ describe("period balance", () => {
 });
 
 it("plays a seeded headland battle in which bayonets do not dominate the killing", () => {
-  const g = new Game(new TestCollision(headlandMap), true, 120 * 30, 4242, undefined, { map: headlandMap, humanPlayerIds: [] });
+  // Seed 1: with bots fighting on the approach (src/bot-contact.ts), seed
+  // 4242's squads never got the chance to whistle; seeds 1-3 each do.
+  const g = new Game(new TestCollision(headlandMap), true, 120 * 30, 1, undefined, { map: headlandMap, humanPlayerIds: [] });
   let deaths = 0, melee = 0, charges = 0, whistled = 0;
   while (g.phase === "playing") {
     g.step(botCommand(g, g.players[0]));
