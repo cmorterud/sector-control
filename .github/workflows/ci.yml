@@ -4,7 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  # "Run workflow" on main runs every check and publishes as a push would.
+  # Tick both boxes to deploy right away: build and tests still run, but the
+  # map renders (most of the wait) are skipped, and pages.yml and
+  # coop-worker.yml publish this commit as soon as it passes.
   workflow_dispatch:
+    inputs:
+      deploy_now:
+        description: Deploy now (skip the map render checks)
+        type: boolean
+        default: false
+      confirm:
+        description: I understand this deploys straight to production without the map render checks
+        type: boolean
+        default: false
 
 # A PR update replaces the previous run. Main and manual runs stay
 # independent; a main run that a newer push supersedes skips itself instead
@@ -83,6 +96,12 @@ jobs:
     outputs:
       render-groups: ${{ steps.groups.outputs.matrix }}
     steps:
+      - name: Require the production confirmation for Deploy now
+        if: inputs.deploy_now && !inputs.confirm
+        run: |
+          echo "::error::Deploy now publishes straight to production without the map render checks. Tick the confirmation box to run it."
+          exit 1
+
       - name: Check out source
         uses: actions/checkout@v6
 
@@ -149,6 +168,11 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
+      - name: Require the production confirmation for Deploy now
+        if: inputs.deploy_now && !inputs.confirm
+        run: |
+          echo "::error::Deploy now publishes straight to production without the map render checks. Tick the confirmation box to run it."
+          exit 1
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
@@ -166,7 +190,7 @@ jobs:
   # deployed preview's browser check.
   render:
     needs: [prior, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name != 'pull_request' && !inputs.deploy_now }}
     uses: ./.github/workflows/render-maps.yml
     with:
       groups: ${{ needs.build.outputs.render-groups }}
@@ -185,12 +209,14 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.tests.result }}
           RENDER_RESULT: ${{ needs.render.result }}
+          DEPLOY_NOW: ${{ inputs.deploy_now }}
         run: |
           # A superseded main run checks nothing; the newest main run does.
           if [ "$SUPERSEDED" = true ]; then exit 0; fi
           test "$BUILD_RESULT" = success
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # PRs render only with the render-maps label, in render-pr.yml.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$DEPLOY_NOW" = true ]; then
+            # PRs render only with the render-maps label, in render-pr.yml;
+            # a confirmed "Deploy now" run skips them on purpose.
             test "$TEST_RESULT" = success && test "$RENDER_RESULT" = skipped
           elif [ -n "$PRIOR_RUN" ]; then
             # The tests of this exact source already passed in that PR run.

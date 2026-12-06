@@ -45,3 +45,7 @@ A single read-only job verifies the deployed `revision.json` and hashes every as
 - Fork PRs still receive build/render checks. To playtest one, first review it and bring the approved changes into a branch in this repository. Do not grant privileged deployment tokens to untrusted PR workflows.
 
 After enabling protection, verify it with a deliberately failing draft PR: both merging and direct pushes to `main` should be rejected. Use another account to check collaborator enforcement; owner bypass permissions can otherwise hide an incorrect configuration.
+
+## Deploy now
+
+To publish main right away, skipping the map renders, open **Actions → Build, test, render and publish → Run workflow** on `main` and tick both **Deploy now** and **I understand this deploys straight to production without the map render checks**. The build and all test shards still run, and nothing publishes if they fail. If the confirmation box isn't ticked, the run fails in its first step. Once it passes, the usual publisher (`pages.yml`) deploys that commit to production and runs the deployed browser check, and `coop-worker.yml` deploys the co-op Worker from the same commit. It goes through the same publication queue, so a newer main commit still takes precedence. Running the workflow needs write access to the repository.
