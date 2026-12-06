@@ -23,6 +23,7 @@ import { idle, raySphere, type Command, type Game, type Projectile, type Soldier
 import { hitCentres, hitRadius } from "./crouch";
 import { tankHullPoints, tankImmobilizedBelow, weaponStats } from "./weapon-stats";
 import { equippedStats, weaponProfile } from "./weapons";
+import { blockRouteNear, planTankRoute, routeRules, type TankRoute } from "./tank-routes";
 
 export const tankRules = {
   length: 8,
@@ -50,6 +51,15 @@ export const tankRules = {
   stallTicks: 8 * 30,
   boardRange: 1.6,
   respawnTicks: 90 * 30,
+  // Asked to move this long without moving, a tank with no move open in any
+  // direction is wedged, and the crew work her free.
+  wedgedTicks: 45,
+  // Metres a second while grinding free, and the farthest it will look.
+  freeingSpeed: 1.3,
+  freeingReach: 9,
+  // A bot driver that has got no closer to its objective in this long
+  // closes the stretch it is on and plans another way.
+  closerWithin: 10 * 30,
   refillTicks: 15 * 30,
   wrecksPerTeam: 2,
   mgShotTicks: 4,
@@ -84,7 +94,9 @@ export const tankShellProfile: ExplosionProfile = {
 };
 
 export type TankModel = "mark-iv" | "a7v" | "saint-chamond";
-export type TankCondition = "mobile" | "ditched" | "stalled" | "immobilized" | "wreck";
+export type TankCondition = "mobile" | "ditched" | "stalled" | "immobilized" | "wreck" | "freeing";
+// A wedged tank grinding free: from one pose to the next over a few seconds.
+export interface TankFreeing { from: { x: number; z: number; yaw: number }; to: { x: number; z: number; yaw: number }; start: number; end: number }
 export interface Tank extends V3 {
   id: number;
   team: Team;
@@ -116,13 +128,20 @@ export interface Tank extends V3 {
   // cannot see down into a trench the commander's raised view looks into).
   cannon: { ammo: number; nextShot: number; held: boolean; refused: number; firedAt: number; muzzle: V3; clear: boolean };
   knockedOutAt?: number;
-  bot: { objective?: Vec; nextPlan: number; target: number; nextScan: number; check: Vec & { tick: number }; reverseUntil: number; turn: number; heading?: number; nextSteer: number };
+  // Ticks the driver has asked to move without the hull moving, and the
+  // glide that frees a wedged tank (src/tanks.ts freeTank).
+  stuck?: number;
+  freeing?: TankFreeing;
+  // How hard the engine works, 0 idle to 1 flat out: presentation only
+  // (engine note, exhaust).
+  effort?: number;
+  bot: { objective?: Vec; nextPlan: number; target: number; nextScan: number; check: Vec & { tick: number }; reverseUntil: number; turn: number; heading?: number; nextSteer: number; strikes?: number; best?: { d: number; tick: number } };
 }
 export type TankEvent = {
   type: "tank";
   tank: number;
   team: Team;
-  phase: "spawn" | "board" | "exit" | "cannon" | "ditched" | "unditched" | "stalled" | "restarted" | "immobilized" | "knockedOut" | "crush" | "pierced";
+  phase: "spawn" | "board" | "exit" | "cannon" | "ditched" | "unditched" | "stalled" | "restarted" | "immobilized" | "knockedOut" | "crush" | "pierced" | "freeing" | "freed";
   actor?: number;
   at: V3;
   to?: V3;
@@ -156,6 +175,10 @@ export interface TankState {
   fillAt: Record<Team, number>;
   hurt: Hurt;
   destroy: (actor: number, change: DestructionChange) => void;
+  // Bot drivers' planned routes (src/tank-routes.ts), kept off the tank so
+  // co-op snapshots do not carry them.
+  routes?: Map<number, TankRoute>;
+  plannedAt?: number;
 }
 
 // Not on Verdun: no tanks fought there. It is set in June 1916, and the French
@@ -306,28 +329,70 @@ export function tankPose(map: MapDefinition, x: number, z: number, yaw: number) 
   const y = (front + rear) / 2;
   const pitch = Math.atan2(front - rear, halfL);
   const roll = Math.atan2(l - rt, track * 2);
-  let run = 0, gap = 0;
-  for (let i = 0; i < n; i++) {
-    const f = -halfL + (i * tankRules.length) / (n - 1);
-    const hull = y + (f / halfL) * (front - rear) / 2 - 1;
-    if (left[i] < hull && right[i] < hull) gap = Math.max(gap, ++run * tankRules.length / (n - 1));
-    else run = 0;
+  // The widest stretch where the ground under both tracks falls more than a
+  // metre below the hull. Its ends are found between samples, so the width
+  // does not jump as the hull creeps over a lip.
+  const step = tankRules.length / (n - 1);
+  const margin = (i: number) => Math.max(left[i], right[i]) - (y + ((-halfL + i * step) / halfL) * (front - rear) / 2 - 1);
+  let gap = 0, start = -1;
+  for (let i = 0; i <= n; i++) {
+    const m = i < n ? margin(i) : 1;
+    if (m < 0 && start < 0) {
+      const before = i > 0 ? margin(i - 1) : 0;
+      start = i > 0 ? i - 1 + before / (before - m) : 0;
+    } else if (m >= 0 && start >= 0) {
+      const inside = margin(i - 1);
+      const end = i < n ? i - 1 + inside / (inside - m) : n - 1;
+      gap = Math.max(gap, (end - start) * step);
+      start = -1;
+    }
   }
   return { y, pitch, roll, gap };
 }
 
+// Broad phase for hull tests: boxes bucketed in 8 m cells, each widened by
+// the hull's reach, so a pose looks at a few dozen boxes, not the whole map.
+const bucketSize = 8;
+const boxBuckets = new WeakMap<MapDefinition, { boxes: MapDefinition["boxes"]; length: number; revision: number; cells: Map<number, MapDefinition["boxes"]> }>();
+const noBoxes: MapDefinition["boxes"] = [];
+const bucketKey = (ix: number, iz: number) => (ix + 4096) * 8192 + iz + 4096;
+function boxesNear(map: MapDefinition, x: number, z: number) {
+  const revision = map.destruction?.revision ?? 0;
+  let lookup = boxBuckets.get(map);
+  if (!lookup || lookup.boxes !== map.boxes || lookup.length !== map.boxes.length || lookup.revision !== revision) {
+    const cells = new Map<number, MapDefinition["boxes"]>(), reach = Math.hypot(tankRules.length / 2, tankRules.width / 2) + 0.1;
+    for (const b of map.boxes)
+      for (let ix = Math.floor((b.x - b.w / 2 - reach) / bucketSize); ix <= Math.floor((b.x + b.w / 2 + reach) / bucketSize); ix++)
+        for (let iz = Math.floor((b.z - b.d / 2 - reach) / bucketSize); iz <= Math.floor((b.z + b.d / 2 + reach) / bucketSize); iz++) {
+          const key = bucketKey(ix, iz), bucket = cells.get(key);
+          if (bucket) bucket.push(b); else cells.set(key, [b]);
+        }
+    boxBuckets.set(map, lookup = { boxes: map.boxes, length: map.boxes.length, revision, cells });
+  }
+  return lookup.cells.get(bucketKey(Math.floor(x / bucketSize), Math.floor(z / bucketSize))) ?? noBoxes;
+}
+
 const crushable = new Set(["sandbag", "wire", "log", "stump", "rubble", "brush"]);
-type Obstacle = { kind: "solid" } | { kind: "tree"; at: V3 } | null;
-// The first obstacle the hull would overlap at this pose.
-function obstacle(g: Game, self: Tank | undefined, x: number, z: number, yaw: number, y: number): Obstacle {
-  const pose = { x, z, yaw };
+// How far the hull's worst corner pokes past the play area (positive: too far).
+function edgeScore(g: Game, pose: { x: number; z: number; yaw: number }) {
+  let worst = -Infinity;
   for (const [f, s] of [[halfL, halfW], [halfL, -halfW], [-halfL, halfW], [-halfL, -halfW]]) {
     const corner = toWorld(pose, f, s);
-    if (beyondPlayArea(corner.x, corner.z, g.map) > -0.5 || outOfBounds(corner.x, corner.z, 1, g.map)) return { kind: "solid" };
+    worst = Math.max(worst, beyondPlayArea(corner.x, corner.z, g.map) + 0.5 + (outOfBounds(corner.x, corner.z, 1, g.map) ? 10 : 0));
   }
+  return worst;
+}
+type Obstacle = { kind: "solid"; edge?: boolean; box?: MapDefinition["boxes"][number]; tank?: Tank } | { kind: "tree"; at: V3; box?: MapDefinition["boxes"][number] } | null;
+// The first obstacle the hull would overlap at this pose.
+function obstacle(g: Game, self: Tank | undefined, x: number, z: number, yaw: number, y: number, ignore?: Set<unknown>): Obstacle {
+  const pose = { x, z, yaw };
+  // A hull already over the edge may still back away from it.
+  const edge = edgeScore(g, pose);
+  if (edge > 0 && !(ignore?.has("edge") && edge <= edgeScore(g, self ?? pose) + 1e-6)) return { kind: "solid", edge: true };
   const reach = Math.hypot(halfL, halfW);
   const fw = forwardOf(yaw), r = rightOf(yaw);
-  for (const b of g.map.boxes) {
+  for (const b of boxesNear(g.map, x, z)) {
+    if (ignore?.has(b)) continue;
     if (Math.abs(b.x - x) > reach + b.w / 2 || Math.abs(b.z - z) > reach + b.d / 2) continue;
     const base = b.baseY ?? 0, top = base + b.h;
     if (top <= y + tankRules.climb || base >= y + tankRules.height) continue;
@@ -339,16 +404,16 @@ function obstacle(g: Game, self: Tank | undefined, x: number, z: number, yaw: nu
     if (Math.abs(dx) > b.w / 2 + hullOnX || Math.abs(dz) > b.d / 2 + hullOnZ) continue;
     const boxOnF = (b.w / 2) * Math.abs(fw.x) + (b.d / 2) * Math.abs(fw.z), boxOnS = (b.w / 2) * Math.abs(r.x) + (b.d / 2) * Math.abs(r.z);
     if (Math.abs(dx * fw.x + dz * fw.z) > halfL + boxOnF || Math.abs(dx * r.x + dz * r.z) > halfW + boxOnS) continue;
-    if (b.kind === "tree") return { kind: "tree", at: { x: b.x, y: base + 1, z: b.z } };
-    return { kind: "solid" };
+    if (b.kind === "tree") return { kind: "tree", at: { x: b.x, y: base + 1, z: b.z }, box: b };
+    return { kind: "solid", box: b };
   }
   for (const other of g.tanks.list) {
-    if (other === self) continue;
+    if (other === self || ignore?.has(other)) continue;
     if (Math.hypot(other.x - x, other.z - z) > tankRules.length + 0.2) continue;
     // Approximate the other hull with five points along its spine.
     for (let f = -halfL; f <= halfL; f += 2) {
       const p = toWorld(other, f, 0), l = toLocal(pose, p);
-      if (Math.abs(l.f) < halfL + halfW && Math.abs(l.s) < halfW * 2) return { kind: "solid" };
+      if (Math.abs(l.f) < halfL + halfW && Math.abs(l.s) < halfW * 2) return { kind: "solid", tank: other };
     }
   }
   return null;
@@ -580,13 +645,18 @@ function pushOut(g: Game, t: Tank, p: Soldier, moving: boolean, actor?: number):
   const l = toLocal(t, p);
   const pf = halfL + margin - Math.abs(l.f), ps = halfW + margin - Math.abs(l.s);
   if (pf <= 0 || ps <= 0) return "clear";
-  const out = ps < pf
-    ? toWorld(t, l.f, Math.sign(l.s || 1) * (halfW + margin + 0.02))
-    : toWorld(t, Math.sign(l.f || 1) * (halfL + margin + 0.02), l.s);
-  const y = supportHeight(out.x, out.z, g.map, p.y + 0.6, 0.45);
-  const free = !bodyBlocked(out.x, out.z, y, 0.45, g.map) && Math.abs(y - p.y) < 1.2 &&
-    !g.tanks.list.some(o => o !== t && insideTank(o, { ...out, y: y + 1 }, margin));
-  if (free) {
+  // The nearest way out first, then the other side, then round the ends:
+  // a crowd of men round the hull is shouldered aside, not left blocking it.
+  const sideOut = Math.sign(l.s || 1) * (halfW + margin + 0.02), endOut = Math.sign(l.f || 1) * (halfL + margin + 0.02);
+  const options: [number, number][] = ps < pf
+    ? [[l.f, sideOut], [endOut, l.s], [l.f + 1.2, sideOut], [l.f - 1.2, sideOut], [l.f, -sideOut]]
+    : [[endOut, l.s], [l.f, sideOut], [endOut, l.s + 1], [endOut, l.s - 1], [l.f, -sideOut]];
+  for (const [f, s] of options) {
+    const out = toWorld(t, f, s);
+    const y = supportHeight(out.x, out.z, g.map, p.y + 0.6, 0.45);
+    const free = !bodyBlocked(out.x, out.z, y, 0.45, g.map) && Math.abs(y - p.y) < 1.2 &&
+      !g.tanks.list.some(o => o !== t && insideTank(o, { ...out, y: y + 1 }, margin));
+    if (!free) continue;
     p.x = out.x;
     p.z = out.z;
     if (Math.abs(y - p.y) < 0.4) p.y = y;
@@ -604,21 +674,57 @@ export function keepClearOfTanks(g: Game, p: Soldier) {
   for (const t of g.tanks.list) if (Math.abs(t.x - p.x) < 6 && Math.abs(t.z - p.z) < 6) pushOut(g, t, p, false);
 }
 
+// Whether the hull can stand at a pose. A tank already caught on something
+// (a box it overlaps, a slope too steep since a shell cratered the ground
+// under it) may still move as long as that does not make things worse, so
+// nothing that happens around a tank can pin it in place.
 function settle(g: Game, t: Tank, x: number, z: number, yaw: number) {
   const pose = tankPose(g.map, x, z, yaw);
-  if (Math.abs(pose.pitch) > tankRules.maxSlope || Math.abs(pose.roll) > tankRules.maxSlope) return { ok: false as const };
-  const hit = obstacle(g, t, x, z, yaw, Math.min(pose.y, t.y + 0.5));
+  const tilt = Math.max(Math.abs(pose.pitch), Math.abs(pose.roll));
+  if (tilt > tankRules.maxSlope && tilt > Math.max(Math.abs(t.pitch), Math.abs(t.roll)) + 0.002) return { ok: false as const };
+  const y = Math.min(pose.y, t.y + 0.5);
+  let hit = obstacle(g, t, x, z, yaw, y);
+  if (hit) {
+    // Anything the hull already overlaps where it stands does not hold it.
+    const caught = new Set<unknown>();
+    for (let here = obstacle(g, t, t.x, t.z, t.yaw, t.y, caught); here && caught.size < 8; here = obstacle(g, t, t.x, t.z, t.yaw, t.y, caught))
+      caught.add(here.kind === "solid" && here.edge ? "edge" : here.box ?? (here.kind === "solid" ? here.tank : undefined) ?? here);
+    if (caught.size) hit = obstacle(g, t, x, z, yaw, y, caught);
+  }
   if (hit) return { ok: false as const, hit };
   return { ok: true as const, pose };
 }
 
-function drive(g: Game, t: Tank, throttle: number, turn: number) {
+// A pose a tank could stand at from scratch: within its slope, clear of
+// everything and not over a gap it would ditch in. Bots plan routes with it.
+export function tankFits(g: Game, self: Tank | undefined, x: number, z: number, yaw: number, gapMargin = 1) {
+  const pose = tankPose(g.map, x, z, yaw);
+  if (Math.abs(pose.pitch) > tankRules.maxSlope * 0.9 || Math.abs(pose.roll) > tankRules.maxSlope * 0.9) return false;
+  if (pose.gap >= tankRules.ditchGap - gapMargin) return false;
+  const hit = obstacle(g, self, x, z, yaw, pose.y);
+  return !hit || hit.kind === "tree";
+}
+
+function drive(g: Game, t: Tank, throttle: number, turn: number, careful = false) {
   throttle = Math.max(-1, Math.min(1, throttle));
   turn = Math.max(-1, Math.min(1, turn));
+  const effort = Math.max(Math.abs(throttle), Math.abs(turn) * 0.7);
+  t.effort = (t.effort ?? 0) + (effort - (t.effort ?? 0)) * 0.12;
   if (!mobile(t)) {
     t.speed = 0;
+    t.stuck = 0;
     return;
   }
+  const was = { x: t.x, z: t.z, yaw: t.yaw };
+  moveHull(g, t, throttle, turn, careful);
+  // Asked to move but did not: once that has gone on a while and no small
+  // move in any direction is open, the crew work her free.
+  const moved = Math.hypot(t.x - was.x, t.z - was.z) > 0.004 || Math.abs(angleDelta(was.yaw, t.yaw)) > 0.0005;
+  if (moved || effort < 0.15 || !mobile(t)) t.stuck = 0;
+  else if ((t.stuck = (t.stuck ?? 0) + 1) >= tankRules.wedgedTicks && wedged(g, t)) freeTank(g, t, throttle < -0.1 ? -1 : 1);
+}
+
+function moveHull(g: Game, t: Tank, throttle: number, turn: number, careful: boolean) {
   const target = throttle >= 0 ? throttle * tankRules.maxSpeed : throttle * tankRules.reverseSpeed;
   const step = tankRules.acceleration / 30;
   t.speed += Math.max(-step, Math.min(step, target - t.speed));
@@ -635,6 +741,8 @@ function drive(g: Game, t: Tank, throttle: number, turn: number) {
     const alt = settle(g, t, pose.x, pose.z, pose.yaw);
     if (alt.ok || !next.hit || next.hit.kind !== "tree") next = alt;
   }
+  // A bot driver stops short of a gap it would ditch in and finds another way.
+  if (careful && next.ok && next.pose.gap >= tankRules.ditchGap - 0.2 && next.pose.gap > t.gap) next = { ok: false as const };
   if (!next.ok) {
     // Leaning on a shattered tree pushes it over in a few seconds.
     if (next.hit?.kind === "tree" && Math.abs(t.speed) > 0.1) {
@@ -681,6 +789,81 @@ function drive(g: Game, t: Tank, throttle: number, turn: number) {
   }
 }
 
+// Whether no short move is open: forward, back, or turning on the spot.
+export function wedged(g: Game, t: Tank) {
+  const fw = forwardOf(t.yaw);
+  for (const d of [0.25, -0.25])
+    if (settle(g, t, t.x + fw.x * d, t.z + fw.z * d, t.yaw).ok) return false;
+  for (const turn of [0.04, -0.04])
+    if (settle(g, t, t.x, t.z, t.yaw + turn).ok) return false;
+  return true;
+}
+
+// The nearest pose a wedged tank can stand at, looking first the way it was
+// trying to go, then aside and back.
+export function freePose(g: Game, t: Tank, direction = 1) {
+  const fw = forwardOf(t.yaw), r = rightOf(t.yaw);
+  for (let d = 1; d <= tankRules.freeingReach; d += 1)
+    for (const [f, s] of [[direction, 0], [-direction, 0], [direction * 0.7, 0.7], [direction * 0.7, -0.7], [0, 1], [0, -1], [-direction * 0.7, 0.7], [-direction * 0.7, -0.7]])
+      for (const turn of [0, 0.3, -0.3, 0.7, -0.7]) {
+        const x = t.x + (fw.x * f + r.x * s) * d, z = t.z + (fw.z * f + r.z * s) * d, yaw = t.yaw + turn;
+        if (tankFits(g, t, x, z, yaw, 0.5)) return { x, z, yaw };
+      }
+  return undefined;
+}
+
+// For a bot: the farthest pose along its planned route, within reach, where
+// the hull fits facing along the route, so working free also gets it on.
+function alongRoute(g: Game, t: Tank, points: Vec[]) {
+  let from: Vec = t, travelled = 0, best: { x: number; z: number; yaw: number } | undefined;
+  for (const point of points) {
+    const length = dist(from, point), yaw = Math.atan2(point.x - from.x, from.z - point.z);
+    for (let d = 1.5; d <= length && travelled + d <= tankRules.freeingReach; d += 1.5) {
+      const x = from.x + ((point.x - from.x) * d) / length, z = from.z + ((point.z - from.z) * d) / length;
+      if (tankFits(g, t, x, z, yaw, 0.5)) best = { x, z, yaw };
+    }
+    travelled += length;
+    if (travelled >= tankRules.freeingReach) break;
+    from = point;
+  }
+  return best && Math.hypot(best.x - t.x, best.z - t.z) >= 2.5 ? best : undefined;
+}
+
+// Start the glide out of a wedge. The hull grinds across to the free pose
+// over a few seconds; nothing stops it on the way.
+export function freeTank(g: Game, t: Tank, direction = 1, along?: Vec[]) {
+  const to = (along && alongRoute(g, t, along)) ?? freePose(g, t, direction);
+  t.stuck = 0;
+  if (!to) return false;
+  const distance = Math.hypot(to.x - t.x, to.z - t.z);
+  t.speed = 0;
+  t.state = "freeing";
+  t.freeing = { from: { x: t.x, z: t.z, yaw: t.yaw }, to, start: g.tick, end: g.tick + Math.max(30, Math.round((distance / tankRules.freeingSpeed) * 30)) };
+  g.emit({ type: "tank", tank: t.id, team: t.team, phase: "freeing", at: { x: t.x, y: t.y, z: t.z }, to: { x: to.x, y: t.y, z: to.z } });
+  return true;
+}
+
+function advanceFreeing(g: Game, t: Tank) {
+  const f = t.freeing;
+  if (!f) { t.state = "mobile"; return; }
+  const k = Math.min(1, (g.tick - f.start) / Math.max(1, f.end - f.start)), ease = k * k * (3 - 2 * k);
+  const x = f.from.x + (f.to.x - f.from.x) * ease, z = f.from.z + (f.to.z - f.from.z) * ease;
+  const yaw = f.from.yaw + angleDelta(f.from.yaw, f.to.yaw) * ease;
+  const pose = tankPose(g.map, x, z, yaw);
+  const before = Math.hypot(x - t.x, z - t.z);
+  Object.assign(t, { x, z, yaw, y: pose.y, pitch: Math.max(-tankRules.maxSlope, Math.min(tankRules.maxSlope, pose.pitch)), roll: Math.max(-tankRules.maxSlope, Math.min(tankRules.maxSlope, pose.roll)), gap: Math.min(pose.gap, tankRules.ditchGap - 0.5) });
+  t.travel += before;
+  t.effort = 1;
+  for (const p of g.players) if (Math.abs(p.x - t.x) < 6 && Math.abs(p.z - t.z) < 6) pushOut(g, t, p, false);
+  if (k >= 1) {
+    t.state = "mobile";
+    t.freeing = undefined;
+    t.bot.check = { x: t.x, z: t.z, tick: g.tick };
+    g.tanks.routes?.delete(t.id);
+    g.emit({ type: "tank", tank: t.id, team: t.team, phase: "freed", at: { x: t.x, y: t.y, z: t.z } });
+  }
+}
+
 // After the crew have worked it free, the tank lurches across the gap, or
 // back out of it if the far side is blocked.
 function unditch(g: Game, t: Tank) {
@@ -692,10 +875,15 @@ function unditch(g: Game, t: Tank) {
     Object.assign(t, { x, z, y: next.pose.y, pitch: next.pose.pitch, roll: next.pose.roll, gap: next.pose.gap });
     t.previous = { x, y: t.y, z, yaw: t.yaw, pitch: t.pitch, roll: t.roll };
     for (const p of g.players) pushOut(g, t, p, false);
-    break;
+    t.state = "mobile";
+    g.emit({ type: "tank", tank: t.id, team: t.team, phase: "unditched", at: { x: t.x, y: t.y, z: t.z } });
+    return;
   }
+  // Neither across nor back: the crew dig and lever her out to the nearest
+  // firm ground instead of leaving her in the gap to ditch again.
   t.state = "mobile";
   g.emit({ type: "tank", tank: t.id, team: t.team, phase: "unditched", at: { x: t.x, y: t.y, z: t.z } });
+  freeTank(g, t, -1);
 }
 
 // ---- Weapons -------------------------------------------------------------
@@ -895,7 +1083,7 @@ export function operateTank(g: Game, p: Soldier, t: Tank, c: Command) {
   t.aimPitch = p.pitch;
   const human = g.humanPlayerIds.includes(p.id);
   const slowed = human ? 1 : 1 - 0.5 * t.splash;
-  drive(g, t, (c.drive?.throttle ?? 0) * slowed, c.drive?.turn ?? 0);
+  drive(g, t, (c.drive?.throttle ?? 0) * slowed, c.drive?.turn ?? 0, !human);
   seat(t, p);
   t.aim = aimPoint(g, t, p, p.yaw, p.pitch, 70);
   t.mg.mount = bearingMount(t, t.aim);
@@ -916,7 +1104,7 @@ function clearAhead(g: Game, t: Tank, heading: number) {
     const x = t.x + fw.x * d, z = t.z + fw.z * d;
     const next = settle(g, t, x, z, heading);
     if (!next.ok && next.hit?.kind !== "tree") return false;
-    if (next.ok && next.pose.gap >= tankRules.ditchGap) return false;
+    if (next.ok && next.pose.gap >= tankRules.ditchGap - 0.5) return false;
   }
   return true;
 }
@@ -974,40 +1162,93 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
   }
   const goal = bot.objective;
   if (!goal || !mobile(t)) return c;
-  // Stuck: back off and swing round for a few seconds.
-  if (g.tick - bot.check.tick >= 90) {
+  const d = dist(goal, t);
+  // Rocking back and forth without getting closer counts as stuck too.
+  // Distance left along the planned route, so a detour is not mistaken for it.
+  const route = g.tanks.routes?.get(t.id);
+  let left = d;
+  if (route?.points.length) {
+    left = dist(route.points[0], t);
+    for (let i = 1; i < route.points.length; i++) left += dist(route.points[i], route.points[i - 1]);
+  }
+  if (!bot.best || left < bot.best.d - 2 || d < tankRules.standoff + 2) bot.best = { d: left, tick: g.tick };
+  else if (g.tick - bot.best.tick > tankRules.closerWithin) {
+    bot.best = { d: left, tick: g.tick };
+    blockRouteNear(g.tanks, toWorld(t, halfL + routeRules.cell / 2, 0), g.tick);
+    g.tanks.routes?.delete(t.id);
+    bot.strikes = (bot.strikes ?? 0) + 1;
+    if (bot.strikes >= 2 && freeTank(g, t, 1, route?.points)) { bot.strikes = 0; return c; }
+  }
+  // No progress: back off and swing round, close the step it stuck on and
+  // plan again. If that keeps failing the crew work her free.
+  if (g.tick - bot.check.tick >= 60) {
     const progress = Math.hypot(t.x - bot.check.x, t.z - bot.check.z);
-    const far = dist(goal, t) > tankRules.standoff + 1;
-    if (far && progress < 0.4 && g.tick >= bot.reverseUntil) {
-      bot.reverseUntil = g.tick + 90;
+    const holding = (() => { const r = g.tanks.routes?.get(t.id); return !!r && !r.complete && !r.exhausted && !r.points.length; })();
+    if (d > tankRules.standoff + 2 && !holding && progress < 0.4 && g.tick >= bot.reverseUntil) {
+      bot.strikes = (bot.strikes ?? 0) + 1;
+      const ahead = toWorld(t, halfL + routeRules.cell / 2, 0), along = g.tanks.routes?.get(t.id)?.points;
+      blockRouteNear(g.tanks, ahead, g.tick);
+      g.tanks.routes?.delete(t.id);
+      if (bot.strikes >= 2 && freeTank(g, t, 1, along)) {
+        bot.strikes = 0;
+        return c;
+      }
+      bot.reverseUntil = g.tick + 60;
       bot.turn = g.random() < 0.5 ? -1 : 1;
       bot.heading = undefined;
-    }
+    } else if (progress >= 1.5) bot.strikes = 0;
     bot.check = { x: t.x, z: t.z, tick: g.tick };
   }
   if (g.tick < bot.reverseUntil) {
-    c.drive = { throttle: -1, turn: bot.turn };
+    // Back out only where the hull can go; otherwise turn on the spot.
+    const back = forwardOf(t.yaw);
+    const open = settle(g, t, t.x - back.x * 0.5, t.z - back.z * 0.5, t.yaw).ok;
+    c.drive = { throttle: open ? -1 : 0, turn: bot.turn };
     return c;
   }
-  const d = dist(goal, t);
-  if (d < tankRules.standoff) return c;
-  const direct = Math.atan2(goal.x - t.x, t.z - goal.z);
-  if (g.tick >= bot.nextSteer || bot.heading === undefined) {
-    bot.nextSteer = g.tick + 15;
-    // Keep a detour while it stays open and roughly on course.
-    const keep = bot.heading !== undefined && Math.abs(angleDelta(direct, bot.heading)) < 1.2 && clearAhead(g, t, bot.heading);
-    if (!keep || clearAhead(g, t, direct)) {
-      bot.heading = direct;
-      for (const offset of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.4, -1.4, 1.75, -1.75])
-        if (clearAhead(g, t, direct + offset * bot.turn)) { bot.heading = direct + offset * bot.turn; break; }
-    }
-  }
-  const want = bot.heading ?? direct, off = angleDelta(t.yaw, want);
+  // Close enough to cover the flag: hold and fight.
+  if (d < tankRules.standoff + 2) return c;
+  const want = routeHeading(g, t, goal);
+  if (want === undefined) return c;
+  const off = angleDelta(t.yaw, want);
   c.drive = {
     turn: Math.max(-1, Math.min(1, off * 2.5)),
-    throttle: Math.abs(off) > 0.6 ? 0 : Math.min(1, (d - tankRules.standoff) / 6 + 0.3),
+    throttle: Math.abs(off) > 0.6 ? 0 : Math.min(1, (d - tankRules.standoff) / 6 + 0.3) * (1 - Math.abs(off) * 0.6),
   };
   return c;
+}
+
+// The heading a bot driver steers for: along its planned route, with a
+// local swerve round anything new in the way (another tank, a fresh wreck).
+function routeHeading(g: Game, t: Tank, goal: Vec): number | undefined {
+  const routes = (g.tanks.routes ??= new Map());
+  let route = routes.get(t.id);
+  const stale = !route || g.tick >= route.until || dist(route.goal, goal) > 4 || !route.points.length;
+  // One plan a tick across all tanks keeps the cost of planning flat.
+  if (stale && g.tanks.plannedAt !== g.tick) {
+    g.tanks.plannedAt = g.tick;
+    route = planTankRoute(g.tanks, t, goal, g.tick, (x, z, yaw) => tankFits(g, t, x, z, yaw, 0.5), tankRules.standoff - 1);
+    routes.set(t.id, route);
+  }
+  const points = route?.points ?? [];
+  while (points.length > 1 && dist(points[0], t) < routeRules.reach) points.shift();
+  if (points.length === 1 && dist(points[0], t) < routeRules.reach && !route?.complete) points.shift();
+  // As close as the ground allows: hold there and fight from it.
+  if (route && !route.complete && !points.length) {
+    if (!route.exhausted) return undefined;
+    route.until = g.tick;
+  }
+  const next = points[0] ?? goal;
+  const direct = Math.atan2(next.x - t.x, t.z - next.z);
+  const bot = t.bot;
+  if (g.tick >= bot.nextSteer || bot.heading === undefined) {
+    bot.nextSteer = g.tick + 15;
+    bot.heading = direct;
+    if (!clearAhead(g, t, direct))
+      for (const offset of [0.35, -0.35, 0.7, -0.7, 1.05, -1.05])
+        if (clearAhead(g, t, direct + offset * bot.turn)) { bot.heading = direct + offset * bot.turn; break; }
+  }
+  return Math.abs(angleDelta(direct, bot.heading)) < 1.2 ? bot.heading : direct;
 }
 
 // Once a tick, before soldiers act.
@@ -1030,6 +1271,7 @@ export function advanceTanks(g: Game) {
       t.mg.reserve -= n;
       t.mg.reloadAt = 0;
     }
+    if (t.state === "freeing") advanceFreeing(g, t);
     if (t.state === "ditched" && g.tick >= t.until) unditch(g, t);
     if (t.state === "stalled" && g.tick >= t.until) {
       t.state = "mobile";
@@ -1043,4 +1285,4 @@ export function advanceTanks(g: Game) {
 
 export const tankLabel = (t: Tank) =>
   t.state === "wreck" ? "KNOCKED OUT" : t.state === "immobilized" ? "TRACK THROWN · GUNS ONLY" :
-  t.state === "ditched" ? "DITCHED · CREW UNDITCHING" : t.state === "stalled" ? "ENGINE STALLED" : "UNDER WAY";
+  t.state === "ditched" ? "DITCHED · CREW UNDITCHING" : t.state === "freeing" ? "WEDGED · CREW WORKING HER FREE" : t.state === "stalled" ? "ENGINE STALLED" : "UNDER WAY";
