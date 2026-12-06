@@ -23,6 +23,7 @@ const heatGauge = (b: BarrelHeat) =>
 import { frameSeconds } from "./frame-timing";
 import {CombatFeedback} from "./combat-feedback";
 import {personalPoints,scoreboardTable} from "./scoreboard";
+import { enemyAhead, hue, ownThenEnemy } from "./team-colors";
 import { awardCourseGold, enterBattle, insigniaFor, loadRecord, noInsignia, rankFor, restartCampaign, saveRecord, type BattleResult } from "./career";
 import { chapterBrief, courseGoldHTML, entryReport, recordCard } from "./career-ui";
 import { viewInsignia } from "./career-insignia";
@@ -996,7 +997,7 @@ function showCoopDebrief() {
   clear();
   document.exitPointerLock();
   const result = game.winner === "draw" ? "Draw" : game.winner === game.localPlayer.team ? "Victory" : "Defeat";
-  const score = `${factions[factionFor(map,"blue")].name} ${game.scores.blue} / ${factions[factionFor(map,"red")].name} ${game.scores.red}`;
+  const score = `${ownThenEnemy(game).map(team=>`${factions[factionFor(map,team)].name} ${game.scores[team]}`).join(" / ")}`;
   menu(result, `Operation complete · ${score}`, "Ready for rematch", () => {},
     (lives.length ? casualtyReturn(game, lives) : "") + table() +
     '<p id="coop-rematch-status" role="status">Waiting for the rematch lobby…</p>' +
@@ -1382,7 +1383,7 @@ function handle(e: Event) {
     menu(
       result,
       game.offensive ? `Operation complete · ${reason ? reason + " · " : ""}${offensiveSummary(game.offensive)}` :
-      `Operation complete · ${reason ? reason + " · " : ""}${game.scoring === "ctf" ? "Capture the flag · " : game.scoring === "domination" ? "Domination · " : game.scoring === "eliminations" ? "Eliminations · " : ""}${factions[factionFor(map,"blue")].name} ${game.scores.blue} / ${factions[factionFor(map,"red")].name} ${game.scores.red}`,
+      `Operation complete · ${reason ? reason + " · " : ""}${game.scoring === "ctf" ? "Capture the flag · " : game.scoring === "domination" ? "Domination · " : game.scoring === "eliminations" ? "Eliminations · " : ""}${ownThenEnemy(game).map(team=>`${factions[factionFor(map,team)].name} ${game.scores[team]}`).join(" / ")}`,
       "Deploy again",
       start,
       serviceEntry(result) + battlefieldChoices() + (lives.length ? casualtyReturn(game, lives) : "") + table(),
@@ -1480,8 +1481,10 @@ function hud(now: number) {
     Math.round(spreadRingRadius(p, game.tick, renderer.camera.camera!.fov, innerHeight, true));
   ring.classList.toggle("hidden", !ringRadius);
   if (ringRadius && ring.style.getPropertyValue("--r") !== `${ringRadius}px`) ring.style.setProperty("--r", `${ringRadius}px`);
-  el("blue").textContent = String(game.scores.blue);
-  el("red").textContent = String(game.scores.red);
+  // Your side's score sits on the left in blue, the enemy's on the right in red.
+  const [ownSide, enemySide] = ownThenEnemy(game);
+  el("blue").textContent = String(game.scores[ownSide]);
+  el("red").textContent = String(game.scores[enemySide]);
   const t = Math.ceil((game.duration - game.tick) / 30);
   el("clock").textContent = `${Math.floor(t / 60)
     .toString()
@@ -1497,7 +1500,7 @@ function hud(now: number) {
         game.sectors
           .map(
             (s) =>
-              `<span class="sector flag-sector ${s.contested ? "contested" : (s.owner ?? "")}" title="${s.id}${s.name ? " · " + s.name : ""} · ${s.contested ? "Contested · scoring paused" : (s.owner ?? "Neutral")}">${s.id}<div class="bar"><i class="${s.control < 0 ? "redbar" : ""}" style="width:${Math.abs(s.control) * 100}%"></i></div></span>`,
+              `<span class="sector flag-sector ${s.contested ? "contested" : s.owner ? hue(game, s.owner) : ""}" title="${s.id}${s.name ? " · " + s.name : ""} · ${s.contested ? "Contested · scoring paused" : s.owner ? (s.owner === ownSide ? "Held by your side" : "Held by the enemy") : "Neutral"}">${s.id}<div class="bar"><i class="${enemyAhead(s.control, ownSide) ? "redbar" : ""}" style="width:${Math.abs(s.control) * 100}%"></i></div></span>`,
           )
           .join("");
   if(training){
@@ -1562,7 +1565,7 @@ function hud(now: number) {
           : chargePromptReady(game, p)
             ? `<small class="charge-prompt">${keyLabel(settings.bindings.melee)} · BAYONET CHARGE</small>`
           : sector
-            ? `<small>${game.scoring === "domination" ? "FLAG" : "SECTOR"} ${sector.id}${sector.name ? " · " + sector.name.toUpperCase() : ""} · ${offensiveFlagNote(game, sector) ?? (sector.contested ? "CONTESTED" : sector.owner === p.team ? "DEFENDING" : sector.owner ? "NEUTRALIZING" : "CAPTURING")}${!game.offensive && !sector.contested && sector.owner !== p.team && (sector.capturers ?? 0) > 1 ? ` · ${sector.capturers} SOLDIERS ×${captureSpeed(sector.capturers!)}` : ""}</small><div class="bar"><i class="${sector.control < 0 ? "redbar" : ""}" style="width:${Math.abs(sector.control) * 100}%"></i></div>`
+            ? `<small>${game.scoring === "domination" ? "FLAG" : "SECTOR"} ${sector.id}${sector.name ? " · " + sector.name.toUpperCase() : ""} · ${offensiveFlagNote(game, sector) ?? (sector.contested ? "CONTESTED" : sector.owner === p.team ? "DEFENDING" : sector.owner ? "NEUTRALIZING" : "CAPTURING")}${!game.offensive && !sector.contested && sector.owner !== p.team && (sector.capturers ?? 0) > 1 ? ` · ${sector.capturers} SOLDIERS ×${captureSpeed(sector.capturers!)}` : ""}</small><div class="bar"><i class="${enemyAhead(sector.control, p.team) ? "redbar" : ""}" style="width:${Math.abs(sector.control) * 100}%"></i></div>`
             : "";
   const flagPrompt = game.ctf && !p.mantle ? ctfPrompt(game, p) : "";
   if (flagPrompt) staged.capture = flagPrompt + (ledge ? `<small>${keyLabel(settings.bindings.mantle)} · MANTLE</small>` : "");
@@ -1676,7 +1679,7 @@ function hud(now: number) {
               z: s.z,
             });
             return v.z > 0 && (!frontLine || frontLineFlagShown(dist(p, s)))
-              ? `<div class="objective ${s.contested ? "contested" : (s.owner ?? "")} ${flagStatus(game, s)}" aria-label="${s.id}${s.name ? " · " + s.name : ""}${s.contested ? " · Contested" : ""}${flagStatus(game, s) === "open" ? "" : " · Locked"}" style="left:${v.x}px;top:${v.y}px">${s.id}${flagStatus(game, s) === "open" ? "" : padlock}${s.contested ? " · !" : ""}<small>${Math.round(dist(p, s))}m</small></div>`
+              ? `<div class="objective ${s.contested ? "contested" : s.owner ? hue(game, s.owner) : ""} ${flagStatus(game, s)}" aria-label="${s.id}${s.name ? " · " + s.name : ""}${s.contested ? " · Contested" : ""}${flagStatus(game, s) === "open" ? "" : " · Locked"}" style="left:${v.x}px;top:${v.y}px">${s.id}${flagStatus(game, s) === "open" ? "" : padlock}${s.contested ? " · !" : ""}<small>${Math.round(dist(p, s))}m</small></div>`
               : "";
           })
           .join("");
@@ -2674,7 +2677,7 @@ try {
     if (!coopMode && (bots || training)) yield* prepareNavigationWork(map);
     if (renderReview || coopSmoke) return;
     const standIn = new Game(new TestCollision(map), true, 30, 12345, undefined,
-      { map, teamSize: training ? 4 : teamSize, humanPlayerIds: [0], ambientArtillery: false });
+      { map, teamSize: training ? 4 : teamSize, humanPlayerIds: [0], humanTeam: playerSide(), ambientArtillery: false });
     standIn.selectLoadout(standIn.players[0], chosenLoadout);
     standIn.players[0].command.firstPerson = true;
     yield "soldiers";

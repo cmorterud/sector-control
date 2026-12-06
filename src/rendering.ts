@@ -65,6 +65,7 @@ import { easeShape, flatShape, gaitShape, groundGait, groundGaitRules, type Gait
 import { switchPose, visualWeapon, aimBlend } from "./weapon-handling";
 import { bayonetMount, weaponDesign } from "./weapon-design";
 import { flagCloth, flagColor, flagRingColor, lockedRingColor, type FlagState } from "./flag";
+import { hue, shownTeam, viewerOf } from "./team-colors";
 import { CtfMarkers } from "./ctf-render";
 import { factionFor, factions, scoped, type FactionId } from "./loadouts";
 import { factionGrenade, grenadeLook } from "./grenade-look";
@@ -421,6 +422,8 @@ export class Renderer implements CollisionWorld {
   }>();
   private get localPlayerId() { return this.activeGame?.localPlayerId ?? 0; }
   private activeGame?: Game;
+  // Armbands and recognition bands use the player's colours: own side blue, enemy red.
+  private shownTeam(p: { team: Team }) { return shownTeam(p.team, this.activeGame ? viewerOf(this.activeGame) : "blue"); }
   private deathHits = new Map<number, pc.Vec3>();
   // The last hits on each soldier, to pick how he falls if they kill him.
   private deathCauses = new Map<number, DeathCause & { ticks: number[] }>();
@@ -4017,7 +4020,7 @@ export class Renderer implements CollisionWorld {
         if (kit.small) e.tags.add("far-omit");
       }
     }
-    part("team recognition band", .278, .25, 0, .018, .09, .29, p.team === "blue" ? "#5c9bb5" : "#b47c6c", upper);
+    part("team recognition band", .278, .25, 0, .018, .09, .29, this.shownTeam(p) === "blue" ? "#5c9bb5" : "#b47c6c", upper);
     part("web belt", 0, 0.025, 0, 0.56, 0.075, 0.38, equipment, upper, "disc");
     for (const side of [-1, 1]) {
       part(
@@ -4114,7 +4117,7 @@ export class Renderer implements CollisionWorld {
         0.185,
         0.065,
         0.205,
-        p.team === "blue" ? "#428fae" : "#b45e4c",
+        this.shownTeam(p) === "blue" ? "#428fae" : "#b45e4c",
         shoulder,
         "disc",
       );
@@ -6262,7 +6265,10 @@ export class Renderer implements CollisionWorld {
     this.droppedKitDirty = true;
     this.ragdollPhysics?.destroy(); this.ragdollPhysics = undefined;
     // Soldiers from the shader warm-up whose kit this match deploys again.
-    const standIns = this.standIns?.game !== g && this.standIns?.map === this.map.id ? this.standIns : undefined;
+    // Their armbands are coloured from the stand-in's side, so a match seen from
+    // the other side builds its own.
+    const standIns = this.standIns?.game !== g && this.standIns?.map === this.map.id &&
+      viewerOf(this.standIns.game) === viewerOf(g) ? this.standIns : undefined;
     this.standIns = undefined;
     const kept = new Map<number, { root: pc.Entity; rig: SoldierRig }>();
     if (standIns) {
@@ -7172,7 +7178,8 @@ export class Renderer implements CollisionWorld {
       this.objectiveTerrainRevision !== objectiveRevision;
     for (let i = 0; i < this.rings.length; i++) {
       const s = g.sectors[i],
-        state: FlagState = s.contested ? "contested" : (s.owner ?? "neutral"),
+        // Coloured from the player's side: their own flags blue, the enemy's red.
+        state: FlagState = s.contested ? "contested" : s.owner ? hue(g, s.owner) : "neutral",
         // Domination flags are dyed cloth over a worn painted ring; other modes keep a bright beacon.
         flags = g.scoring === "domination",
         c = flags ? flagColor(state, this.map) : beaconColors[state],

@@ -7,6 +7,7 @@ import { soldierName } from "./soldier-names";
 import { carriedFlag, ctfRules, flagPosition, supportsCtf, type CtfEvent, type CtfFlag } from "./ctf";
 import { dist, type MapDefinition } from "./map";
 import type { Event, Game, Soldier, Team, V3 } from "./simulation";
+import { hue, ownThenEnemy } from "./team-colors";
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const seconds = (ticks: number) => Math.max(0, Math.ceil(ticks / 30));
@@ -48,10 +49,11 @@ export function ctfStrip(g: Game) {
       f.state === "carried" ? "⚑" : f.state === "dropped" ? seconds(ctfRules.returnTicks - (g.tick - f.since)) + "s" :
       f.state === "restocking" ? seconds(ctfRules.restockTicks - (g.tick - f.since)) + "s" : "";
     const title = `${f.id} · ${teamName(g, f.team)} flag · ${f.state === "home" ? "on its stand" : f.state === "carried" ? "carried" : f.state === "dropped" ? "dropped, returning" : "restocking"}`;
-    return `<span class="sector ctf-flag ${f.team} ${f.state}" title="${escape(title)}">${f.id}<small>${note || "&nbsp;"}</small></span>`;
+    return `<span class="sector ctf-flag ${hue(g, f.team)} ${f.state}" title="${escape(title)}">${f.id}<small>${note || "&nbsp;"}</small></span>`;
   };
   const side = (team: Team) => ctf.flags.filter((f) => f.team === team).map(chip).join("");
-  return `${side("blue")}${tag}${side("red")}`;
+  const [own, enemy] = ownThenEnemy(g);
+  return `${side(own)}${tag}${side(enemy)}`;
 }
 
 // Screen labels: stands with a flag on them, your drop point, every carrier and
@@ -68,12 +70,12 @@ export function ctfLabels(g: Game, project: (p: V3) => { x: number; y: number; z
   for (const f of ctf.flags) {
     const at = flagPosition(g, f);
     if (!at) continue;
-    if (f.state === "home") out.push(label(at, 3.2, f.team, f.id, `Flag ${f.id}`));
-    else if (f.state === "dropped") out.push(label(at, 1.6, `${f.team} dropped`, `⚑ ${f.id} · ${seconds(ctfRules.returnTicks - (g.tick - f.since))}s`, `Dropped flag ${f.id}`));
-    else if (f.carrier !== viewer.id) out.push(label(at, 2.9, `${f.team} carried`, `⚑ ${f.id}`, `Flag ${f.id} carrier`));
+    if (f.state === "home") out.push(label(at, 3.2, hue(g, f.team), f.id, `Flag ${f.id}`));
+    else if (f.state === "dropped") out.push(label(at, 1.6, `${hue(g, f.team)} dropped`, `⚑ ${f.id} · ${seconds(ctfRules.returnTicks - (g.tick - f.since))}s`, `Dropped flag ${f.id}`));
+    else if (f.carrier !== viewer.id) out.push(label(at, 2.9, `${hue(g, f.team)} carried`, `⚑ ${f.id}`, `Flag ${f.id} carrier`));
   }
   const drop = ctf.drops[viewer.team];
-  out.push(label(drop, 3.4, `${viewer.team} drop`, "DROP", "Your drop point"));
+  out.push(label(drop, 3.4, `${hue(g, viewer.team)} drop`, "DROP", "Your drop point"));
   return out.join("");
 }
 
@@ -101,7 +103,7 @@ export class CtfAnnouncer {
     if (!text) return;
     const actor = e.actor === undefined ? undefined : g.players[e.actor];
     // Coloured by the side the news is good for.
-    const team = e.action === "take" || e.action === "pickup" || e.action === "capture" ? other(e.team) : e.action === "overtime" ? "blue" : e.team;
+    const team = e.action === "take" || e.action === "pickup" || e.action === "capture" ? other(e.team) : e.action === "overtime" ? g.localPlayer.team : e.team;
     this.lines.push({ tick: e.tick, text, team: actor?.team ?? team, personal: e.actor === 0 });
     this.lines = this.lines.slice(-5);
   }
@@ -120,13 +122,13 @@ export class CtfAnnouncer {
   // The latest line, for a few seconds, across the middle of the screen.
   notice(g: Game) {
     const line = this.lines.at(-1);
-    return line && g.tick - line.tick < 3.5 * 30 ? `<span class="${line.team}">${escape(line.text)}</span>` : "";
+    return line && g.tick - line.tick < 3.5 * 30 ? `<span class="${hue(g, line.team)}">${escape(line.text)}</span>` : "";
   }
   killFeed(g: Game) {
     return this.lines
       .filter((l) => g.tick - l.tick < 6 * 30)
       .reverse()
-      .map((l) => `<li class="kill-feed-entry ctf-feed ${l.team}"><span class="feed-action">⚑ ${escape(l.text)}</span></li>`)
+      .map((l) => `<li class="kill-feed-entry ctf-feed ${hue(g, l.team)}"><span class="feed-action">⚑ ${escape(l.text)}</span></li>`)
       .join("");
   }
 }
