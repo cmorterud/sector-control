@@ -41,6 +41,7 @@ export class CoopHud {
   private ping = document.createElement("div");
   private pingLine = document.createElement("span");
   private pingWarning = document.createElement("b");
+  private rec = document.createElement("div");
 
   constructor(root: HTMLElement) {
     this.marker.id = "coop-teammate";
@@ -62,7 +63,9 @@ export class CoopHud {
     this.ping.hidden = true;
     this.ping.setAttribute("aria-live", "polite");
     this.ping.append(this.pingLine, this.pingWarning);
-    root.append(this.marker, this.rally, this.link, this.salute, this.ping);
+    this.rec.id = "coop-recording";
+    this.rec.hidden = true;
+    root.append(this.marker, this.rally, this.link, this.salute, this.ping, this.rec);
   }
 
   connection(stats: ConnectionStats | undefined, teammate: number | null, teammateConnected: boolean) {
@@ -76,6 +79,25 @@ export class CoopHud {
   }
 
   status(message: string) { this.notice(this.link, message); }
+
+  private recNoteUntil = 0;
+  /** A profile recording for elapsedMs (src/coop/net-profile.ts), or none. */
+  recording(elapsedMs: number | undefined) {
+    if (performance.now() < this.recNoteUntil) return;
+    this.rec.hidden = elapsedMs === undefined;
+    if (elapsedMs === undefined) return;
+    const seconds = Math.floor(elapsedMs / 1000);
+    const text = `● Profiling ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} · F9 saves`;
+    if (this.rec.textContent !== text) this.rec.textContent = text;
+  }
+
+  /** Says for a few seconds where the profile went. */
+  recordingNote(text: string) {
+    this.recNoteUntil = performance.now() + 8000;
+    this.rec.hidden = false;
+    this.rec.textContent = text;
+    setTimeout(() => { if (performance.now() >= this.recNoteUntil) this.rec.hidden = true; }, 8100);
+  }
 
   salutes(tick: number, localSeat: number, salutes: Snapshot["salutes"], active: boolean) {
     const other = 1 - localSeat;

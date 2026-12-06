@@ -3,6 +3,16 @@
   "name": "sector-control-coop",
   "main": "./coop.ts",
   "compatibility_date": "2026-11-30",
+  // Workers Logs: keeps every console line (the co-op rooms' per-minute stats,
+  // errors). Set here so each deploy keeps it on rather than resetting the
+  // dashboard toggle. No automatic log per invocation: each player input is
+  // a Durable Object invocation (about 60 a second in a match), which would
+  // use up the free plan's 200,000 log events a day in under an hour.
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
   "durable_objects": {
     "bindings": [
       { "name": "COOP_ROOMS", "class_name": "FortVauxRoom" },

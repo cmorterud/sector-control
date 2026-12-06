@@ -7,6 +7,7 @@ import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundI
 import { readDrop } from "./protocol";
 import type { MapDefinition } from "../map";
 import { Playout } from "./playout";
+import type { NetProbe } from "./net-profile";
 import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
 export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSoldierSnapshot) {
@@ -90,6 +91,8 @@ export class CoopClient {
   private latencyMs?: number;
   private ended = false;
   private closed = false;
+  /** Set while a profile records (src/coop/net-profile.ts); unset, it costs nothing. */
+  probe?: NetProbe;
 
   // map: the battlefield setup.map names, which this page has built.
   constructor(private endpoint: URL, private kit: Loadout, private callbacks: Callbacks,
@@ -120,8 +123,10 @@ export class CoopClient {
     socket.addEventListener("message", ({ data }) => {
       if (socket !== this.socket || this.closed) return;
       let packet: RoomMessage;
+      const parseStart = this.probe ? performance.now() : 0;
       try { packet = JSON.parse(data); }
       catch { this.fail("The test server sent an unreadable message."); return; }
+      const parseMs = this.probe ? performance.now() - parseStart : 0;
       if (!packet || typeof packet !== "object") return;
       if (packet.type === "error") {
         this.fail(packet.message, packet.setup);
@@ -132,7 +137,7 @@ export class CoopClient {
         this.sequence = packet.ack;
         if (!resume) this.callbacks.waiting(packet.seat);
       } else if (packet.type === "state" && this.seat !== undefined) {
-        this.receiveState(socket, packet);
+        this.receiveState(socket, packet, typeof data === "string" ? data.length : 0, parseMs);
       } else if (packet.type === "rematch" && packet.round === this.round && this.ended) {
         this.callbacks.rematch(packet);
       }
@@ -140,10 +145,11 @@ export class CoopClient {
     socket.addEventListener("close", () => this.lost(socket));
   }
 
-  private receiveState(socket: WebSocket, packet: Extract<RoomMessage, { type: "state" }>) {
+  private receiveState(socket: WebSocket, packet: Extract<RoomMessage, { type: "state" }>, bytes = 0, parseMs = 0) {
     if (packet.round < this.round) return;
     const newRound = packet.round > this.round;
     if (newRound) {
+      this.probe?.mark(`round ${packet.round}`);
       this.round = packet.round;
       this.newestTick = -1;
       this.lastEventId = 0;
@@ -166,6 +172,11 @@ export class CoopClient {
     if (packet.state.tick <= this.newestTick) return;
     this.newestTick = packet.state.tick;
     this.measure(packet.ack);
+    if (this.probe) {
+      if (this.ended && !wasEnded) this.probe.mark("ended");
+      this.probe.arrival(this.receivedAt, packet.state.tick, bytes, parseMs, this.queue.length, this.playout.delayMs,
+        this.playout.jitterMs, this.latencyMs, packet.server);
+    }
     const events = packet.events.filter(event => event.id > this.lastEventId);
     for (const event of events) this.lastEventId = Math.max(this.lastEventId, event.id);
     const ready = { ...packet, events };
@@ -195,7 +206,10 @@ export class CoopClient {
     this.pending = this.pending.filter(input => input.sequence > packet.ack);
     this.shownFrom = newRound || this.shownTick < 0 ? packet.state.tick : this.shownTick;
     this.shownTick = packet.state.tick;
+    if (!this.probe) { this.callbacks.state(packet, newRound); return; }
+    const start = performance.now();
     this.callbacks.state(packet, newRound);
+    this.probe?.shown(start, packet.state.tick, performance.now() - start);
   }
 
   private flush() {
@@ -224,6 +238,7 @@ export class CoopClient {
     this.sentAt.clear();
     this.ready = false;
     socket.close();
+    this.probe?.mark("connection lost");
     if (!this.token) {
       this.fail("The connection to the test room closed.");
       return;
@@ -255,6 +270,7 @@ export class CoopClient {
 
   /** Rejoins the seat, which sends the round's whole destruction history again. */
   resync() {
+    this.probe?.mark("resync");
     if (this.socket && !this.closed) this.lost(this.socket);
   }
 
@@ -270,14 +286,21 @@ export class CoopClient {
   }
 
   input(command: Command, signals?: { salute: boolean; rally: boolean }) {
-    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.closed || this.ended || this.socket.bufferedAmount > 8192) return;
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.closed || this.ended) return;
+    if (this.socket.bufferedAmount > 8192) {
+      this.probe?.input(performance.now(), 0, this.socket.bufferedAmount);
+      return;
+    }
     const yaw = Math.atan2(Math.sin(command.yaw), Math.cos(command.yaw));
     const message: RoundInput = { type: "input", round: this.round, sequence: ++this.sequence, command: { ...command, yaw } };
     if (this.latencyMs !== undefined && this.sequence % pingEvery === 0) message.ping = Math.min(9999, Math.round(this.latencyMs));
     if (signals?.salute) message.salute = true;
     if (signals?.rally) message.rally = true;
     if (this.viewTick !== undefined && this.viewTick >= 0) message.view = Math.round(this.viewTick * 10) / 10;
-    this.socket.send(JSON.stringify(message));
+    if (this.probe && this.sequence % pingEvery === 0) message.profile = true;
+    const text = JSON.stringify(message);
+    this.socket.send(text);
+    this.probe?.input(performance.now(), text.length, this.socket.bufferedAmount);
     this.pending.push(message);
     if (this.pending.length > maxHistory) this.pending.shift();
     this.sentAt.set(message.sequence, performance.now());

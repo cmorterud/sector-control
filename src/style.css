@@ -1304,6 +1304,9 @@ a.armory-link:hover { background: #3f5856; }
 #coop-ping[data-quality="poor"] span::before {background:#e87a62;}
 #coop-ping b {display:block;margin-top:4px;padding:3px 7px;background:#3a1d17e6;border:1px solid #e87a62;color:#ffd9cf;}
 #coop-ping[hidden],#coop-ping b[hidden] {display:none;}
+/* A co-op profile recording (F9 or ?netprofile), under the logo. */
+#coop-recording {position:absolute;z-index:5;top:72px;left:34px;pointer-events:none;font-size:11px;font-weight:700;color:#ffb4a6;text-shadow:0 1px 3px #000;}
+#coop-recording[hidden] {display:none;}
 #training-lesson .training-trial { display:block; margin-top:4px; color:#e6d9a8; font-variant-numeric:tabular-nums; }
 .training-trial-result { display:grid; grid-template-columns:auto 1fr; gap:6px 18px; align-items:center; margin:14px 0; }
 .training-trial-result p { margin:0; }
