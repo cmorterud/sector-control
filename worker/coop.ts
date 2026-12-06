@@ -169,7 +169,10 @@ export class FortVauxRoom extends DurableObject<Env> {
     if ("seat" in current) {
       const room = this.room;
       if (!room) {
-        if (readClientMessage(data)?.type === "leave") socket.close(1000, "Left room");
+        const message = readClientMessage(data);
+        if (message?.type === "leave") socket.close(1000, "Left room");
+        // "Start now": the round begins with whoever is waiting, one player included.
+        else if (message?.type === "start") this.startFromLobby(now);
         else this.reject(socket, "Wait for a squadmate before sending input.");
         return;
       }
@@ -243,19 +246,24 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.send(socket, { type: "waiting", seat, token: player.token, ack: 0 });
     this.totals.joins++;
     players.push({ socket, claim: player });
-    // Two players start the round; more can join it while it runs.
-    if (players.length >= coopStartPlayers) {
-      try {
-        const bySeat = coopSeats.map(id => players.find(p => p.claim.seat === id));
-        this.sessions = bySeat.map(p => p && { ...p, rate: new InputRate(now) });
-        this.start(bySeat.map(p => p?.claim.kit ?? null), (bySeat[0] ?? players[0]).claim.setup);
-      }
-      catch (error) {
-        this.countError("start", error);
-        this.stop("The squad's battle could not start.");
-      }
-    }
+    // Two players start the round (or one pressing Start now); more can join it while it runs.
+    if (players.length >= coopStartPlayers) this.startFromLobby(now);
     await this.scheduleLobbyAlarm(now);
+  }
+
+  private startFromLobby(now: number) {
+    if (this.room) return;
+    const players = this.lobbySockets(now).flatMap(({ socket, state }) => "seat" in state ? [{ socket, claim: state }] : []);
+    if (!players.length) return;
+    try {
+      const bySeat = coopSeats.map(id => players.find(p => p.claim.seat === id));
+      this.sessions = bySeat.map(p => p && { ...p, rate: new InputRate(now) });
+      this.start(bySeat.map(p => p?.claim.kit ?? null), (bySeat[0] ?? players[0]).claim.setup);
+    }
+    catch (error) {
+      this.countError("start", error);
+      this.stop("The squad's battle could not start.");
+    }
   }
 
   webSocketClose(socket: WebSocket) {

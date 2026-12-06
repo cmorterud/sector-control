@@ -83,3 +83,9 @@ describe("the quick-join list", () => {
     expect(join({})).not.toHaveProperty("listed");
   });
 });
+
+describe("Start now", () => {
+  it("reads a waiting player's start request", () => {
+    expect(readClientMessage(JSON.stringify({ type: "start" }))).toEqual({ type: "start" });
+  });
+});
