@@ -134,6 +134,16 @@ export function reportingAllowed(env: ReportEnv): boolean {
   return !reviewParams.some(name => params.has(name));
 }
 
+// Which browsers fetch the board. Automated and review browsers never do: CI
+// render checks run with no network beyond the page, so a fetch there is a
+// browser error that fails the check, and live numbers don't belong in
+// recorded screenshots. People on localhost and PR previews still see it.
+export function boardAllowed(env: Pick<ReportEnv, "endpoint" | "search" | "webdriver">): boolean {
+  if (!env.endpoint || env.webdriver) return false;
+  const params = new URLSearchParams(env.search);
+  return !reviewParams.some(name => name !== "coop" && params.has(name));
+}
+
 export class TallyClient {
   constructor(private base: string | undefined, private fetcher: typeof fetch = (...a) => fetch(...a)) {}
   get available() { return !!this.base; }
