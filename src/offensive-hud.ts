@@ -6,6 +6,7 @@ import { flagStatus, type OffensiveState } from "./offensive";
 import { activeBarrage, attackSign, zeroHourRules } from "./zero-hour";
 import type { MapDefinition } from "./map";
 import type { Event, Game, Sector, Team } from "./simulation";
+import { enemyAhead, hue, hueState, viewerOf } from "./team-colors";
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const name = (map: Pick<MapDefinition, "id">, team: Team) => factions[factionFor(map, team)].name;
@@ -44,12 +45,12 @@ export function offensiveStrip(g: Game) {
   const phase = Math.min(o.phase + 1, o.phases.length);
   const left = r.remaining[o.attacker];
   const low = left <= Math.max(3, Math.ceil(r.pool[o.attacker] * 0.25));
-  const tag = `<span class="mode-tag offensive-tag">PHASE ${phase} / ${o.phases.length}<small class="${o.attacker}${low ? " low" : ""}">${escape(attacker)} · ${left} ${left === 1 ? "REINFORCEMENT" : "REINFORCEMENTS"}</small></span>`;
+  const tag = `<span class="mode-tag offensive-tag">PHASE ${phase} / ${o.phases.length}<small class="${hue(g, o.attacker)}${low ? " low" : ""}">${escape(attacker)} · ${left} ${left === 1 ? "REINFORCEMENT" : "REINFORCEMENTS"}</small></span>`;
   const chip = (s: Sector, i: number) => {
     const status = flagStatus(g, i);
-    const state = status === "open" ? (s.contested ? "contested" : (s.owner ?? "")) : s.owner ?? "";
+    const state = hueState(g, status === "open" ? (s.contested ? "contested" : (s.owner ?? "")) : s.owner ?? "");
     const title = `${s.id}${s.name ? " · " + s.name : ""} · ${status === "locked" ? "Locked until an earlier phase falls" : status === "taken" ? "Taken and locked" : s.contested ? "Contested" : s.owner ? `Held by ${name(g.map, s.owner)}` : "Neutral"}`;
-    return `<span class="sector flag-sector ${state} ${status}" title="${escape(title)}">${s.id}${status === "open" ? "" : padlock}<div class="bar"><i class="${s.control < 0 ? "redbar" : ""}" style="width:${Math.abs(s.control) * 100}%"></i></div></span>`;
+    return `<span class="sector flag-sector ${state} ${status}" title="${escape(title)}">${s.id}${status === "open" ? "" : padlock}<div class="bar"><i class="${enemyAhead(s.control, viewerOf(g)) ? "redbar" : ""}" style="width:${Math.abs(s.control) * 100}%"></i></div></span>`;
   };
   return tag + g.sectors.map(chip).join("");
 }

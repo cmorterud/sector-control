@@ -1,5 +1,6 @@
 import { finalPhase, finalPhaseTicks, limited, lowThreshold, reinforcementRules } from "./reinforcements";
 import type { Event, Game, Soldier, Team } from "./simulation";
+import { hue, ownThenEnemy } from "./team-colors";
 
 // HUD text for the final phase's limited reinforcements. Strings only, so the
 // wording is testable without a DOM; main.ts places them.
@@ -18,8 +19,8 @@ export function reinforcementTally(g: Game): string {
   if (!finalPhase(g))
     return `<small class="reinforcement-hint">LIMITED REINFORCEMENTS AT ${clock(finalPhaseTicks(g.duration))} OR ${Math.ceil(g.scoreLimit! * reinforcementRules.scoreShare)} ${g.scoring === "ctf" ? "CAPTURES" : "POINTS"}</small>`;
   const count = (team: Team) =>
-    `<b class="${team}${r.remaining[team] <= lowThreshold(g, team) ? " low" : ""}">${r.remaining[team]}</b>`;
-  return `<div class="reinforcement-tally" title="Respawns each side has left. At zero its fallen stay down.">${count("blue")}<small>REINFORCEMENTS</small>${count("red")}</div>`;
+    `<b class="${hue(g, team)}${r.remaining[team] <= lowThreshold(g, team) ? " low" : ""}">${r.remaining[team]}</b>`;
+  return `<div class="reinforcement-tally" title="Respawns each side has left. At zero its fallen stay down.">${count(ownThenEnemy(g)[0])}<small>REINFORCEMENTS</small>${count(ownThenEnemy(g)[1])}</div>`;
 }
 
 // Whether this soldier is down for the rest of the match.

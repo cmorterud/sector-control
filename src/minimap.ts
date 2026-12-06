@@ -5,6 +5,8 @@ import { flagStatus } from "./offensive";
 import { padlock } from "./offensive-hud";
 import { activeBarrage, attackSign } from "./zero-hour";
 import { createTacticalRoutes, drawTacticalTerrain } from "./tactical-terrain";
+import { hue, viewerOf } from "./team-colors";
+import type { Team } from "./simulation";
 
 export class Minimap {
   private canvas = document.createElement("canvas");
@@ -15,6 +17,7 @@ export class Minimap {
   private player = document.createElement("i");
   private barrage = document.createElement("i");
   private map?: MapDefinition;
+  private viewer?: Team;
   private terrainRevision = -1;
   private nextDraw = 0;
 
@@ -27,14 +30,15 @@ export class Minimap {
 
   update(g: Game, showFlags: boolean) {
     const { map, tick } = g;
-    if (this.map !== map) {
+    if (this.map !== map || this.viewer !== viewerOf(g)) {
       this.map = map;
+      this.viewer = viewerOf(g);
       this.terrainRevision = -1;
       this.nextDraw = 0;
       this.frame.style.setProperty("--map-aspect", String(playArea(map).width / playArea(map).depth));
       const compass = document.createElement("small");
       compass.textContent = "N";
-      const routes = createTacticalRoutes(map);
+      const routes = createTacticalRoutes(map, this.viewer);
       routes.classList.add("minimap-routes");
       this.flags = g.sectors.map((sector) => {
         const flag = document.createElement("b");
@@ -48,8 +52,8 @@ export class Minimap {
         e.textContent = text;
         return e;
       };
-      this.drops = g.ctf ? (["blue", "red"] as const).map((team) => marker(`minimap-drop ${team}`, "◆")) : [];
-      this.loose = g.ctf?.flags.map((f) => marker(`minimap-loose ${f.team}`, "⚑")) ?? [];
+      this.drops = g.ctf ? (["blue", "red"] as const).map((team) => marker(`minimap-drop ${hue(g, team)}`, "◆")) : [];
+      this.loose = g.ctf?.flags.map((f) => marker(`minimap-loose ${hue(g, f.team)}`, "⚑")) ?? [];
       this.frame.replaceChildren(this.canvas, routes, compass, ...this.flags, ...this.drops, ...this.loose, this.barrage, this.player);
     }
     const revision = map.destruction?.revision ?? 0;
@@ -72,7 +76,7 @@ export class Minimap {
         position(flag, sector);
         const f = g.ctf?.flags[i];
         // A pickup point shows its team while its flag is on the stand.
-        flag.dataset.state = f ? (f.state === "home" ? f.team : "empty") : sector.contested ? "contested" : sector.owner ?? "neutral";
+        flag.dataset.state = f ? (f.state === "home" ? hue(g, f.team) : "empty") : sector.contested ? "contested" : sector.owner ? hue(g, sector.owner) : "neutral";
         // Attack and defend: a flag outside the open phase is greyed with a padlock.
         const status = flagStatus(g, i);
         if (flag.dataset.status !== status) {

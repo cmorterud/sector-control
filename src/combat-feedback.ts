@@ -3,6 +3,7 @@ import {combatRules,type DeathReport} from "./combat-history";
 import {soldierName} from "./soldier-names";
 import type {Event,Game,Team,V3} from "./simulation";
 import {reinforcementCountdown} from "./reinforcement-hud";
+import {hue} from "./team-colors";
 
 export type DeathView={yaw:number;pitch:number;zoom:number};
 const clamp=(n:number)=>Math.max(0,Math.min(1,n));
@@ -94,9 +95,9 @@ export class CombatFeedback {
   killFeed(g: Game): string {
     return this.deaths.filter((death) => g.tick - death.tick < killFeedTicks).reverse().map((death) => {
       const { killer, victim, cause } = death;
-      const attacker = killer ? `<b class="${killer.team}">${escape(killer.name)}</b><span class="feed-action" aria-label="killed">→</span>` : "";
+      const attacker = killer ? `<b class="${hue(g, killer.team)}">${escape(killer.name)}</b><span class="feed-action" aria-label="killed">→</span>` : "";
       const caption = killer ? "" : `<span class="feed-action">${cause ? escape(cause) : "Died"}</span>`;
-      return `<li class="kill-feed-entry ${victim.team}">${attacker}<b class="${victim.team}">${escape(victim.name)}</b>${caption}</li>`;
+      return `<li class="kill-feed-entry ${hue(g, victim.team)}">${attacker}<b class="${hue(g, victim.team)}">${escape(victim.name)}</b>${caption}</li>`;
     }).join("");
   }
   camera(g:Game,tick:number,base:{yaw:number;pitch:number}):DeathView|null {

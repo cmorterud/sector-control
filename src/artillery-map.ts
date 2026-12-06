@@ -10,6 +10,7 @@ export const mapCallKey = "KeyF";
 import type { Game } from "./simulation";
 import { playArea, type Vec } from "./map";
 import { createTacticalRoutes, drawTacticalTerrain } from "./tactical-terrain";
+import { hue, viewerOf } from "./team-colors";
 
 export class ArtilleryMap {
   open = false;
@@ -144,7 +145,7 @@ export class ArtilleryMap {
       this.grid.append(b);
       return b;
     });
-    const svg = createTacticalRoutes(g.map);
+    const svg = createTacticalRoutes(g.map, viewerOf(g));
     this.flagMarkers = [];
     if (g.scoring === "domination")
       for (const s of g.sectors) {
@@ -314,11 +315,9 @@ export class ArtilleryMap {
         "fill",
         s.contested
           ? "#efd07b"
-          : s.owner === "blue"
-            ? "#64bdd6"
-            : s.owner === "red"
-              ? "#e38e77"
-              : "#d0c7a3",
+          : s.owner
+            ? hue(g, s.owner) === "blue" ? "#64bdd6" : "#e38e77"
+            : "#d0c7a3",
       );
     }
     this.decorate?.(this.grid);

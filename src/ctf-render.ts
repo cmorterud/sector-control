@@ -8,6 +8,7 @@ import { groundHeight } from "./map";
 import { firstPersonView } from "./player-view";
 import { ctfRules, type CtfFlag } from "./ctf";
 import type { Game, Team } from "./simulation";
+import { hue } from "./team-colors";
 import type { Renderer } from "./rendering";
 
 // Staff and stand sizes, in metres. The carried staff rises about 0.8 m over
@@ -36,10 +37,10 @@ export class CtfMarkers {
       stand.setPosition(f.home.x, f.home.y, f.home.z);
       // An ammunition box with a post: the flag's stand in the trench bay.
       r.cube("flag stand box", 0, 0.22, 0, 0.72, 0.44, 0.5, "#4f4230", false, stand);
-      r.cube("flag stand band", 0, 0.3, 0, 0.74, 0.06, 0.52, flagRingColor(f.team, map), false, stand);
+      r.cube("flag stand band", 0, 0.3, 0, 0.74, 0.06, 0.52, flagRingColor(hue(g, f.team), map), false, stand);
       r.cube("flag stand post", 0, 0.44 + (standTop - 0.44) / 2, 0, 0.09, standTop - 0.44, 0.09, "#6d5a3e", false, stand);
-      const ring = this.ring(stand, f.home, ctfRules.pickupRadius, flagRingColor(f.team, map), g);
-      this.models.set(f.id, { banner: this.banner(f.team, g), ring, state: "" });
+      const ring = this.ring(stand, f.home, ctfRules.pickupRadius, flagRingColor(hue(g, f.team), map), g);
+      this.models.set(f.id, { banner: this.banner(hue(g, f.team), g), ring, state: "" });
     }
     for (const team of ["blue", "red"] as const) {
       const drop = ctf.drops[team], post = new pc.Entity(`flag drop ${team}`);
@@ -47,10 +48,10 @@ export class CtfMarkers {
       post.setPosition(drop.x, drop.y, drop.z);
       // A signboard on a tall post: plain to a carrier looking for home.
       r.cube("drop post", 0, 1.3, 0, 0.11, 2.6, 0.11, "#5d4b33", false, post);
-      r.cube("drop board", 0, 2.35, 0, 1.25, 0.5, 0.06, flagColor(team, map), false, post);
+      r.cube("drop board", 0, 2.35, 0, 1.25, 0.5, 0.06, flagColor(hue(g, team), map), false, post);
       r.cube("drop board band", 0, 2.12, 0, 1.25, 0.06, 0.07, "#e8dfc4", false, post);
-      r.cube("drop board", 0, 2.35, 0, 0.06, 0.5, 1.25, flagColor(team, map), false, post);
-      this.ring(post, drop, ctfRules.dropRadius, flagColor(team, map), g);
+      r.cube("drop board", 0, 2.35, 0, 0.06, 0.5, 1.25, flagColor(hue(g, team), map), false, post);
+      this.ring(post, drop, ctfRules.dropRadius, flagColor(hue(g, team), map), g);
     }
   }
 
@@ -95,7 +96,7 @@ export class CtfMarkers {
       const state = f.state;
       if (model.state !== state) {
         model.state = state;
-        const color = state === "home" ? flagRingColor(f.team, g.map) : flagRingColor("neutral", g.map);
+        const color = state === "home" ? flagRingColor(hue(g, f.team), g.map) : flagRingColor("neutral", g.map);
         for (const part of model.ring) part.render!.material = this.renderer.material(color);
       }
       this.place(g, f, model.banner, overview);

@@ -1,6 +1,8 @@
 import { coastDistance, groundHeight, hillHeight, playArea, type MapDefinition } from "./map";
 import type { FortRect } from "./fort-vaux-map";
 import { hullRadius } from "./zeppelin-map";
+import type { Team } from "./simulation";
+import { shownTeam } from "./team-colors";
 
 // Sample real, excavated terrain only when its revision changes. No actor data.
 export function tacticalRelief(map: MapDefinition, size = 256) {
@@ -106,7 +108,9 @@ export function drawTacticalTerrain(canvas: HTMLCanvasElement, map: MapDefinitio
 }
 
 // Roads and trench markings are shared by the full tactical map and minimap.
-export function createTacticalRoutes(map: MapDefinition) {
+// Trenches are drawn in the viewer's colours: their own side blue, the enemy red.
+export function createTacticalRoutes(map: MapDefinition, viewer: Team = "blue") {
+  const ink = (team: Team) => (shownTeam(team, viewer) === "blue" ? "#64bdd6" : "#e38e77");
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", `0 0 ${playArea(map).width} ${playArea(map).depth}`);
   svg.setAttribute("preserveAspectRatio", "none");
@@ -128,7 +132,7 @@ export function createTacticalRoutes(map: MapDefinition) {
       );
       path.setAttribute(
         "stroke",
-        line.team === "blue" ? "#64bdd6" : "#e38e77",
+        ink(line.team),
       );
       path.setAttribute("stroke-width", "2");
       svg.append(path);
@@ -149,7 +153,7 @@ export function createTacticalRoutes(map: MapDefinition) {
     );
     path.setAttribute(
       "stroke",
-      route.team === "blue" ? "#64bdd6" : "#e38e77",
+      ink(route.team),
     );
     path.setAttribute("stroke-width", "1.5");
     path.setAttribute("fill", "none");
@@ -161,7 +165,7 @@ export function createTacticalRoutes(map: MapDefinition) {
     room.setAttribute("y", String(bay.z + playArea(map).depth / 2 - 2));
     room.setAttribute("width", "4");
     room.setAttribute("height", "4");
-    room.setAttribute("fill", bay.team === "blue" ? "#64bdd6" : "#e38e77");
+    room.setAttribute("fill", ink(bay.team));
     svg.append(room);
   }
   return svg;

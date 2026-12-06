@@ -5,6 +5,7 @@ import { rankTitle } from "./career";
 import { factionFor, type FactionId } from "./loadouts";
 import { anzac, british, french, german, ottoman } from "./soldier-names";
 import type { Game, Team } from "./simulation";
+import { shownTeam } from "./team-colors";
 
 // private: what the unit called its private soldier (rank titles differ by arm).
 type Unit = { name: string; formation: string; private?: string };
@@ -296,7 +297,7 @@ export function casualtyReturn(g: Game, lives: SoldierIdentity[]) {
   const row = (team: Team) => {
     const side = sideFor(g.map, team), men = g.players.filter((p) => p.team === team);
     const fallen = men.reduce((n, p) => n + p.deaths, 0);
-    return `<tr class="${team}"><th scope="row">${escape(side.division)}</th><td>${men.length}</td><td>${fallen}</td></tr>`;
+    return `<tr class="${shownTeam(team, g.players[0]?.team ?? "blue")}"><th scope="row">${escape(side.division)}</th><td>${men.length}</td><td>${fallen}</td></tr>`;
   };
   const record = lives.map((s) => `<li><b>${escape(soldierTitle(s))}</b>, ${escape(soldierUnit(s))}: ${s.fate ? s.fate.kind === "killed" ? "killed in action near " + escape(s.fate.place) : "struck off strength" : "survived the action"}</li>`).join("");
   return `<section class="casualty-return" aria-label="Casualty return"><small>CASUALTY RETURN · ${escape(where.place.toUpperCase())}${where.date ? " · " + escape(where.date.toUpperCase()) : ""}</small><table><thead><tr><th></th><th scope="col">Strength</th><th scope="col">Casualties</th></tr></thead><tbody>${row(g.players[0]?.team ?? "blue")}${row(g.players[0]?.team === "red" ? "blue" : "red")}</tbody></table>${lives.length ? `<small>YOUR SERVICE IN THIS ACTION</small><ol>${record}</ol>` : ""}</section>`;
