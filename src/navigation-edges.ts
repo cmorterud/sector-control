@@ -42,12 +42,14 @@ export class NavigationEdges {
     const changed:Vec[]=[];
     for(const [key,p] of current)if(!this.points.has(key))changed.push(p);
     for(const [key,p] of this.points)if(!current.has(key)){changed.push(p);this.rows.delete(key);}
-    // Rows near a node that came or went drop their neighbour lists. Rows are
-    // bucketed by cell first: comparing every changed node with every row cost
-    // up to 50 ms in one step on Spring Offensive after a barrage.
+    // Rows near a changed node, found by grid cell: a crater moves hundreds of
+    // nodes at once, and testing each against every row was most of a rebuild.
     if(changed.length){
       const cells=new Map<string,Row[]>();
-      for(const row of this.rows.values()){const key=`${Math.floor(row.point.x/step)},${Math.floor(row.point.z/step)}`;const list=cells.get(key);if(list)list.push(row);else cells.set(key,[row]);}
+      for(const row of this.rows.values()){
+        const key=`${Math.floor(row.point.x/step)},${Math.floor(row.point.z/step)}`,list=cells.get(key);
+        if(list)list.push(row);else cells.set(key,[row]);
+      }
       for(const p of changed){
         const cx=Math.floor(p.x/step),cz=Math.floor(p.z/step);
         for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)for(const row of cells.get(`${x},${z}`)??[])

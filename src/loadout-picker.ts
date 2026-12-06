@@ -31,7 +31,7 @@ export interface CarriedWeapon {
   reserve: number;
 }
 export interface Stat { label: string; value: string; note: string; score: number }
-export interface Item { name: string; detail: string; icon: "pistol" | "grenade" | "smoke" | "mask" | "blade" | "emplacement" | "mortar"; count?: number }
+export interface Item { name: string; detail: string; icon: "pistol" | "grenade" | "smoke" | "mask" | "blade" | "emplacement" | "mortar" | "telephone"; count?: number }
 export interface KitDetail {
   id: Loadout;
   group: "Infantry" | "Marksman" | "Support";
@@ -137,6 +137,8 @@ export function kitDetail(map: MapDefinition, loadout: Loadout, tanksOn = true, 
     { name: grenade.name, icon: "grenade", count: grenades, detail: grenades === 1 ? "One bomb; the mortar does the rest" : "Thrown over cover to clear a bay" },
     { name: "Smoke grenade", icon: "smoke", count: smokeRules.perSpawn, detail: "Screens a crossing for a few seconds" },
     ...(gasMap(map) ? [{ name: "Gas mask", icon: "mask" as const, detail: "Put it on when the shells hiss; no sights through the eyepieces" }] : []),
+    ...(map.artillery !== false ? [{ name: "Field telephone", icon: "telephone" as const, detail: gasMap(map)
+      ? "Every kit: call a barrage or gas shells from the tactical map, every 30 s" : "Every kit: call a barrage from the tactical map, every 30 s" }] : []),
     { name: bayonet ? "Bayonet" : "Butt stroke", icon: "blade", detail: bayonet ? `${meleeRules.bayonet.damage} damage lunge · a running charge kills` : `${meleeRules.butt.damage} damage strike at arm's length` },
   ];
   let carriedKit: KitDetail["carried"];
@@ -180,6 +182,8 @@ export function itemIcon(icon: Item["icon"] | "emplacement" | "mortar" | "rifle"
       return svg(`<rect x="16" y="16" width="16" height="26" rx="2" fill="#7d8478"/><rect x="16" y="22" width="16" height="4" fill="#d8d4c2"/><path d="M20 12c-4-4 2-8 6-6 3-4 10 0 7 5" stroke="#cfd2c8" stroke-width="2.5" fill="none" stroke-linecap="round"/>`);
     case "mask":
       return svg(`<path d="M10 20c0-8 28-8 28 0v8c0 9-8 14-14 14s-14-5-14-14z" fill="#6c705e"/><circle cx="18" cy="24" r="5" fill="#1b2422" stroke="#c9c39e" stroke-width="2"/><circle cx="30" cy="24" r="5" fill="#1b2422" stroke="#c9c39e" stroke-width="2"/><rect x="20" y="34" width="8" height="10" rx="2" fill="#3c4238"/>`);
+    case "telephone":
+      return svg(`<rect x="9" y="20" width="30" height="20" rx="2" fill="#5a4a32"/><rect x="13" y="24" width="10" height="12" rx="1" fill="#3a3024"/><circle cx="31" cy="30" r="4" fill="#c9b67a"/><path d="M38 28h4v-6" stroke="#6b5a40" stroke-width="2.5" fill="none"/><path d="M10 16c0-5 28-5 28 0" stroke="#2b3231" stroke-width="4" fill="none" stroke-linecap="round"/><rect x="7" y="13" width="7" height="6" rx="2" fill="#2b3231"/><rect x="34" y="13" width="7" height="6" rx="2" fill="#2b3231"/>`);
     case "blade":
       return svg(`<path d="M6 30L36 22l6 1-6 3L8 32z" fill="#b9c0bb"/><rect x="34" y="18" width="3" height="12" fill="#6d7570"/><rect x="37" y="22" width="9" height="4" rx="1" fill="#6b4a2a"/>`);
     case "rifle":

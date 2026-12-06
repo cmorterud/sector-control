@@ -31,6 +31,13 @@ describe("control hints", () => {
     expect(bold(hints)).toEqual(["WASD DRIVE", "LMB MACHINE GUNS", "RMB MAIN GUN", "F CLIMB OUT"]);
     expect(hints.map(h => h.text)).not.toContain("Shift SPRINT");
   });
+  it("leads with calling artillery while the battery is ready", () => {
+    const hints = controlHints(settings, { kind: "foot", artillery: true, gas: true });
+    expect(bold(hints)).toEqual(["M GAS MASK", "Q CALL ARTILLERY"]);
+    expect(hints.map(h => h.text)).not.toContain("Q TACTICAL MAP");
+    expect(bold(controlHints(settings, { kind: "tank", artillery: true }))).toContain("Q CALL ARTILLERY");
+    expect(controlHints(settings).map(h => h.text)).toContain("Q TACTICAL MAP");
+  });
   it("lists only gun controls on a mounted gun", () => {
     expect(bold(controlHints(settings, { kind: "gun" }))).toEqual(["LMB FIRE", "R RELOAD", "E DISMOUNT"]);
   });

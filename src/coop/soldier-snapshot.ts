@@ -11,7 +11,7 @@ type TransientPose = Pick<Soldier, "melee" | "mantle" | "hop" | "fall" | "combat
 export type SoldierSnapshot = Pick<Soldier, "id" | "team" | "teamIndex" | "faction" | "loadout" |
   "unarmed" | "x" | "y" | "z" | "vx" | "vz" | "yaw" | "pitch" | "hp" | "crouched" |
   "weapon" | "weaponId" | "weaponChange" | "equippedSlot" | "ammo" | "mountedGun" | "tank" | "gasMask" | "periscope" |
-  "kills" | "assists" | "deaths" | "captures"> & Partial<TransientPose> & { command?: PoseCommand };
+  "kills" | "assists" | "deaths" | "captures"> & Partial<TransientPose> & Partial<Pick<Soldier, "weaponDropped">> & { command?: PoseCommand };
 
 export type LocalSoldierSnapshot = Pick<Soldier, "command" | "inventory" | "reserve" |
   "grenades" | "smokes" | "nextShot" | "aimBloom" | "aimMotion" | "aimSince" | "suppression" |
@@ -44,6 +44,8 @@ export function soldierSnapshot(p: Soldier, tick: number): SoldierSnapshot {
     lastHit: p.lastHit && tick - p.lastHit.tick < 24 ? p.lastHit : undefined,
     woundMarks: p.woundMarks?.length ? p.woundMarks : undefined,
     downed: p.downed ?? undefined, tending: p.tending ?? undefined,
+    // A dead man whose weapon fell (src/weapon-drops.ts) is drawn without it.
+    weaponDropped: p.weaponDropped || undefined,
   };
 }
 

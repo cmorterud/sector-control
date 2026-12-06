@@ -781,6 +781,72 @@ export class BattleAudio {
     this.voices.set(stop, 3);
     this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
   }
+  // The battery's field telephone, wordless: a double ring of its bell when the
+  // guns have reloaded, a short ring and the click of the handset when a
+  // fire mission is taken.
+  fieldTelephone(kind: "ready" | "confirm", volume = 0.05) {
+    if (!this.running || this.voices.size >= 38) return;
+    const c = this.context, now = c.currentTime;
+    const rings = kind === "ready" ? [[0, 0.32], [0.48, 0.32]] : [[0, 0.16]];
+    const out = c.createGain();
+    out.gain.value = volume;
+    out.connect(this.master);
+    const parts: AudioScheduledSourceNode[] = [];
+    const nodes: AudioNode[] = [out];
+    for (const [at, length] of rings) {
+      const start = now + at, end = start + length;
+      // Two clapper bells a little apart in pitch, struck about twenty times a second.
+      const clapper = c.createOscillator(), depth = c.createGain(), bell = c.createGain();
+      clapper.type = "square";
+      clapper.frequency.value = 21;
+      depth.gain.value = 0.5;
+      bell.gain.setValueAtTime(0.5, start);
+      bell.gain.setValueAtTime(0.5, end - 0.04);
+      bell.gain.linearRampToValueAtTime(0, end + 0.12);
+      clapper.connect(depth).connect(bell.gain);
+      for (const freq of [1180, 1745, 2630]) {
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = "sine";
+        o.frequency.value = freq;
+        g.gain.value = freq > 2000 ? 0.18 : 0.42;
+        o.connect(g).connect(bell);
+        o.start(start);
+        o.stop(end + 0.15);
+        parts.push(o);
+        nodes.push(g);
+      }
+      bell.connect(out);
+      clapper.start(start);
+      clapper.stop(end + 0.15);
+      parts.push(clapper);
+      nodes.push(depth, bell);
+    }
+    if (kind === "confirm") {
+      // The handset going back on its hook.
+      const click = c.createBufferSource(), band = c.createBiquadFilter(), g = c.createGain(), at = now + 0.32;
+      click.buffer = this.noise;
+      band.type = "bandpass";
+      band.frequency.value = 2400;
+      band.Q.value = 3;
+      g.gain.setValueAtTime(0.9, at);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
+      click.connect(band).connect(g).connect(out);
+      click.start(at, Math.random() * 6, 0.06);
+      parts.push(click);
+      nodes.push(band, g);
+    }
+    let cleaned = false;
+    const stop = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const p of parts) { p.onended = null; try { p.stop(); } catch { /* already stopped */ } p.disconnect(); }
+      for (const n of nodes) n.disconnect();
+      this.voices.delete(stop);
+    };
+    parts[parts.length - 1].onended = stop;
+    this.voices.set(stop, 2);
+    this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
+  }
   tone(freq: number, length = 0.08, volume = 0.04) {
     if (!this.running || this.voices.size >= 40) return;
     const c = this.context,

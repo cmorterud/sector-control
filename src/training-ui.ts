@@ -184,7 +184,7 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
       "Wait for the smoke to bloom." : "Press {smoke} to throw smoke into the lane.";break;
     case "thrust": instruction=distance>2?"Close in on the highlighted target.":"Press {melee} to thrust with your bayonet.";break;
     case "charge": instruction=distance<4?"Use {backward} to back up and leave room for a run-up.":"Sprint toward the target. Press {melee} when the charge prompt appears. In battle, {whistle} calls nearby riflemen to charge with you.";break;
-    case "call": instruction=`Press {tactical}. Find grid ${artillerySector(g.map,session.station.target).name} to call artillery on the target house.`;break;
+    case "call": instruction=`Press {tactical} to open the tactical map, then click grid ${artillerySector(g.map,session.station.target).name} to call artillery on the target house. In battle a gold ARTILLERY READY banner tells you when it can be called.`;break;
     case "impact": instruction="Stay back and watch for the shells to land.";break;
     case "breach": instruction="Press {tactical} and shell the highlighted house to breach a wall.";break;
     case "tree": instruction="Press {tactical} and shell the marked pine.";break;

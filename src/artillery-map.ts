@@ -1,5 +1,5 @@
 import { artillerySector, artillerySectors } from "./artillery-sectors";
-import { artilleryTargetReason, artilleryUncertainty } from "./artillery";
+import { artilleryRules, artilleryTargetReason, artilleryUncertainty } from "./artillery";
 import { flareRules, flareTargetReason } from "./flares";
 import { gasAgent, gasMap, gasStrikeReason, gasStrikeRules } from "./gas";
 
@@ -23,6 +23,10 @@ export class ArtilleryMap {
   private marker = document.createElement("i");
   private you = document.createElement("i");
   private death = document.createElement("i");
+  // Where the shells will fall around the chosen sector, and how far you can call them.
+  private impact = document.createElement("i");
+  private reach = document.createElement("i");
+  private keys = document.createElement("p");
   private terrain = document.createElement("canvas");
   private terrainRevision = -1;
   private shortcut = "Q";
@@ -48,17 +52,34 @@ export class ArtilleryMap {
     this.marker.className = "map-cursor";
     this.you.className = "map-you";
     this.you.title = "Your position";
+    this.impact.className = "map-impact";
+    this.reach.className = "map-reach";
+    this.keys.className = "map-keys";
     this.death.className="map-death";this.death.textContent="×";
     this.death.title="Last death location";this.death.setAttribute("aria-label","Last death location");
     this.closeButton.onclick = () => this.close();
     this.modeButton.className = "map-mode";
     this.modeButton.onclick = () => this.toggleMode();
-    this.panel.append(this.heading, this.intro, this.modeButton, this.grid, this.status, this.closeButton);
+    this.panel.append(this.heading, this.intro, this.modeButton, this.grid, this.status, this.keys, this.closeButton);
     document.getElementById("ui")!.append(this.panel);
   }
   setShortcut(key: string) {
     this.shortcut = key;
     this.closeButton.textContent = `${key} / RIGHT CLICK · ${this.targeting ? "CANCEL" : "CLOSE"}`;
+    if (this.open) this.describeKeys();
+  }
+  // The three things you can do with the map open, spelled out in key caps.
+  private describeKeys() {
+    const cap = (k: string) => { const b = document.createElement("kbd"); b.textContent = k; return b; };
+    const text = (t: string) => { const s = document.createElement("span"); s.textContent = t; return s; };
+    this.keys.hidden = !this.targeting;
+    if (!this.targeting) return;
+    const verb = this.mode === "flare" ? "SEND A FLARE" : this.mode === "gas" ? "FIRE GAS SHELLS" : "FIRE";
+    // Cancel has its own button below; this row says how to fire.
+    const parts: Node[] = [cap("CLICK"), text(` A SECTOR TO ${verb}`)];
+    const modes = this.modes(), next = modes[(modes.indexOf(this.mode) + 1) % modes.length];
+    if (modes.length > 1) parts.push(text("   "), cap("F"), text(` ${next === "flare" ? "FLARE" : next === "gas" ? "GAS SHELLS" : "ARTILLERY"} INSTEAD`));
+    this.keys.replaceChildren(...parts);
   }
   close() {
     this.open = false;
@@ -90,6 +111,7 @@ export class ArtilleryMap {
     this.modeButton.hidden = modes.length < 2;
     this.modeButton.textContent = `F · SWITCH TO ${next === "flare" ? "FLARE" : next === "gas" ? gasAgent(g.map).shells : "ARTILLERY"}`;
     this.modeButton.setAttribute("aria-pressed", String(this.mode !== "shell"));
+    this.describeKeys();
   }
   toggle() {
     if (this.open) {
@@ -162,7 +184,7 @@ export class ArtilleryMap {
       mark.append(ring,label);svg.append(mark);
     }
     this.grid.append(svg, this.you);
-    if (artillery) this.grid.append(this.marker);
+    if (artillery) this.grid.append(this.reach, this.impact, this.marker);
     this.grid.append(this.death);
     const exercise = this.exerciseTarget?.();
     const focus = exercise?.mode && !exercise.gridExercise ? exercise.at : { x: p.x + Math.sin(p.yaw) * 45, z: p.z - Math.cos(p.yaw) * 45 };
@@ -261,7 +283,22 @@ export class ArtilleryMap {
       this.status.textContent = flare
         ? `${selected.name} · ${reason ? reason + (ready ? ` · ${ready}s` : "") : "CLICK TO SEND A FLARE"} · light in ${flareRules.flightTicks / 30}s`
         : gas ? `${selected.name} · ${reason ? reason + (ready ? ` · ${ready}s` : "") : `CLICK TO FIRE ${gasAgent(g.map).shells}`} · cloud in ${gasStrikeRules.flightTicks / 30}s`
-        : `${selected.name} · ${reason ? reason + (ready ? ` · ${ready}s` : "") : "CLICK TO REQUEST"} · ${error === 10 ? "BLIND" : "OBSERVED"} ±${error}m drift + shell scatter`;
+        : `${selected.name} · ${reason ? reason + (ready ? ` · ${ready}s` : "") : "CLICK TO FIRE"} · shells in ${artilleryRules.warning / 30}s · ${error === 10 ? "BLIND" : "OBSERVED"} ±${error}m drift + shell scatter`;
+      this.status.classList.toggle("can-fire", !reason);
+      // The circle the shells (or the gas, or the flare's light) will cover.
+      const area = playArea(g.map);
+      const radius = flare ? flareRules.radius : gas ? gasStrikeRules.radius : artilleryRules.scatterRadius + error;
+      this.impact.style.left = `${(selected.x / area.width + 0.5) * 100}%`;
+      this.impact.style.top = `${(selected.z / area.depth + 0.5) * 100}%`;
+      this.impact.style.width = `${(radius * 2 / area.width) * 100}%`;
+      this.impact.style.height = `${(radius * 2 / area.depth) * 100}%`;
+      this.impact.classList.toggle("blocked", !!reason);
+      // Shells and gas reach 15–70 m from you; a flare goes anywhere.
+      this.reach.hidden = flare;
+      this.reach.style.left = `${(p.x / area.width + 0.5) * 100}%`;
+      this.reach.style.top = `${(p.z / area.depth + 0.5) * 100}%`;
+      this.reach.style.width = `${(artilleryRules.maxRange * 2 / area.width) * 100}%`;
+      this.reach.style.height = `${(artilleryRules.maxRange * 2 / area.depth) * 100}%`;
       this.marker.style.left = `${this.cursor.x * 100}%`;
       this.marker.style.top = `${this.cursor.z * 100}%`;
     }
