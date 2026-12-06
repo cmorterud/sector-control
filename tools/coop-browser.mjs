@@ -17,6 +17,11 @@ const room = `review-${randomUUID()}`;
 // map's second army, which the guest must follow.
 const mapId = process.env.COOP_MAP ?? "fort-vaux";
 const side = mapId === "fort-vaux" ? "blue" : "red";
+// A big battlefield takes a CI runner's software renderer far longer to
+// rebuild after the guest's mid-round tab reload, so its round runs longer and
+// the room holds the guest's seat longer (local test rooms only).
+const roundSeconds = mapId === "fort-vaux" ? 35 : 90;
+const returnSeconds = mapId === "fort-vaux" ? 30 : 75;
 const match = new URL(base, frontend);
 match.search = new URLSearchParams({ coop: room, map: mapId, coopReview: "smoke", quality: "low" });
 match.hash = "briefing";
@@ -146,7 +151,8 @@ try {
   ]);
   launch("Wrangler", process.execPath, [
     "node_modules/wrangler/bin/wrangler.js", "dev", "--local", "--config", "worker/wrangler.jsonc",
-    "--ip", "127.0.0.1", "--port", "8787", "--persist-to", join(profile, "worker"), "--var", "COOP_TEST_SECONDS:35",
+    "--ip", "127.0.0.1", "--port", "8787", "--persist-to", join(profile, "worker"), "--var", `COOP_TEST_SECONDS:${roundSeconds}`,
+    "--var", `COOP_TEST_RETURN_SECONDS:${returnSeconds}`,
   ]);
   const players = ["Host", "Guest"];
   const ports = players.map(player => {
@@ -327,13 +333,13 @@ try {
   const afterReload = await waitFor("the original seat and kit after a mid-round tab reload", async () => {
     const view = await state(second);
     return view?.seat === 1 && view.round === 1 && view.phase === "playing" && view.tick > resumed.tick && view;
-  });
+  }, briefingLoad);
   assert.equal(afterReload.players[1].loadout, "marksman");
 
   const results = await waitFor("both players to finish the round", async () => {
     const views = await Promise.all([state(first), state(second)]);
     return views.every(view => view?.phase === "ended") && views;
-  }, 45_000);
+  }, (roundSeconds + 10) * 1000);
   assert.equal(results[0].tick, results[1].tick);
   assert.deepEqual(results[0].scores, results[1].scores);
   // Both screens replayed the same craters and broken cover.
