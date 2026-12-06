@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
-import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern,
-  type Join, type Pings, type Presence, type Rematch, type RoomMessage, type Seat } from "../src/coop/protocol";
+import { loadCoopMap } from "../src/coop/maps";
+import type { MapDefinition } from "../src/map";
+import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern,
+  type CoopMapId, type CoopSetup, type Join, type Pings, type Presence, type Rematch, type RoomMessage, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 import { leaderboardRequest, type BoardEnv } from "./leaderboard";
 import { warOfficeRequest, type WarOfficeEnv } from "./war-office";
@@ -16,10 +18,13 @@ interface Env extends BoardEnv, WarOfficeEnv {
   COOP_TEST_ROOM?: string;
   COOP_TEST_SECONDS?: string;
 }
-type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string };
+type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string; setup: CoopSetup };
 type Pending = { joinBy: number; lobbyUntil: number };
 type Connection = Claim | Pending;
-type PlayerSession = { claim: Claim; rate: InputRate; socket?: WebSocket; returnBy?: number; ping?: number };
+// history: the next state for this player carries the round's destruction so
+// far; slack: how many more queued bytes that large message may leave behind.
+type PlayerSession = { claim: Claim; rate: InputRate; socket?: WebSocket; returnBy?: number; ping?: number;
+  history?: boolean; slack?: number };
 const attached = (socket: WebSocket): Connection | null => socket.deserializeAttachment();
 const joinTimeoutMs = 5_000;
 const lobbyTimeoutMs = 15 * 60 * 1000;
@@ -53,6 +58,8 @@ export default {
 
 export class FortVauxRoom extends DurableObject<Env> {
   private room?: CoopRoom;
+  // Battlefields this room has loaded, by id.
+  private maps: Partial<Record<CoopMapId, MapDefinition>> = {};
   private sessions?: [PlayerSession, PlayerSession];
   private timer?: ReturnType<typeof setInterval>;
   private rematchTimer?: ReturnType<typeof setTimeout>;
@@ -122,8 +129,23 @@ export class FortVauxRoom extends DurableObject<Env> {
       this.reject(socket, "A valid join is required before entering the test room.");
       return;
     }
-    if (message.version !== coopProtocol || message.mapRevision !== coopMapRevision) {
+    if (message.version !== coopProtocol) {
       this.reject(socket, "This client has a different game version. Refresh both tabs.");
+      return;
+    }
+    const map = this.maps[message.setup.map] ??= await loadCoopMap(message.setup.map);
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (message.mapRevision !== coopMapRevision(map)) {
+      this.reject(socket, "This client has a different game version. Refresh both tabs.");
+      return;
+    }
+    // Everyone in a room fights on the battlefield its first player chose.
+    const roomMap = this.room?.setup.map ?? this.lobbySockets(now)
+      .flatMap(({ state }) => "seat" in state && state.setup ? [state.setup.map] : [])[0];
+    if (roomMap && roomMap !== map.id) {
+      this.send(socket, { type: "error", map: roomMap,
+        message: `Your teammate is fighting at ${coopMapNames[roomMap]}. Opening that battlefield…` });
+      socket.close(1008, "Room policy");
       return;
     }
     if (message.resume !== undefined || this.room) {
@@ -138,7 +160,8 @@ export class FortVauxRoom extends DurableObject<Env> {
       this.reject(socket, "This test room is full.");
       return;
     }
-    const player = { seat, kit: message.kit, lobbyUntil: current.lobbyUntil, token: crypto.randomUUID() } satisfies Claim;
+    const player = { seat, kit: message.kit, lobbyUntil: current.lobbyUntil, token: crypto.randomUUID(),
+      setup: players[0]?.claim.setup ?? message.setup } satisfies Claim;
     socket.serializeAttachment(player);
     this.send(socket, { type: "waiting", seat, token: player.token, ack: 0 });
     players.push({ socket, claim: player });
@@ -149,10 +172,10 @@ export class FortVauxRoom extends DurableObject<Env> {
         if (other.socket !== socket && "joinBy" in other.state) this.reject(other.socket, "This test room is full.");
       try {
         this.sessions = [{ ...first, rate: new InputRate(now) }, { ...second, rate: new InputRate(now) }];
-        this.start([first.claim.kit, second.claim.kit]);
+        this.start([first.claim.kit, second.claim.kit], first.claim.setup);
       }
       catch (error) {
-        console.error("Fort Vaux room failed to start", error);
+        console.error("Co-op room failed to start", error);
         this.stop("The test room could not start.");
       }
     }
@@ -175,6 +198,7 @@ export class FortVauxRoom extends DurableObject<Env> {
   private rejoin(socket: WebSocket, message: Join, now: number) {
     const room = this.room;
     const session = this.sessions?.find(player => player.claim.token === message.resume);
+    if (session) session.history = true;
     if (!room || !session || (session.returnBy !== undefined && now >= session.returnBy)) {
       this.reject(socket, message.resume ? "Your previous match is no longer available." : "This test room is already playing.");
       return;
@@ -189,8 +213,10 @@ export class FortVauxRoom extends DurableObject<Env> {
     if (previous?.readyState === WebSocket.OPEN) this.reject(previous, "You rejoined this seat in another connection.");
     this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
     if (room.game.phase === "ended") {
+      session.history = false;
       this.send(socket, { type: "state", round: this.round, state: room.snapshot(),
-        local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), pings: this.pings(), events: [] });
+        local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), pings: this.pings(), events: [],
+        history: room.history });
       this.readyForRematch(seat, { type: "rematch", round: this.round, kit: this.nextKits[seat] }, now);
     }
   }
@@ -233,9 +259,9 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.nextKits[seat] = kit;
     const [first, second] = this.nextKits;
     if (first && second && this.connected().every(Boolean)) {
-      try { this.start([first, second]); }
+      try { this.start([first, second], this.room!.setup); }
       catch (error) {
-        console.error("Fort Vaux rematch failed to start", error);
+        console.error("Co-op rematch failed to start", error);
         this.stop("The rematch could not start.");
       }
     } else {
@@ -279,14 +305,14 @@ export class FortVauxRoom extends DurableObject<Env> {
     else await this.ctx.storage.deleteAlarm();
   }
 
-  private start(kits: [Loadout, Loadout]) {
+  private start(kits: [Loadout, Loadout], setup: CoopSetup) {
     clearTimeout(this.rematchTimer);
     this.rematchUntil = 0;
     this.nextKits = [null, null];
     this.round++;
     const seconds = Number(this.env.COOP_TEST_SECONDS);
     const shortLocalRound = !this.env.COOP_ORIGIN && Number.isInteger(seconds) && seconds >= 10 && seconds <= 480;
-    this.room = new CoopRoom(kits, shortLocalRound ? seconds : undefined);
+    this.room = new CoopRoom(kits, shortLocalRound ? seconds : undefined, setup, this.maps[setup.map]);
     this.startedAt = Date.now();
     this.publish(this.room);
     this.timer = setInterval(() => {
@@ -313,7 +339,7 @@ export class FortVauxRoom extends DurableObject<Env> {
           }
         }
       } catch (error) {
-        console.error("Fort Vaux room tick failed", error);
+        console.error("Co-op room tick failed", error);
         this.stop("The test match was interrupted.");
       }
     }, 1000 / coopTickRate);
@@ -323,7 +349,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     const sessions = this.sessions!;
     for (const session of sessions) {
       const socket = session.socket;
-      if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount > maxQueuedBytes) {
+      if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount > maxQueuedBytes + (session.slack ?? 0)) {
         this.drop(session);
         socket.close(1013, "Connection fell behind");
       }
@@ -336,10 +362,18 @@ export class FortVauxRoom extends DurableObject<Env> {
     const pings = this.pings();
     // Serialize the common presentation state once. Only the owner receives
     // their private movement and HUD details and input acknowledgement.
-    const body = JSON.stringify({ type: "state", round: this.round, state, events, connected, pings }).slice(0, -1);
-    for (const { claim: { seat }, socket } of sessions) {
+    const body = '{"type":"state","round":' + this.round + ',"state":' + encodeState(state) +
+      ',"events":' + JSON.stringify(events) + ',"connected":' + JSON.stringify(connected) + ',"pings":' + JSON.stringify(pings);
+    for (const session of sessions) {
+      const { claim: { seat }, socket } = session;
       if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(body + ',"local":' + JSON.stringify(room.localSnapshot(seat)) + ',"ack":' + room.ack(seat) + '}');
+        let history = "";
+        if (session.history) {
+          history = ',"history":' + JSON.stringify(room.history);
+          session.history = false;
+          session.slack = history.length;
+        }
+        socket.send(body + history + ',"local":' + JSON.stringify(room.localSnapshot(seat)) + ',"ack":' + room.ack(seat) + '}');
       }
     }
   }

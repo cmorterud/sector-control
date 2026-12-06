@@ -157,6 +157,22 @@ export interface DestructionChange {
   patches: string[];
   // Wire belt segments this explosion cut.
   wire?: string[];
+  // Co-op only: where rubble, logs and stumps this change touched came to
+  // rest on the server, so a replaying client places them exactly.
+  shapes?: CoverShape[];
+}
+export type CoverShape = Pick<Box, "x" | "z" | "w" | "d" | "h" | "baseY" | "kind" | "walkable"> & { id: string; maxHp: number };
+const settlingKinds: Box["kind"][] = ["rubble", "log", "stump"];
+/** Records where the settling pieces a change touched lie now (see DestructionChange.shapes). */
+export function recordShapes(map: MapDefinition, change: DestructionChange) {
+  const objects = map.destruction?.objects;
+  if (!objects) return;
+  const shapes = change.objects.flatMap(({ id }) => {
+    const o = objects[id], b = o?.original;
+    return b && settlingKinds.includes(b.kind)
+      ? [{ id, kind: b.kind, walkable: b.walkable, maxHp: o.maxHp, x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, baseY: b.baseY }] : [];
+  });
+  if (shapes.length) change.shapes = shapes;
 }
 // The authored map each runtime copy was made from, so work that depends
 // only on the untouched map can be shared between matches.
@@ -990,4 +1006,74 @@ export function advanceStructuralFailures(map: MapDefinition, tick: number): Des
     objects,
     patches: [],
   };
+}
+
+// Co-op clients (src/coop/client.ts) replay the server's changes on their own
+// copy of the map, in order, so craters, cut wire, broken cover and collapsed
+// buildings match the server's. The terrain edits are copied exactly; cover
+// goes through the same rules the server ran (applyCoverChanges), so the parts
+// a collapse or a felled tree leaves, and settled logs and rubble, come out the
+// same on both sides from the same map.
+export function replayDestruction(map: MapDefinition, change: DestructionChange, tick?: number) {
+  const state = map.destruction;
+  if (!state || change.revision <= state.revision) return false;
+  if (tick !== undefined) state.tick = tick;
+  if (change.terrain.length) {
+    const edits = new Map<string, number>();
+    const bounds: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const { key, depth } of change.terrain) {
+      edits.set(key, depth);
+      state.cuts[key] = depth;
+      const comma = key.indexOf(","),
+        x = Number(key.slice(0, comma)) * terrainResolution,
+        z = Number(key.slice(comma + 1)) * terrainResolution;
+      bounds[0] = Math.min(bounds[0], x);
+      bounds[1] = Math.max(bounds[1], x);
+      bounds[2] = Math.min(bounds[2], z);
+      bounds[3] = Math.max(bounds[3], z);
+    }
+    const previous = state.terrainRevision ?? state.revision;
+    state.terrainRevision = previous + 1;
+    updateTerrainCutGrid(map, previous, edits);
+    replayCover(map, change, bounds);
+  } else if (change.objects.length) replayCover(map, change);
+  for (const id of change.wire ?? []) (state.wire ??= {})[id] = true;
+  if (change.crater && !state.craters.some((c) => c.id === change.crater!.id)) state.craters.push({ ...change.crater });
+  for (const key of change.patches) state.patches[key] = true;
+  state.revision = change.revision;
+  return true;
+}
+
+// Pieces the server's rules made during this change (a collapse's parts) are
+// made again here by the same rules; then they take the server's values.
+function replayCover(map: MapDefinition, change: DestructionChange, bounds?: [number, number, number, number]) {
+  const objects = map.destruction!.objects;
+  const known = change.objects.filter((o) => objects[o.id]);
+  applyCoverChanges(map, known.map((o) => ({ ...o })), change.at, bounds);
+  for (const o of change.objects) {
+    const object = objects[o.id];
+    if (!object || (object.hp === o.hp && object.stage === o.stage)) continue;
+    const gone = object.stage === 2;
+    setCoverDamage(map, object, o);
+    // The rules here knocked down a piece the server's left standing: stand it up again.
+    if (gone && object.stage !== 2 && !map.boxes.some((b) => b.id === o.id)) {
+      const b = object.original;
+      map.boxes.push({ ...b, h: object.stage === 1 && !b.architecture ? b.h * 0.6 : b.h });
+    }
+  }
+  for (const { id, maxHp, ...shape } of change.shapes ?? []) {
+    let object = objects[id];
+    const values = change.objects.find((o) => o.id === id);
+    // A heap of rubble the replayed rules didn't raise here is laid down as the server has it.
+    if (!object && values && values.stage !== 2) {
+      object = { id, original: { id, ...shape }, hp: values.hp, maxHp, stage: values.stage as 0 | 1, lining: false };
+      addDestructible(map.destruction!, object);
+      map.boxes.push({ id, ...shape });
+    }
+    if (!object) continue;
+    const box = map.boxes.find((b) => b.id === id);
+    const h = box && object.stage === 1 && !object.original.architecture ? shape.h * 0.6 : shape.h;
+    Object.assign(object.original, shape);
+    if (box) Object.assign(box, shape, { h });
+  }
 }

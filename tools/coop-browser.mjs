@@ -12,8 +12,11 @@ const frontend = "http://127.0.0.1:4173";
 const worker = "http://127.0.0.1:8787";
 const base = process.env.PAGES_BASE_PATH ?? "/";
 const room = `review-${randomUUID()}`;
+// COOP_MAP=trenches plays the round on another battlefield: tanks, artillery
+// and craters that both screens must agree on.
+const mapId = process.env.COOP_MAP ?? "fort-vaux";
 const match = new URL(base, frontend);
-match.search = new URLSearchParams({ coop: room, coopReview: "smoke", quality: "low" });
+match.search = new URLSearchParams({ coop: room, map: mapId, coopReview: "smoke", quality: "low" });
 match.hash = "briefing";
 const processes = [];
 const clients = [];
@@ -102,7 +105,8 @@ async function openBrowser(port, player, url, lag) {
         this.inbound = lane();
       }
       addEventListener(type, listener, options) {
-        if (!this.review || type !== "message") return super.addEventListener(type, listener, options);
+        // A close follows the messages before it, as on a real connection.
+        if (!this.review || (type !== "message" && type !== "close")) return super.addEventListener(type, listener, options);
         super.addEventListener(type, event => this.inbound(() => listener.call(this, event)), options);
       }
       send(data) {
@@ -188,12 +192,22 @@ try {
   const invite = new URL(copiedInvite);
   assert.equal(invite.origin, frontend);
   assert.equal(invite.pathname, match.pathname);
-  assert.deepEqual([...invite.searchParams], [["coop", room]]);
+  assert.deepEqual([...invite.searchParams], [["coop", room], ["map", mapId]]);
   assert.equal(invite.hash, "");
   // Opt the guest into the loopback-only automation hooks after checking the invite.
   invite.searchParams.set("coopReview", "smoke");
   invite.searchParams.set("quality", "low");
-  const second = await openBrowser(guestPort, "Guest", invite, guestLag);
+  // A guest who opens the room without the battlefield (an older invite) is
+  // taken to the one the room is fighting on.
+  const bare = new URL(invite);
+  if (mapId !== "fort-vaux") bare.searchParams.delete("map");
+  const second = await openBrowser(guestPort, "Guest", bare, guestLag);
+  if (mapId !== "fort-vaux") {
+    await joinRound(second);
+    await waitFor("the guest to be sent to the room's battlefield", async () =>
+      new URL(await second.evaluate("location.href")).searchParams.get("map") === mapId &&
+      second.evaluate("Boolean(document.querySelector('#primary:not(:disabled)') && window.sectorCoopReview)"), 45_000);
+  }
   await second.evaluate(`(() => {
     const kit = document.querySelector('#loadout input[name="loadout"][value="marksman"]');
     kit.checked = true;
@@ -305,6 +319,11 @@ try {
   }, 45_000);
   assert.equal(results[0].tick, results[1].tick);
   assert.deepEqual(results[0].scores, results[1].scores);
+  // Both screens replayed the same craters and broken cover.
+  for (const view of results) assert.equal(view.map, mapId);
+  assert.deepEqual(results.map(view => [view.cover, view.craters, view.cuts]),
+    [[results[0].cover, results[0].craters, results[0].cuts], [results[0].cover, results[0].craters, results[0].cuts]]);
+  if (mapId !== "fort-vaux") assert.ok(results[0].cover > 0, "shells changed the battlefield during the round");
   const pickKit = (browser, kit) => browser.evaluate(
     `(() => { const input = document.querySelector('#loadout input[name="loadout"][value="${kit}"]'); input.checked = true; input.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   const ready = browser => browser.evaluate('document.querySelector("#primary:not(:disabled)")?.click()');
@@ -392,12 +411,15 @@ try {
     !(await text(first, "#coop-rally")) && !(await text(second, "#coop-rally")), 12_000);
 
   assert.deepEqual(browserErrors, []);
+  console.log(`Co-op browser test passed on ${mapId}:`, results[0].cover, "destruction changes on both screens.");
   console.log("Co-op browser test passed: invite copying and fallback, joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats.");
 } catch (error) {
   try {
     for (const [name, client] of [["host", clients[0]], ["guest", clients[1]]]) if (client) console.error("DIAG", name, JSON.stringify(
-      await client.evaluate(`(() => { const v = window.sectorCoopReview?.(); return v && { tick: v.tick, phase: v.phase, voices: v.coopVoicesPlayed, salutes: v.salutes,
-        salute: document.querySelector("#coop-salute")?.textContent, ping: document.querySelector("#coop-ping")?.textContent }; })()`)));
+      await client.evaluate(`(() => { const v = window.sectorCoopReview?.(); return { href: location.href,
+        status: document.querySelector("#coop-status")?.textContent, primary: document.querySelector("#primary")?.outerHTML.slice(0, 160),
+        ...(v && { tick: v.tick, phase: v.phase, voices: v.coopVoicesPlayed, salutes: v.salutes,
+        salute: document.querySelector("#coop-salute")?.textContent, ping: document.querySelector("#coop-ping")?.textContent }) }; })()`)));
   } catch { /* diagnostics only */ }
   for (const { name, log } of processes) console.error(`${name}:\n${log}`);
   if (browserErrors.length) console.error(browserErrors.join("\n"));
