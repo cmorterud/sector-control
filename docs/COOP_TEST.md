@@ -9,7 +9,7 @@ npm run dev:coop
 
 Open [the local Fort Vaux room](http://127.0.0.1:5173/?coop=fort-test) in a desktop browser. Click **Copy invite link** on the briefing screen to share the same room with your teammate. If the browser blocks clipboard access, the link appears selected for manual copying. Pick a kit in each browser and click **Join test match**. The first client waits at the briefing. Once a second player selects Join, the Worker starts the match. Up to four people can share a room: a third and fourth player open the same invite at any time, even mid-round, and each takes over a bot soldier on your side where it stands, changing to their chosen kit on the spot (or at their next life if that soldier is busy with a gun, a tank or a wound). A fifth is told the room is full. Click the battlefield to capture the mouse. A marker over each other player shows direction and distance. With one teammate it reads "Teammate"; with more, each is named by seat ("Player 3"). Press **H** to lower your weapon and raise a fist for “Hold the line!” Your teammate sees the gesture and a pulse on their marker for you. Moving stays available during the 0.7-second salute. Your partner can press **H** to answer. You can rebind the salute in Controls.
 
-Escape opens a local menu while the match continues. A connection drop clears that player's input immediately. The seat stays reserved for 30 seconds while the match continues, and the browser automatically tries to rejoin. You can also reload the same tab and click **Join test match** within that window. **Leave test room** gives your seat back to its bot at once, and the others play on. After 30 seconds without a return the same happens. The room closes when the last player leaves.
+Escape opens a local menu while the match continues. A connection drop clears that player's input immediately. The seat stays reserved for 30 seconds while the match continues, and the browser automatically tries to rejoin. You can also reload the same tab and click **Join squad** within that window. **Leave squad** gives your seat back to its bot at once, and the others play on. After 30 seconds without a return the same happens. The room closes when the last player leaves.
 
 Both players can hear the salute on the fist raise as a short wordless grunt.
 Each seat has a distinct voice (seats 3 and 4 use the first two, pitched down and up). Your partner's call comes from their position, softens behind cover and
@@ -44,7 +44,7 @@ One-time setup:
 1. Sign up at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up) and open **Workers & Pages** once, so the account gets a `<subdomain>.workers.dev` address.
 2. Create an API token under **My Profile → API Tokens → Create Token** from the **Edit Cloudflare Workers** template, limited to your account.
 3. Copy the **Account ID** from the Workers & Pages overview.
-4. In the repository, under **Settings → Secrets and variables → Actions**, add the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `COOP_TEST_ROOM`. The room is a random string of at least 24 letters, digits, `-` or `_`, for example the output of `openssl rand -hex 16`.
+4. In the repository, under **Settings → Secrets and variables → Actions**, add the secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Optionally add `COOP_TEST_ROOM`, a private room (below).
 5. Merge to main, or use **Run workflow** (optionally with Deploy now) on main. The `publish` job's log prints the Worker's addresses: `https://bellummagnum.com` and `https://sector-control-coop.<subdomain>.workers.dev`.
 6. The production build in `ci.yml` opens co-op rooms on its own origin, `https://bellummagnum.com`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Production deploy** on main. PR builds never connect.
 
@@ -58,7 +58,7 @@ On the free Workers plan a busy day can use up the Durable Object allowance (100
 
 ### Private test room
 
-Invite a tester with `https://bellummagnum.com/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that room (plus `<room>-ci`, where the pipeline's live co-op test plays), and only from the site's origins: `https://bellummagnum.com` and, while the old address redirects, `https://codymorterud.com`. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origins (comma-separated, scheme and host, no path) and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
+Optional. With the secret `COOP_TEST_ROOM` set, invite a tester with `https://bellummagnum.com/?coop=<COOP_TEST_ROOM>`; that room works even while `COOP_SQUADS` is off. The pipeline's live co-op test and the weekly co-op profile don't use it: they raise an invite-only squad from the landing page and join by its invite link, exactly as players do. Every room is accepted only from the site's origins: `https://bellummagnum.com` and, while the old address redirects, `https://codymorterud.com`. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origins (comma-separated, scheme and host, no path) and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
 
 
 Run `npm run check:coop` to type-check the Worker, and `npm test -- src/coop src/coop-simulation.test.ts` for room and simulation tests.
