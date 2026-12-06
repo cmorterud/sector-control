@@ -74,8 +74,9 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
-    # SwiftShader draws a 640x360 frame in a few seconds; a piece is 60-90 frames.
-    timeout-minutes: 30
+    # SwiftShader takes 5-15 s a frame; a piece is 60-120 frames. zerohour
+    # (120 frames of bombardment, ~15 s each) needs about 32 minutes.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -136,8 +137,10 @@ jobs:
           retention-days: 14
 
   pull-request:
-    needs: [render, previews]
-    if: always() && needs.render.result != 'cancelled' && needs.previews.result != 'cancelled'
+    needs: [build, render, previews]
+    # A piece that runs out of time reports as cancelled, not failed. Ship the
+    # pieces that did render unless the whole run was cancelled.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
