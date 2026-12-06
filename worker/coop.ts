@@ -139,12 +139,13 @@ export class FortVauxRoom extends DurableObject<Env> {
       this.reject(socket, "This client has a different game version. Refresh both tabs.");
       return;
     }
-    // Everyone in a room fights on the battlefield its first player chose.
-    const roomMap = this.room?.setup.map ?? this.lobbySockets(now)
-      .flatMap(({ state }) => "seat" in state && state.setup ? [state.setup.map] : [])[0];
-    if (roomMap && roomMap !== map.id) {
-      this.send(socket, { type: "error", map: roomMap,
-        message: `Your teammate is fighting at ${coopMapNames[roomMap]}. Opening that battlefield…` });
+    // Everyone in a room fights on the battlefield and side its first player chose.
+    const roomSetup = this.room?.setup ?? this.lobbySockets(now)
+      .flatMap(({ state }) => "seat" in state && state.setup ? [state.setup] : [])[0];
+    if (roomSetup && (roomSetup.map !== map.id || roomSetup.side !== message.setup.side)) {
+      this.send(socket, { type: "error", setup: roomSetup,
+        message: roomSetup.map !== map.id ? `Your teammate is fighting at ${coopMapNames[roomSetup.map]}. Opening that battlefield…`
+          : "Your teammate picked the other side. Joining them…" });
       socket.close(1008, "Room policy");
       return;
     }

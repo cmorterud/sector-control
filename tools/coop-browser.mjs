@@ -13,8 +13,10 @@ const worker = "http://127.0.0.1:8787";
 const base = process.env.PAGES_BASE_PATH ?? "/";
 const room = `review-${randomUUID()}`;
 // COOP_MAP=trenches plays the round on another battlefield: tanks, artillery
-// and craters that both screens must agree on.
+// and craters that both screens must agree on. There the host also picks the
+// map's second army, which the guest must follow.
 const mapId = process.env.COOP_MAP ?? "fort-vaux";
+const side = mapId === "fort-vaux" ? "blue" : "red";
 const match = new URL(base, frontend);
 match.search = new URLSearchParams({ coop: room, map: mapId, coopReview: "smoke", quality: "low" });
 match.hash = "briefing";
@@ -165,6 +167,11 @@ try {
     waitFor("the local Worker", () => status(worker + "/coop/" + room, 426)),
   ]);
   const first = await openBrowser(hostPort, "Host", match);
+  await first.evaluate(`(() => {
+    const input = document.querySelector('input[name="side"][value="${side}"]');
+    input.checked = true;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
   await joinRound(first);
   await waitFor("a waiting host", async () => (await text(first, "#coop-status"))?.includes("Waiting"));
   await first.evaluate(`
@@ -195,7 +202,7 @@ try {
   const invite = new URL(copiedInvite);
   assert.equal(invite.origin, frontend);
   assert.equal(invite.pathname, match.pathname);
-  assert.deepEqual([...invite.searchParams], [["coop", room], ["map", mapId]]);
+  assert.deepEqual([...invite.searchParams], [["coop", room], ["map", mapId], ["side", side]]);
   assert.equal(invite.hash, "");
   // Opt the guest into the loopback-only automation hooks after checking the invite.
   invite.searchParams.set("coopReview", "smoke");
@@ -203,12 +210,13 @@ try {
   // A guest who opens the room without the battlefield (an older invite) is
   // taken to the one the room is fighting on.
   const bare = new URL(invite);
-  if (mapId !== "fort-vaux") bare.searchParams.delete("map");
+  if (mapId !== "fort-vaux") { bare.searchParams.delete("map"); bare.searchParams.delete("side"); }
   const second = await openBrowser(guestPort, "Guest", bare, guestLag);
   if (mapId !== "fort-vaux") {
     await joinRound(second);
     await waitFor("the guest to be sent to the room's battlefield", async () =>
       new URL(await second.evaluate("location.href")).searchParams.get("map") === mapId &&
+      new URL(await second.evaluate("location.href")).searchParams.get("side") === side &&
       second.evaluate("Boolean(document.querySelector('#primary:not(:disabled)') && window.sectorCoopReview)"), 45_000);
   }
   await second.evaluate(`(() => {
@@ -224,6 +232,7 @@ try {
       (await text(second, "#coop-teammate"))?.includes("Teammate") && [host, guest];
   });
   assert.equal(starting[0].players[1].loadout, "marksman");
+  for (const view of starting) assert.deepEqual(view.players.slice(0, 2).map(p => p.team), [side, side]);
   // Each player sees both connections; the guest's lag shows on both screens.
   const pings = await waitFor("both players' latency in the corner", async () => {
     const [host, guest] = await Promise.all([text(first, "#coop-ping span"), text(second, "#coop-ping span")]);
