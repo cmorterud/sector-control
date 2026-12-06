@@ -207,7 +207,7 @@ export async function resolveContext({poll = () => delay(5000)} = {}) {
     }
     // Production needs the full CI run. A PR preview may also come from the
     // build-only preview workflow, so it is playable before its tests finish;
-    // the required pr-ready check still gates the merge on the full CI run.
+    // the required checks-passed check still gates the merge on the full CI run.
     const workflow = publishingWorkflows[run.path];
     if (!workflow || run.head_repository?.full_name !== repository) {
       context.reason = 'Only this repository’s CI artifacts can be published';
@@ -553,7 +553,7 @@ export async function reportPreview(env = process.env) {
   if (url !== env.PREVIEW_URL) throw Error('Unexpected preview link');
   if (!cleanup) await status(head, ready ? 'success' : 'failure', ready ? 'Playable preview passed deployed asset and browser checks' : 'Preview not ready; see publication and browser checks');
   const text = cleanup ? (ready ? 'This PR is closed; its playable preview has been removed.' : `Preview cleanup failed. [Publication log](${runURL}).`) :
-    ready ? `**[Play this PR](${url})**\n\nRevision: \`${head}\`. Deployed asset hashes and the deployed browser combat check passed. Tests run in CI alongside; the \`pr-ready\` check shows their result. Map renders run on main, or on this PR with the \`render-maps\` label.\n\n[Browser screenshots and deployment log](${runURL}). New commits update this link; closing the PR removes the preview.` :
+    ready ? `**[Play this PR](${url})**\n\nRevision: \`${head}\`. Deployed asset hashes and the deployed browser combat check passed. Tests run in CI alongside; the \`checks-passed\` check shows their result. Map renders run on main, or on this PR with the \`render-maps\` label.\n\n[Browser screenshots and deployment log](${runURL}). New commits update this link; closing the PR removes the preview.` :
       `The preview is **not ready for the latest revision** (\`${head}\`). ${env.PREVIEW_REASON || 'Publication or deployed browser verification failed.'}\n\n[Check the publication log](${runURL}). An older version may still be visible at the preview URL.`;
   let comment;
   for (let page = 1; ; page++) {
