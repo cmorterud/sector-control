@@ -28,7 +28,7 @@ const brand={
  url:site.displayUrl,
  eyebrow:process.env.BRAND_EYEBROW??'First World War · Free in your browser',
  tagline:process.env.BRAND_TAGLINE??'Zero hour, the creeping barrage, and the stretcher bearers bringing your mates back in.',
- // The stencil wordmark (docs/brand) replaces the typed name when it belongs to this name.
+ // The memorial-capitals wordmark (docs/brand) replaces the typed name when it belongs to this name.
  // BRAND_WORDMARK=none types the name instead, e.g. while trying out another name.
  wordmark:process.env.BRAND_WORDMARK??(site.name==='Trench Storm'?'docs/brand/wordmark-stacked-light.svg':'none'),
 };

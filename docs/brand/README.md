@@ -8,7 +8,7 @@ The game's name is **Trench Storm** (chosen 6 December 2026; formerly Sector Con
 | `wordmark-dark.svg` | Mud wordmark for light backgrounds |
 | `wordmark-on-mud.svg` | Wordmark on its own mud panel, for anywhere |
 | `lockup-square.svg` | Stacked TRENCH / STORM for square portal thumbnails and avatars |
-| `../../public/favicon.svg` | Icon: stencil TS over a flare-red line; the PNG icons are rendered from it |
+| `../../public/favicon.svg` | Icon: TS in memorial capitals over a flare-red line; the PNG icons are rendered from it |
 
 ## Palette
 
@@ -21,7 +21,7 @@ The game's name is **Trench Storm** (chosen 6 December 2026; formerly Sector Con
 
 ## Type
 
-The wordmark is Stardos Stencil Bold by Vernon Adams, under the SIL Open Font License 1.1, outlined to paths so no font ships with the game. `tools/brand-wordmark.py` regenerates every SVG here.
+The wordmark is Cinzel Bold (eyebrow: Cinzel Regular) by Natanael Gama, under the SIL Open Font License 1.1: Roman capitals like the lettering on First World War memorials. It is outlined to paths so no font ships with the game. Cody ruled out military stencil lettering (6 December 2026). `tools/brand-wordmark.py` regenerates every SVG here.
 
 ## Rules
 
