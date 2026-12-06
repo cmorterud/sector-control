@@ -169,7 +169,7 @@ async function playAndProfile(host, guest) {
       `- ${s.seconds} s of one-second windows, ${s.soldiers} soldiers at most.`,
       `- Ticks a second: mean ${s.ticksPerSecond.mean}, worst second ${s.ticksPerSecond.min} (30 due). Ticks owed at most ${s.behindMaxTicks}, timer gap at most ${s.timerGapMaxMs} ms, ${s.lateTimers} late timers.`,
       `- Snapshots ${s.snapshotsPerSecond} a second, ${Math.round(s.snapshotBytes.mean / 1024)} KB mean (max ${Math.round(s.snapshotBytes.max / 1024)} KB), ${s.kbOutPerSecondPerPlayer} KB/s to each player.`,
-      `- Inputs a second (host / guest): ${s.inputsPerSecond.join(" / ")}; folded ${s.folded.join(" / ")}; backlog max ${s.backlogMax.join(" / ")}. Real players send up to 45; the headless players send one an animation frame, so the room carries a lighter input load here.`];
+      `- Inputs a second (per seat, host first): ${s.inputsPerSecond.join(" / ")}; folded ${s.folded.join(" / ")}; backlog max ${s.backlogMax.join(" / ")}. Real players send up to 45; the headless players send one an animation frame, so the room carries a lighter input load here.`];
     if (rtts.length) {
       const sorted = rtts.toSorted((a, b) => a - b), at = q => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]);
       lines.push(`- The runner's HTTPS round trip to the Worker (${rtts.length} requests, not tied to the browsers' frames): p50 ${at(.5)} ms, p95 ${at(.95)} ms, max ${at(1)} ms.`);

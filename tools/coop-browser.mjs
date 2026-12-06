@@ -155,7 +155,9 @@ try {
     "--ip", "127.0.0.1", "--port", "8787", "--persist-to", join(profile, "worker"), "--var", `COOP_TEST_SECONDS:${roundSeconds}`,
     "--var", `COOP_TEST_RETURN_SECONDS:${returnSeconds}`,
   ]);
-  const players = ["Host", "Guest"];
+  // Fort Vaux also seats a third and fourth player in the running rematch.
+  const dropIn = mapId === "fort-vaux";
+  const players = dropIn ? ["Host", "Guest", "Third", "Fourth"] : ["Host", "Guest"];
   const ports = players.map(player => {
     const userData = join(profile, player);
     launch(`${player} Chrome`, process.env.CHROME_PATH ?? "/usr/bin/google-chrome", [
@@ -168,7 +170,7 @@ try {
       catch { return false; }
     });
   });
-  const [hostPort, guestPort] = await Promise.all([
+  const [hostPort, guestPort, ...waiting] = await Promise.all([
     ...ports,
     waitFor("the production preview", () => status(match, 200)),
     waitFor("the local Worker", () => status(worker + "/coop/" + room, 426)),
@@ -449,9 +451,53 @@ try {
   await waitFor("both regroup markers to expire", async () =>
     !(await text(first, "#coop-rally")) && !(await text(second, "#coop-rally")), 12_000);
 
+  if (dropIn) {
+    const [thirdPort, fourthPort] = waiting;
+    // A third and fourth player open the invite while the round runs: each
+    // takes a bot's place on the host's side, and everyone sees them.
+    const third = await openBrowser(thirdPort, "Third", invite);
+    await joinRound(third);
+    const joined = await waitFor("a third player in the running round, named on every screen", async () => {
+      const view = await state(third);
+      const [host, guest] = await Promise.all([text(first, "#coop-ping span"), text(second, "#coop-ping span")]);
+      return view?.seat === 2 && view.round === 2 && view.phase === "playing" &&
+        host?.includes("Player 3") && guest?.includes("Player 3") && view;
+    }, 60_000);
+    assert.equal(joined.players[2].team, side);
+    const fourth = await openBrowser(fourthPort, "Fourth", invite);
+    await joinRound(fourth);
+    await waitFor("four players, each seeing the other three", async () => {
+      const views = await Promise.all([state(first), state(second), state(third), state(fourth)]);
+      const lines = await Promise.all([first, second, third, fourth].map(b => text(b, "#coop-ping span")));
+      return views[3]?.seat === 3 && views.every(view => view?.round === 2) &&
+        lines.every(line => (line?.match(/Player \d/g) ?? []).length === 3);
+    }, 60_000);
+    if (process.env.COOP_SCREENSHOTS) {
+      const { data } = await first.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(join(process.env.COOP_SCREENSHOTS, "four-players-host.png"), Buffer.from(data, "base64"));
+    }
+    const before = (await state(first)).players[2];
+    await key(third, "KeyW");
+    try {
+      await waitFor("the host sees the third player move", async () => moved(before, (await state(first)).players[2]) > .65);
+    } finally {
+      await key(third, "KeyW", "keyup");
+    }
+    // Leave test room, from the pause menu, hands the seat back to its bot;
+    // the room plays on for the rest.
+    await press(third, "Escape");
+    await waitFor("the third player's pause menu", () => third.evaluate("Boolean(document.querySelector('#leave-room'))"));
+    await third.evaluate("document.querySelector('#leave-room').click()");
+    await waitFor("the third seat emptied on the others' screens", async () => {
+      const [host, last] = await Promise.all([text(first, "#coop-ping span"), text(fourth, "#coop-ping span")]);
+      return host?.includes("Player 4") && !host.includes("Player 3") && last?.includes("Player 1") && !last.includes("Player 3");
+    }, 20_000);
+    assert.equal((await state(first)).phase, "playing");
+  }
+
   assert.deepEqual(browserErrors, []);
   console.log(`Co-op browser test passed on ${mapId}:`, results[0].cover, "destruction changes on both screens.");
-  console.log("Co-op browser test passed: invite copying and fallback, joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats.");
+  console.log(`Co-op browser test passed: invite copying and fallback, joins, movement, voiced salute and answer, reconnect, active and post-round reloads, shared result, ready cancellation, rematch, and pinned voiced regroup markers from both seats${mapId === "fort-vaux" ? ", and third and fourth players joining the running round and one leaving" : ""}.`);
 } catch (error) {
   try {
     for (const [name, client] of [["host", clients[0]], ["guest", clients[1]]]) if (client) console.error("DIAG", name, JSON.stringify(

@@ -4,7 +4,7 @@ import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
 import { loadCoopMap } from "../src/coop/maps";
 import type { MapDefinition } from "../src/map";
-import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern, wireChange, wireEvents, wireSnapshot, allCopies,
+import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopStartPlayers, coopTickRate, readClientMessage, reconnectMs, roomPattern, wireChange, wireEvents, wireSnapshot, allCopies,
   type CoopMapId, type CoopSetup, type Join, type Pings, type Presence, type Rematch, type RoomMessage, type RoomStats, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 import { leaderboardRequest, type BoardEnv } from "./leaderboard";
@@ -97,11 +97,13 @@ export class FortVauxRoom extends DurableObject<Env> {
     rejects: {} as Record<string, number>, errors: {} as Record<string, number> };
   // Battlefields this room has loaded, by id.
   private maps: Partial<Record<CoopMapId, MapDefinition>> = {};
-  private sessions?: [PlayerSession, PlayerSession];
+  // One per seat while a round or its rematch lobby runs; an empty seat's
+  // soldier is a bot.
+  private sessions?: (PlayerSession | undefined)[];
   private timer?: ReturnType<typeof setInterval>;
   private rematchTimer?: ReturnType<typeof setTimeout>;
   private rematchUntil = 0;
-  private nextKits: [Loadout | null, Loadout | null] = [null, null];
+  private nextKits: (Loadout | null)[] = coopSeats.map(() => null);
   private round = 0;
   private startedAt = 0;
   private tally = emptyCounts();
@@ -144,14 +146,13 @@ export class FortVauxRoom extends DurableObject<Env> {
       const room = this.room;
       if (!room) {
         if (readClientMessage(data)?.type === "leave") socket.close(1000, "Left room");
-        else this.reject(socket, "Wait for both players before sending input.");
+        else this.reject(socket, "Wait for another player before sending input.");
         return;
       }
       const session = this.sessions?.[current.seat];
       if (session?.socket !== socket) return;
       if (!session.rate.take(now)) {
-        this.reject(socket, "This connection exceeded the test room's input limit.");
-        this.stop("A player exceeded the test room's input limit.");
+        this.release(current.seat, "This connection exceeded the test room's input limit.");
         return;
       }
       const input = readClientMessage(data);
@@ -161,7 +162,7 @@ export class FortVauxRoom extends DurableObject<Env> {
         if (room.game.phase === "playing" && input.round === this.round) room.input(current.seat, input, now);
       } else if (input?.type === "rematch") {
         if (room.game.phase === "ended" && input.round === this.round) this.readyForRematch(current.seat, input, now);
-      } else if (input?.type === "leave") this.stop("Your teammate left the test room.");
+      } else if (input?.type === "leave") this.release(current.seat);
       else this.reject(socket, "Invalid input for the test room.");
       return;
     }
@@ -193,8 +194,15 @@ export class FortVauxRoom extends DurableObject<Env> {
       socket.close(1008, "Room policy");
       return;
     }
-    if (message.resume !== undefined || this.room) {
+    // A player whose seat was emptied while they were away joins as a newcomer.
+    const held = this.sessions?.some(p => p?.claim.token === message.resume);
+    if (message.resume !== undefined && (held || !this.room)) {
       this.rejoin(socket, message, now);
+      await this.scheduleLobbyAlarm(now);
+      return;
+    }
+    if (this.room) {
+      this.dropIn(socket, message, current.lobbyUntil, now);
       await this.scheduleLobbyAlarm(now);
       return;
     }
@@ -211,14 +219,12 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.send(socket, { type: "waiting", seat, token: player.token, ack: 0 });
     this.totals.joins++;
     players.push({ socket, claim: player });
-    const first = players.find(p => p.claim.seat === 0);
-    const second = players.find(p => p.claim.seat === 1);
-    if (first && second) {
-      for (const other of lobby)
-        if (other.socket !== socket && "joinBy" in other.state) this.reject(other.socket, "This test room is full.");
+    // Two players start the round; more can join it while it runs.
+    if (players.length >= coopStartPlayers) {
       try {
-        this.sessions = [{ ...first, rate: new InputRate(now) }, { ...second, rate: new InputRate(now) }];
-        this.start([first.claim.kit, second.claim.kit], first.claim.setup);
+        const bySeat = coopSeats.map(id => players.find(p => p.claim.seat === id));
+        this.sessions = bySeat.map(p => p && { ...p, rate: new InputRate(now) });
+        this.start(bySeat.map(p => p?.claim.kit ?? null), (bySeat[0] ?? players[0]).claim.setup);
       }
       catch (error) {
         this.countError("start", error);
@@ -229,7 +235,7 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   webSocketClose(socket: WebSocket) {
-    const session = this.sessions?.find(player => player.socket === socket);
+    const session = this.sessions?.find(player => player?.socket === socket);
     if (session) this.drop(session);
   }
 
@@ -243,7 +249,7 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   private rejoin(socket: WebSocket, message: Join, now: number) {
     const room = this.room;
-    const session = this.sessions?.find(player => player.claim.token === message.resume);
+    const session = this.sessions?.find(player => player?.claim.token === message.resume);
     if (session) session.history = true;
     if (!room || !session || (session.returnBy !== undefined && now >= session.returnBy)) {
       this.reject(socket, message.resume ? "Your previous match is no longer available." : "This test room is already playing.");
@@ -268,6 +274,56 @@ export class FortVauxRoom extends DurableObject<Env> {
     }
   }
 
+  // A player arriving while a round (or its rematch lobby) runs takes the
+  // first empty seat: that bot's soldier, where it stands.
+  private dropIn(socket: WebSocket, message: Join, lobbyUntil: number, now: number) {
+    const room = this.room!, sessions = this.sessions!;
+    const seat = coopSeats.find(id => !sessions[id]);
+    if (seat === undefined) {
+      this.reject(socket, `This room is full: ${coopSeats.length} players are already fighting.`);
+      return;
+    }
+    const claim = { seat, kit: message.kit, lobbyUntil, token: crypto.randomUUID(), setup: room.setup } satisfies Claim;
+    socket.serializeAttachment(claim);
+    const session: PlayerSession = { claim, rate: new InputRate(now), socket, history: true };
+    sessions[seat] = session;
+    this.nextKits[seat] = null;
+    room.join(seat, message.kit);
+    this.totals.joins++;
+    this.send(socket, { type: "waiting", seat, token: claim.token, ack: room.ack(seat) });
+    if (room.game.phase === "ended") {
+      session.history = false;
+      const snapshot = room.snapshot();
+      this.send(socket, { type: "state", round: this.round, state: wireSnapshot(snapshot), copies: allCopies(snapshot),
+        local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), pings: this.pings(), events: [],
+        history: room.history.map(wireChange) });
+      if (this.rematchUntil) {
+        this.publishRematch();
+        this.scheduleRematchExpiry();
+      }
+    }
+  }
+
+  // Empties a seat for good: its soldier goes back to its bot and the seat is
+  // free for someone else. The room closes once nobody is left in it.
+  private release(seat: Seat, message?: string) {
+    const session = this.sessions?.[seat];
+    if (!session) return;
+    this.sessions![seat] = undefined;
+    this.nextKits[seat] = null;
+    this.room?.leave(seat);
+    const socket = session.socket;
+    if (socket?.readyState === WebSocket.OPEN) {
+      if (message) this.reject(socket, message);
+      else socket.close(1000, "Left room");
+    }
+    if (!this.sessions!.some(Boolean)) {
+      this.stop(message ?? "Everyone left the test room.");
+      return;
+    }
+    if (this.room?.game.phase === "ended" && this.rematchUntil) this.tryRematch(Date.now());
+  }
+
   private drop(session: PlayerSession) {
     session.socket = undefined;
     session.ping = undefined;
@@ -287,33 +343,50 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   private connected(): Presence {
-    const [host, guest] = this.sessions!;
-    return [host.socket?.readyState === WebSocket.OPEN, guest.socket?.readyState === WebSocket.OPEN];
+    return coopSeats.map(seat => this.sessions?.[seat]?.socket?.readyState === WebSocket.OPEN);
   }
 
   private pings(): Pings {
-    const [host, guest] = this.sessions!;
-    return [host.ping ?? null, guest.ping ?? null];
+    return coopSeats.map(seat => this.sessions?.[seat]?.ping ?? null);
+  }
+
+  private players() { return (this.sessions ?? []).filter((p): p is PlayerSession => !!p); }
+
+  // Seats whose player missed the 30 seconds to come back are emptied.
+  private releaseExpired(now: number) {
+    for (const player of this.players())
+      if (player.returnBy !== undefined && now >= player.returnBy) this.release(player.claim.seat);
   }
 
   private publishRematch() {
     const connected = this.connected();
-    const ready: Presence = [this.nextKits[0] !== null, this.nextKits[1] !== null];
-    for (const player of this.sessions!) if (player.socket) {
-      this.send(player.socket, { type: "rematch", round: this.round, connected, ready,
+    const ready: Presence = coopSeats.map(seat => !!this.sessions?.[seat] && this.nextKits[seat] !== null);
+    const seated: Presence = coopSeats.map(seat => !!this.sessions?.[seat]);
+    for (const player of this.players()) if (player.socket) {
+      this.send(player.socket, { type: "rematch", round: this.round, connected, ready, seated,
         kit: this.nextKits[player.claim.seat] });
     }
   }
 
   private readyForRematch(seat: Seat, { kit }: Rematch, now: number) {
-    if (now >= this.rematchUntil || this.sessions!.some(player => player.returnBy !== undefined && now >= player.returnBy)) {
+    if (now >= this.rematchUntil) {
       this.stop("The rematch lobby closed. Open the invite again to start a new round.");
       return;
     }
     this.nextKits[seat] = kit;
-    const [first, second] = this.nextKits;
-    if (first && second && this.connected().every(Boolean)) {
-      try { this.start([first, second], this.room!.setup); }
+    this.releaseExpired(now);
+    if (this.room) this.tryRematch(now);
+  }
+
+  // The next round starts once every player still in the room is back and ready.
+  private tryRematch(now: number) {
+    if (now >= this.rematchUntil) {
+      this.stop("The rematch lobby closed. Open the invite again to start a new round.");
+      return;
+    }
+    const players = this.players(), connected = this.connected();
+    if (players.length && players.every(p => this.nextKits[p.claim.seat] && connected[p.claim.seat])) {
+      try { this.start(coopSeats.map(seat => this.sessions?.[seat] ? this.nextKits[seat] : null), this.room!.setup); }
       catch (error) {
         this.countError("rematch start", error);
         this.stop("The rematch could not start.");
@@ -326,11 +399,18 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   private scheduleRematchExpiry() {
     clearTimeout(this.rematchTimer);
-    const deadline = Math.min(this.rematchUntil, ...this.sessions!.map(player => player.returnBy ?? Infinity));
+    const deadline = Math.min(this.rematchUntil, ...this.players().map(player => player.returnBy ?? Infinity));
     // The private room keeps the final score and seat tokens in memory for this
     // bounded intermission. No simulation steps or periodic snapshots run here.
-    this.rematchTimer = setTimeout(() => this.stop("The rematch lobby closed. Open the invite again to start a new round."),
-      Math.max(0, deadline - Date.now()));
+    this.rematchTimer = setTimeout(() => {
+      const now = Date.now();
+      if (now >= this.rematchUntil) this.stop("The rematch lobby closed. Open the invite again to start a new round.");
+      else {
+        // A seat whose player didn't come back is emptied; the rest may now all be ready.
+        this.releaseExpired(now);
+        if (this.room && this.rematchUntil) this.tryRematch(now);
+      }
+    }, Math.max(0, deadline - Date.now()));
   }
 
   private lobbySockets(now: number) {
@@ -359,10 +439,10 @@ export class FortVauxRoom extends DurableObject<Env> {
     else await this.ctx.storage.deleteAlarm();
   }
 
-  private start(kits: [Loadout, Loadout], setup: CoopSetup) {
+  private start(kits: readonly (Loadout | null)[], setup: CoopSetup) {
     clearTimeout(this.rematchTimer);
     this.rematchUntil = 0;
-    this.nextKits = [null, null];
+    this.nextKits = coopSeats.map(() => null);
     this.round++;
     this.totals.rounds++;
     const seconds = Number(this.env.COOP_TEST_SECONDS);
@@ -375,10 +455,8 @@ export class FortVauxRoom extends DurableObject<Env> {
       try {
         const room = this.room!;
         const now = Date.now();
-        if (this.sessions?.some(p => p.returnBy !== undefined && now >= p.returnBy)) {
-          this.stop("A player did not reconnect within 30 seconds.");
-          return;
-        }
+        this.releaseExpired(now);
+        if (this.room !== room) return;
         const due = Math.floor((now - this.startedAt) * coopTickRate / 1000) - room.game.tick;
         const steps = Math.max(0, Math.min(4, due));
         this.stats.timer(now, steps, Math.max(0, due - steps));
@@ -404,7 +482,7 @@ export class FortVauxRoom extends DurableObject<Env> {
   }
 
   private publish(room: CoopRoom) {
-    const sessions = this.sessions!;
+    const sessions = this.players();
     for (const session of sessions) {
       const socket = session.socket;
       if (socket?.readyState === WebSocket.OPEN && socket.bufferedAmount > maxQueuedBytes + (session.slack ?? 0)) {
@@ -427,7 +505,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     // Once a second, the room's stats ride along to players recording a profile.
     let stats = "";
     if (this.stats.due(now)) {
-      const window = this.stats.take(now, [room.inputCounts(0), room.inputCounts(1)], state.players.length, state.projectiles.length);
+      const window = this.stats.take(now, [...coopSeats.map(seat => room.inputCounts(seat))], state.players.length, state.projectiles.length);
       this.keep(window, now);
       if (sessions.some(session => (session.profileUntil ?? 0) > now)) stats = ',"server":' + JSON.stringify(window);
     }
@@ -482,8 +560,9 @@ export class FortVauxRoom extends DurableObject<Env> {
       round: this.round, map: room?.setup.map ?? null, side: room?.setup.side ?? null, phase: room?.game.phase ?? "lobby",
       tick: room?.game.tick ?? 0, teamSize: room?.game.teamSize ?? 0,
       playersConnected: this.sessions ? this.connected().filter(Boolean).length : 0,
-      pings: this.sessions ? this.pings() : [null, null],
-      profiling: this.sessions?.map(session => (session.profileUntil ?? 0) > Date.now()) ?? [false, false],
+      playersSeated: this.players().length,
+      pings: this.pings(),
+      profiling: coopSeats.map(seat => (this.sessions?.[seat]?.profileUntil ?? 0) > Date.now()),
     };
   }
 

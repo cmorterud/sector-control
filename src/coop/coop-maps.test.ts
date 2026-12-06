@@ -53,7 +53,8 @@ describe.each(coopMapIds)("co-op on %s", id => {
     const events: Event[] = [];
     for (let tick = 0; tick < Number(process.env.COOP_TEST_SECONDS ?? 20) * 30; tick++) {
       now += 1000 / 30;
-      for (const seat of coopSeats) {
+      // Two players; the room's other seats stay bots.
+      for (const seat of coopSeats.slice(0, 2)) {
         const command = { ...idle(), x: seat ? .5 : 0, z: -1, yaw: g.players[seat].yaw,
           // Calls come over the wire like a browser's, through the server's checks.
           ...(tick === 30 * 12 && seat === 0 ? { artillery: { x: enemy.x, z: enemy.z } } : {}) };

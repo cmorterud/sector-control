@@ -1,5 +1,5 @@
 import { recordShapes, type DestructionChange } from "../destruction";
-import type { Loadout } from "../loadouts";
+import { equipLoadout, kitFor, type Loadout } from "../loadouts";
 import { fortVauxMap } from "../fort-vaux-map";
 import type { MapDefinition } from "../map";
 import { HitHistory, rewindTicks } from "../lag-compensation";
@@ -42,9 +42,9 @@ const inputState = () => ({
 
 export class CoopRoom {
   readonly game: Game;
-  private readonly inputs = [inputState(), inputState()];
-  private readonly salutes: [number, number] = [-saluteCooldownTicks, -saluteCooldownTicks];
-  private readonly rallies: [RallyPoint | null, RallyPoint | null] = [null, null];
+  private readonly inputs = coopSeats.map(inputState);
+  private readonly salutes: number[] = coopSeats.map(() => -saluteCooldownTicks);
+  private readonly rallies: (RallyPoint | null)[] = coopSeats.map(() => null);
   private events: Event[] = [];
   // Every destruction change of the round, in order, for a player who joins
   // again (src/destruction.ts replayDestruction).
@@ -55,14 +55,19 @@ export class CoopRoom {
   readonly setup: CoopSetup;
 
   // map: the battlefield setup.map names (src/coop/maps.ts loads it).
-  constructor(kits: readonly [Loadout, Loadout], seconds = 480,
+  // kits: one per seat that starts with a player in it; an empty seat
+  // (missing or null) is a bot until someone joins it.
+  constructor(kits: readonly (Loadout | null | undefined)[], seconds = 480,
     setup: CoopSetup = { map: "fort-vaux", tanks: false, rain: false, side: "blue" }, map: MapDefinition = fortVauxMap) {
     if (map.id !== setup.map) throw Error(`Room set up for ${setup.map} was given ${map.id}`);
     this.setup = setup;
     this.game = new Game(new TestCollision(map), true, seconds * coopTickRate, 12345,
-      { difficulty: "regular" }, { map, humanPlayerIds: coopSeats, teamSize: coopTeamSize(map),
+      { difficulty: "regular" }, { map, humanPlayerIds: coopSeats.filter(seat => kits[seat]), teamSize: coopTeamSize(map),
         tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side });
-    for (const seat of coopSeats) this.game.selectLoadout(this.game.players[seat], kits[seat]);
+    for (const seat of coopSeats) {
+      const kit = kits[seat];
+      if (kit) this.game.selectLoadout(this.game.players[seat], kit);
+    }
     // One Worker runs the whole battle on a 33 ms tick. Measured on Spring
     // Offensive at 32 a side (2026-12-06), rebuilding the route graph after
     // shellfire took 37% of the server's time in slices of up to 73 ms, and
@@ -74,6 +79,31 @@ export class CoopRoom {
     this.game.navigationSteps = coopNavigationSteps;
     this.game.hitHistory = new HitHistory();
   }
+
+  /** Seats a player in their soldier's place: a bot until now, wherever it stands. */
+  join(seat: Seat, kit: Loadout) {
+    const ids = this.game.humanPlayerIds, p = this.game.players[seat];
+    if (!ids.includes(seat)) ids.push(seat);
+    // A newcomer's inputs count from one again.
+    this.inputs[seat] = inputState();
+    this.rallies[seat] = null;
+    this.game.selectLoadout(p, kit);
+    // Change kit on the spot unless the soldier is busy with a gun, tank or
+    // wound; then the kit comes with the next life.
+    if (p.hp > 0 && !p.downed && p.tank === undefined && p.mountedGun === undefined && !p.mantle && p.pendingLoadout === kit)
+      equipLoadout(p, kit, kitFor(this.game.map));
+    p.command = idle();
+  }
+
+  /** Hands an empty seat's soldier back to its bot. */
+  leave(seat: Seat) {
+    const ids = this.game.humanPlayerIds, at = ids.indexOf(seat);
+    if (at >= 0) ids.splice(at, 1);
+    this.clearInput(seat);
+    this.rallies[seat] = null;
+  }
+
+  seated(seat: Seat) { return this.game.humanPlayerIds.includes(seat); }
 
   input(seat: Seat, input: Input, now: number) {
     const state = this.inputs[seat];
@@ -115,6 +145,7 @@ export class CoopRoom {
     if (this.game.phase !== "playing") return;
     const commands = new Map<Seat, Command>();
     for (const seat of coopSeats) {
+      if (!this.seated(seat)) continue;
       const state = this.inputs[seat];
       if (now - state.lastReceivedAt >= inputExpiresMs) {
         this.clearInput(seat);
@@ -192,8 +223,9 @@ export class CoopRoom {
       tanks: { list: g.tanks.list, shells: g.tanks.shells },
       artillery: { readyAt, missions, shells, reports, boundary },
       world: g.map.destruction!.revision,
+      humans: [...g.humanPlayerIds].sort((a, b) => a - b),
       salutes: [...this.salutes],
-      rallies: [visible(this.rallies[0]), visible(this.rallies[1])],
+      rallies: this.rallies.map(visible),
     };
   }
 }
