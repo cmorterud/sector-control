@@ -61,7 +61,10 @@ export type Join = { type: "join"; version: number; mapRevision: string; kit: Lo
 // each player can see the other's connection.
 // view: the server tick, to a tenth, the sender's screen was drawing when
 // this input was taken; the room judges their shots there (src/lag-compensation.ts).
-export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true; ping?: number; view?: number };
+// profile: the sender is recording a profile (src/coop/net-profile.ts), so the
+// room adds its own numbers to that player's snapshots once a second.
+export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true; ping?: number; view?: number;
+  profile?: true };
 export type RallyPoint = { tick: number; at: V3; beckon?: true };
 export type RoundInput = Input & { round: number };
 export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
@@ -95,12 +98,31 @@ export function readDrop(drop: WireDrop): DroppedWeapon {
   return { ...drop, previous: drop.previous ?? drop.points, velocity: [still(), still(), still()], quiet: 0,
     local: dropShape(drop.weapon.kind, drop.weapon.id) };
 }
+// The room's last second, measured on the Worker (src/coop/room-stats.ts).
+// A Worker's clock stands still while code runs, so this counts ticks and
+// timer gaps rather than timing the simulation: a room short of CPU shows
+// fewer ticks, bigger catch-up bursts and a growing backlog.
+export type RoomStats = {
+  windowMs: number; ticks: number; publishes: number;
+  // Ticks owed after the timer ran (0 when on time) and the most run in one go.
+  behindMax: number; burstMax: number;
+  // Longest wait between timer callbacks; they're due every 33 ms.
+  timerGapMaxMs: number; lateTimers: number;
+  snapshotBytes: { mean: number; max: number };
+  historyBytes: number;
+  // Per seat: inputs received, inputs folded together (a backlog), the
+  // deepest backlog and the most bytes the socket held unsent.
+  inputs: [number, number]; folded: [number, number]; backlogMax: [number, number]; bufferedMax: [number, number];
+  soldiers: number; projectiles: number; events: number;
+};
 export type RoomMessage =
   | { type: "waiting"; seat: Seat; token: string; ack: number }
   | { type: "state"; round: number; state: Snapshot; local: LocalSoldierSnapshot; ack: number; events: Event[];
       connected: Presence; pings: Pings;
       // After a (re)join: every destruction change of the round so far, in order.
-      history?: DestructionChange[] }
+      history?: DestructionChange[];
+      // Once a second, to a player recording a profile: how the room kept up.
+      server?: RoomStats }
   | { type: "rematch"; round: number; ready: Presence; connected: Presence; kit: Loadout | null }
   // setup: the room fights there, on that side; the client opens that briefing instead.
   | { type: "error"; message: string; setup?: CoopSetup };
@@ -182,5 +204,6 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
   // A malformed report is ignored rather than ejecting the player.
   if (Number.isSafeInteger(value.ping) && numberWithin(value.ping, 0, maxReportedPing)) input.ping = value.ping as number;
   if (numberWithin(value.view, 0, 1e9)) input.view = value.view;
+  if (value.profile === true) input.profile = true;
   return input;
 }

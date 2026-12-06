@@ -5,7 +5,9 @@ import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopDestruction, applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud } from "./coop/hud";
-import { coopSeats, coopSetup, coopTeamSize, isCoopMap, roomPattern, type CoopMapId, type Pings, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
+import { coopProtocol, coopSeats, coopSetup, coopTeamSize, isCoopMap, roomPattern, type CoopMapId, type CoopSetup, type Pings, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
+import { downloadNetProfile, maxNetProfileMs, NetProfileRecorder } from "./coop/net-profile";
+import { buildVersionLabel } from "./build-version";
 import { CoopVoices } from "./coop/salute";
 import { countEvent, eventName } from "./analytics";
 import { TallyClient, TallyReporter, boardAllowed, reportingAllowed, type TallyCounts } from "./war-tally";
@@ -304,6 +306,37 @@ let coopRallies: Snapshot["rallies"] = [null, null];
 let coopRallyTicks: Snapshot["salutes"] = [-1, -1];
 const coopSaluteVoices = new CoopVoices(), coopRallyVoices = new CoopVoices();
 battlePerformance.enabled = params.has("perf") || params.has("playtest");
+// A profile of this player's side of a live co-op match (src/coop/net-profile.ts):
+// ?netprofile records from the first snapshot and saves at the final whistle;
+// F9 starts or saves one in any co-op match. Built on first use only.
+const netProfileAuto = coopMode && params.has("netprofile");
+const perfAlwaysOn = battlePerformance.enabled;
+let netProfile: NetProfileRecorder | undefined;
+let coopRoomSetup: CoopSetup | undefined, coopRoomTeamSize = 0;
+function startNetProfile() {
+  if (!coopClient || !renderer || netProfile?.recording) return;
+  netProfile ??= new NetProfileRecorder(new FrameProfile(renderer.app, () => (started ? game.tick : 0)));
+  battlePerformance.enabled = true;
+  battlePerformance.reset();
+  netProfile.start();
+  coopClient.probe = netProfile;
+  coopHud?.recording(0);
+}
+function saveNetProfile(reason: string) {
+  if (!netProfile?.recording) return;
+  netProfile.mark(reason);
+  if (coopClient) coopClient.probe = undefined;
+  const seat = coopClient?.seat ?? (started ? game.localPlayerId : 0);
+  const file = netProfile.finish({
+    build: buildVersionLabel(), protocol: coopProtocol, seat: seat === 1 ? 1 : 0,
+    setup: coopRoomSetup ?? coopSetup(map.id as CoopMapId, tanksOn, rainOn, playerSide()),
+    teamSize: coopRoomTeamSize, quality: activeQuality(),
+  }, battlePerformance.summary());
+  battlePerformance.enabled = perfAlwaysOn;
+  coopHud?.recording(undefined);
+  downloadNetProfile(file).then(name => coopHud?.recordingNote(`Profile saved to your downloads: ${name}`),
+    error => coopHud?.recordingNote(`The profile could not be saved: ${error}`));
+}
 // ?factions=anzac,ottoman (or =gallipoli) dresses both sides of any map in other armies.
 if (!coopMode) Object.assign(factionOverride, parseFactionOverride(params.get("factions")));
 const renderReview = autoplay && params.has("playtest") && params.has("renderReview");
@@ -774,6 +807,9 @@ function joinCoop() {
   const client = new CoopClient(url, chosenLoadout, {
     waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for the other browser…`; },
     state: ({ state: snapshot, local, events, connected, pings, history }, newRound) => {
+      coopRoomSetup = snapshot.setup;
+      coopRoomTeamSize = snapshot.teamSize;
+      if (netProfileAuto && newRound && snapshot.phase === "playing" && !netProfile?.recording) startNetProfile();
       coopPings = pings ?? [null, null];
       coopRallies = snapshot.rallies;
       coopRallyTicks = [coopRallies[0]?.tick ?? -1, coopRallies[1]?.tick ?? -1];
@@ -822,6 +858,7 @@ function joinCoop() {
       else status.textContent = "Rejoining your seat…";
     },
     error: (message, room) => {
+      saveNetProfile(`room closed: ${message}`);
       coopClient = undefined;
       // The room fights elsewhere or for the other side: open that briefing in the same room.
       if (room && (room.map !== map.id || room.side !== playerSide()) && coopMapFor(room.map) && !started) {
@@ -861,6 +898,7 @@ function joinCoop() {
   coopClient = client;
 }
 function showCoopDebrief() {
+  if (netProfileAuto) saveNetProfile("final whistle");
   paused = true;
   clear();
   document.exitPointerLock();
@@ -1574,6 +1612,11 @@ function deploymentChoice(p: Soldier) {
 }
 window.addEventListener("keydown", (e) => {
   if (controlsPanel.key(e)) return;
+  if (e.code === "F9" && coopClient && !e.repeat) {
+    e.preventDefault();
+    if (netProfile?.recording) saveNetProfile("F9"); else startNetProfile();
+    return;
+  }
   if (e.code === "Escape") {
     if (trainingDebriefOpen) return;
     const action = escapePause.press(e, {
@@ -1706,6 +1749,7 @@ document.addEventListener("pointerlockchange", () => {
 });
 document.addEventListener("pointerlockerror", mouseCaptureFailed);
 document.addEventListener("visibilitychange", () => {
+  netProfile?.mark(document.hidden ? "tab hidden" : "tab shown");
   if (document.hidden && started) {
     escapePause.release();
     document.exitPointerLock();
@@ -1713,6 +1757,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 window.addEventListener("blur", () => {
+  netProfile?.mark("window lost focus");
   escapePause.release();
   if (!demo && started && game.phase === "playing") {
     document.exitPointerLock();
@@ -1908,6 +1953,10 @@ function frame(now: number) {
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id]);
       coopHud.connection(coopClient && game.phase === "playing" ? coopClient.connection(now) : undefined,
         coopPings[other], coopConnected[other]);
+      if (netProfile?.recording) {
+        if (netProfile.elapsedMs > maxNetProfileMs) saveNetProfile("15 minute limit");
+        else coopHud.recording(netProfile.elapsedMs);
+      }
     }
     battlePerformance.end("presentation",drawStart);
     if (now - uiTime > 50) {
