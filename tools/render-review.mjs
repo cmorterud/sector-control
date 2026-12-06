@@ -7,7 +7,7 @@ import {resolve,join,extname,sep} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {inflateSync} from 'node:zlib';
 import {checkArmory,checkBriefing} from './briefing-review.mjs';
-import {expectedCI,awaitPublishedManifest} from './pages-preview.mjs';
+import {expectedCI,awaitPublishedManifest,newerPublication} from './pages-preview.mjs';
 import {CDP} from './cdp.mjs';
 
 const map=process.argv[2]??'village';
@@ -543,7 +543,16 @@ try {
   console.log(JSON.stringify({armory:report.armory}));
  }
  if(report.errors.length)throw Error(`${report.errors.length} browser errors:\n${report.errors.map(e=>`  ${String(e).slice(0,500)}`).join('\n')}`);
- if(report.deployment)await awaitPublishedManifest(base,{head:report.head,source:report.source,run:report.ciRun,attempt:report.ciAttempt});
+ if(report.deployment){
+  const expected={head:report.head,source:report.source,run:report.ciRun,attempt:report.ciAttempt};
+  try{await awaitPublishedManifest(base,expected,{attempts:3});}
+  catch(error){
+   const newer=await newerPublication(base,expected);
+   if(!newer)throw error;
+   report.supersededBy={head:newer.head,run:newer.run};
+   console.log(`::notice::A newer production run (${newer.run}, ${String(newer.head).slice(0,7)}) published while this check played; this build was verified live before play.`);
+  }
+ }
  console.log(JSON.stringify({map,source:report.source,scenarios:report.scenarios.map(s=>({mode:s.mode,ticks:s.summary.ticks,frames:s.summary.frames,shots:s.summary.shots,artilleryImpacts:s.summary.artilleryImpacts,errors:s.summary.errors.length})),errors:report.errors}));
 }catch(error){report.errors.push(String(error));console.error(error);process.exitCode=1;if(client)try{await screenshot('failure');}catch{}}
 finally {

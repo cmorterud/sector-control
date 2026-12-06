@@ -4,7 +4,7 @@ import {mkdtemp, mkdir, writeFile, readFile, rm, symlink, link} from 'node:fs/pr
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {basePath, safePath, staticFiles, gitHash, stamp, validateBuild, isCurrentPR, replaceBuild, verifyPublished, readPublishedManifest, awaitPublishedManifest, resolveContext, stageSite, reportPreview, reportBatch, readyPreviews, coverageBadge, coverageBadgePath} from './pages-preview.mjs';
+import {basePath, safePath, staticFiles, gitHash, stamp, validateBuild, isCurrentPR, replaceBuild, verifyPublished, readPublishedManifest, awaitPublishedManifest, resolveContext, stageSite, reportPreview, reportBatch, readyPreviews, coverageBadge, coverageBadgePath, newerPublication} from './pages-preview.mjs';
 
 const repository = 'cmorterud/sector-control', head = 'a'.repeat(40), source = 'b'.repeat(40);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -617,4 +617,21 @@ test('ci.yml publishes its own run\'s build whenever it is newer than the live s
       Object.assign(process.env, saved);
     }
   });
+});
+
+test('a newer production publication during the live check is reported, not failed', async t => {
+  const base = 'https://example.com/sector-control/';
+  const ours = {head: 'a'.repeat(40), run: 123};
+  const answer = body => async () => new Response(JSON.stringify(body));
+  const original = process.env.GITHUB_REPOSITORY;
+  process.env.GITHUB_REPOSITORY = repository;
+  t.after(() => { if (original === undefined) delete process.env.GITHUB_REPOSITORY; else process.env.GITHUB_REPOSITORY = original; });
+  const live = {repository, pr: 0, head: 'b'.repeat(40), run: 124};
+  assert.deepEqual(await newerPublication(base, ours, answer(live)), live);
+  // An older run, the same commit, a PR preview or another repository is no excuse.
+  assert.equal(await newerPublication(base, ours, answer({...live, run: 122})), null);
+  assert.equal(await newerPublication(base, ours, answer({...live, head: ours.head})), null);
+  assert.equal(await newerPublication(base, ours, answer({...live, pr: 7})), null);
+  assert.equal(await newerPublication(base, ours, answer({...live, repository: 'someone/else'})), null);
+  assert.equal(await newerPublication(base, ours, async () => new Response('', {status: 404})), null);
 });
