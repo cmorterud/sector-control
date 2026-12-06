@@ -30,7 +30,7 @@ const brand={
  tagline:process.env.BRAND_TAGLINE??'Zero hour, the creeping barrage, and the stretcher bearers bringing your mates back in.',
  // The memorial-capitals wordmark (docs/brand) replaces the typed name when it belongs to this name.
  // BRAND_WORDMARK=none types the name instead, e.g. while trying out another name.
- wordmark:process.env.BRAND_WORDMARK??(site.name==='Trench Storm'?'docs/brand/wordmark-stacked-light.svg':'none'),
+ wordmark:process.env.BRAND_WORDMARK??(site.name==='Bellum Magnum'?'docs/brand/wordmark-stacked-light.svg':'none'),
 };
 // The hero fills the frame; the four tiles are the fronts and the wounded.
 const stills=resolve('docs/media/social');

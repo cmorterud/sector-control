@@ -1,14 +1,14 @@
-# Trench Storm brand
+# Bellum Magnum brand
 
-The game's name is **Trench Storm** (chosen 6 December 2026; formerly Sector Control). Always pair it with a plain line that says what it is, such as "WW1 trench shooter in your browser".
+The game's name is **Bellum Magnum** (chosen 6 December 2026; formerly Sector Control). Always pair it with a plain line that says what it is, such as "WW1 trench shooter in your browser".
 
 | File | Use |
 | --- | --- |
 | `wordmark-light.svg` | Bone wordmark for dark backgrounds |
 | `wordmark-dark.svg` | Mud wordmark for light backgrounds |
 | `wordmark-on-mud.svg` | Wordmark on its own mud panel, for anywhere |
-| `lockup-square.svg` | Stacked TRENCH / STORM for square portal thumbnails and avatars |
-| `../../public/favicon.svg` | Icon: TS in memorial capitals over a flare-red line; the PNG icons are rendered from it |
+| `lockup-square.svg` | Stacked BELLUM / MAGNUM for square portal thumbnails and avatars |
+| `../../public/favicon.svg` | Icon: BM in memorial capitals over a flare-red line; the PNG icons are rendered from it |
 
 ## Palette
 

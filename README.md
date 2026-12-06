@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-light.svg">
-    <img alt="Trench Storm" src="docs/brand/wordmark-dark.svg" width="560">
+    <img alt="Bellum Magnum" src="docs/brand/wordmark-dark.svg" width="560">
   </picture>
 </h1>
 
