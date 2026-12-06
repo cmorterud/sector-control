@@ -1,4 +1,4 @@
-# Contributing to Sector Control
+# Contributing to Bellum Magnum
 
 Use a feature branch and a pull request against `main`. Known collaborators can push their branches directly to this repository. Keep each PR focused on one gameplay, art or infrastructure change; describe what a player will notice and how to reproduce it.
 

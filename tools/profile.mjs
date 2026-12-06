@@ -219,7 +219,7 @@ function limiter(r){
 const fmt=v=>v==null?'–':String(v);
 const d=x=>x?`${fmt(x.p50)} / ${fmt(x.p95)} / ${fmt(x.p99)} / ${fmt(x.max)}`:'–';
 function markdown(results,before){
- const L=[`# Sector Control performance profile`,``,`${system.when.slice(0,16).replace('T',' ')} UTC · ${system.chrome} · ${system.os} · ${system.cpu} (${system.cores} cores, ${system.memoryGB} GB)`,
+ const L=[`# Bellum Magnum performance profile`,``,`${system.when.slice(0,16).replace('T',' ')} UTC · ${system.chrome} · ${system.os} · ${system.cpu} (${system.cores} cores, ${system.memoryGB} GB)`,
   `GPU: ${results[0]?.webgl.renderer??'?'} · timer queries: ${results[0]?.webgl.gpuTimerQueries?'yes':'no (GPU ms unavailable; see trace)'} · canvas ${results[0]?.webgl.canvas?.join('×')} at DPR ${results[0]?.webgl.devicePixelRatio} · quality ${quality}${uncapped?' · vsync off':''}${headless?' · HEADLESS SOFTWARE GPU: numbers are not real':''}`,``,
   `| Scenario | FPS | Frame ms p50 / p95 / p99 / max | >16.7 ms | >33 ms | GPU ms p50 / p95 | Draw calls avg (max) | Triangles avg | Load to Begin | Limiter |`,`|---|---|---|---|---|---|---|---|---|---|`];
  for(const r of results){const a=r.all??{};L.push(`| ${r.key} | ${fmt(a.fps)} | ${d(a.frameMs)} | ${fmt(a.over16_7ms)}% | ${fmt(a.over33_3ms)}% | ${a.gpuMs?`${a.gpuMs.p50} / ${a.gpuMs.p95}`:'–'} | ${fmt(a.drawCalls?.mean)} (${fmt(a.drawCalls?.max)}) | ${a.triangles?Math.round(a.triangles.mean/1000)+'k':'–'} | ${(r.load.beginReadyMs/1000).toFixed(1)} s | ${r.limiter} |`);}

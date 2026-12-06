@@ -121,7 +121,7 @@ import { tankBrief, tankChoice, tankNotice, tankPanel, tankPrompt, tankStorageKe
 const root = document.querySelector<HTMLDivElement>("#ui")!;
 // The static about article leaves the page before the HUD replaces the loading card.
 takeAboutGame();
-root.innerHTML = `<div id="hud"><header><div class="brand">SC <span>SECTOR CONTROL</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-banner" hidden></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
+root.innerHTML = `<div id="hud"><header><div class="brand">BM <span>BELLUM MAGNUM</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-banner" hidden></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
 const el = (id: string) => document.getElementById(id)!;
 const tankHits=new TankHitFeedback();let tankHit:{kind:string;text:string;until:number}|undefined;
 const combatFeedback=new CombatFeedback(),combatOverlay=document.createElement("div");
@@ -669,7 +669,7 @@ function mouseCaptureFailed() {
   pause();
   el("menu").querySelector("p")!.textContent = pointerLockSupported
     ? "Mouse capture was denied. Click Resume to retry."
-    : "This browser can't capture the mouse, so Sector Control can't be played here. Open it in a desktop browser with a keyboard and mouse.";
+    : "This browser can't capture the mouse, so Bellum Magnum can't be played here. Open it in a desktop browser with a keyboard and mouse.";
 }
 function captureMouse() {
   if (mouseCapturePending) return;
@@ -2488,7 +2488,7 @@ try {
     },
   });
   menu(
-    coopMode ? `${map.name} · co-op` : map.id !== "industrial" ? map.name : "Sector Control",
+    coopMode ? `${map.name} · co-op` : map.id !== "industrial" ? map.name : "Bellum Magnum",
     (coopMode ? `Two players fight side by side, in one room from two desktop browsers. See Controls for “Hold the line!” and “On me.” ` : "") + (training
       ? "Meet the training sergeant and follow the gold markers through ten field exercises. Walk the camp road between stations. Choose Free practice in the Training menu to explore the camp with your own kit."
       : ctfMode
@@ -2615,7 +2615,7 @@ try {
 } catch (error) {
   menu(
     "Unable to initialize",
-    "Sector Control needs a desktop browser with WebGL 2, a keyboard and a mouse. " + String(error),
+    "Bellum Magnum needs a desktop browser with WebGL 2, a keyboard and a mouse. " + String(error),
     "Reload",
     () => location.reload(),
   );

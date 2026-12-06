@@ -25,7 +25,7 @@ const sections = [
 ];
 await writeFile(join(root, 'index.html'), `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sector Control visual comparison</title>
+<title>Bellum Magnum visual comparison</title>
 <style>body{background:#181c1a;color:#edf0e7;font:16px system-ui;margin:2rem}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}figure{margin:0}figcaption{padding:.4rem 0}img{display:block;width:100%;height:auto}section{margin:2rem 0}h2{text-transform:capitalize}h2 small{font-size:.6em;font-weight:400;text-transform:none;color:#b9c0b0}</style>
-<h1>Sector Control visual comparison</h1>${sections.join('\n')}
+<h1>Bellum Magnum visual comparison</h1>${sections.join('\n')}
 </html>\n`);
