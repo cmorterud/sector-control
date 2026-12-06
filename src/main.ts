@@ -8,6 +8,8 @@ import { CoopHud } from "./coop/hud";
 import { coopSeats, roomPattern, type Pings, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { CoopVoices } from "./coop/salute";
 import { countEvent, eventName } from "./analytics";
+import { TallyClient, TallyReporter, reportingAllowed, type TallyCounts } from "./war-tally";
+import { runWarOffice, warOfficeHTML } from "./war-office-board";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
 import { heatRules, ventSeconds, type BarrelHeat } from "./weapon-heat";
@@ -293,6 +295,8 @@ const loopback = location.hostname === "localhost" || location.hostname === "127
 const coopEndpoint = import.meta.env.VITE_COOP_URL || (loopback ? `http://${location.hostname}:8787` : undefined);
 // The shared Training Grounds board lives on the co-op Worker.
 const leaderboard = new LeaderboardClient(coopEndpoint);
+// So does the War Office tally of the whole war (src/war-tally.ts).
+const warOffice = new TallyClient(coopEndpoint);
 const coopReview = coopMode && loopback && params.has("coopReview");
 const coopSmoke = coopReview && params.get("coopReview") === "smoke";
 const bots = coopMode || params.get("bots") !== "0";
@@ -348,6 +352,13 @@ const training=map.id==="training"?new TrainingSession():undefined;
 // Battles that go on the record: single-player battles a person fights, not
 // training, co-op, demos or captures.
 const careerCounts = !training && !coopMode && !demo && !params.has("playtest");
+// Battles that add to the War Office tally; co-op rooms report from the Worker.
+const tallyReports = !training && !coopMode && reportingAllowed({
+  endpoint: coopEndpoint, hostname: location.hostname, pathname: location.pathname, search: location.search, webdriver: navigator.webdriver === true,
+});
+let tallyReporter: TallyReporter | undefined;
+let tallyAdded: TallyCounts | undefined;
+if (tallyReports) addEventListener("pagehide", () => tallyReporter?.flush(performance.now()));
 // A ?campaign link to the next chapter of The War plays that chapter.
 let campaignChapter = careerCounts ? campaignChapterFor(params, map.id, career.campaign.chapter) : undefined;
 const careerRank = () => careerCounts ? rankFor(career.merit) : undefined;
@@ -453,8 +464,9 @@ function menu(
   const landing = !started && action === start && !coopMode;
   const beginButton = renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`;
   el("menu").innerHTML =
-    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links"><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${extra}${training?trainingMenu(training,started):""}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div><div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
+    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links"><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${extra}${training?trainingMenu(training,started):""}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div><div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
   if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
+  if (!training) runWarOffice(document, warOffice);
   // The orders follow the choices.
   const orders = el("menu").querySelector(".panel > .brief");
   if (orders) el("menu").querySelector(".match-setup")!.after(orders);
@@ -604,6 +616,9 @@ function start(arrival?: TrainingArrival) {
   game.selectLoadout(game.localPlayer, chosenLoadout);
   if (training) training.bestSplits = bestSplits(browserStorage);
   training?.begin(game,arrival);
+  tallyReporter?.flush(performance.now());
+  tallyReporter = tallyReports ? new TallyReporter(batch => warOffice.send(batch), performance.now()) : undefined;
+  tallyAdded = undefined;
   countStart();
   presentMatch(operationStart, walkingKeys);
 }
@@ -1134,6 +1149,7 @@ function handle(e: Event) {
     const result =
       e.winner === "draw" ? "Draw" : e.winner === "blue" ? "Victory" : "Defeat";
     if (!training) countEvent(eventName("finish", map.id, gameMode, result));
+    if (tallyReporter) { tallyReporter.flush(performance.now()); tallyAdded = { ...tallyReporter.battle }; }
     const reason = offensiveEndReason(game) || reinforcementEndReason(game, teamName);
     menu(
       result,
@@ -1656,6 +1672,7 @@ function stepSimulation() {
   if (player.mountedGun !== undefined) pitch = player.pitch;
   if (player.hp <= 0) placingGun = false;
   const eventStart = battlePerformance.begin();
+  if (tallyReporter) { tallyReporter.observe(game.events); tallyReporter.tick(performance.now()); }
   for (const e of game.events) handle(e);
   battlePerformance.end("events",eventStart);
   const feedbackStart = battlePerformance.begin();

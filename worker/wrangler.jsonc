@@ -6,11 +6,13 @@
   "durable_objects": {
     "bindings": [
       { "name": "COOP_ROOMS", "class_name": "FortVauxRoom" },
-      { "name": "TRAINING_BOARD", "class_name": "TrainingBoard" }
+      { "name": "TRAINING_BOARD", "class_name": "TrainingBoard" },
+      { "name": "WAR_OFFICE", "class_name": "WarOffice" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["FortVauxRoom"] },
-    { "tag": "v2", "new_sqlite_classes": ["TrainingBoard"] }
+    { "tag": "v2", "new_sqlite_classes": ["TrainingBoard"] },
+    { "tag": "v3", "new_sqlite_classes": ["WarOffice"] }
   ]
 }
