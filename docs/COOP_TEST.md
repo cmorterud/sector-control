@@ -48,6 +48,14 @@ One-time setup:
 5. Merge to main, or use **Run workflow** (optionally with Deploy now) on main. The `publish` job's log prints the Worker's addresses: `https://bellummagnum.com` and `https://sector-control-coop.<subdomain>.workers.dev`.
 6. The production build in `ci.yml` opens co-op rooms on its own origin, `https://bellummagnum.com`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Production deploy** on main. PR builds never connect.
 
+### Open squads
+
+Anyone on the live site can play co-op. **Raise a co-op squad** on the landing briefing opens a new room on the battlefield and side picked there, named `sq-` plus 12 random letters and digits (about 60 bits, so nobody stumbles into someone else's squad). Its briefing has **Copy invite link**; up to three friends join with it, and the battle starts when the second player joins. The Worker accepts any room of that shape from the site's origins, and allows one address 60 squad connections (joins, automatic rejoins and setup lookups) per ten minutes, counted in each Worker instance.
+
+On the free Workers plan a busy day can use up the Durable Object allowance (100,000 requests and 13,000 GB-s a day; each player's 30 inputs a second count as one request per 20 messages, so an eight-minute four-player round uses roughly 2,900 requests and 60 GB-s, and the plan holds about 30 such rounds a day; the $5 Workers Paid plan raises that to millions). Cloudflare then refuses co-op connections until the daily reset, without charging. To close open squads for a while, set the Actions variable `COOP_SQUADS` to `off` and run **Production deploy** with Deploy now; the private test rooms keep working. Delete the variable (or set `on`) to reopen.
+
+### Private test room
+
 Invite a tester with `https://bellummagnum.com/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that room (plus `<room>-ci`, where the pipeline's live co-op test plays), and only from the site's origins: `https://bellummagnum.com` and, while the old address redirects, `https://codymorterud.com`. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origins (comma-separated, scheme and host, no path) and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
 
 

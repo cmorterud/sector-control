@@ -133,7 +133,7 @@ export class CoopClient {
       let packet: RoomMessage;
       const parseStart = this.probe ? performance.now() : 0;
       try { packet = JSON.parse(data); }
-      catch { this.fail("The test server sent an unreadable message."); return; }
+      catch { this.fail("The co-op server sent an unreadable message."); return; }
       const parseMs = this.probe ? performance.now() - parseStart : 0;
       if (!packet || typeof packet !== "object") return;
       if (packet.type === "error") {
@@ -269,7 +269,7 @@ export class CoopClient {
     socket.close();
     this.probe?.mark("connection lost");
     if (!this.token) {
-      this.fail("The connection to the test room closed.");
+      this.fail("The connection to the squad closed.");
       return;
     }
     if (this.retryUntil === undefined) {

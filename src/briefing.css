@@ -13,9 +13,9 @@
 .hero-links a.armory-link { margin: 0; padding: 10px 16px; font-size: 11px; background: #0d1919b3; border: 1px solid #c8ba8a77; color: #eadcae; backdrop-filter: blur(4px); }
 .hero-links a.armory-link:hover { background: #c8ba8a; color: #142323; }
 .hero-links a.armory-link::after { content: " ↗"; }
-.hero-links a.training-link { text-decoration: none; text-transform: uppercase; letter-spacing: .12em; margin: 0; padding: 10px 16px; font-size: 11px; background: #0d1919b3; border: 1px solid #c8ba8a77; color: #eadcae; backdrop-filter: blur(4px); }
+.hero-links a.training-link, .hero-links a.squad-link { text-decoration: none; text-transform: uppercase; letter-spacing: .12em; margin: 0; padding: 10px 16px; font-size: 11px; background: #0d1919b3; border: 1px solid #c8ba8a77; color: #eadcae; backdrop-filter: blur(4px); }
 .hero-links a.training-link.recommended { background: #c8ba8a; color: #142323; border-color: #c8ba8a; font-weight: 700; }
-.hero-links a.training-link:hover { background: #eadcae; color: #142323; }
+.hero-links a.training-link:hover, .hero-links a.squad-link:hover { background: #eadcae; color: #142323; }
 
 .step-head { display: flex; align-items: center; gap: 12px; margin: 30px 0 12px; font-size: 20px; font-weight: 700; letter-spacing: -.2px; color: #edf0e7; }
 .step-head .step::before { counter-increment: step; content: counter(step); }
