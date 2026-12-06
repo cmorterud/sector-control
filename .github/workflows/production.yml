@@ -1,0 +1,50 @@
+name: Production deploy
+
+# Every run of this workflow is a production deployment of main: the same
+# pipeline as PR checks (ci.yml, called below), then publish to GitHub Pages,
+# the live solo test, the co-op Worker deploy, the live co-op test and a
+# vYYYY.MM.DD.N release. A main run that a newer push supersedes skips itself.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_now && format('🚀 Deploy now · {0}', github.sha) ||
+      format('🚀 Production · {0}', github.sha) }}
+
+on:
+  push:
+    branches: [main]
+  # "Run workflow" on main runs every check and publishes as a push would.
+  # Tick both boxes to deploy right away: build and tests still run, but the
+  # map renders (most of the wait) are skipped.
+  workflow_dispatch:
+    inputs:
+      deploy_now:
+        description: Deploy now (skip the map render checks)
+        type: boolean
+        default: false
+      skip_tests:
+        description: With Deploy now, also skip the game tests (build only)
+        type: boolean
+        default: false
+      confirm:
+        description: I understand this deploys straight to production without the map render checks
+        type: boolean
+        default: false
+
+# The most any job in the pipeline needs; each job in ci.yml narrows it.
+permissions:
+  contents: write
+  actions: read
+  pages: write
+  id-token: write
+
+jobs:
+  pipeline:
+    name: Pipeline
+    # Production deploys only main (publish checks the ref too).
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+    with:
+      production: true
+      deploy_now: ${{ inputs.deploy_now == true }}
+      skip_tests: ${{ inputs.skip_tests == true }}
+      confirm: ${{ inputs.confirm == true }}
+    secrets: inherit

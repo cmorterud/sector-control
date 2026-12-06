@@ -8,8 +8,8 @@ Free, no install, no sign-in.</p>
   <a href="https://codymorterud.com/sector-control/"><img alt="Play in your browser" src="https://img.shields.io/badge/%E2%96%B6%20Play%20now-in%20your%20browser-c8a24a?style=for-the-badge"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/cmorterud/sector-control/actions/workflows/ci.yml"><img alt="Build, test, render and publish" src="https://github.com/cmorterud/sector-control/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/cmorterud/sector-control/actions/workflows/ci.yml?query=branch%3Amain"><img alt="Test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fcodymorterud.com%2Fsector-control%2Fbadges%2Fcoverage.json"></a>
+  <a href="https://github.com/cmorterud/sector-control/actions/workflows/production.yml"><img alt="Production deploy" src="https://github.com/cmorterud/sector-control/actions/workflows/production.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/cmorterud/sector-control/actions/workflows/coverage.yml"><img alt="Test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fcodymorterud.com%2Fsector-control%2Fbadges%2Fcoverage.json"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
   <img alt="Built with TypeScript and PlayCanvas" src="https://img.shields.io/badge/built%20with-TypeScript%20%C2%B7%20PlayCanvas-3178c6">
 </p>
@@ -159,7 +159,7 @@ The private Fort Vaux co-op prototype has a separate local test setup. See [COOP
 
 ## Continuous integration and publishing
 
-[GitHub Actions](https://github.com/cmorterud/sector-control/actions/workflows/ci.yml) runs on pushes to `main`, pull requests, and manual dispatches. The type-checked build runs in parallel with three game-test shards. On main, headless Chrome jobs start as soon as that build is ready, one or two maps per job, balanced by measured time. PRs skip them to save runner time unless labelled `render-maps`. Each saves an intact overview, a battle overview, first-person and third-person screenshots, plus browser errors and gameplay diagnostics. Find the `render-<group>` artifacts on each run, with a `render-<map>` folder per map; screenshots are retained for 14 days. Software rendering provides visual evidence, not a hardware FPS benchmark.
+GitHub Actions runs one pipeline as two workflows: [PR checks](https://github.com/cmorterud/sector-control/actions/workflows/ci.yml) on pull requests and [Production deploy](https://github.com/cmorterud/sector-control/actions/workflows/production.yml) on pushes to `main` (see [CI_PIPELINE.md](docs/CI_PIPELINE.md)). The type-checked build runs in parallel with three game-test shards. On main, headless Chrome jobs start as soon as that build is ready, one or two maps per job, balanced by measured time. PRs skip them to save runner time unless labelled `render-maps`. Each saves an intact overview, a battle overview, first-person and third-person screenshots, plus browser errors and gameplay diagnostics. Find the `render-<group>` artifacts on each run, with a `render-<map>` folder per map; screenshots are retained for 14 days. Software rendering provides visual evidence, not a hardware FPS benchmark.
 
 The render jobs verify the loadouts offered by each briefing. Industrial, no longer offered in the briefing but still built as a test arena at `?map=industrial`, also opens the built Armory and checks its displayed weapon stats against the gameplay profiles. Training exercises the emplacement controls through deployment and packing. Map and model PRs labelled `visual-comparison` get downloadable side-by-side images from the target branch and proposed merge. The separate **Battlefield audits** workflow runs nightly or on demand and saves seeded AI, map and CPU performance reports. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md) for artifacts and local commands.
 

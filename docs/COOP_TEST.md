@@ -37,7 +37,7 @@ A socket has five seconds to send a valid join before it is closed. Connected pl
 
 ## Live playtest on the production site
 
-The `coop-worker` job of **Build, test, render and publish** (`ci.yml`) publishes `worker/coop.ts` to Cloudflare on main, from the same commit and only after that commit's site is live and has passed its live check. The Worker and the game bundle share a protocol version, so they always ship together, site first. The job does nothing until the Cloudflare secrets below exist. The free Workers plan is enough, because Durable Objects with SQLite storage are included in it.
+The `coop-worker` job of **Production deploy** (`production.yml`, running the pipeline in `ci.yml`) publishes `worker/coop.ts` to Cloudflare on main, from the same commit and only after that commit's site is live and has passed its live check. The Worker and the game bundle share a protocol version, so they always ship together, site first. The job does nothing until the Cloudflare secrets below exist. The free Workers plan is enough, because Durable Objects with SQLite storage are included in it.
 
 One-time setup:
 
