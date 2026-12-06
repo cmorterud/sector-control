@@ -85,3 +85,27 @@ it("poses a reused warm-up soldier exactly like a freshly built one", () => {
   }
   expect(pose(root)).toEqual(pose(fresh.people[0]));
 });
+
+// A weapon change swaps only the carried weapon (Renderer.swapWeapon): the
+// soldier then poses exactly like one built with that weapon from the start.
+it("poses a soldier whose weapon was swapped exactly like one built with it", () => {
+  const g = new Game(new TestCollision(trenchMap), false), p = g.players[0];
+  const stub = (r: Harness) => Object.assign(r, { app: Object.assign(r.app, { batcher: { generate: () => {} } }), weaponBatches: [7], actorBatches: [3] });
+  const swapped = stub(harness()) as Harness & { swapWeapon(p: Soldier): void };
+  swapped.createSoldier(p);
+  for (let tick = 1; tick < 20; tick++) swapped.animateSoldier(p, p.x, p.z, 1 / 30, tick);
+  const pistol = { ...p, weapon: "pistol" as const, weaponId: undefined };
+  swapped.swapWeapon(pistol);
+  const fresh = stub(harness());
+  fresh.createSoldier(pistol);
+  for (let tick = 20; tick < 30; tick++) {
+    swapped.animateSoldier(pistol, p.x, p.z, 1 / 30, tick);
+    fresh.animateSoldier(pistol, p.x, p.z, 1 / 30, tick);
+  }
+  const named = (root: Entity) => root.find(() => true).map((e) => `${e.name} ${pose(e)[0]}`).sort();
+  expect(named(swapped.people[0])).toEqual(named(fresh.people[0]));
+  const rig = swapped.soldiers[0] as Record<string, unknown>;
+  expect(swapped.people[0].findByName("pistol grip")).toBeTruthy();
+  expect(swapped.people[0].findByName("rifle")).toBeFalsy();
+  expect((rig.rifle as Entity).parent).toBeTruthy();
+});

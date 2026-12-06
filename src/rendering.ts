@@ -235,7 +235,7 @@ const woundPress = new pc.Vec3();
 const supportForearmLength = armLengths.forearm;
 // What a soldier's built model depends on, to match warm-up soldiers to a match's.
 // ANZAC soldiers differ by hat and by shorts, which follow their face.
-const actorBatchGroups = 4;
+const actorBatchGroups = 1, weaponBatchGroups = 4;
 const actorKit = (p: Soldier) => `${p.faction}-${p.weapon}-${p.weaponId}${p.unarmed ? "-unarmed" : ""}`;
 export const standInKit = (p: Soldier) => `${p.team}|${p.faction}|${p.weapon}|${p.weaponId}${p.faction === "anzac" ? `|${soldierLookFor(p.id)}` : ""}${p.unarmed ? "|unarmed" : ""}`;
 type SoldierRig = {
@@ -511,12 +511,15 @@ export class Renderer implements CollisionWorld {
     settled: 0,
   };
   private mapBatch = -1;
-  // Soldiers are split over a few batch groups by id, so a soldier rebuilt
-  // mid-battle (a weapon change gives him a new kit) regenerates only his
-  // group's batch. One group for all 128 cost a 100-200 ms frame each time.
+  // Soldiers' bodies share one dynamic batch; their carried weapons go in a
+  // few small groups of their own, by soldier id. A weapon change swaps only
+  // the weapon (swapWeapon) and regenerates only its weapon group: rebuilding
+  // the whole 128-soldier batch cost a 100-200 ms frame each time.
   private actorBatches: number[] = [];
+  private weaponBatches: number[] = [];
   private actorBatchFor(id: number) { return this.actorBatches?.length ? this.actorBatches[id % this.actorBatches.length] : -1; }
-  private isActorBatch(group: number) { return this.actorBatches?.length ? this.actorBatches.includes(group) : group === -1; }
+  private weaponBatchFor(id: number) { return this.weaponBatches?.length ? this.weaponBatches[id % this.weaponBatches.length] : -1; }
+  private isActorBatch(group: number) { return this.actorBatches?.length ? this.actorBatches.includes(group) || !!this.weaponBatches?.includes(group) : group === -1; }
   private drawCount = 0;
   // Set when the simulation changed the world since the last frame was drawn,
   // and whether the last frame rebuilt terrain (so this one owes visual work).
@@ -613,6 +616,8 @@ export class Renderer implements CollisionWorld {
     ).id;
     this.actorBatches = Array.from({ length: actorBatchGroups }, (_, i) =>
       this.app.batcher!.addGroup(i ? `articulated soldiers ${i + 1}` : "articulated soldiers", true, 200).id);
+    this.weaponBatches = Array.from({ length: weaponBatchGroups }, (_, i) =>
+      this.app.batcher!.addGroup(`soldier weapons ${i + 1}`, true, 200).id);
     if (map.terrain) this.sceneryBatches = new SceneryBatches(this.app.batcher!);
     this.batchGroup = this.mapBatch;
     // Until a match is deployed, a draw whose shader is still compiling is
@@ -4154,6 +4159,116 @@ export class Renderer implements CollisionWorld {
     const heldGrenade = this.joint("held grenade", arms[1].elbow, 0, -armLengths.forearm - .055, -.025);
     part("held grenade body", 0, 0, 0, .07, .11, .07, "#3e4236", heldGrenade, "limb");
     heldGrenade.setLocalScale(0, 0, 0);
+    // The weapon is its own piece (buildWeapon) in the soldier-weapons batch:
+    // a weapon change swaps only it (swapWeapon), not the whole soldier.
+    const previousGroup = this.batchGroup;
+    if (this.weaponBatches?.length && previousGroup !== -1) this.batchGroup = this.weaponBatchFor(p.id);
+    const { rifle, design, supportHand, bolt, magazine, reloadMagazine } = this.buildWeapon(p, upper, arms, part, refined, skin);
+    this.batchGroup = previousGroup;
+    if (p.unarmed)
+      for (const component of heldGrenade.findComponents("render")) component.entity.removeComponent("render");
+    if (this.app.graphicsDevice) this.mergeSoldierKit(upper, p, refined ? look : undefined);
+    // The gas mask: rubberised facepiece, two eyepieces and a filter tin under
+    // the chin. A joint of its own, scaled away while it is not worn, so
+    // masking never rebuilds the soldier's batched kit.
+    const gasMask = this.joint("gas mask", upper);
+    part("mask facepiece", 0, .635, -.07, .25, .275, .2, "#5c624b", gasMask, "head");
+    for (const side of [-1, 1])
+      part("mask eyepiece", side * .056, .69, -.168, .072, .026, .072, "#aab6ae", gasMask, "disc").setLocalEulerAngles(90, 0, 0);
+    part("mask filter tin", 0, .535, -.2, .088, .12, .088, "#474c3c", gasMask, "limb").setLocalEulerAngles(32, 0, 0);
+    gasMask.setLocalScale(0, 0, 0);
+    // Wounds darken the cloth: a patch per mark, moved onto the wound and shown
+    // only once there is one. Each stays its own bone in the actor batch.
+    // The tunic's own colour, soaked dark: no red.
+    const darkCloth = "#" + [1, 3, 5].map(i => Math.round(parseInt(shirt.slice(i, i + 2), 16) * .5).toString(16).padStart(2, "0")).join("");
+    const woundPatches = Array.from({ length: 3 }, () => {
+      const part = this.organic("wound patch", 0, .3, -.2, .13, .14, .035, darkCloth, upper, "soft");
+      part.tags.add("far-omit", "wound-patch");
+      const scale = part.getLocalScale().clone();
+      part.setLocalScale(0, 0, 0);
+      return { part, scale };
+    });
+    this.people.push(root);
+    this.soldiers.push({
+      woundPatches,
+      mudPatches,
+      gasMask,
+      maskShown: 0,
+      body,
+      design,
+      hips,
+      upper,
+      legs,
+      arms,
+      rifle,
+      supportHand,
+      bolt,
+      magazine,
+      reloadMagazine,
+      magazineScale: magazine.getLocalScale().clone(),
+      reloadMagazineScale: reloadMagazine.getLocalScale().clone(),
+      style: soldierStyle(p.id),
+      look: refined ? look : undefined,
+      heldGrenade,
+      forward: 0,
+      sideways: 0,
+      deathAt: null,
+      remnantCreated: false,
+      x: p.x,
+      z: p.z,
+      phase: p.id * 1.7,
+      motion: 0,
+      sprint: 0,
+      crouch: 0,
+      alive: p.hp > 0,
+    });
+    // The human's own soldier keeps its separate parts: they are the pattern
+    // the first-person rifle is cloned from.
+    if (p.id !== this.localPlayerId) {
+      const legJoints = legs.flatMap((leg) => [leg.hip, leg.knee, leg.ankle]), armJoints = arms.flatMap((arm) => [arm.shoulder, arm.elbow]);
+      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints, ...woundPatches.map(w => w.part), ...mudPatches.map(m => m.part)]));
+    }
+  }
+  // A new weapon in the same soldier's hands: the old weapon's parts go, the
+  // new ones are built in place, and only that weapon group is regenerated.
+  private swapWeapon(p: Soldier) {
+    const rig = this.soldiers[p.id];
+    if (!rig) return;
+    const refined = isKitFaction(p.faction), look = soldierLookFor(p.id);
+    const skin = refined ? looksFor(p.faction as KitFaction)[look].skin : "#bba185";
+    const part = (name: string, x: number, y: number, z: number, w: number, h: number, d: number, c: string, parent: pc.Entity, shape: CharacterShape = "soft", coarse = false) =>
+      this.organic(name, x, y, z, w, h, d, c, parent, shape, refined ? modelSurfaceFor(name) : undefined, coarse);
+    const shown = rifleShown(rig), rifleScale = rig.rifle.getLocalScale().clone();
+    const position = rig.rifle.getLocalPosition().clone(), rotation = rig.rifle.getLocalRotation().clone();
+    const reloadScale = rig.reloadMagazine.getLocalScale().clone(), magazineScale = rig.magazine.getLocalScale().clone();
+    const magazineHidden = magazineScale.x === 0;
+    rig.rifle.destroy();
+    rig.reloadMagazine.destroy();
+    const previousGroup = this.batchGroup;
+    this.batchGroup = this.weaponBatchFor(p.id);
+    let built: ReturnType<Renderer["buildWeapon"]>;
+    try { built = this.buildWeapon(p, rig.upper, rig.arms, part, refined, skin); }
+    finally { this.batchGroup = previousGroup; }
+    Object.assign(rig, {
+      rifle: built.rifle, design: built.design, supportHand: built.supportHand, bolt: built.bolt, magazine: built.magazine, reloadMagazine: built.reloadMagazine,
+      magazineScale: built.magazine.getLocalScale().clone(), reloadMagazineScale: built.reloadMagazine.getLocalScale().clone(),
+    });
+    // Carry over the pose the animation last gave the old weapon.
+    built.rifle.setLocalPosition(position);
+    built.rifle.setLocalRotation(rotation);
+    if (!shown) built.rifle.setLocalScale(rifleScale);
+    if (magazineHidden) built.magazine.setLocalScale(0, 0, 0);
+    if (reloadScale.x === 0) built.reloadMagazine.setLocalScale(0, 0, 0);
+    if (this.app.graphicsDevice)
+      this.mergeRigidParts(built.rifle, new Set<pc.GraphNode>([built.rifle, built.supportHand, built.bolt, built.magazine, built.reloadMagazine]));
+    this.app.batcher!.generate([this.weaponBatchFor(p.id)]);
+    this.boundSoldiers();
+  }
+  // The carried weapon: its parts, bolt, magazines and the support hand that
+  // grips it. Nothing else of the soldier depends on which weapon he holds.
+  private buildWeapon(p: Soldier, upper: pc.Entity, arms: { shoulder: pc.Entity; elbow: pc.Entity }[],
+    part: (name: string, x: number, y: number, z: number, w: number, h: number, d: number, c: string, parent: pc.Entity, shape?: CharacterShape, coarse?: boolean) => pc.Entity,
+    refined: boolean, skin: string) {
     const rifle = this.joint(
       "weapon",
       upper,
@@ -4445,73 +4560,12 @@ export class Renderer implements CollisionWorld {
     );
     if(refined)this.gripHand("left hand",supportHand,"left");
     else part("left hand", 0, 0, 0, 0.115, 0.15, 0.15, skin, supportHand);
-    if (p.unarmed) {
+    if (p.unarmed)
       // Keep the shared rig joints, but remove equipment meshes before batching.
-      for (const equipment of [rifle, reloadMagazine, heldGrenade])
+      for (const equipment of [rifle, reloadMagazine])
         for (const component of equipment.findComponents("render"))
           component.entity.removeComponent("render");
-    }
-    if (this.app.graphicsDevice) this.mergeSoldierKit(upper, p, refined ? look : undefined);
-    // The gas mask: rubberised facepiece, two eyepieces and a filter tin under
-    // the chin. A joint of its own, scaled away while it is not worn, so
-    // masking never rebuilds the soldier's batched kit.
-    const gasMask = this.joint("gas mask", upper);
-    part("mask facepiece", 0, .635, -.07, .25, .275, .2, "#5c624b", gasMask, "head");
-    for (const side of [-1, 1])
-      part("mask eyepiece", side * .056, .69, -.168, .072, .026, .072, "#aab6ae", gasMask, "disc").setLocalEulerAngles(90, 0, 0);
-    part("mask filter tin", 0, .535, -.2, .088, .12, .088, "#474c3c", gasMask, "limb").setLocalEulerAngles(32, 0, 0);
-    gasMask.setLocalScale(0, 0, 0);
-    // Wounds darken the cloth: a patch per mark, moved onto the wound and shown
-    // only once there is one. Each stays its own bone in the actor batch.
-    // The tunic's own colour, soaked dark: no red.
-    const darkCloth = "#" + [1, 3, 5].map(i => Math.round(parseInt(shirt.slice(i, i + 2), 16) * .5).toString(16).padStart(2, "0")).join("");
-    const woundPatches = Array.from({ length: 3 }, () => {
-      const part = this.organic("wound patch", 0, .3, -.2, .13, .14, .035, darkCloth, upper, "soft");
-      part.tags.add("far-omit", "wound-patch");
-      const scale = part.getLocalScale().clone();
-      part.setLocalScale(0, 0, 0);
-      return { part, scale };
-    });
-    this.people.push(root);
-    this.soldiers.push({
-      woundPatches,
-      mudPatches,
-      gasMask,
-      maskShown: 0,
-      body,
-      design,
-      hips,
-      upper,
-      legs,
-      arms,
-      rifle,
-      supportHand,
-      bolt,
-      magazine,
-      reloadMagazine,
-      magazineScale: magazine.getLocalScale().clone(),
-      reloadMagazineScale: reloadMagazine.getLocalScale().clone(),
-      style: soldierStyle(p.id),
-      look: refined ? look : undefined,
-      heldGrenade,
-      forward: 0,
-      sideways: 0,
-      deathAt: null,
-      remnantCreated: false,
-      x: p.x,
-      z: p.z,
-      phase: p.id * 1.7,
-      motion: 0,
-      sprint: 0,
-      crouch: 0,
-      alive: p.hp > 0,
-    });
-    // The human's own soldier keeps its separate parts: they are the pattern
-    // the first-person rifle is cloned from.
-    if (p.id !== this.localPlayerId) {
-      const legJoints = legs.flatMap((leg) => [leg.hip, leg.knee, leg.ankle]), armJoints = arms.flatMap((arm) => [arm.shoulder, arm.elbow]);
-      this.mergeRigidParts(root, new Set<pc.GraphNode>([body, hips, upper, rifle, supportHand, bolt, magazine, reloadMagazine, heldGrenade, ...legJoints, ...armJoints, ...woundPatches.map(w => w.part), ...mudPatches.map(m => m.part)]));
-    }
+    return { rifle, design, supportHand, bolt, magazine, reloadMagazine };
   }
   // A warm-up soldier put back as it would be built: at the player's spawn,
   // unmasked, with none of the warm-up's animation state.
@@ -6331,7 +6385,7 @@ export class Renderer implements CollisionWorld {
     for (const p of g.players) { this.casualtyMesh(p); yield "soldiers"; }
     this.batchGroup = -1;
     // Stand-ins left over or rebuilt change the batch; otherwise it is current.
-    if (built || kept.size < standInCount || !standIns) this.app.batcher!.generate(this.actorBatches);
+    if (built || kept.size < standInCount || !standIns) this.app.batcher!.generate([...this.actorBatches, ...this.weaponBatches]);
     this.boundSoldiers();
     this.createFirstPersonRig(g.localPlayer?.faction);
     for (const rig of this.soldiers) rig.reloadMagazine.setLocalScale(0, 0, 0);
@@ -7057,14 +7111,17 @@ export class Renderer implements CollisionWorld {
       const visible=visualWeapon(p,g.tick-1+alpha);
       const kit = actorKit(visible);
       const previousKit = this.actorKits.get(p.id);
-      if (previousKit !== undefined && previousKit !== kit && p.hp > 0) {
+      if (previousKit !== undefined && previousKit !== kit && p.hp > 0 && p.id !== this.localPlayerId
+        && previousKit.endsWith("-unarmed") === !!visible.unarmed && this.weaponBatches?.length) {
+        this.swapWeapon(visible);
+      } else if (previousKit !== undefined && previousKit !== kit && p.hp > 0) {
         const old = this.people[p.id];
         this.batchGroup = this.actorBatchFor(p.id);
         this.createSoldier(visible);
         this.people[p.id] = this.people.pop()!;
         this.soldiers[p.id] = this.soldiers.pop()!;
         old.destroy(); this.batchGroup = -1;
-        this.app.batcher!.generate([this.actorBatchFor(p.id)]);
+        this.app.batcher!.generate([this.actorBatchFor(p.id), this.weaponBatchFor(p.id)]);
         this.boundSoldiers();
         if (p.id === this.localPlayerId) this.createFirstPersonRig(p.faction);
       }
