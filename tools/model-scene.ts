@@ -12,7 +12,7 @@ export function modelScene(faction:keyof typeof serviceRifles='french',id=0) {
   app.init(options);
   const g=new Game(new TestCollision(verdunMap),false,1000,42,undefined,{map:verdunMap,ambientArtillery:false});
   const p=g.players[0];Object.assign(p,{id,faction,team:faction==='german'||faction==='ottoman'?'red':'blue',weapon:'serviceRifle',weaponId:serviceRifles[faction],x:0,y:0,z:0,yaw:0,landedAt:-1000});
-  const r:any=Object.assign(Object.create(Renderer.prototype),{app,map:g.map,people:[],soldiers:[],materials:new Map(),textures:new Map(),kitMeshes:new Map(),casualtyTemplates:new Map(),actorKits:new Map(),actorBatch:-1,batchGroup:-1,activeGame:g});
+  const r:any=Object.assign(Object.create(Renderer.prototype),{app,map:g.map,people:[],soldiers:[],materials:new Map(),textures:new Map(),kitMeshes:new Map(),casualtyTemplates:new Map(),actorKits:new Map(),actorBatches:[],batchGroup:-1,activeGame:g});
   r.camera=new pc.Entity('review camera',app);app.root.addChild(r.camera);r.camera.setPosition(0,1.6,0);r.ray=()=>1;
   r.createSoldier(p);
   const destroy=()=>{
