@@ -451,8 +451,11 @@ jobs:
         env:
           COOP_URL: ${{ vars.VITE_COOP_URL || 'https://bellummagnum.com' }}
         run: |
+          # The room's setup lookup checks the origin like a join does, without
+          # needing a WebSocket handshake (Cloudflare's edge drops a bare
+          # Upgrade header, which made the old probe answer 426).
           for attempt in $(seq 1 12); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Upgrade: websocket' -H 'Origin: https://example.com' "${COOP_URL%/}/coop/not-the-room-not-the-room-x")
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Origin: https://example.com' "${COOP_URL%/}/coop/not-the-room-not-the-room-x/setup")
             echo "A stranger's request to $COOP_URL answered $code (403 expected)"
             [ "$code" = 403 ] && exit 0
             sleep 5
