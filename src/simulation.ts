@@ -625,6 +625,8 @@ export interface Sector extends Vec {
   control: number;
   owner: Team | null;
   contested: boolean;
+  /** Soldiers of the one side moving the flag this tick (0 when contested or empty). */
+  capturers?: number;
 }
 export interface BotSettings {
   awareness: boolean;
@@ -1082,17 +1084,24 @@ export function raySphere(a: V3, b: V3, c: V3, r: number): number {
   const t = (-B - Math.sqrt(D)) / A;
   return t >= 0 && t <= 1 ? t : 1;
 }
+// More soldiers on an uncontested flag move it faster: each one after the
+// first adds a quarter of the base rate, up to twice as fast with five.
+export const captureCrowd = { perExtra: 0.25, max: 2 };
+export const captureSpeed = (soldiers: number) =>
+  soldiers <= 0 ? 0 : Math.min(captureCrowd.max, 1 + captureCrowd.perExtra * (soldiers - 1));
 export function capture(
   s: Sector,
-  blue: boolean,
-  red: boolean,
+  blue: boolean | number,
+  red: boolean | number,
   ticks = 300,
 ): Team | null {
-  s.contested = blue && red;
-  if (blue === red) return null;
+  const blues = Number(blue), reds = Number(red);
+  s.contested = blues > 0 && reds > 0;
+  s.capturers = s.contested ? 0 : blues + reds;
+  if (!blues === !reds) return null;
   const previous = s.control,
-    sign = blue ? 1 : -1;
-  s.control = clamp(s.control + sign / ticks, -1, 1);
+    sign = blues ? 1 : -1;
+  s.control = clamp(s.control + (sign * captureSpeed(blues || reds)) / ticks, -1, 1);
   if (
     (s.owner === "blue" && s.control <= 1e-8) ||
     (s.owner === "red" && s.control >= -1e-8)
@@ -1923,6 +1932,11 @@ export class Game {
         s.contested = false;
         continue;
       }
+      // Attack and defend keeps its tuned, headcount-blind capture timing.
+      const crowd = (on: Soldier[], team: Team) => {
+        const n = on.filter((p) => p.team === team).length;
+        return this.offensive ? Math.min(1, n) : n;
+      };
       const occupants = this.players.filter((p) =>
           this.scoring === "domination"
             ? flagOccupant(this, p, s)
@@ -1932,8 +1946,8 @@ export class Game {
         owner = s.owner;
       const team = capture(
         s,
-        occupants.some((p) => p.team === "blue"),
-        occupants.some((p) => p.team === "red"),
+        crowd(occupants, "blue"),
+        crowd(occupants, "red"),
         this.scoring === "domination" ? dominationRules.captureTicks : 300,
       );
       if (this.scoring === "domination" && owner && !s.owner)
