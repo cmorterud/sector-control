@@ -33,3 +33,22 @@ test('the page forwards in the browser and carries the marker the pipeline looks
   await writeOldAddress(dir);
   for (const file of ['index.html', 'armory/index.html', '404.html']) assert.match(await readFile(join(dir, file), 'utf8'), /bellum-magnum-forward/);
 });
+
+test('the page hands the game storage over in the hash, unless the link has its own hash', () => {
+  const page = forwardPage(site, 'Bellum Magnum');
+  assert.match(page, /bellum-magnum-carry/);
+  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const data = new Map([['sector-control-career', '{"battles":3}'], ['elsewhere', 'x']]);
+  const localStorage = {get length() { return data.size; }, key: i => [...data.keys()][i] ?? null, getItem: k => data.get(k) ?? null};
+  const run = href => {
+    let target;
+    const location = Object.assign(at(href), {replace: url => { target = url; }});
+    vm.runInNewContext(script, {location, URL, localStorage, TextEncoder, btoa});
+    return target;
+  };
+  const carried = run('https://codymorterud.com/sector-control/?map=verdun');
+  assert.match(carried, /^https:\/\/bellummagnum\.com\/\?map=verdun#carry=[A-Za-z0-9_-]+$/);
+  const json = Buffer.from(carried.split('#carry=')[1], 'base64url').toString();
+  assert.deepEqual(JSON.parse(json), {'sector-control-career': '{"battles":3}'});
+  assert.equal(run('https://codymorterud.com/sector-control/armory/#rifles'), 'https://bellummagnum.com/armory/#rifles');
+});

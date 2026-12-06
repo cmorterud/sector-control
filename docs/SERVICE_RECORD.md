@@ -4,7 +4,9 @@ One career per browser, kept in `localStorage` (`sector-control-career`). Nothin
 
 ## What counts
 
-A battle goes on the record when it ends (victory, defeat or draw) in single player. Training, co-op, `?demo`, `?autoplay` and `?playtest` runs are left out. Leaving a battle early records nothing.
+A battle goes on the record when it ends (victory, defeat or draw), in single player or co-op. Co-op battles never advance The War. Training, `?demo`, `?autoplay` and `?playtest` runs are left out.
+
+A battle you leave before the end (tab closed, another battlefield picked, page reloaded, redeployed) still counts once you fought for a minute or scored any points: the battle in progress is kept beside the record (`sector-control-career-open`, rewritten every 5 seconds and when the page closes) and written in as "left" on the next visit or deploy. It keeps its personal points, kills and captures, but earns no finishing or victory merit, no mention and no First action ribbon.
 
 Merit for a battle is the scoreboard's personal points (100 per kill, 75 per assist, 300 per capture) plus 200 for finishing, 600 for a victory and 400 for a mention in despatches.
 
