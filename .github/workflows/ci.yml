@@ -216,7 +216,9 @@ jobs:
       - name: Run simulation and regression tests
         env:
           SHARD: ${{ matrix.shard }}
-        run: npm test -- --shard="$SHARD/3"
+        # Two workers per shard: with one per vCPU (4) every test ran about
+        # 1.7x slower and the long battles hit their time limits.
+        run: npm test -- --maxWorkers=2 --shard="$SHARD/3"
 
   # Map renders are about 70% of a PR run's runner time, so they run on main
   # (before anything publishes) and on PRs only with the `render-maps` label.
