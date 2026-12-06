@@ -37,7 +37,7 @@ A socket has five seconds to send a valid join before it is closed. Connected pl
 
 ## Live playtest on the production site
 
-The `coop-worker` job of **Production deploy** (`production.yml`, running the pipeline in `ci.yml`) publishes `worker/coop.ts` to Cloudflare on main, from the same commit, right after that commit's site is published. The Worker and the game bundle share a protocol version, so they always ship together, site first. Production runs fail early, naming what is missing, until the Cloudflare secrets below exist. [DEPLOY.md](DEPLOY.md) is the full runbook. The free Workers plan is enough, because Durable Objects with SQLite storage are included in it.
+The `publish` job of **Production deploy** (`production.yml`, running the pipeline in `ci.yml`) deploys `worker/coop.ts` to Cloudflare on main together with the built site, which the same Worker serves at `https://bellummagnum.com/`. The Worker and the game bundle share a protocol version, so they always ship in one deploy. Production runs fail early, naming what is missing, until the Cloudflare secrets below exist. [DEPLOY.md](DEPLOY.md) is the full runbook. The free Workers plan is enough, because Durable Objects with SQLite storage are included in it.
 
 One-time setup:
 
@@ -45,8 +45,8 @@ One-time setup:
 2. Create an API token under **My Profile → API Tokens → Create Token** from the **Edit Cloudflare Workers** template, limited to your account.
 3. Copy the **Account ID** from the Workers & Pages overview.
 4. In the repository, under **Settings → Secrets and variables → Actions**, add the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `COOP_TEST_ROOM`. The room is a random string of at least 24 letters, digits, `-` or `_`, for example the output of `openssl rand -hex 16`.
-5. Merge to main, or use **Run workflow** (optionally with Deploy now) on main. The `coop-worker` job's log prints the Worker URL, `https://sector-control-coop.<subdomain>.workers.dev`.
-6. The production build in `ci.yml` points the game at `https://sector-control-coop.codymorterud.workers.dev`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Production deploy** on main. PR builds never connect.
+5. Merge to main, or use **Run workflow** (optionally with Deploy now) on main. The `publish` job's log prints the Worker's addresses: `https://bellummagnum.com` and `https://sector-control-coop.<subdomain>.workers.dev`.
+6. The production build in `ci.yml` opens co-op rooms on its own origin, `https://bellummagnum.com`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Production deploy** on main. PR builds never connect.
 
 Invite a tester with `https://bellummagnum.com/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that room (plus `<room>-ci`, where the pipeline's live co-op test plays), and only from the site's origins: `https://bellummagnum.com` and, while the old address redirects, `https://codymorterud.com`. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origins (comma-separated, scheme and host, no path) and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
 
@@ -81,7 +81,7 @@ The recording never includes the room code, the seat token, an address or a name
 
 The co-op Worker also keeps its own numbers for every round, whether or not anyone is recording:
 
-- Open `https://sector-control-coop.codymorterud.workers.dev/coop/<room>/stats` in a browser, using the same private room code as the invite. It returns JSON with the round, battlefield, phase and players connected, plus both pings. It also has last-minute and five-minute summaries: ticks a second, ticks owed, timer gaps, snapshots a second, snapshot size and KB a second to each player, inputs, folded inputs, input backlog and unsent bytes. Running totals cover joins, rounds, players dropped for falling behind, rejected joins by reason, and errors. The last 300 one-second windows come at the end. The numbers restart when Cloudflare restarts the room object.
+- Open `https://bellummagnum.com/coop/<room>/stats` in a browser, using the same private room code as the invite. It returns JSON with the round, battlefield, phase and players connected, plus both pings. It also has last-minute and five-minute summaries: ticks a second, ticks owed, timer gaps, snapshots a second, snapshot size and KB a second to each player, inputs, folded inputs, input backlog and unsent bytes. Running totals cover joins, rounds, players dropped for falling behind, rejected joins by reason, and errors. The last 300 one-second windows come at the end. The numbers restart when Cloudflare restarts the room object.
 - Each minute of a round, and at the final whistle, the room writes one `coopRoom` JSON line to the Worker's log. Read it live with `npx wrangler tail sector-control-coop`, or later on the Logs (Observability) tab of sector-control-coop under Workers & Pages in the Cloudflare dashboard. Workers Logs is on in `worker/wrangler.jsonc` (console lines only, no log per invocation), so every deploy keeps those lines.
 - CPU time per request can't be measured from inside a Worker. It appears on the same dashboard page under Metrics.
 

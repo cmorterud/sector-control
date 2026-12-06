@@ -2,7 +2,7 @@
 
 Production is the **Production deploy** workflow (`.github/workflows/production.yml`), which runs the pipeline in `ci.yml` for every push to `main` and for Deploy now. See [CI_PIPELINE.md](CI_PIPELINE.md) for the jobs. This page lists the settings that live outside the repository: the one-time steps, and what to do when something drifts.
 
-The Worker itself is configured in code: `worker/wrangler.jsonc` (name, Durable Objects and migrations, logs). Change it there, never in the Cloudflare dashboard, because each deploy overwrites dashboard edits.
+The game is hosted on Cloudflare: one Worker, `sector-control-coop`, serves the built site as static assets at `https://bellummagnum.com/` and runs the co-op rooms, the War Office tally and the Training leaderboard on the same origin. Each production run ships both with one `wrangler deploy`, so the site and co-op server are always the same version. The Worker is configured in code: `worker/wrangler.jsonc` (name, custom domain, Durable Objects and migrations, logs). Change it there, never in the Cloudflare dashboard, because each deploy overwrites dashboard edits.
 
 ## What production needs
 
@@ -10,10 +10,10 @@ The first job of every production run (**Check production settings**, in `build`
 
 | Name | Kind | Required | What it is |
 |---|---|---|---|
-| `CLOUDFLARE_API_TOKEN` | secret | yes | Cloudflare API token from the **Edit Cloudflare Workers** template, limited to this account. It lets `wrangler deploy` publish the Worker and set its secret. |
+| `CLOUDFLARE_API_TOKEN` | secret | yes | Cloudflare API token from the **Edit Cloudflare Workers** template, limited to this account, with **Zone → Workers Routes → Edit** on `bellummagnum.com` (only needed while the custom domain is first attached). It lets `wrangler deploy` publish the site and Worker and set its secret. |
 | `CLOUDFLARE_ACCOUNT_ID` | secret | yes | The Account ID shown on the Cloudflare **Workers & Pages** overview. |
 | `COOP_TEST_ROOM` | secret | yes | The private co-op room code: at least 24 letters, digits, `-` or `_` (for example `openssl rand -hex 16`). The Worker accepts this room for players `<room>-ci` for the pipeline's live co-op test and `<room>-profile` for the co-op profiling workflow. Changing it invalidates old invite links. |
-| `VITE_COOP_URL` | variable | no | The Worker's URL. Defaults to `https://sector-control-coop.codymorterud.workers.dev`. Set it only if the Worker moves (another account or a custom domain). |
+| `VITE_COOP_URL` | variable | no | Where the game opens co-op rooms. Defaults to `https://bellummagnum.com` (the same Worker that serves the site). Leave it unset unless the Worker moves. |
 | `VITE_GOATCOUNTER_CODE` | variable | no | GoatCounter code for play counts ([ANALYTICS.md](ANALYTICS.md)). Without it the site counts nothing. |
 | `COOP_ORIGIN` | variable | no | The browser origins the Worker accepts, comma-separated (scheme and host, no path). Defaults to `https://bellummagnum.com,https://codymorterud.com`. Set it if the site moves. |
 
@@ -22,17 +22,19 @@ Secrets and variables live under the repository's **Settings → Secrets and var
 ## One-time setup
 
 1. **Cloudflare account.** Sign up at dash.cloudflare.com and open **Workers & Pages** once, so the account gets its `<subdomain>.workers.dev` address (here `codymorterud.workers.dev`). The free Workers plan is enough: Durable Objects with SQLite storage are included.
-2. **API token.** Go to **My Profile → API Tokens → Create Token**, choose the **Edit Cloudflare Workers** template, limit **Account Resources** to this account and **Zone Resources** to none or all zones, and create the token. Save it as the `CLOUDFLARE_API_TOKEN` secret. When the token expires or is rolled, replace the secret and re-run production.
+2. **API token.** Go to **My Profile → API Tokens → Create Token**, choose the **Edit Cloudflare Workers** template, limit **Account Resources** to this account and **Zone Resources** to `bellummagnum.com` (the template's Workers Routes permission lets the first deploy attach the custom domain), and create the token. Save it as the `CLOUDFLARE_API_TOKEN` secret. When the token expires or is rolled, replace the secret and re-run production.
 3. **Account ID.** Save it as the `CLOUDFLARE_ACCOUNT_ID` secret.
 4. **Room.** Generate the room code and save it as the `COOP_TEST_ROOM` secret. Each deploy also stores it as a Worker secret.
-5. **GitHub Pages.** Under **Settings → Pages**, set the source to **GitHub Actions**, with the custom domain `bellummagnum.com` (DNS at Cloudflare: the four GitHub Pages `A` and `AAAA` records on the apex, `www` as a `CNAME` to `cmorterud.github.io`, proxy off). The site is served at `https://bellummagnum.com/`.
-6. **Releases.** Under **Settings → General → Releases**, release immutability is on. The pipeline creates and publishes each release in one call and never reuses a tag name, so it needs nothing else.
-7. Merge to `main` or run **Production deploy** on `main`. The run publishes the site, deploys the Worker from the same commit, plays both live tests and stamps a `vYYYY.MM.DD.N` release.
+5. **Domain.** `bellummagnum.com` is a zone in the same Cloudflare account, with no DNS record on the apex: the first deploy attaches it to the Worker as a custom domain and creates the record and certificate. (Or add it once by hand under **Workers & Pages → sector-control-coop → Settings → Domains & Routes → Add → Custom domain**; then the token needs no zone permission.) Optional: a redirect rule from `www.bellummagnum.com` to the apex.
+6. **Old address.** GitHub Pages stays on with **GitHub Actions** as its source, only to forward `codymorterud.com/sector-control/` (any path, query and hash, so old co-op invites still work) to the new address. The pipeline's **Forward the old address** job deploys that page once, after the new address passes its live test (`tools/old-address.mjs`).
+7. **Releases.** Under **Settings → General → Releases**, release immutability is on. The pipeline creates and publishes each release in one call and never reuses a tag name, so it needs nothing else.
+8. Merge to `main` or run **Production deploy** on `main`. The run deploys the site and Worker together, plays both live tests and stamps a `vYYYY.MM.DD.N` release.
 
 ## Recovering
 
-- **"This client has a different game version. Refresh both tabs."** The live site and the Worker come from different commits. Normally each production run deploys the Worker right after it publishes the site, so this clears with the next run. To fix it now, open **Actions → Production deploy → Run workflow** on `main` and tick **Deploy now**, the confirmation box and, for speed, **skip the game tests**. Players then refresh their tabs.
+- **"This client has a different game version. Refresh both tabs."** A tab opened before the latest deploy is talking to the new Worker. Refreshing the tab fixes it. If it persists, the Worker was deployed by hand from another commit. To fix it now, open **Actions → Production deploy → Run workflow** on `main` and tick **Deploy now**, the confirmation box and, for speed, **skip the game tests**. Players then refresh their tabs.
 - **A run says a setting is missing.** Add the named secret or variable (table above) and re-run the failed jobs.
 - **The live co-op test fails but the solo test passes.** Read its log: a refusal message such as a game version mismatch or an unavailable room is printed in full, with the room code hidden. A wrong `COOP_ORIGIN` or `COOP_TEST_ROOM` shows up as the room being unavailable.
+- **The custom domain step fails** ("Authentication error" or a route permission message in **Deploy the site and co-op Worker**). Add the domain by hand once (step 5) or give the token Workers Routes edit on the zone, then re-run the failed jobs.
 - **Stamp release fails.** The site and Worker are already live, so players are unaffected. The next production run stamps a release whose notes include this commit.
-- **Rolling back.** Revert the bad commit on `main`. The production run for the revert publishes the site and deploys the matching Worker together.
+- **Rolling back.** Revert the bad commit on `main`. The production run for the revert deploys the matching site and Worker together. For an instant rollback, **Workers & Pages → sector-control-coop → Deployments** can roll back to the previous version (site files included).

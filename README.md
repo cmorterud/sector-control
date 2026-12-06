@@ -17,7 +17,7 @@ Free, no install, no sign-in.</p>
   <a href="https://github.com/cmorterud/sector-control/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/cmorterud/sector-control?sort=date&label=release"></a>
   <a href="https://github.com/cmorterud/sector-control/actions/workflows/coverage.yml"><img alt="Test coverage" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fbellummagnum.com%2Fbadges%2Fcoverage.json"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
-  <a href="https://bellummagnum.com/"><img alt="War Office tally: shells landed across every battle played" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fsector-control-coop.codymorterud.workers.dev%2Fwar-office%2Fbadge%3Fcount%3Dshells"></a>
+  <a href="https://bellummagnum.com/"><img alt="War Office tally: shells landed across every battle played" src="https://img.shields.io/endpoint?url=https%3A%2F%2Fbellummagnum.com%2Fwar-office%2Fbadge%3Fcount%3Dshells"></a>
   <img alt="Built with TypeScript and PlayCanvas" src="https://img.shields.io/badge/built%20with-TypeScript%20%C2%B7%20PlayCanvas-3178c6">
 </p>
 
@@ -173,7 +173,7 @@ The render jobs verify the loadouts offered by each briefing. Industrial, no lon
 
 The README's GIFs are rendered, not recorded: the **README media** workflow (run it from the Actions tab, and it runs on each published release) films every set piece in [tools/readme-set-pieces.mjs](tools/readme-set-pieces.mjs) and re-renders the map picker's card pictures from a fresh build, then opens a pull request with the ones that changed. Locally, `npm run build -- --base /sector-control/` then `npm run media` (or `npm run media -- collapse`) writes them to `docs/media`. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md#readme-media).
 
-A main push deploys to GitHub Pages only after tests, build and every map's browser check pass. Browser errors, missing assets, WebGL initialization failures and failure to progress through gameplay fail the rendered check. The same run then plays the live site, deploys the co-op Worker from that commit and stamps a `vYYYY.MM.DD.N` release. PRs run the build and tests only and deploy nothing. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md) and [CI_PIPELINE.md](docs/CI_PIPELINE.md).
+A main push deploys to Cloudflare (site and co-op Worker in one deploy, at bellummagnum.com) only after tests, build and every map's browser check pass. Browser errors, missing assets, WebGL initialization failures and failure to progress through gameplay fail the rendered check. The same run then plays the live site solo and in co-op and stamps a `vYYYY.MM.DD.N` release. PRs run the build and tests only and deploy nothing. See [RENDER_REVIEW.md](docs/RENDER_REVIEW.md) and [CI_PIPELINE.md](docs/CI_PIPELINE.md).
 
 Pages is configured to use **GitHub Actions** as the build source. The game publishes at **https://bellummagnum.com/**, the repository's own Pages custom domain; the old `https://codymorterud.com/sector-control/` and `https://cmorterud.github.io/sector-control/` addresses should redirect there. No personal token or repository secret is needed. The publish job runs only for `main`, keeps the generated `pages-content` branch and deploys the complete site. For a fork, select **GitHub Actions** in **Settings → Pages** and change `PAGES_SITE_URL` in `ci.yml` to that fork's Pages URL.
 

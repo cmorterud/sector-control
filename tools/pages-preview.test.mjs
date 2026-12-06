@@ -278,26 +278,23 @@ test('publication resolver refuses failed, stale, fork and wrong-workflow runs b
   });
 });
 
-test('the publisher deploys one artifact name per attempt and retries only a failed deployment', async () => {
+test('production deploys the site and co-op Worker in one Cloudflare deploy, then forwards the old address', async () => {
   const workflow = await readFile(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const name = 'github-pages-${{ github.run_attempt }}';
-  // One upload and three deployment steps all use this attempt's name.
-  assert.equal(workflow.split(`name: ${name}`).length - 1, 4);
-  assert.equal(workflow.split(`artifact_name: ${name}`).length - 1, 3);
-  const steps = workflow.split(/\n      - /).filter(step => step.includes('actions/deploy-pages@'));
-  assert.equal(steps.length, 3);
-  const [first, retry, final] = steps;
-  assert.match(first, /id: deploy\n/);
-  assert.doesNotMatch(first, /outcome/);
-  assert.match(retry, /steps\.deploy\.outcome == 'failure'/);
-  assert.match(final, /steps\.deploy_retry\.outcome == 'failure'/);
-  // Only the last attempt may fail the job.
-  assert.match(first, /continue-on-error: true/);
-  assert.match(retry, /continue-on-error: true/);
-  assert.doesNotMatch(final, /continue-on-error/);
-  for (const step of steps) assert.match(step, /steps\.context\.outputs\.publish == 'true'/);
-  assert.ok(workflow.indexOf('upload-pages-artifact@') < workflow.indexOf('deploy-pages@'));
-  assert.match(workflow, /url: \$\{\{ steps\.deploy\.outputs\.page_url \|\| steps\.deploy_retry\.outputs\.page_url \|\| steps\.deploy_final\.outputs\.page_url \}\}/);
+  const job = name => workflow.slice(workflow.indexOf(`\n  ${name}:\n`), workflow.indexOf('\n\n  ', workflow.indexOf(`\n  ${name}:\n`) + 3));
+  const publish = job('publish');
+  // The staged site is the Worker's static assets: one deploy ships both.
+  assert.match(publish, /wrangler deploy --config worker\/wrangler\.jsonc --assets playtest-artifacts\/pages-site/);
+  assert.ok(publish.indexOf('stage-production') < publish.indexOf('wrangler deploy'));
+  assert.doesNotMatch(publish, /deploy-pages@|upload-pages-artifact@/);
+  assert.doesNotMatch(workflow, /\n  coop-worker:/);
+  // Both live tests follow the one deploy, and the release waits for both.
+  assert.match(job('live-coop'), /needs: publish\n/);
+  assert.match(job('release'), /needs: \[publish, live-check, live-coop\]/);
+  // Pages only serves the forwarding page, after the new address passed its live test.
+  const old = job('old-address');
+  assert.match(old, /needs: \[publish, live-check\]/);
+  assert.match(old, /tools\/old-address\.mjs/);
+  assert.ok(old.indexOf('upload-pages-artifact@') < old.indexOf('deploy-pages@'));
 });
 
 test('a replaced build keeps only its own hashed bundle files, for one deployment', () => {

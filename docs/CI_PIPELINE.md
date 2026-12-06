@@ -14,10 +14,10 @@ The required check for merging is still `pr-ready`, from PR checks.
 | `tests` (3 shards) | yes | yes, unless reused |
 | `render` (every map, `render-maps.yml`) | only with the `render-maps` label | yes, unless **Deploy now** |
 | `pr-ready` (the required check) | build and tests (and renders with the label) | everything above |
-| `publish` | — | Stages the build into `pages-content` and deploys GitHub Pages. |
-| `live-check` (**Live site test (solo)**) | — | Hashes every published asset and plays Industrial on the live site, as soon as Pages has it. |
-| `coop-worker` | — | Deploys the co-op Worker from the same commit as soon as the site is published (it does not wait for `live-check`, so site and Worker never drift apart). Skips until the Cloudflare secrets exist. |
-| `live-coop` (**Live site test (co-op)**) | — | After both the site and the Worker are deployed, two browsers join the live Worker's CI room (`<COOP_TEST_ROOM>-ci`, so never a round real players are in) and must see each other in the round. Fails on a "different game version". |
+| `publish` (**Deploy to Cloudflare**) | — | Records the build as live on `pages-content`, then one `wrangler deploy` ships the site (as static assets) and the co-op Worker from the same commit to `https://bellummagnum.com/`. |
+| `live-check` (**Live site test (solo)**) | — | Hashes every published asset and plays Industrial on the live site, as soon as Cloudflare serves it. |
+| `live-coop` (**Live site test (co-op)**) | — | Right after the deploy, two browsers join the live Worker's CI room (`<COOP_TEST_ROOM>-ci`, so never a round real players are in) and must see each other in the round. Fails on a "different game version". |
+| `old-address` (**Forward the old address**) | — | After the solo live test, deploys a GitHub Pages page that forwards `codymorterud.com/sector-control/...` to the same path on the new address. Skips once it already forwards. |
 | `release` | — | Tags and releases `vYYYY.MM.DD.N` on the deployed commit once both live tests pass, with notes from the PRs merged since the last one. |
 
 PRs deploy nothing: there are no PR previews. Play a PR locally (`npm run dev`) or trust its CI. Adding the `render-maps` label starts a run with the renders, and so does any push while the label is on. Any other label also starts a fresh run.
@@ -36,8 +36,8 @@ When `pr-ready` passes in any run (PR, main or manual), it uploads `tested-tree-
 
 Secrets, variables and the one-time Cloudflare and GitHub setup are in [DEPLOY.md](DEPLOY.md), with recovery steps.
 
-- Pages uses **GitHub Actions** as its source. The site is at `PAGES_SITE_URL` in `ci.yml` (`https://bellummagnum.com/`); the build base is `/`, and PR previews are under `/pr-preview/pr-<n>/`.
+- The site is at `PAGES_SITE_URL` in `ci.yml` (`https://bellummagnum.com/`), served by the Worker in `worker/wrangler.jsonc`; the build base is `/`. `worker/_headers` lets browsers keep the hashed files in `assets/` for a year. GitHub Pages (source: **GitHub Actions**) only serves the old address's forwarding page.
 - Protect `main` with a ruleset that requires a PR and the `pr-ready` check.
 - Deployment jobs run only for `main` in this repository and never for `pull_request`. Don't add `pull_request_target` triggers.
-- Re-running only a failed `publish`, `live-check`, `coop-worker` or `release` job retries it with the same build.
+- Re-running only a failed `publish`, `live-check`, `live-coop` or `release` job retries it with the same build.
 - Don't edit `pages-content` by hand. Each publication rewrites it.
