@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { careerStorageKey, enterBattle, freshRecord, insigniaFor, loadRecord, nextRank, rankFor, rankTitle, restartCampaign, saveRecord, type BattleReport } from "./career";
+import { careerStorageKey, clearOpenBattle, enterBattle, openBattleKey, saveOpenBattle, settleOpenBattle, freshRecord, insigniaFor, loadRecord, nextRank, rankFor, rankTitle, restartCampaign, saveRecord, type BattleReport } from "./career";
 import { chapterBrief, entryReport, recordCard } from "./career-ui";
 import { insigniaParts } from "./career-insignia";
 import { battlefields } from "./battlefields";
@@ -26,6 +26,29 @@ describe("service record", () => {
     const entry = enterBattle(loadRecord(store), battle({ result: "victory", kills: 4 }));
     saveRecord(entry.record, store);
     expect(loadRecord(store)).toMatchObject({ battles: 1, victories: 1, kills: odd.kills + 4 });
+  });
+
+  it("writes a battle left early in as \"left\" with its points only", () => {
+    const store = { ...memory(), removeItem(k: string) { this.data.delete(k); } };
+    const open = { map: "verdun", kills: 3, assists: 0, captures: 1, deaths: 2, points: 600, wounded: true, seconds: 240 };
+    saveOpenBattle(open, store);
+    const r = settleOpenBattle(freshRecord(), store);
+    expect(r).toMatchObject({ battles: 1, merit: 600, kills: 3, captures: 1, deaths: 2, wounds: 1, victories: 0 });
+    expect(r.log[0]).toMatchObject({ map: "verdun", result: "left", merit: 600 });
+    expect(r.ribbons).not.toContain("first-action");
+    expect(r.ribbons).toContain("front:verdun");
+    expect(store.data.has(openBattleKey)).toBe(false);
+    // Settling twice adds nothing; a glance at the field adds nothing.
+    expect(settleOpenBattle(r, store)).toBe(r);
+    saveOpenBattle({ ...open, kills: 0, captures: 0, points: 0, seconds: 20 }, store);
+    expect(settleOpenBattle(r, store)).toBe(r);
+    saveOpenBattle(open, store); clearOpenBattle(store);
+    expect(settleOpenBattle(r, store)).toBe(r);
+    // A left battle never advances The War.
+    const war = enterBattle(freshRecord(), battle({ map: campaignChapters[0].map, result: "left", chapter: 0 }));
+    expect(war.chapter).toBeUndefined(); expect(war.record.campaign.chapter).toBe(0);
+    store.setItem(openBattleKey, "{bad");
+    expect(settleOpenBattle(r, store)).toBe(r);
   });
 
   it("promotes from Private to Sergeant and titles each army's ranks", () => {

@@ -8,7 +8,10 @@ type Store = Pick<Storage, "getItem" | "setItem">;
 export const careerStorageKey = "sector-control-career";
 
 export type BattleResult = "victory" | "defeat" | "draw";
-export interface LogEntry { at: string; map: string; result: BattleResult; merit: number }
+// "left": a battle you walked away from (closed the tab, switched battlefield)
+// after fighting in it for a while. It keeps the points you earned.
+export type LoggedResult = BattleResult | "left";
+export interface LogEntry { at: string; map: string; result: LoggedResult; merit: number }
 export interface ServiceRecord {
   v: 1;
   enlisted: string;
@@ -138,7 +141,7 @@ export function awardCourseGold(before: ServiceRecord) {
 
 // ── A battle's entry ─────────────────────────────────────────────────────
 export interface BattleReport {
-  map: string; result: BattleResult;
+  map: string; result: LoggedResult;
   kills: number; assists: number; captures: number; deaths: number;
   points: number; topOfSide: boolean; wounded: boolean;
   // The chapter of The War this battle was fought as, if any.
@@ -157,16 +160,16 @@ export interface Entry {
 /** Writes one finished battle into the record. Pure: the caller saves it. */
 export function enterBattle(before: ServiceRecord, b: BattleReport, now = new Date()): Entry {
   const r: ServiceRecord = structuredClone(before);
-  const won = b.result === "victory";
+  const won = b.result === "victory", finishedBattle = b.result !== "left";
   const mentioned = won && b.topOfSide && b.points > 0;
-  const merit = Math.max(0, b.points) + meritRules.finished + (won ? meritRules.victory : 0) + (mentioned ? meritRules.mention : 0);
+  const merit = Math.max(0, b.points) + (finishedBattle ? meritRules.finished : 0) + (won ? meritRules.victory : 0) + (mentioned ? meritRules.mention : 0);
   const rankBefore = rankFor(r.merit), insigniaBefore = insigniaFor(r);
   r.merit += merit; r.battles++; if (won) r.victories++;
   r.kills += b.kills; r.captures += b.captures; r.deaths += b.deaths;
   if (b.wounded) r.wounds++;
   if (mentioned) r.mentions++;
   const had = new Set(r.ribbons), give = (id: string, when: boolean) => { if (when) had.add(id); };
-  give("first-action", true);
+  give("first-action", finishedBattle);
   give("mention", mentioned);
   give("marksman", b.kills >= 10);
   give("storming-party", b.captures >= 3);
@@ -176,7 +179,7 @@ export function enterBattle(before: ServiceRecord, b: BattleReport, now = new Da
   let bar: string | undefined;
   if (won && fronts.some((f) => f.map === b.map) && !r.bars.includes(b.map)) { r.bars.push(b.map); bar = b.map; }
   let chapter: Entry["chapter"];
-  if (b.chapter !== undefined && b.chapter === r.campaign.chapter && campaignChapters[b.chapter]?.map === b.map) {
+  if (b.result !== "left" && b.chapter !== undefined && b.chapter === r.campaign.chapter && campaignChapters[b.chapter]?.map === b.map) {
     r.campaign.results.push(b.result);
     r.campaign.chapter++;
     const finished = r.campaign.chapter >= campaignChapters.length;
@@ -191,6 +194,49 @@ export function enterBattle(before: ServiceRecord, b: BattleReport, now = new Da
     return insigniaAfter[u.id] > insigniaBefore[u.id];
   }).map((u) => u.id);
   return { record: r, merit, promotedTo: rankAfter > rankBefore ? rankAfter : undefined, newRibbons, newUnlocks, mentioned, bar, chapter };
+}
+
+// ── A battle in progress ─────────────────────────────────────────────────
+// The battle you are fighting is kept beside the record and rewritten every
+// few seconds. A finished battle clears it; one you leave (tab closed, another
+// battlefield picked, page reloaded) is written in as "left" on the next visit.
+export const openBattleKey = "sector-control-career-open";
+export const leftBattleRules = { minSeconds: 60 };
+export interface OpenBattle {
+  map: string; kills: number; assists: number; captures: number; deaths: number;
+  points: number; wounded: boolean; seconds: number;
+}
+type OpenStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export function saveOpenBattle(b: OpenBattle, storage?: OpenStore) {
+  try { storage?.setItem(openBattleKey, JSON.stringify(b)); } catch { /* Storage can be blocked. */ }
+}
+export function clearOpenBattle(storage?: OpenStore) {
+  try { storage?.removeItem(openBattleKey); } catch { /* Storage can be blocked. */ }
+}
+/** Writes a battle left unfinished into the record and clears it. Pure but for the open entry. */
+export function settleOpenBattle(record: ServiceRecord, storage?: OpenStore, now = new Date()): ServiceRecord {
+  let raw: Partial<OpenBattle> | null = null;
+  try { raw = JSON.parse(storage?.getItem(openBattleKey) ?? "null"); } catch { raw = null; }
+  clearOpenBattle(storage);
+  if (!raw || typeof raw !== "object" || typeof raw.map !== "string") return record;
+  const b = { kills: count(raw.kills), assists: count(raw.assists), captures: count(raw.captures), deaths: count(raw.deaths), points: count(raw.points) };
+  if (count(raw.seconds) < leftBattleRules.minSeconds && b.points === 0) return record;
+  return enterBattle(record, { map: raw.map, result: "left", ...b, topOfSide: false, wounded: raw.wounded === true }, now).record;
+}
+
+/** Two records of the same soldier folded into one (the old address's and this one's). */
+export function mergeRecords(a: ServiceRecord, b: ServiceRecord): ServiceRecord {
+  const further = b.campaign.results.length > a.campaign.results.length || (b.campaign.results.length === a.campaign.results.length && b.campaign.completed > a.campaign.completed) ? b : a;
+  return {
+    v: 1, enlisted: a.enlisted < b.enlisted ? a.enlisted : b.enlisted,
+    merit: a.merit + b.merit, battles: a.battles + b.battles, victories: a.victories + b.victories,
+    kills: a.kills + b.kills, captures: a.captures + b.captures, deaths: a.deaths + b.deaths,
+    wounds: a.wounds + b.wounds, mentions: a.mentions + b.mentions, courseGold: a.courseGold || b.courseGold,
+    ribbons: [...new Set([...a.ribbons, ...b.ribbons, ...(a.battles + b.battles >= 25 ? ["old-sweat"] : [])])],
+    bars: [...new Set([...a.bars, ...b.bars])],
+    campaign: { ...structuredClone(further.campaign), completed: Math.max(a.campaign.completed, b.campaign.completed) },
+    log: [...a.log, ...b.log].sort((x, y) => y.at.localeCompare(x.at)).slice(0, logKept),
+  };
 }
 
 /** Starts The War again from its first chapter; the rest of the record stays. */

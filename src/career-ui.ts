@@ -54,7 +54,7 @@ export function recordCard(record: ServiceRecord, faction: FactionId, firstPerso
   return `<section class="service-record" aria-label="Service record">
     <div class="record-head"><small>SERVICE RECORD</small><strong>${escape(rankNames[rank])}</strong><span>${escape(rankTitle(rank, faction))} on this front · ${number(record.merit)} merit</span></div>
     ${next ? `<div class="merit-bar" title="${number(next.need)} merit to ${next.name}"><i style="width:${Math.round(next.progress * 100)}%"></i></div><small class="merit-next">${number(next.need)} merit to ${escape(next.name)}</small>` : `<small class="merit-next">Highest rank on the field</small>`}
-    <p class="record-tally">${record.battles ? `${record.battles} ${record.battles === 1 ? "battle" : "battles"} · ${record.victories} won · ${record.kills} kills · ${record.captures} captures${record.mentions ? ` · ${record.mentions} ${record.mentions === 1 ? "mention" : "mentions"} in despatches` : ""}` : "No battles yet. Finish one to open your record."}</p>
+    <p class="record-tally">${record.battles ? `${record.battles} ${record.battles === 1 ? "battle" : "battles"} · ${record.victories} won · ${record.kills} kills · ${record.captures} captures${record.mentions ? ` · ${record.mentions} ${record.mentions === 1 ? "mention" : "mentions"} in despatches` : ""}` : "No battles yet. Fight one to open your record."}</p>
     ${ribbonBar(record)}
     <ul class="insignia" aria-label="Insignia">${worn}</ul>
     <div class="the-war"><small>THE WAR · 1915–1918</small>${warStrip(record)}

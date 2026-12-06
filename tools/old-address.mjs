@@ -16,6 +16,30 @@ export function forwardURL(location, site) {
   return new URL(path.replace(/^\/+/, ''), site).href + location.search + location.hash;
 }
 
+// The game's settings and service record live in this origin's localStorage,
+// which bellummagnum.com cannot read. The page hands them over once, in the
+// hash (never sent to a server): src/carry-over.ts on the new address takes
+// what it doesn't already have and folds the service records together.
+// Self-contained like forwardURL; only keys starting sector-control-.
+export function carryHash(storage) {
+  const carried = {};
+  let size = 0;
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (!key || !key.startsWith('sector-control-')) continue;
+      const value = storage.getItem(key);
+      if (typeof value !== 'string' || (size += key.length + value.length) > 48000) continue;
+      carried[key] = value;
+    }
+  } catch (e) { return ''; }
+  if (!Object.keys(carried).length) return '';
+  const bytes = new TextEncoder().encode(JSON.stringify(carried));
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return '#carry=' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
 export function forwardPage(site = siteConfig().url, name = siteConfig().name) {
   const escaped = site.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
   return `<!doctype html>
@@ -24,11 +48,16 @@ export function forwardPage(site = siteConfig().url, name = siteConfig().name) {
 <meta charset="utf-8">
 <meta name="robots" content="noindex">
 <meta name="bellum-magnum-forward" content="${escaped}">
+<meta name="bellum-magnum-carry" content="1">
 <link rel="canonical" href="${escaped}">
 <title>${name} has moved</title>
 <script>
 ${forwardURL}
-location.replace(forwardURL(location, ${JSON.stringify(site)}));
+${carryHash}
+var target = forwardURL(location, ${JSON.stringify(site)});
+var carry = '';
+try { carry = location.hash ? '' : carryHash(localStorage); } catch (e) { carry = ''; }
+location.replace(target + carry);
 </script>
 <noscript><meta http-equiv="refresh" content="0; url=${escaped}"></noscript>
 </head>

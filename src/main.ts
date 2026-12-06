@@ -1,3 +1,4 @@
+import "./carry-over-start";
 import type { DamageKind } from "./combat-history";
 import type { HitZone } from "./weapon-stats";
 import { crownLevel } from "./vegetation";
@@ -24,7 +25,7 @@ import { frameSeconds } from "./frame-timing";
 import {CombatFeedback} from "./combat-feedback";
 import {personalPoints,scoreboardTable} from "./scoreboard";
 import { enemyAhead, hue, ownThenEnemy } from "./team-colors";
-import { awardCourseGold, enterBattle, insigniaFor, loadRecord, noInsignia, rankFor, restartCampaign, saveRecord, type BattleResult } from "./career";
+import { awardCourseGold, clearOpenBattle, enterBattle, saveOpenBattle, settleOpenBattle, insigniaFor, loadRecord, noInsignia, rankFor, restartCampaign, saveRecord, type BattleResult } from "./career";
 import { chapterBrief, courseGoldHTML, entryReport, recordCard } from "./career-ui";
 import { viewInsignia } from "./career-insignia";
 import { campaignChapterFor, campaignChapters } from "./the-war";
@@ -312,6 +313,11 @@ const browserStorage = (() => { try { return localStorage; } catch { return unde
 let trained = trainingDone(browserStorage);
 // The service record across battles (src/career.ts), in this browser only.
 let career = loadRecord(browserStorage);
+{
+  // A battle left unfinished last time goes on the record now.
+  const settled = settleOpenBattle(career, browserStorage);
+  if (settled !== career) { career = settled; saveRecord(career, browserStorage); }
+}
 const coopRoom = params.get("coop");
 const coopMode = coopRoom !== null;
 const coopHud = coopMode ? new CoopHud(el("hud")) : undefined;
@@ -420,6 +426,8 @@ const training=map.id==="training"?new TrainingSession():undefined;
 // Battles that go on the record: single-player battles a person fights, not
 // training, co-op, demos or captures.
 const careerCounts = !training && !coopMode && !demo && !params.has("playtest");
+// Co-op battles go on the service record too, but never advance The War.
+const serviceCounts = careerCounts || (coopMode && !training && !demo && !params.has("playtest"));
 // Battles that add to the War Office tally; co-op rooms report from the Worker.
 const tallyReports = !training && !coopMode && reportingAllowed({
   endpoint: coopEndpoint, hostname: location.hostname, pathname: location.pathname, search: location.search, webdriver: navigator.webdriver === true,
@@ -720,6 +728,8 @@ function resume(fromEscape = false) {
 }
 function start(arrival?: TrainingArrival) {
   if (coopMode) { joinCoop(); return; }
+  // Redeploying mid-battle leaves that battle: it goes on the record first.
+  if (serviceCounts) { const settled = settleOpenBattle(career, browserStorage); if (settled !== career) { career = settled; saveRecord(career, browserStorage); } }
   const operationStart = battlePerformance.begin();
   // Walking input stays held as the next exercise is set up at the entrance.
   const walkingKeys = arrival ? [settings.bindings.forward, settings.bindings.backward,
@@ -761,6 +771,7 @@ function countStart() {
 function presentMatch(operationStart: number | undefined, walkingKeys: readonly string[]) {
   lives = training ? [] : [soldierIdentity(map, game.localPlayer.team, recordSeed + matchSerial++, 0, careerRank())];
   woundedThisMatch = false;
+  battleStartTick = game.tick; openBattleNoted = -Infinity;
   identityNoticeUntil = game.tick + 150;
   if (!coopMode && (bots || training)) prepareNavigation(game.map);
   renderer.reset(game);
@@ -997,9 +1008,10 @@ function showCoopDebrief() {
   clear();
   document.exitPointerLock();
   const result = game.winner === "draw" ? "Draw" : game.winner === game.localPlayer.team ? "Victory" : "Defeat";
+  const entry = serviceEntry(result);
   const score = `${ownThenEnemy(game).map(team=>`${factions[factionFor(map,team)].name} ${game.scores[team]}`).join(" / ")}`;
   menu(result, `Operation complete · ${score}`, "Ready for rematch", () => {},
-    (lives.length ? casualtyReturn(game, lives) : "") + table() +
+    entry + (lives.length ? casualtyReturn(game, lives) : "") + table() +
     '<p id="coop-rematch-status" role="status">Waiting for the rematch lobby…</p>' +
     '<button class="secondary" id="leave-room">Leave squad</button>');
   addLoadoutChoice(game.localPlayer.loadout ?? "rifleman", "Choose your kit for the next round");
@@ -1395,7 +1407,8 @@ function table() {
 }
 // Writes the finished battle into the service record and shows what it added.
 function serviceEntry(result: "Victory" | "Defeat" | "Draw") {
-  if (!careerCounts) return "";
+  if (!serviceCounts) return "";
+  clearOpenBattle(browserStorage);
   const p = game.localPlayer, points = personalPoints(game, p);
   const side = game.players.filter((q) => q.team === p.team && q.id !== p.id);
   const outcome = result.toLowerCase() as BattleResult;
@@ -1411,6 +1424,20 @@ function serviceEntry(result: "Victory" | "Defeat" | "Draw") {
   campaignChapter = undefined;
   return entryReport(entry, factionFor(map, p.team), preferredFirstPerson);
 }
+// Keeps the battle being fought beside the record, so leaving it early still
+// counts (src/career.ts settleOpenBattle writes it in on the next visit).
+let battleStartTick = 0, openBattleNoted = -Infinity;
+function noteOpenBattle(now: number, force = false) {
+  if (!serviceCounts || !started || game.phase !== "playing") return;
+  if (!force && now - openBattleNoted < 5000) return;
+  openBattleNoted = now;
+  const p = game.localPlayer;
+  saveOpenBattle({
+    map: map.id, kills: p.kills, assists: p.assists ?? 0, captures: p.captures, deaths: p.deaths,
+    points: personalPoints(game, p), wounded: woundedThisMatch, seconds: Math.max(0, game.tick - battleStartTick) / 30,
+  }, browserStorage);
+}
+addEventListener("pagehide", () => { try { noteOpenBattle(performance.now(), true); } catch { /* best effort */ } });
 const hudTargets = {
   combat: () => combatOverlay, training: () => trainingOverlay, trainingAction: () => trainingAction,
   health: () => el("health"), ammo: () => el("ammo"), capture: () => el("capture"),
@@ -1418,6 +1445,7 @@ const hudTargets = {
 };
 const displayedHud: Partial<Record<keyof typeof hudTargets, string>> = {};
 function hud(now: number) {
+  noteOpenBattle(now);
   // Build this tick's HUD markup first and touch the DOM only where it changed:
   // rewriting unchanged innerHTML every 50 ms reparses and relayouts it.
   const staged: Partial<Record<keyof typeof hudTargets, string>> = {};

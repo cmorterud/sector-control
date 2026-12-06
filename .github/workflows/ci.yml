@@ -543,7 +543,8 @@ jobs:
   # The game used to live at codymorterud.com/sector-control/ on GitHub Pages.
   # Once the new address passed its live test, Pages serves a page there that
   # forwards every old link (co-op invites included) to bellummagnum.com.
-  # Skips once the old address already forwards.
+  # Skips once the old address already serves this version of the page
+  # (bellum-magnum-carry: it hands settings and the service record over).
   old-address:
     name: Forward the old address
     needs: [publish, live-check]
@@ -560,7 +561,7 @@ jobs:
       - name: Check whether the old address already forwards
         id: check
         run: |
-          if curl -sfL "https://codymorterud.com/sector-control/" | grep -q 'bellum-magnum-forward'; then
+          if curl -sfL "https://codymorterud.com/sector-control/" | grep -q 'bellum-magnum-carry'; then
             echo "The old address already forwards." >> "$GITHUB_STEP_SUMMARY"
             echo "needed=false" >> "$GITHUB_OUTPUT"
           else
