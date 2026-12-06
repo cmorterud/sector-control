@@ -2019,6 +2019,10 @@ function combatReview(stage:string) {
 // At most this many simulation ticks run in one frame, and navigation
 // rebuilds after explosions get this many milliseconds of each frame.
 const maxCatchUpTicks = 2, navigationFrameMs = 3;
+// In co-op a tick only sends an input, and the server walks the soldier in
+// real time, so a long frame still sends every input it owed (up to 0.2 s);
+// dropping them would leave the server's soldier ahead of the page's.
+const coopCatchUpInputs = 6;
 
 function updateTrainingMarker(){
   if(!training)return;
@@ -2068,7 +2072,8 @@ function frame(now: number) {
       let steps = 0;
       // All of this frame's ticks share one navigation rebuild budget.
       if (!coopMode) game.navigationDeadline = performance.now() + navigationFrameMs;
-      while (accumulator >= 1 / 30 && steps++ < maxCatchUpTicks) {
+      const catchUp = coopMode ? coopCatchUpInputs : maxCatchUpTicks;
+      while (accumulator >= 1 / 30 && steps++ < catchUp) {
         accumulator -= 1 / 30;
         stepSimulation();
         if (paused) break;
@@ -2077,7 +2082,7 @@ function frame(now: number) {
       // After a long frame, catch up over the next frames instead of
       // running a burst of ticks that makes the next frame long too. A
       // machine that can't keep up runs slower rather than spiralling.
-      accumulator = Math.min(accumulator, maxCatchUpTicks / 30);
+      accumulator = Math.min(accumulator, catchUp / 30);
     }
     renderer.artilleryPreview = null;
     renderer.machineGunPreview = placingGun && !paused && !tacticalMap.open
@@ -2097,7 +2102,7 @@ function frame(now: number) {
       // frames don't depend on how long the software GPU took over the last.
       paused || renderer.filmCamera ? 0 : dt,
       !coopMode && params.has("overview"),
-      !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson) : undefined,
+      !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson, accumulator * 30, now) : undefined,
       coopMode ? coopSalutes : undefined,
       coopMode ? coopRallies : undefined,
     );

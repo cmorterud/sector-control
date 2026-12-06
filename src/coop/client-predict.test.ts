@@ -1,0 +1,108 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { battlefields } from "../battlefields";
+import { Game, TestCollision, idle, type Command } from "../simulation";
+import { CoopClient, applyCoopSnapshot } from "./client";
+import { loadCoopMap } from "./maps";
+import { allCopies, coopSeats, coopSetup, encodeState, readClientMessage, wireEvents, type Input } from "./protocol";
+import { CoopRoom } from "./room";
+
+// The page's socket, played by the test.
+class FakeSocket {
+  static OPEN = 1;
+  static last?: FakeSocket;
+  readyState = 1;
+  bufferedAmount = 0;
+  sent: string[] = [];
+  private listeners = new Map<string, ((event: { data?: string }) => void)[]>();
+  constructor() { FakeSocket.last = this; }
+  addEventListener(type: string, listener: (event: { data?: string }) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  emit(type: string, data?: string) { for (const listener of this.listeners.get(type) ?? []) listener({ data }); }
+  send(text: string) { this.sent.push(text); }
+  close() { this.readyState = 3; }
+}
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+/**
+ * A guest sprints straight on through a 50 ms each-way connection at 120
+ * frames a second, the real CoopClient between them. At 2 s the server
+ * shoves the guest 0.3 m sideways, which no page could have predicted.
+ * Returns where each frame drew the guest, and where the server had him.
+ */
+async function walk() {
+  let clock = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+  vi.stubGlobal("WebSocket", FakeSocket);
+  const setup = coopSetup("spring-offensive", false, false);
+  const room = new CoopRoom(["rifleman", "marksman"], 480, setup, await loadCoopMap(setup.map));
+  room.game.commandOverride = () => idle();
+  const server = room.game, guest = server.players[1];
+  for (const p of server.players) if (p !== guest) { p.x += 500; p.z += 500; }
+  const map = battlefields.find(b => b.id === setup.map)!;
+  const game = new Game(new TestCollision(map), true, server.duration, 12345, undefined,
+    { map, humanPlayerIds: coopSeats, teamSize: server.teamSize });
+  game.localPlayerId = 1;
+  const client = new CoopClient(new URL("wss://example.test/coop/t"), "rifleman", {
+    waiting() {}, rematch() {}, reconnecting() {}, error(message) { throw new Error(message); },
+    state({ state, local }) { applyCoopSnapshot(game, state, local); },
+  }, map, setup);
+  const socket = FakeSocket.last!;
+  socket.emit("message", JSON.stringify({ type: "waiting", seat: 1, token: "t", ack: 0 }));
+  const toServer: { at: number; input: Input }[] = [], toPage: { at: number; data: string }[] = [];
+  let first = true;
+  const publish = () => {
+    const { snapshot, wire } = room.publishSnapshot();
+    toPage.push({ at: clock + 50, data: JSON.stringify({
+      type: "state", round: 1, state: JSON.parse(encodeState(wire)), events: wireEvents(room.takeEvents()),
+      connected: [true, true, false, false], pings: [null, null, null, null], local: room.localSnapshot(1), ack: room.ack(1),
+      ...(first ? { copies: JSON.parse(encodeState(allCopies(snapshot))), history: [] } : {}),
+    }) });
+    first = false;
+  };
+  publish();
+  const command: Command = { ...idle(), x: 1, sprint: true, yaw: 0, firstPerson: true };
+  const drawn: { x: number; z: number }[] = [];
+  let truth = { x: 0, z: 0 };
+  let accumulator = 0, serverDue = 0, sentCount = 0;
+  const frameMs = 1000 / 120, start = clock;
+  for (let frame = 0; frame < 120 * 3.5; frame++) {
+    clock += frameMs;
+    while (toServer.length && toServer[0].at <= clock) room.input(1, toServer.shift()!.input, clock);
+    serverDue += frameMs;
+    while (serverDue >= 1000 / 30) {
+      serverDue -= 1000 / 30;
+      if (Math.abs(clock - start - 2000) < 1000 / 60 && server.tick % 2) guest.z += .3;
+      room.step(clock);
+      if (room.updateDue()) publish();
+    }
+    while (toPage.length && toPage[0].at <= clock) socket.emit("message", toPage.shift()!.data);
+    accumulator += frameMs / 1000;
+    while (accumulator >= 1 / 30) {
+      accumulator -= 1 / 30;
+      client.input({ ...command });
+    }
+    for (; sentCount < socket.sent.length; sentCount++)
+      toServer.push({ at: clock + 50, input: readClientMessage(socket.sent[sentCount]) as Input });
+    client.alpha(clock);
+    const p = client.predict(game, 0, 0, true, accumulator * 30, clock);
+    if (frame > 60) drawn.push(p ? { x: p.x, z: p.z } : { x: NaN, z: NaN });
+    truth = { x: guest.x, z: guest.z };
+  }
+  return { drawn, truth };
+}
+
+it("draws the walking player smoothly at 120 frames a second and eases out a server correction", async () => {
+  const { drawn, truth } = await walk();
+  expect(drawn.length).toBe(120 * 3.5 - 61);
+  const steps = drawn.slice(1).map((p, i) => Math.hypot(p.x - drawn[i].x, p.z - drawn[i].z));
+  // A sprint is 7 m/s: about 6 cm a frame at 120 Hz. Before, the soldier sat
+  // still for three frames and jumped 23 cm on the fourth, and the shove
+  // landed as one 30 cm jump.
+  expect(Math.max(...steps)).toBeLessThan(.1);
+  expect(steps.filter(step => step < .02).length).toBeLessThan(5);
+  // The shove is in the drawn path by the end, not eased away forever.
+  const last = drawn[drawn.length - 1];
+  expect(Math.abs(last.z - truth.z)).toBeLessThan(.02);
+});

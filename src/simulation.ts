@@ -1204,6 +1204,9 @@ export class Game {
   // server each player's screen is (src/lag-compensation.ts).
   hitHistory?: HitHistory;
   viewLag = new Map<number, number>();
+  // Co-op only: players whose input for this tick hasn't arrived, who take no
+  // step until it does (src/coop/room.ts).
+  walkHeld = new Set<number>();
   grenades: Grenade[] = [];
   artillery = createArtilleryState();
   flares = createFlareState();
@@ -1851,8 +1854,10 @@ export class Game {
           });
         }
       } else {
-        advanceSoldierStride(this, p, c, meleeSpeed);
-        keepClearOfTanks(this, p);
+        if (!this.walkHeld.has(p.id)) {
+          advanceSoldierStride(this, p, c, meleeSpeed);
+          keepClearOfTanks(this, p);
+        }
         const ground = supportHeight(p.x, p.z, this.map, p.y + 0.23, .45);
         if (p.hop) this.advanceHop(p);
         else {

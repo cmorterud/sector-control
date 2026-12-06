@@ -3,9 +3,10 @@ import { equipLoadout, kitFor, type Loadout } from "../loadouts";
 import { fortVauxMap } from "../fort-vaux-map";
 import type { MapDefinition } from "../map";
 import { HitHistory, rewindTicks } from "../lag-compensation";
-import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
+import { Game, TestCollision, idle, type Command, type Event, type Soldier } from "../simulation";
 import { coopSeats, coopTeamSize, coopTickRate, rallyCooldownTicks, rallyVisibleTicks,
   saluteCooldownTicks, snapshotTicks, SentCopies, wireChange, wireDrop, wireSnapshot, type CoopSetup, type Input, type RallyPoint, type Seat, type Snapshot, type WireSnapshot } from "./protocol";
+import { walkStep, walkingFreely } from "./prediction";
 import { beckonDurationTicks, beckonHandsFree, saluteActive, saluteHandsFree } from "./salute";
 import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
@@ -15,8 +16,17 @@ export const coopNavigationSteps = 256;
 const maxPendingInputs = 8;
 // Inputs arrive at the tick rate and one is used per tick, so a backlog left
 // by a lag spike would otherwise stay for the rest of the match as added
-// input delay. Above this depth the two oldest are folded together each tick.
+// input delay. Above this depth the two oldest are folded together each tick,
+// the older one's walking step taken as well so the soldier ends up where the
+// player's own page walked it (src/coop/prediction.ts).
 const steadyPendingInputs = 2;
+// A tick with no input keeps the last one's aim, trigger and stance but
+// takes no step: the player's page hasn't walked that step either. When the
+// late input lands within this many ticks, the next tick walks it as well as
+// its own (folded, as above). Later than that the page never sent it (a
+// stalled page drops what it can't send), and the soldier stood, as the page
+// predicted.
+const owedTicks = 8;
 // One-shot presses survive a fold; held state comes from the newer input.
 const pressKeys = ["fire", "reload", "mantle", "grenade", "smoke", "melee", "interact",
   "deployGun", "packGun", "redeploy", "whistle"] as const;
@@ -44,6 +54,8 @@ export function activeInput({ command: c, salute, rally }: Input, view: { yaw: n
 }
 const inputState = () => ({
   pending: [] as Input[], received: 0, applied: 0, lastReceivedAt: -Infinity, last: idle(),
+  // Ticks that took no step, waiting for the inputs that should have walked them.
+  owed: [] as number[],
   // Ticks the player's screen trails the server, from their latest input.
   lag: 0,
   // When the player last did anything (src/coop/protocol.ts coopIdleWarnMs).
@@ -133,13 +145,25 @@ export class CoopRoom {
     state.arrived++;
     state.pending.push(input);
     state.backlogMax = Math.max(state.backlogMax, state.pending.length);
-    if (state.pending.length > maxPendingInputs) this.fold(state);
+    if (state.pending.length > maxPendingInputs) this.walkFolded(this.game.players[seat], this.fold(state).command);
   }
 
   private fold(state: ReturnType<typeof inputState>) {
     const pending = state.pending, older = pending.shift()!;
     pending[0] = foldInputs(older, pending[0]);
     state.folded++;
+    return older;
+  }
+
+  /**
+   * The walking step of an input folded into the next, so the tick moves the
+   * soldier through both as the player's page did. Only a plain walk in the
+   * same stance; anything else keeps the newer input alone.
+   */
+  private walkFolded(player: Soldier, command: Command) {
+    if (!walkingFreely(player) || !!command.crouch !== player.crouched || !!command.prone !== player.prone) return;
+    const g = this.game;
+    walkStep({ tick: g.tick, map: g.map, collision: g.collision, rain: g.rain, rainSince: g.rainSince }, player, command);
   }
 
   /** Running input counts for a seat; backlogMax restarts at each call. */
@@ -159,10 +183,12 @@ export class CoopRoom {
     state.lastReceivedAt = -Infinity;
     state.last = idle();
     state.lag = 0;
+    state.owed.length = 0;
   }
 
   step(now: number) {
     if (this.game.phase !== "playing") return;
+    this.game.walkHeld.clear();
     const commands = new Map<Seat, Command>();
     for (const seat of coopSeats) {
       if (!this.seated(seat)) continue;
@@ -171,9 +197,12 @@ export class CoopRoom {
         this.clearInput(seat);
         continue;
       }
-      if (state.pending.length > steadyPendingInputs) this.fold(state);
-      const entry = state.pending.shift();
       const tick = this.game.tick, player = this.game.players[seat];
+      while (state.owed.length && tick - state.owed[0] > owedTicks) state.owed.shift();
+      // A late input catches up the step its tick didn't take.
+      if (state.owed.length && state.pending.length > 1) { this.walkFolded(player, this.fold(state).command); state.owed.shift(); }
+      else if (state.pending.length > steadyPendingInputs) this.walkFolded(player, this.fold(state).command);
+      const entry = state.pending.shift();
       let command: Command;
       if (entry) {
         state.applied = entry.sequence;
@@ -193,6 +222,8 @@ export class CoopRoom {
             !(command.reload || command.melee || command.mantle || command.grenade || command.smoke ||
               command.equip || command.interact || command.redeploy)) this.salutes[seat] = tick;
       } else {
+        state.owed.push(tick);
+        this.game.walkHeld.add(seat);
         const { x, z, yaw, pitch, aim, fire, sprint, crouch, prone, firstPerson, interact } = state.last;
         command = { ...idle(), x, z, yaw, pitch, aim, fire, sprint, crouch, prone, firstPerson, interact };
       }
