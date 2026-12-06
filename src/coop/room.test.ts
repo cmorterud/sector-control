@@ -318,14 +318,11 @@ it("folds rather than drops inputs past the queue limit", () => {
   expect(room.game.players[0].command.grenade).toBe(true);
 });
 
-it("keeps a big co-op battle's server ticks short: bounded route rebuilds and bots deciding every other tick", async () => {
+it("keeps a big co-op battle's server ticks short: bounded route rebuilds", async () => {
   const { loadCoopMap } = await import("./maps");
   const { coopSetup } = await import("./protocol");
   const { coopNavigationChecks, coopNavigationSteps } = await import("./room");
   const spring = new CoopRoom(["rifleman", "rifleman"], 480, coopSetup("spring-offensive", true, false), await loadCoopMap("spring-offensive"));
   expect(spring.game.teamSize).toBe(32);
-  expect(spring.game.botThinkStride).toBe(2);
   expect([spring.game.navigationChecks, spring.game.navigationSteps]).toEqual([coopNavigationChecks, coopNavigationSteps]);
-  // Fort Vaux's six a side keep deciding every tick.
-  expect(testRoom().game.botThinkStride).toBe(1);
 });

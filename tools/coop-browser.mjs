@@ -377,9 +377,15 @@ try {
       await second.evaluate('document.querySelector("#loadout input[name=loadout]:checked")?.value') === "rifleman");
   assert.deepEqual((await state(second)).scores, results[1].scores);
   await ready(first);
+  let lastRematch;
   const rematch = await waitFor("both players in a fresh round using their selected kits", async () => {
     const views = await Promise.all([state(first), state(second)]);
+    lastRematch = views.map(view => view && { seat: view.seat, round: view.round, phase: view.phase, ready: view.ready });
     return views.every(view => view?.round === 2 && view.phase === "playing") && views;
+  }).catch(async error => {
+    const buttons = await Promise.all([text(first, "#primary"), text(second, "#primary")]);
+    const status = await Promise.all([text(first, "#coop-rematch-status"), text(second, "#coop-rematch-status")]);
+    throw Error(`${error.message}: ${JSON.stringify({ views: lastRematch, buttons, status })}`);
   });
   for (const [seat, view] of rematch.entries()) {
     assert.equal(view.seat, seat);
