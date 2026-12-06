@@ -50,7 +50,9 @@ jobs:
           mkdir -p playtest-artifacts
           node_modules/.bin/esbuild tools/armory-expectations.ts --bundle --platform=node --format=esm --outfile=playtest-artifacts/armory-expectations.mjs
           node playtest-artifacts/armory-expectations.mjs > playtest-artifacts/armory-expectations.json
-      # Every map runs even if an earlier one fails; the step fails if any did.
+      # Each entry is a map (both scenarios) or `<map>:overview` / `<map>:ground`
+      # (one scenario: long maps run their halves in parallel jobs).
+      # Every entry runs even if an earlier one fails; the step fails if any did.
       # Only Industrial opens the Armory, so only its run gets the stats.
       - name: Render maps and check browser errors
         env:
@@ -61,8 +63,10 @@ jobs:
             echo "::group::$map"
             stats=""
             if [ "$map" = industrial ]; then stats=playtest-artifacts/armory-expectations.json; fi
+            started=$SECONDS
             REVIEW_ARMORY_STATS="$stats" node tools/render-review.mjs "$map" || failed="$failed $map"
             echo "::endgroup::"
+            echo "$map took $((SECONDS - started)) s"
           done
           if [ -n "$failed" ]; then echo "::error::Rendered check failed:$failed"; exit 1; fi
       - name: Save screenshots and browser diagnostics

@@ -10,16 +10,25 @@ import {checkArmory,checkBriefing} from './briefing-review.mjs';
 import {expectedCI,awaitPublishedManifest,newerPublication} from './pages-preview.mjs';
 import {CDP} from './cdp.mjs';
 
-const map=process.argv[2]??'village';
+// `<map>` plays both scenarios in one browser; `<map>:overview` or
+// `<map>:ground` plays one, so CI can run a long map's two halves in parallel
+// jobs (each scenario loads the page afresh either way).
+const [map,onlyMode]=(process.argv[2]??'village').split(':');
 const maps=['fort-vaux','zeppelin','training','trenches','night-raid','village','verdun','spring-offensive','gallipoli','headland','industrial'];
 // Industrial still renders for CI checks but is not offered in the briefing.
 const pickerMaps=maps.filter(id=>id!=='industrial');
 if(!maps.includes(map))throw Error('Unknown map');
-const dist=resolve(process.argv[3]??'dist'),out=resolve(process.argv[4]??`playtest-artifacts/render-${map}`);
+if(onlyMode!==undefined&&!['overview','ground'].includes(onlyMode))throw Error('Unknown scenario '+onlyMode);
+const dist=resolve(process.argv[3]??'dist'),out=resolve(process.argv[4]??`playtest-artifacts/render-${map}${onlyMode?'-'+onlyMode:''}`);
 const visualOnly=process.env.REVIEW_VISUAL_ONLY==='1';
 // Gallipoli is a graybox. Its PR smoke check deploys at the beach and
 // exercises the first second of the opening phase in ground view.
 const gallipoliSmoke = map === 'gallipoli' && !visualOnly;
+const modes=(gallipoliSmoke?['ground']:['overview','ground']).filter(mode=>!onlyMode||mode===onlyMode);
+if(!modes.length)throw Error(`${map} has no ${onlyMode} scenario`);
+// The walks, floor plan, combat and training checks continue from the ground
+// scenario's page; the briefing and Armory checks start from the overview's.
+const ground=modes.includes('ground'),overview=modes.includes('overview');
 const scenarioTicks = gallipoliSmoke ? 30 : 900;
 const armoryStats=process.env.REVIEW_ARMORY_STATS;
 const sitePath=process.env.PAGES_BASE_PATH??`/${process.env.GITHUB_REPOSITORY?.split('/')[1]??'sector-control'}/`;
@@ -64,10 +73,16 @@ function overviewColors(png){
 }
 async function until(fn,ms=45000){const end=Date.now()+ms;while(Date.now()<end){try{const value=await fn();if(value)return value;}catch(e){if(!/context was destroyed|Cannot find context|Cannot find default execution context/.test(String(e)))throw e;}if(browser?.exitCode!==null)throw Error('Chrome exited before review: '+chromeLog.slice(-4000));await delay(250);}throw Error('Timed out waiting for browser/game');}
 const key=(code,type='keydown')=>client.evaluate(`window.dispatchEvent(new KeyboardEvent(${JSON.stringify(type)},{code:${JSON.stringify(code)},bubbles:true}))`);
+// Every CDP call waits behind the game's software-rendered frames, so a run
+// of clean shots hides the HUD once (hideUi) instead of around each capture.
+let uiHidden=false;
+const hideUi=async()=>{await client.evaluate(`(()=>{const s=document.createElement('style');s.id='render-review-clean';s.textContent='#ui,.playtest{visibility:hidden!important}';document.head.append(s);})()`);uiHidden=true;};
+const showUi=async()=>{uiHidden=false;await client.evaluate(`document.querySelector('#render-review-clean')?.remove()`);};
 async function screenshot(name,clean=false){
- if(clean)await client.evaluate(`(()=>{const s=document.createElement('style');s.id='render-review-clean';s.textContent='#ui,.playtest{visibility:hidden!important}';document.head.append(s);})()`);
+ const toggle=clean&&!uiHidden;
+ if(toggle)await hideUi();
  try{const png=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,fromSurface:true}),bytes=Buffer.from(png.data,'base64');await writeFile(join(out,name+'.png'),bytes);if(clean){const image=overviewColors(bytes);report.overviewImage=image;if(image.quantizedColors<8)throw Error('Blank or flat rendered overview');}}
- finally{if(clean)await client.evaluate(`document.querySelector('#render-review-clean')?.remove()`);}
+ finally{if(toggle)await showUi();}
 }
 try {
  if(process.env.REVIEW_BASE_URL){
@@ -91,7 +106,7 @@ try {
  client.on('Network.loadingFailed',p=>{if(!p.canceled)report.errors.push(p.errorText);});
  await client.send('Runtime.enable');await client.send('Page.enable');await client.send('Network.enable');
  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:0.75,mobile:false});
- for(const mode of (gallipoliSmoke ? ['ground'] : ['overview','ground'])) {
+ for(const mode of modes) {
   const query=new URLSearchParams({map,view:'first',autoplay:'',playtest:'',renderReview:'',video:'0',clip:'600',duration:'120',quality:process.env.REVIEW_QUALITY??'high'});if(mode==='overview')query.set('overview','');
   if(map==='fort-vaux'&&mode==='overview'&&!visualOnly&&!process.env.REVIEW_BASE_URL)query.delete('map');
   // Pages caches a page for up to ten minutes. Like the manifest request, ask
@@ -153,6 +168,8 @@ try {
     // By lamplight at a dugout, in the dark of no-man's land, and from a firing step.
     :map==='night-raid'?['trench-dugout','no-mans-land','firing-step']
     :['cistern','barracks','casemate','yard','barracks-junction','service-junction','service-cistern'];
+   // The HUD stays hidden from the first viewpoint's frames to the last shot.
+   await hideUi();
    for(const detail of details) {
     let before;
     try{before=await client.evaluate(`window.sectorRenderReview.survey(true,${JSON.stringify(detail)}).frames`);}
@@ -177,6 +194,7 @@ try {
     await screenshot('flare-over-no-mans-land',true);
     console.log(JSON.stringify({map,flare:{dark,lit,beyond}}));
    }
+   await showUi();
    await client.evaluate(`window.sectorRenderReview.survey(true)`);
   }
   console.log(JSON.stringify({map,mode,stage:'intact-rendered'}));
@@ -210,7 +228,7 @@ try {
   if(log.summary.errors.length)report.errors.push(...log.summary.errors);
   report.scenarios.push({mode,graphics,summary:log.summary});
  }
- if(!visualOnly&&(map==='trenches'||map==='verdun')) {
+ if(!visualOnly&&ground&&(map==='trenches'||map==='verdun')) {
   // Walk out through the boundary wire: the warning must appear and count down,
   // and staying out must end in the boundary salvo rather than a soldier's kill.
   // The west wire starts at the play area's edge: x -80 on Ypres, -104 on Verdun.
@@ -243,7 +261,7 @@ try {
   })()`);
   console.log(JSON.stringify({map,boundary:report.boundary}));
  }
- if(!visualOnly&&map==='fort-vaux') {
+ if(!visualOnly&&ground&&map==='fort-vaux') {
   report.floorPlan=await client.evaluate(`(()=>{
    const key=()=>{window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyQ',bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyQ',bubbles:true}));};
    const review=window.sectorRenderReview;
@@ -284,7 +302,7 @@ try {
    await screenshot('detail-'+side,true);
   }
  }
- if(!visualOnly&&map==='industrial'){
+ if(!visualOnly&&ground&&map==='industrial'){
   await client.evaluate(`(()=>{const s=document.createElement('style');s.textContent='.playtest{visibility:hidden!important}';document.head.append(s);})()`);
   const stage=async(name)=>{await client.evaluate(`window.sectorRenderReview.combat(${JSON.stringify(name)})`);const before=await client.evaluate(`window.sectorRenderReview.state().frames`);await until(()=>client.evaluate(`window.sectorRenderReview.state().frames>=${before+2}`));};
   await stage('hit');
@@ -342,7 +360,7 @@ try {
   report.combatChecks={damageBearing:true,deathReport:true,deathView:true,deathViewEnds:true,shortViewport:true,respawnMarker:true,markerExpiry:true,assistCredit:true,scoreboard:true,killConfirmation:true,killFeed:true,minimap:true};
   console.log(JSON.stringify({map,combatChecks:report.combatChecks}));
  }
- if(!visualOnly&&map==='training'){
+ if(!visualOnly&&ground&&map==='training'){
   await client.evaluate(`(()=>{
    const b=window.sectorRenderReview;b.manual();b.training(0);b.advance(2);
    if(b.state().training.collapses!==0)throw Error('Inactive soldiers appeared as casualties in the muster yard');
@@ -531,7 +549,7 @@ try {
   console.log(JSON.stringify({map,emplacement:report.emplacement}));
   console.log(JSON.stringify({map,trainingControls:report.trainingControls}));
  }
- if(!visualOnly&&armoryStats) {
+ if(!visualOnly&&armoryStats&&overview) {
   if(armoryURL!==new URL('armory/',base).href)throw Error('Briefing link does not point to the built Armory');
   const expected=JSON.parse(await readFile(armoryStats,'utf8'));
   await client.send('Page.navigate',{url:armoryURL});
@@ -555,7 +573,7 @@ try {
   }
  }
  console.log(JSON.stringify({map,source:report.source,scenarios:report.scenarios.map(s=>({mode:s.mode,ticks:s.summary.ticks,frames:s.summary.frames,shots:s.summary.shots,artilleryImpacts:s.summary.artilleryImpacts,errors:s.summary.errors.length})),errors:report.errors}));
-}catch(error){report.errors.push(String(error));console.error(error);process.exitCode=1;if(client)try{await screenshot('failure');}catch{}}
+}catch(error){report.errors.push(String(error));console.error(error);process.exitCode=1;if(client)try{if(uiHidden)await showUi();await screenshot('failure');}catch{}}
 finally {
  await writeFile(join(out,'report.json'),JSON.stringify(report,null,2));await writeFile(join(out,'chrome.log'),chromeLog);
  client?.close();browser?.kill('SIGTERM');await delay(1500);if(browser?.exitCode===null)browser.kill('SIGKILL');server.closeAllConnections();await new Promise(r=>server.close(r));await rm(profile,{recursive:true,force:true,maxRetries:3,retryDelay:200});

@@ -1,11 +1,13 @@
 {
   "include": [
-    {"group": "verdun", "maps": "verdun", "timeout": 20},
-    {"group": "fort-vaux", "maps": "fort-vaux", "timeout": 20},
-    {"group": "village", "maps": "village", "timeout": 20},
-    {"group": "spring-offensive-gallipoli", "maps": "spring-offensive gallipoli", "timeout": 20},
-    {"group": "night-raid-industrial", "maps": "night-raid industrial", "timeout": 20},
-    {"group": "zeppelin-training", "maps": "zeppelin training", "timeout": 20},
-    {"group": "trenches-headland", "maps": "trenches headland", "timeout": 20}
+    {"group": "village-ground-verdun-fort-vaux-overview", "maps": "village:ground verdun:overview fort-vaux:overview", "timeout": 20},
+    {"group": "zeppelin-trenches-overview", "maps": "zeppelin:ground trenches:overview zeppelin:overview", "timeout": 20},
+    {"group": "training-ground-gallipoli", "maps": "training:ground gallipoli", "timeout": 20},
+    {"group": "trenches-ground-industrial", "maps": "trenches:ground industrial", "timeout": 20},
+    {"group": "night-raid-ground-village-overview", "maps": "night-raid:ground village:overview", "timeout": 20},
+    {"group": "spring-offensive-overview-headland-ground", "maps": "spring-offensive:overview headland:ground", "timeout": 20},
+    {"group": "verdun-ground-training-overview", "maps": "verdun:ground training:overview", "timeout": 20},
+    {"group": "fort-vaux-ground-headland-overview", "maps": "fort-vaux:ground headland:overview", "timeout": 20},
+    {"group": "spring-offensive-ground-night-raid-overview", "maps": "spring-offensive:ground night-raid:overview", "timeout": 20}
   ]
 }

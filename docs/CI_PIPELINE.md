@@ -10,10 +10,11 @@ The required check for merging is still `pr-ready`, from PR checks.
 | Job | PR checks | Production deploy |
 |---|---|---|
 | `prior` | yes | Skips a main run a newer push supersedes. Finds an earlier run that passed the tests or the renders on this exact source tree, so this run skips them. |
-| `build` | yes (no co-op server, no play counts; plays a local co-op round) | yes (production settings) |
-| `tests` (3 shards) | yes | yes, unless reused |
+| `build` | yes (no co-op server, no play counts) | yes (production settings) |
+| `tests` (3 shards) | yes, beside the build: they test the source, not the bundle | yes, unless reused |
+| `coop-browser` (Fort Vaux and Ypres) | yes: two browsers play a local co-op round on the build, in parallel jobs after it | — |
 | `render` (every map, `render-maps.yml`) | only with the `render-maps` label | yes, unless **Deploy now** |
-| `pr-ready` (the required check) | build and tests (and renders with the label) | everything above |
+| `pr-ready` (the required check) | build, tests and co-op rounds (and renders with the label) | everything above |
 | `publish` | — | Stages the build into `pages-content` and deploys GitHub Pages. |
 | `live-check` (**Live site test (solo)**) | — | Hashes every published asset and plays Industrial on the live site, as soon as Pages has it. |
 | `coop-worker` | — | Deploys the co-op Worker from the same commit as soon as the site is published (it does not wait for `live-check`, so site and Worker never drift apart). Skips until the Cloudflare secrets exist. |
