@@ -1,0 +1,30 @@
+# Trench Storm brand
+
+The game's name is **Trench Storm** (chosen 6 December 2026; formerly Sector Control). Always pair it with a plain line that says what it is, such as "WW1 trench shooter in your browser".
+
+| File | Use |
+| --- | --- |
+| `wordmark-light.svg` | Bone wordmark for dark backgrounds |
+| `wordmark-dark.svg` | Mud wordmark for light backgrounds |
+| `wordmark-on-mud.svg` | Wordmark on its own mud panel, for anywhere |
+| `lockup-square.svg` | Stacked TRENCH / STORM for square portal thumbnails and avatars |
+| `../../public/favicon.svg` | Icon: stencil TS over a flare-red line; the PNG icons are rendered from it |
+
+## Palette
+
+| Name | Hex | Use |
+| --- | --- | --- |
+| Mud | `#2a221b` | Backgrounds |
+| Bone | `#ece4d0` | Wordmark and text on mud |
+| Flare red | `#c8452f` | The one accent: the rule under the name, calls to action |
+| Dawn amber | `#d9a441` | Highlights |
+
+## Type
+
+The wordmark is Stardos Stencil Bold by Vernon Adams, under the SIL Open Font License 1.1, outlined to paths so no font ships with the game. `tools/brand-wordmark.py` regenerates every SVG here.
+
+## Rules
+
+- Real in-engine footage only in marketing images and clips; no painted key art the game can't match.
+- Real game audio and music; no computer-generated voices.
+- Respectful and specific: real places, dates and units.

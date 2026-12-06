@@ -69,5 +69,5 @@ test('puts host and guest side by side and compares with an earlier run', () => 
 });
 
 test('refuses a file that is not a co-op profile', () => {
-  assert.throws(() => summarizeProfile({ format: 'other' }), /Not a Sector Control co-op profile/);
+  assert.throws(() => summarizeProfile({ format: 'other' }), /Not a Trench Storm co-op profile/);
 });

@@ -347,7 +347,7 @@ export class PlaytestRecorder {
     link(
       new Blob(
         [
-          `Sector Control event timeline · ${this.log.startedAt}\n` +
+          `Trench Storm event timeline · ${this.log.startedAt}\n` +
             eventTimeline(this.log.events),
         ],
         { type: "text/plain" },

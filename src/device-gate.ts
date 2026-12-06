@@ -1,4 +1,4 @@
-// Sector Control is played with a keyboard and a captured mouse. Phones and
+// Trench Storm is played with a keyboard and a captured mouse. Phones and
 // tablets without a mouse get the briefing with a notice, and no battlefield
 // is built behind it: building a 50v50 battlefield can exhaust a phone's
 // memory, and there is no way to play once it does.
@@ -46,7 +46,7 @@ export const touchVisit = { notice: false };
 export function phoneNoticeHTML(canShare: boolean): string {
   return `<div class="phone-notice" role="note">
   <div><b>Optimized for PC · play on a computer</b>
-  <p>Sector Control needs a keyboard and mouse. You aim by moving the mouse and use about twenty keys, so it can't be played on a touchscreen. Look around here, pick your battlefield and kit, then open this page in a desktop browser to deploy.</p>
+  <p>Trench Storm needs a keyboard and mouse. You aim by moving the mouse and use about twenty keys, so it can't be played on a touchscreen. Look around here, pick your battlefield and kit, then open this page in a desktop browser to deploy.</p>
   <p class="device-gate-status" id="phone-notice-status" role="status"></p></div>
   <div class="phone-notice-actions"><button type="button" id="phone-notice-link">${canShare ? "Share link" : "Copy link"} <span>→</span></button>
   <button type="button" class="device-gate-anyway" id="phone-notice-anyway">Try anyway</button></div>
@@ -60,7 +60,7 @@ export function bindPhoneNotice(root: ParentNode): Promise<void> {
   const share = async () => {
     const url = location.href.split("#")[0];
     try {
-      if (canShare) { await navigator.share({ title: "Sector Control", url }); return; }
+      if (canShare) { await navigator.share({ title: "Trench Storm", url }); return; }
       await navigator.clipboard.writeText(url);
       status.textContent = "Link copied. Open it on your computer.";
     } catch (error) {

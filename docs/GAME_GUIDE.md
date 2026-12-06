@@ -1,4 +1,4 @@
-# Sector Control game guide
+# Trench Storm game guide
 
 Detailed reference for mechanics, maps and development scenarios, accumulated as features were added; newer notes within a section supersede older ones. Start with the [README](../README.md). [HANDOFF.md](HANDOFF.md) holds the development log: project decisions, implementation state, validation and recorded-playtest status.
 

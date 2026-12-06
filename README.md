@@ -1,4 +1,9 @@
-<h1 align="center">Sector Control</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-light.svg">
+    <img alt="Trench Storm" src="docs/brand/wordmark-dark.svg" width="560">
+  </picture>
+</h1>
 
 <p align="center"><b>A First World War trench shooter that runs in your browser.</b><br>
 Fight 50 v 50 battles with bots across Ypres, Verdun and seven other maps, with artillery, gas, tanks and trenches you can blow apart.<br>

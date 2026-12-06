@@ -21,7 +21,7 @@ const snapshotTicks = 2, tickMs = 1000 / 30;
 const stallMs = 250;
 
 export function summarizeProfile(file) {
-  if (file?.format !== format) throw Error('Not a Sector Control co-op profile');
+  if (file?.format !== format) throw Error('Not a Trench Storm co-op profile');
   const seconds = Math.max(file.seconds, 1);
   // Frames before the first tick are the match being built.
   const frameRows = file.frames ? file.frames.rows.filter(row => row[file.frames.columns.indexOf('tick')] > 0) : [];
@@ -144,7 +144,7 @@ const fmt = v => v == null ? '–' : String(v);
 const d = x => x ? `${fmt(x.p50)} / ${fmt(x.p95)} / ${fmt(x.max)}` : '–';
 
 export function markdown(results, before) {
-  const L = ['# Sector Control co-op match profile', ''];
+  const L = ['# Trench Storm co-op match profile', ''];
   L.push(`| | ${results.map(r => `${r.role} (seat ${r.seat + 1})`).join(' | ')} |`, `|---|${results.map(() => '---').join('|')}|`);
   const row = (label, f) => L.push(`| ${label} | ${results.map(r => { try { return fmt(f(r)); } catch { return '–'; } }).join(' | ')} |`);
   row('Battlefield, a side', r => `${r.map} ${r.teamSize}`);
