@@ -8,7 +8,7 @@ import { supportsRain } from "../weather";
 import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 12;
+export const coopProtocol = 13;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -135,7 +135,7 @@ const compactNumber = (_key: string, value: unknown) =>
 export const encodeState = (state: Snapshot) => JSON.stringify(state, compactNumber);
 
 const booleanKeys = [
-  "sprint", "aim", "fire", "reload", "mantle", "grenade", "smoke", "melee", "crouch",
+  "sprint", "aim", "fire", "reload", "mantle", "grenade", "smoke", "melee", "crouch", "prone",
   "firstPerson", "interact", "deployGun", "packGun", "redeploy", "whistle",
 ] as const;
 function record(value: unknown): value is Record<string, unknown> {

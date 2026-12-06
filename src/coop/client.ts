@@ -342,7 +342,7 @@ export class CoopClient {
     const player = { ...base, yaw, pitch, command: { ...base.command, firstPerson } };
     const movement = { tick: game.tick, map: game.map, collision: game.collision, rain: game.rain, rainSince: game.rainSince };
     for (const { command } of this.pending.slice(0, maxReplay)) {
-      if (command.mantle || command.melee || !!command.crouch !== player.crouched) break;
+      if (command.mantle || command.melee || !!command.crouch !== player.crouched || !!command.prone !== player.prone) break;
       movement.tick++;
       advanceSoldierStride(movement, player, command);
       player.y = supportHeight(player.x, player.z, movement.map, player.y + 0.23, .45);

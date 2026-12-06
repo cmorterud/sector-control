@@ -2,6 +2,12 @@ import { awarenessSample } from "./awareness";
 import { dist, groundHeight, walkSegment, type Vec } from "./map";
 import { idle, type Command, type Game, type Soldier, type V3 } from "./simulation";
 import { inLockedRing } from "./offensive";
+import { carriedFlag } from "./ctf";
+import { canLieDown } from "./crouch";
+
+// Caught in the open with nowhere to run, a bot drops flat for a moment.
+export const groundRules = { ticks: 75, cooldown: 300, strength: .6 };
+const openGround = (g: Game) => !!g.map.terrain && !g.map.fort && !g.map.sky;
 
 export type ReactionKind = "nearMiss" | "hit" | "blast";
 export interface CombatReaction {
@@ -99,6 +105,12 @@ export function reactionCoverCommand(g: Game, p: Soldier): Command | null {
         .sort((a,b) => b.score - a.score);
       // Bounded local probes; no extra A* rebuild or battlefield-wide search.
       const chosen = candidates.slice(0,3).find(c => walkSegment(p, c.at, g.map));
+      // Open ground only: not in the fort's galleries or on an airship's deck.
+      if (!chosen && current === 0 && openGround(g) && (reaction.kind === "blast" || reaction.strength >= groundRules.strength) &&
+        g.tick >= (p.nextGround ?? 0) && canLieDown(p) && !carriedFlag(g, p) && !p.charge) {
+        p.groundUntil = g.tick + groundRules.ticks + p.id % 20;
+        p.nextGround = g.tick + groundRules.cooldown + p.id % 60;
+      }
       if (chosen) {
         cover = p.combatCover = {goal: chosen.at, from: {...reaction.from}, kind: reaction.kind,
           until: g.tick + 54, arrivedAt: null, revision};
@@ -132,6 +144,12 @@ export function braceCommand(g: Game, p: Soldier, c: Command) {
     c.crouch = true;
     c.sprint = false;
     if (g.tick < p.combatReaction.pauseUntil) c.fire = false;
+  }
+  if (g.tick < (p.groundUntil ?? 0) && !p.combatCover) {
+    c.x = c.z = 0;
+    c.crouch = c.prone = true;
+    c.sprint = false;
+    p.mode = "Gone to ground";
   }
   if (p.combatCover && p.combatCover.arrivedAt !== null) {
     c.x = c.z = 0;

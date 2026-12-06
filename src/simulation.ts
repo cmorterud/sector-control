@@ -61,8 +61,10 @@ import {
   stanceDrop,
   eyeHeightOf,
   cameraHeightOf,
-  hitHeights,
+  hitCentres,
   hitRadius,
+  changingStance,
+  proneRules,
   updateCrouch,
   crouchRules,
 } from "./crouch";
@@ -172,6 +174,8 @@ export interface Command {
   smoke?: boolean;
   melee?: boolean;
   crouch?: boolean;
+  // Wanted flat on the belly (src/crouch.ts proneRules); wins over crouch.
+  prone?: boolean;
   firstPerson?: boolean;
   equip?: WeaponSlot;
   loadout?: Loadout;
@@ -253,13 +257,13 @@ export interface Grenade extends V3 {
 export const projectileSpeed = weaponProfiles.rifle.projectileSpeed;
 export const projectileRange = 60;
 export const rifleHeight = (map: MapDefinition, p?: Soldier) =>
-  (map.terrain ? 1.65 : 1.45) - stanceDrop(p);
+  Math.max(0.3, (map.terrain ? 1.65 : 1.45) - stanceDrop(p));
 // Where a bot looks for and aims at an enemy. A raised periscope rifle shows
 // only its mirror over the parapet, so that is what draws the fire.
 export const exposedAimHeight = (map: MapDefinition, p?: Soldier) =>
   p?.periscope && !p.periscope.broken && p.periscope.lift > 0.05
     ? eyeHeightOf(p) + p.periscope.lift + periscopeRules.mirrorAbove
-    : (map.terrain ? 1.65 : 1.25) - stanceDrop(p);
+    : Math.max(0.25, (map.terrain ? 1.65 : 1.25) - stanceDrop(p));
 export function firingPosition(g: Game, p: Soldier): Vec | undefined {
   const positions = g.map.terrain?.firingPositions?.filter(
     (position) => position.team === p.team,
@@ -507,6 +511,13 @@ export interface Soldier extends Vec {
   flameThreatUntil?: number;
   flameThreatFrom?: V3;
   crouched: boolean;
+  // Flat on the belly; a prone soldier is also crouched. proneAt: the tick
+  // the last change of stance (down or up) began.
+  prone: boolean;
+  proneAt: number;
+  // Bots: gone to ground in the open under fire until this tick (src/combat-reaction.ts).
+  groundUntil?: number;
+  nextGround?: number;
   y: number;
   teamIndex: number;
   mantle: Mantle | null;
@@ -855,7 +866,7 @@ export type Event = { id: number; tick: number } & (
   | { type: "capture"; sector: string; team: Team }
   | { type: "neutralized"; sector: string; previous: Team; team: Team }
   | { type: "contested"; sector: string }
-  | { type: "stance"; actor: number; crouched: boolean }
+  | { type: "stance"; actor: number; crouched: boolean; prone?: boolean }
   | { type: "fall"; actor: number; phase: "start" | "land"; at: V3 }
   | {
       type: "score";
@@ -1126,7 +1137,7 @@ export function sightLine(collision: Pick<CollisionWorld, "ray">, eye: V3, muzzl
 export function advanceSoldierStride(g: Pick<Game, "tick" | "map" | "collision" | "rain" | "rainSince">, p: Soldier, c: Command, meleeSpeed?: number) {
   const len = Math.max(1, Math.hypot(c.x, c.z));
   const stride = p.downed ? downedRules.crawlSpeed : p.tending?.dragging ? downedRules.dragSpeed : p.carrying ? stretcherRules.carrySpeed :
-    g.tick < p.staggerUntil ? 1.2 : meleeSpeed ?? (p.crouched ? crouchRules.speed : c.sprint && !c.aim ? 7 : 4.5);
+    g.tick < p.staggerUntil ? 1.2 : meleeSpeed ?? (changingStance(p, g.tick) ? proneRules.changeSpeed : p.prone ? proneRules.speed : p.crouched ? crouchRules.speed : c.sprint && !c.aim ? 7 : 4.5);
   const muddy = g.rain ? stride * rainPace(p, g.map, floodAt(g.tick - g.rainSince)) : stride;
   const speed = inWire(p.x, p.z, g.map, p.team) ? Math.min(muddy, boundaryRules.wireSpeed) : muddy;
   p.vx += ((c.x / len) * speed - p.vx) * 0.24;
@@ -1135,6 +1146,13 @@ export function advanceSoldierStride(g: Pick<Game, "tick" | "map" | "collision" 
   p.x = pos.x;
   p.z = pos.z;
   if (pos.y !== undefined && !p.hop && !p.fall) p.y = pos.y;
+}
+// Where a round struck a prone soldier, by how far along the body it landed.
+function proneZone(victim: Soldier, at: V3, side: number): HitZone {
+  const ahead = (at.x - victim.x) * Math.sin(victim.yaw) - (at.z - victim.z) * Math.cos(victim.yaw);
+  if (ahead >= 0.14) return "head";
+  if (ahead >= -0.4) return side > 0.24 ? "arms" : "chest";
+  return ahead >= -0.8 ? "stomach" : "legs";
 }
 export class Game {
   // Optional scenario director; ordinary matches always use the same bot AI.
@@ -1312,6 +1330,8 @@ export class Game {
         staggerUntil: 0,
         mantle: null,
         crouched: false,
+        prone: false,
+        proneAt: -1000,
         hop: null,
         fall: null,
         nextHop: 0,
@@ -1508,6 +1528,9 @@ export class Game {
     p.staggerAt = -1000;
     p.staggerUntil = 0;
     p.crouched = false;
+    p.prone = false;
+    p.proneAt = -1000;
+    p.groundUntil = 0;
     const profile = weaponProfile(p);
     p.ammo = profile.magazine;
     p.reserve = profile.reserve;
@@ -1670,7 +1693,7 @@ export class Game {
       if (crewed && !this.humanPlayerIds.includes(p.id)) p.command = tankBotCommand(this, p, crewed);
       else if (playerControlled) {
         // A missing update leaves the seat idle and preserves its last view and stance.
-        p.command = input ?? { ...idle(), yaw: p.yaw, pitch: p.pitch, crouch: p.crouched, firstPerson: p.command.firstPerson };
+        p.command = input ?? { ...idle(), yaw: p.yaw, pitch: p.pitch, crouch: p.crouched, prone: p.prone, firstPerson: p.command.firstPerson };
       }
       // An override that returns nothing leaves that soldier to its bot.
       else if (this.commandOverride && (override = this.commandOverride(this, p))) p.command = override;
@@ -1728,6 +1751,8 @@ export class Game {
       recoverRecoil(p);
       if (p.melee) c.crouch = p.crouched;
       updateCrouch(this, p, c);
+      // Going down or getting up, the rifle can't be brought to bear.
+      if (changingStance(p, this.tick)) p.triggerPressed = false;
       if (c.whistle) blowWhistle(this, p, c);
       if (c.melee && !p.meleeHeld) startMelee(this, p, c);
       p.meleeHeld = !!c.melee;
@@ -2178,13 +2203,13 @@ export class Game {
       if (q !== p && q.hp > 0 && q.tank === undefined) {
         const s: HitPose | Soldier | undefined = past ? past[q.id] : q;
         if (!s || (past && !past[q.id]?.alive)) continue;
-        for (const y of hitHeights(s))
+        for (const centre of hitCentres(s))
           first = Math.min(
             first,
             raySphere(
               camera,
               aim,
-              { x: s.x, y: s.y + y, z: s.z },
+              centre,
               hitRadius(s),
             ),
           );
@@ -2258,11 +2283,11 @@ export class Game {
     let muzzleVictim: Soldier | undefined;
     for (const q of this.players)
       if (q !== p && q.hp > 0 && q.tank === undefined)
-        for (const y of hitHeights(q)) {
+        for (const centre of hitCentres(q)) {
           const t = raySphere(
             pivot,
             from,
-            { x: q.x, y: q.y + y, z: q.z },
+            centre,
             hitRadius(q),
           );
           if (t < obstruction) {
@@ -2287,8 +2312,11 @@ export class Game {
   private advanceProjectiles() {
     const active: Projectile[] = [];
     const cells = new Map<string, Soldier[]>();
+    // A prone body reaches past its root's cell: widen the search while anyone lies flat.
+    let hitReach = 0.38;
     for (const p of this.players)
       if (p.hp > 0 && p.tank === undefined) {
+        if (p.prone) hitReach = proneRules.reach;
         const key = `${Math.floor(p.x / 4)},${Math.floor(p.z / 4)}`;
         const list = cells.get(key);
         if (list) list.push(p);
@@ -2324,8 +2352,8 @@ export class Game {
         for (const q of this.players) {
           const s = past[q.id];
           if (q.id === shot.actor || q.hp <= 0 || q.tank !== undefined || !s?.alive) continue;
-          for (const y of hitHeights(s)) {
-            const t = raySphere(from, to, { x: s.x, y: s.y + y, z: s.z }, hitRadius(s));
+          for (const centre of hitCentres(s)) {
+            const t = raySphere(from, to, centre, hitRadius(s));
             if (t < nearest) {
               nearest = t;
               victim = q;
@@ -2334,22 +2362,22 @@ export class Game {
           }
         }
       } else for (
-        let cx = Math.floor((Math.min(from.x, to.x) - 0.38) / 4);
-        cx <= Math.floor((Math.max(from.x, to.x) + 0.38) / 4);
+        let cx = Math.floor((Math.min(from.x, to.x) - hitReach) / 4);
+        cx <= Math.floor((Math.max(from.x, to.x) + hitReach) / 4);
         cx++
       )
         for (
-          let cz = Math.floor((Math.min(from.z, to.z) - 0.38) / 4);
-          cz <= Math.floor((Math.max(from.z, to.z) + 0.38) / 4);
+          let cz = Math.floor((Math.min(from.z, to.z) - hitReach) / 4);
+          cz <= Math.floor((Math.max(from.z, to.z) + hitReach) / 4);
           cz++
         )
           for (const q of cells.get(`${cx},${cz}`) ?? [])
             if (q.id !== shot.actor && q.hp > 0)
-              for (const y of hitHeights(q)) {
+              for (const centre of hitCentres(q)) {
                 const t = raySphere(
                   from,
                   to,
-                  { x: q.x, y: q.y + y, z: q.z },
+                  centre,
                   hitRadius(q),
                 );
                 if (t < nearest) {
@@ -2472,6 +2500,7 @@ export class Game {
       victim.throwAction = null;
       victim.mantle = null;
       victim.crouched = false;
+      victim.prone = false;
       victim.combatReaction = victim.combatCover = null;
       victim.hop = null;
       victim.fall = null;
@@ -2485,7 +2514,8 @@ export class Game {
     const height = (at.y - victim.y) * (victim.crouched ? crouchRules.standingTop / crouchRules.crouchingTop : 1);
     const side = Math.abs((at.x - victim.x) * Math.cos(victim.yaw) + (at.z - victim.z) * Math.sin(victim.yaw));
     let zone: HitZone = "legs";
-    if (height >= 1.55) zone = "head";
+    if (victim.prone) zone = proneZone(victim, at, side);
+    else if (height >= 1.55) zone = "head";
     else if (height >= 0.91) {
       if (side > (victim.crouched ? 0.22 : 0.26)) zone = "arms";
       else zone = height >= 1.16 ? "chest" : "stomach";
@@ -2748,14 +2778,13 @@ export class Game {
         continue;
       const distance = Math.hypot(
         p.x - at.x,
-        p.y + (p.crouched ? 0.6 : 0.9) - at.y,
+        p.y + (p.prone ? 0.2 : p.crouched ? 0.6 : 0.9) - at.y,
         p.z - at.z,
       );
       if (distance >= profile.radius) continue;
-      const probes = hitHeights(p);
+      const probes = hitCentres(p);
       const exposed = probes.filter(
-        (height) =>
-          this.collision.ray(at, { x: p.x, y: p.y + height, z: p.z }) >= 0.999,
+        (centre) => this.collision.ray(at, centre) >= 0.999,
       ).length;
       const rawDamage = Math.ceil(profile.damage * (1-distance/profile.radius));
       const artillery = profile.kind.startsWith("artillery");

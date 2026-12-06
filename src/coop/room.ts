@@ -139,8 +139,8 @@ export class CoopRoom {
             !(command.reload || command.melee || command.mantle || command.grenade || command.smoke ||
               command.equip || command.interact || command.redeploy)) this.salutes[seat] = tick;
       } else {
-        const { x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact } = state.last;
-        command = { ...idle(), x, z, yaw, pitch, aim, fire, sprint, crouch, firstPerson, interact };
+        const { x, z, yaw, pitch, aim, fire, sprint, crouch, prone, firstPerson, interact } = state.last;
+        command = { ...idle(), x, z, yaw, pitch, aim, fire, sprint, crouch, prone, firstPerson, interact };
       }
       const rally = this.rallies[seat];
       const saluting = saluteActive(this.salutes[seat], tick);

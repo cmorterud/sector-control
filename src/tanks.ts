@@ -20,7 +20,7 @@ import type { DamageDetails } from "./combat-history";
 import { factionFor, type FactionId } from "./loadouts";
 import { beyondPlayArea, bodyBlocked, dist, groundHeight, outOfBounds, supportHeight, type MapDefinition, type Vec } from "./map";
 import { idle, raySphere, type Command, type Game, type Projectile, type Soldier, type Team, type V3 } from "./simulation";
-import { hitHeights, hitRadius } from "./crouch";
+import { hitCentres, hitRadius } from "./crouch";
 import { tankHullPoints, tankImmobilizedBelow, weaponStats } from "./weapon-stats";
 import { equippedStats, weaponProfile } from "./weapons";
 
@@ -418,7 +418,7 @@ function board(g: Game, t: Tank, p: Soldier) {
   p.mantle = null;
   p.hop = null;
   p.fall = null;
-  p.crouched = false;
+  p.crouched = p.prone = false;
   p.reloadAt = 0;
   p.throwAction = null;
   p.throwUntil = 0;
@@ -769,8 +769,8 @@ function firstHit(g: Game, from: V3, to: V3, self?: Tank) {
   for (const q of g.players) {
     if (q.hp <= 0 || q.tank !== undefined) continue;
     if (Math.abs(q.x - from.x) > Math.abs(to.x - from.x) + 1 && Math.abs(q.z - from.z) > Math.abs(to.z - from.z) + 1) continue;
-    for (const y of hitHeights(q)) {
-      const s = raySphere(from, to, { x: q.x, y: q.y + y, z: q.z }, hitRadius(q));
+    for (const centre of hitCentres(q)) {
+      const s = raySphere(from, to, centre, hitRadius(q));
       if (s < t) { t = s; victim = q; }
     }
   }

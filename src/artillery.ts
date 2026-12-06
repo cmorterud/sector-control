@@ -1,5 +1,6 @@
 import { auditArtilleryCall } from "./artillery-audit";
 import { eyeHeightOf } from "./crouch";
+import { carriedFlag } from "./ctf";
 import { smokeBlocks } from "./smoke";
 import { spawnLineDistance } from "./spawn-front";
 import { teamSpawn } from "./offensive";
@@ -698,6 +699,10 @@ export function evadeArtillery(g: Game, p: Soldier): Command | null {
     c.sprint = true;
   } else c.yaw = p.yaw;
   c.crouch = dist(p, evade.destination) < 1.2;
+  // Arrived with the shells' line still open: flat on the ground.
+  c.prone = c.crouch && !!threat && !carriedFlag(g, p) && dist(p, threat.at) < 30 &&
+    g.collision.ray({ x: threat.at.x, y: groundHeight(threat.at.x, threat.at.z, g.map) + 0.2, z: threat.at.z },
+      { x: p.x, y: p.y + 0.8, z: p.z }) >= 0.99;
   c.reload = p.ammo < (p.weapon === "serviceRifle" ? 5 : 30) && p.reserve > 0;
   p.mode = destination ? "Evade artillery" : "Artillery shelter";
   return c;

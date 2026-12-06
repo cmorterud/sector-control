@@ -484,7 +484,7 @@ function battlefieldChoices() {
   return `<nav class="map-choice" aria-label="Battlefield">${choices.join("")}</nav>`;
 }
 function updateBriefControls() {
-  const menuKeys: Record<string, ControlAction> = { WASD: "forward", Shift: "sprint", T: "view", R: "reload", V: "melee", G: "grenade", C: "crouch", F: "smoke", Space: "mantle", Q: "tactical", Z: "whistle" };
+  const menuKeys: Record<string, ControlAction> = { WASD: "forward", Shift: "sprint", T: "view", R: "reload", V: "melee", G: "grenade", C: "crouch", X: "prone", F: "smoke", Space: "mantle", Q: "tactical", Z: "whistle" };
   for (const paragraph of Array.from(el("menu").querySelectorAll(".brief p")).slice(1)) {
     const original = (paragraph as HTMLElement).dataset.original ?? paragraph.textContent!;
     (paragraph as HTMLElement).dataset.original = original;
@@ -1045,7 +1045,7 @@ function pause() {
   accumulator = 0;
   if (!started || game.phase !== "playing") return;
   if (coopMode) {
-    coopClient?.input({ ...idle(), yaw, pitch, crouch: game.localPlayer.crouched, firstPerson: preferredFirstPerson });
+    coopClient?.input({ ...idle(), yaw, pitch, crouch: game.localPlayer.crouched, prone: game.localPlayer.prone, firstPerson: preferredFirstPerson });
     menu("Operation menu", "The online match is still running.", "Resume operation", () => resume(),
       '<button class="secondary" id="leave-room">Leave test room</button>');
     el("leave-room").onclick = () => { coopClient?.leave(); location.reload(); };
@@ -1620,7 +1620,8 @@ function command(): Command {
   c.z = x * Math.sin(yaw) - z * Math.cos(yaw);
   c.yaw = yaw;
   c.pitch = pitch;
-  c.crouch = crouchInput.active;
+  c.crouch = crouchInput.active || crouchInput.prone;
+  c.prone = crouchInput.prone;
   c.sprint = settings.toggleSprint ? sprintInput.active : held("sprint");
   c.fire = !placingGun && (fire || (triggerDown && (game.localPlayer.mountedGun !== undefined || game.localPlayer.tank !== undefined || game.localPlayer.weapon === "machineGun" || game.localPlayer.weapon === "flamethrower"))) && !tacticalMap.open;
   c.interact = !tacticalMap.open && (pendingInteract || held("interact"));
@@ -1705,6 +1706,7 @@ window.addEventListener("keydown", (e) => {
   keys.add(e.code);
   if (isKey("sprint", e.code)) sprintInput.press(e.repeat, settings.toggleSprint);
   if (isKey("crouch", e.code) && game.localPlayer.hp > 0) crouchInput.press(e.repeat);
+  if (isKey("prone", e.code) && game.localPlayer.hp > 0) crouchInput.pressProne(e.repeat);
   if (isKey("tactical", e.code) && !e.repeat && game.localPlayer.mountedGun === undefined) {
     fire = aim = grenade = smoke = mantle = melee = placingGun = false;
     tacticalMap.toggle();
@@ -1728,7 +1730,8 @@ window.addEventListener("keydown", (e) => {
   if (isKey("primary", e.code) && !e.repeat) pendingEquip = "primary";
   if (isKey("sidearm", e.code) && !e.repeat) pendingEquip = "sidearm";
   if (isKey("reload", e.code)) { reload = true; ammoPeekUntil = performance.now() + frontLineRules.ammoPeekMs; }
-  if (isKey("mantle", e.code) && !e.repeat) mantle = true;
+  // From the belly, Space gets up rather than hopping.
+  if (isKey("mantle", e.code) && !e.repeat) { if (crouchInput.prone) crouchInput.rise(); else mantle = true; }
   if (isKey("grenade", e.code) && !e.repeat) grenade = true;
   if (isKey("smoke", e.code) && !e.repeat) smoke = true;
   if (isKey("melee", e.code) && !e.repeat) melee = true;
@@ -2024,6 +2027,7 @@ try {
   // Explicit diagnostic mode: advance the real simulation and presentation
   // without waiting for a software GPU to display every intermediate frame.
   // Normal play never installs this bridge or changes its frame loop.
+  const reviewScripts=new Map<number,(tick:number,soldier:Soldier)=>Partial<Command>>();
   if(renderReview)Object.assign(window,{sectorRenderReview:{
     state:()=>({frames:reviewFrames,tick:started?game.tick:0,paused,...(started?{teamSize:game.teamSize,player:{x:game.localPlayer.x,z:game.localPlayer.z,crouched:game.localPlayer.crouched,firstPerson:preferredFirstPerson,ammo:game.localPlayer.ammo,hp:game.localPlayer.hp,assists:game.localPlayer.assists},combat:{marker:combatFeedback.marker(game),view:renderer.deathView,report:game.localPlayer.lastDeath,fov:renderer.camera.camera!.fov}}:{}),...(training&&started?{training:{id:training.id,loadout:game.localPlayer.loadout,faction:game.localPlayer.faction,free:training.free,collapses:renderer.soldierStats.collapses}}:{})}),
     emplacement: () => ({
@@ -2119,8 +2123,11 @@ try {
     },
     // Drive one soldier by a script of the review tick (others stand idle and
     // face where they are), to film gait and turns from the player's view.
-    drive:(id:number,script:(tick:number,soldier:Soldier)=>Partial<Command>)=>{
-      reviewManual=true;game.commandOverride=(_,q)=>q.id===id?{...idle(),yaw:q.yaw,...script(game.tick,q)}:{...idle(),yaw:q.yaw};
+    // `also` keeps soldiers already driven, to film several at once.
+    drive:(id:number,script:(tick:number,soldier:Soldier)=>Partial<Command>,also=false)=>{
+      if(!also)reviewScripts.clear();
+      reviewScripts.set(id,script);
+      reviewManual=true;game.commandOverride=(_,q)=>{const run=reviewScripts.get(q.id);return run?{...idle(),yaw:q.yaw,...run(game.tick,q)}:{...idle(),yaw:q.yaw};};
     },
     // Kill soldiers in place, each by a given cause (src/death-style.ts), to
     // film the death styles: [id, kind, zone?, automatic?] per soldier.

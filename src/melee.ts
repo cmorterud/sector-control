@@ -1,5 +1,5 @@
 import type { Command, Game, Soldier } from "./simulation";
-import { eyeHeightOf, hitHeights } from "./crouch";
+import { eyeHeightOf, hitCentres } from "./crouch";
 import { angleDelta, turnToward } from "./awareness";
 
 export type MeleeKind = "bayonet" | "charge" | "butt";
@@ -30,6 +30,7 @@ export const meleeReady = (g: Game, p: Soldier) =>
   !p.mantle &&
   !p.hop &&
   !p.fall &&
+  !p.prone &&
   !p.reloadAt &&
   g.tick >= p.throwUntil &&
   g.tick >= p.nextMelee &&
@@ -131,10 +132,10 @@ function contact(g: Game, p: Soldier, from = location(p)) {
           meleeRules.halfAngle
       )
         return false;
-      return hitHeights(q).some((h) => {
-        const to = { x: q.x, y: q.y + h, z: q.z };
+      // A man lying flat can still be reached with a downward thrust.
+      return hitCentres(q).some((to) => {
         return (
-          Math.abs(to.y - from.y) < 0.6 &&
+          Math.abs(to.y - from.y) < (q.prone ? 1.3 : 0.6) &&
           Math.hypot(d, to.y - from.y) <= reach &&
           g.collision.ray(from, to) > 0.99
         );

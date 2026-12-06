@@ -123,6 +123,7 @@ All keys can be remapped from **Controls** in the briefing or pause menu. The st
 | Aim down sights (not in a gas mask; shots from the hip spread) | Hold right mouse |
 | Sprint | Shift |
 | Crouch | C |
+| Prone (crawl, get up; Space also gets up) | X |
 | Hop, mantle or vault (also through ground-floor windows) | Space |
 | Reload | R |
 | Primary / pistol | 1 / 2 |

@@ -82,7 +82,7 @@ export function operateMortar(g: Game, p: Soldier, gun: Emplacement, c: Command)
   // The view looks where the player looks; the tube's elevation follows the range.
   gun.pitch = clamp(c.pitch, -0.45, 0.5);
   Object.assign(c, { x: 0, z: 0, sprint: false, crouch: true });
-  Object.assign(p, gun.seat, { yaw: gun.yaw, pitch: gun.pitch, crouched: true, vx: 0, vz: 0, triggerPressed: false, triggerHeld: c.fire });
+  Object.assign(p, gun.seat, { yaw: gun.yaw, pitch: gun.pitch, crouched: true, prone: false, vx: 0, vz: 0, triggerPressed: false, triggerHeld: c.fire });
   if (c.fire && gun.ammo > 0 && g.tick >= gun.nextShot && g.tick >= gun.readyAt && g.tick >= p.staggerUntil)
     fireMortar(g, p, gun);
 }

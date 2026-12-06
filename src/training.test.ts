@@ -118,8 +118,8 @@ describe("training grounds",()=>{
     step({x:1,yaw:0},25);step({z:1,yaw:0},25);step({x:-1,yaw:0},25);
     step({crouch:true});step({crouch:false});
     Object.assign(p,{...wireMarks.entry,y:0});
-    for(let n=0;n<160 && !done.has("wire");n++)step({z:-1,crouch:true});
-    step({crouch:false},2);
+    for(let n=0;n<420 && !done.has("wire");n++)step({z:-1,crouch:true,prone:true});
+    step({crouch:false,prone:false},40);
     Object.assign(p,{x:-48,z:62,y:0,hop:null,fall:null});
     step({mantle:true});step({},45);
     Object.assign(p,{x:-48,z:57,y:0,yaw:0,hop:null,fall:null,nextMantle:0});
@@ -307,12 +307,12 @@ describe("training grounds",()=>{
   it("guides movement through real checkpoints, then opens the next station from the finish",()=>{
     const exerciseState=exercise(0,new TrainingSession());
     const {g,p,session,step,done}=exerciseState;
-    const moveTo=({x,z}:{x:number;z:number},sprint=false,crouch=false)=>{
-      for(let i=0;i<400 && Math.hypot(x-p.x,z-p.z)>.25;i++){
+    const moveTo=({x,z}:{x:number;z:number},sprint=false,crouch=false,prone=false)=>{
+      for(let i=0;i<600 && Math.hypot(x-p.x,z-p.z)>.25;i++){
         const d=Math.hypot(x-p.x,z-p.z);
-        step({x:(x-p.x)/d,z:(z-p.z)/d,sprint,crouch,yaw:0});
+        step({x:(x-p.x)/d,z:(z-p.z)/d,sprint,crouch:crouch||prone,prone,yaw:0});
       }
-      step({crouch,yaw:0},10);
+      step({crouch:crouch||prone,prone,yaw:0},10);
     };
     expect(g.players[3]).toMatchObject({...trainingInstructor,hp:100,faction:"british",unarmed:true});
     expect(trainingPrompt(session,g,freshControls())).toContain("Training sergeant");
@@ -344,14 +344,16 @@ describe("training grounds",()=>{
     expect(session.nextGoal).toBe("wire");
     expect(trainingCue(session,g)?.at).toEqual(wireMarks.entry);
     moveTo({x:-58.4,z:63.5});moveTo(wireMarks.entry);
-    expect(trainingPrompt(session,g,freshControls())).toContain("too low to walk under");
-    // Standing, the wire stops the trainee at its edge.
+    expect(trainingPrompt(session,g,freshControls())).toContain("too low to crouch under");
+    // Standing or crouched, the low wire stops the trainee at its edge.
     moveTo(wireMarks.exit);
     expect(p.z).toBeGreaterThan(trainingWire.z+trainingWire.d/2-.2);
-    expect(session.nextGoal).toBe("wire");
     moveTo(wireMarks.exit,false,true);
+    expect(p.z).toBeGreaterThan(trainingWire.z+trainingWire.d/2-.2);
+    expect(session.nextGoal).toBe("wire");
+    moveTo(wireMarks.exit,false,false,true);
     expect(p.z).toBeLessThan(trainingWire.z-trainingWire.d/2);
-    step({crouch:false},2);expect(p.crouched).toBe(false);
+    step({crouch:false,prone:false},40);expect(p.crouched).toBe(false);expect(p.prone).toBe(false);
     expect(session.nextGoal).toBe("mantle");
     moveTo({x:-53,z:53.5});moveTo({x:-53,z:58});moveTo(movementMarks.mantle);
     step({mantle:true});step({},38);

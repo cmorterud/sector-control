@@ -8,6 +8,7 @@ export const defaultBindings = {
   mask: "KeyM",
   salute: "KeyH",
   rally: "KeyJ",
+  prone: "KeyX",
 };
 export type ControlAction = keyof typeof defaultBindings;
 export interface ControlSettings {
@@ -30,6 +31,7 @@ export const controlLabels: Record<ControlAction, string> = {
   mask: "Gas mask on / off",
   salute: "Co-op salute",
   rally: "Co-op regroup (On me)",
+  prone: "Go prone / get up",
 };
 export function freshControls(): ControlSettings {
   return { bindings: { ...defaultBindings }, toggleSprint: false, firstPerson: true, hud: "standard", cameraShake: true };
@@ -48,7 +50,7 @@ export function loadControls(storage?: Pick<Storage, "getItem">): ControlSetting
     // first free one, so an older custom layout survives.
     const added: [ControlAction, string[]][] = [["emplace", ["KeyB", "KeyN", "KeyJ"]], ["mask", ["KeyM", "KeyX", "KeyZ"]],
       ["whistle", ["KeyZ", "KeyX", "KeyH"]], ["salute", ["KeyH", "KeyJ", "KeyK"]],
-      ["rally", ["KeyJ", "KeyK", "KeyL"]]];
+      ["rally", ["KeyJ", "KeyK", "KeyL"]], ["prone", ["KeyX", "KeyK", "KeyL"]]];
     for (const [action, preferred] of added) if (bindings && bindings[action] === undefined) {
       const used = new Set(Object.values(bindings));
       bindings[action] = [...preferred, ...Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c => "Key" + c)]

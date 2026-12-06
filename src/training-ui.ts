@@ -37,7 +37,7 @@ export function trainingCue(session:TrainingSession,g:Game):TrainingCue|undefine
     case "walk": return {at:movementMarks.walk,label:"Walk here",radius:1.4};
     case "sprint": return {at:movementMarks.sprint,label:"Sprint here",radius:1.3};
     case "strafe": return {at:movementMarks.sprint,label:"Footwork",radius:2.2};
-    case "wire": return session.underWire || (p.crouched && Math.abs(p.x-trainingWire.x)<trainingWire.w/2 && Math.abs(p.z-trainingWire.z)<trainingWire.d/2)
+    case "wire": return session.underWire || (p.prone && Math.abs(p.x-trainingWire.x)<trainingWire.w/2 && Math.abs(p.z-trainingWire.z)<trainingWire.d/2)
       ? {at:wireMarks.exit,label:"Out of the wire",radius:1.2}
       : {at:wireMarks.entry,label:"Wire crawl",radius:1.2};
     case "hop": return {at:movementMarks.hop,label:"Jump lane",radius:1.2};
@@ -146,7 +146,7 @@ export function trainingPrompt(session:TrainingSession,g:Game,settings:ControlSe
     }
     case "wire": instruction=session.underWire ? "Stay low and keep moving to the far end of the wire." :
       distance>1.5 ? "Go to the barbed wire lane." :
-      p.crouched ? "Move forward under the wire." : "The wire is too low to walk under. Press {crouch}, then move under it.";break;
+      p.prone ? "Crawl forward under the wire." : "The wire is too low to crouch under. Press {prone} to go prone, then crawl under it.";break;
     case "hop": instruction=distance>1.8?"Move to the highlighted jump lane.":"Press {mantle} to jump inside the lane.";break;
     case "mantle": instruction=distance>1.25?"Move to the circle at the brick wall.":"Face the brick wall and press {mantle} to climb over.";break;
     case "view": instruction="Press {view} to switch camera views.";break;

@@ -36,6 +36,7 @@ export const hipFireRules = {
   // A light machine gun counts as moving above this speed (m/s).
   movingSpeed: 1,
   crouched: 0.8,
+  prone: 0.65,
   // How far up the sights must be before a bot will squeeze the trigger.
   botReady: 0.95,
   // A masked bot also aims worse, not just from the hip: misted glass and
@@ -50,7 +51,7 @@ export const hipFireRules = {
 // or going on.
 export const maskBlocksAim = (p: Pick<Soldier, "gasMask">) => !!p.gasMask?.worn;
 
-type Shooter = Pick<Soldier, "weapon" | "weaponId" | "aimMotion" | "command" | "vx" | "vz" | "crouched">;
+type Shooter = Pick<Soldier, "weapon" | "weaponId" | "aimMotion" | "command" | "vx" | "vz" | "crouched"> & { prone?: boolean };
 function hipCone(p: Shooter) {
   const role = equippedStats(p)?.role;
   if (role && role in hipFireRules.spread) return hipFireRules.spread[role as keyof typeof hipFireRules.spread];
@@ -65,7 +66,7 @@ export const movementSpread = (speed: number) =>
 export function hipSpread(p: Shooter, tick: number) {
   const hip = 1 - Math.max(0, Math.min(1, aimBlend(p, tick)));
   const speed = Math.hypot(p.vx, p.vz), moving = speed > hipFireRules.movingSpeed;
-  const cone = hipCone(p) * hip * movementSpread(speed) * (p.crouched ? hipFireRules.crouched : 1);
+  const cone = hipCone(p) * hip * movementSpread(speed) * (p.prone ? hipFireRules.prone : p.crouched ? hipFireRules.crouched : 1);
   return p.weapon === "machineGun" && moving ? Math.max(cone, hipFireRules.movingMachineGun) : cone;
 }
 
