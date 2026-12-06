@@ -5,9 +5,12 @@ import { coopMapRevision, coopProtocol, coopSeats, coopTickRate, readClientMessa
   type Join, type Pings, type Presence, type Rematch, type RoomMessage, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 import { leaderboardRequest, type BoardEnv } from "./leaderboard";
+import { warOfficeRequest, type WarOfficeEnv } from "./war-office";
+import { countsTotal, emptyCounts, reportEveryMs, tallyEvent } from "../src/war-tally";
 export { TrainingBoard } from "./leaderboard";
+export { WarOffice } from "./war-office";
 
-interface Env extends BoardEnv {
+interface Env extends BoardEnv, WarOfficeEnv {
   COOP_ROOMS: DurableObjectNamespace<FortVauxRoom>;
   COOP_ORIGIN?: string;
   COOP_TEST_ROOM?: string;
@@ -28,6 +31,8 @@ export default {
   async fetch(request: Request, env: Env) {
     const board = await leaderboardRequest(request, env);
     if (board) return board;
+    const tally = await warOfficeRequest(request, env);
+    if (tally) return tally;
     const url = new URL(request.url);
     const room = url.pathname.match(/^\/coop\/([^/]+)$/)?.[1];
     if (!room || !roomPattern.test(room)) return new Response("Room not found", { status: 404 });
@@ -55,6 +60,8 @@ export class FortVauxRoom extends DurableObject<Env> {
   private nextKits: [Loadout | null, Loadout | null] = [null, null];
   private round = 0;
   private startedAt = 0;
+  private tally = emptyCounts();
+  private tallySentAt = Date.now();
 
   async fetch() {
     const [client, server] = Object.values(new WebSocketPair());
@@ -297,6 +304,8 @@ export class FortVauxRoom extends DurableObject<Env> {
           if (room.game.phase === "ended") {
             clearInterval(this.timer);
             this.timer = undefined;
+            for (const e of room.takeEvents()) tallyEvent(this.tally, e);
+            this.sendTally();
             this.rematchUntil = Date.now() + rematchTimeoutMs;
             this.publishRematch();
             this.scheduleRematchExpiry();
@@ -321,6 +330,8 @@ export class FortVauxRoom extends DurableObject<Env> {
     }
     const state = room.snapshot();
     const events = room.takeEvents();
+    for (const e of events) tallyEvent(this.tally, e);
+    if (Date.now() - this.tallySentAt >= reportEveryMs) this.sendTally();
     const connected = this.connected();
     const pings = this.pings();
     // Serialize the common presentation state once. Only the owner receives
@@ -342,7 +353,19 @@ export class FortVauxRoom extends DurableObject<Env> {
     socket.close(1008, "Room policy");
   }
 
+  // The room ran this battle itself, so it reports to the War Office
+  // (worker/war-office.ts) for its players: guests' browsers don't.
+  private sendTally() {
+    this.tallySentAt = Date.now();
+    if (countsTotal(this.tally) === 0) return;
+    const counts = this.tally;
+    this.tally = emptyCounts();
+    this.ctx.waitUntil(this.env.WAR_OFFICE.getByName("war").addFromRoom(counts)
+      .catch(error => console.error("War Office report failed", error)));
+  }
+
   private stop(message?: string) {
+    this.sendTally();
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
     clearTimeout(this.rematchTimer);
