@@ -21,3 +21,43 @@ export function squadLink(path: string, room: string, map: string, side: string)
   const query = new URLSearchParams({ coop: room, map, side });
   return `${path}?${query}`;
 }
+
+// The quick-join list: squads whose first player chose "Open squad" report
+// themselves to one lobby object, which lists the ones with a free seat.
+export type SquadPhase = "waiting" | "playing" | "ended";
+export type SquadListing = { room: string; map: string; side: "blue" | "red"; players: number; phase: SquadPhase };
+export type SquadList = { squads: SquadListing[]; at: number };
+// A squad that hasn't reported for this long has closed or gone quiet.
+export const squadListingMs = 150_000;
+// A listed room reports any change at once, and at least this often.
+export const squadHeartbeatMs = 60_000;
+export const squadListSize = 12;
+const phases: readonly SquadPhase[] = ["waiting", "playing", "ended"];
+
+/** Squads worth showing, best first: free seats, then waiting to start, then the fullest. */
+export function openSquads(squads: readonly (SquadListing & { updated: number })[], seats: number, now: number): SquadListing[] {
+  return squads
+    .filter(s => now - s.updated < squadListingMs && s.players > 0 && s.players < seats)
+    .sort((a, b) => Number(b.phase === "waiting") - Number(a.phase === "waiting") || b.players - a.players || b.updated - a.updated)
+    .slice(0, squadListSize)
+    .map(({ room, map, side, players, phase }) => ({ room, map, side, players, phase }));
+}
+
+/** A checked listing, or undefined: the room and the browser both read through this. */
+export function readListing(value: unknown): SquadListing | undefined {
+  if (!value || typeof value !== "object") return;
+  const v = value as Record<string, unknown>;
+  if (typeof v.room !== "string" || !isSquadRoom(v.room) || typeof v.map !== "string" || !/^[a-z-]{1,32}$/.test(v.map) ||
+      (v.side !== "blue" && v.side !== "red") || !Number.isInteger(v.players) || (v.players as number) < 1 || (v.players as number) > 8 ||
+      !phases.includes(v.phase as SquadPhase)) return;
+  return { room: v.room, map: v.map, side: v.side, players: v.players as number, phase: v.phase as SquadPhase };
+}
+
+export function readSquadList(value: unknown): SquadList {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const squads = Array.isArray(v.squads) ? v.squads.flatMap(s => readListing(s) ?? []).slice(0, squadListSize) : [];
+  return { squads, at: typeof v.at === "number" ? v.at : 0 };
+}
+
+export const squadPhaseLabel = (phase: SquadPhase) =>
+  phase === "waiting" ? "Waiting to start" : phase === "playing" ? "Fighting · drop in" : "Between rounds";

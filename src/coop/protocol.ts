@@ -65,8 +65,10 @@ export function coopMapRevision(map: MapDefinition) {
   return revision;
 }
 
+// listed: the player chose "Open squad", so a room they start goes on the
+// quick-join list (src/coop/squads.ts). Only the room's first player decides.
 export type Join = { type: "join"; version: number; mapRevision: string; kit: Loadout; resume?: string;
-  setup: CoopSetup };
+  setup: CoopSetup; listed?: true };
 // ping: the sender's measured input round trip in ms, sent now and then so
 // each player can see the other's connection.
 // view: the server tick, to a tenth, the sender's screen was drawing when
@@ -315,7 +317,8 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
     if (!isCoopMap(setup.map)) return;
     return { type: "join", version: value.version, mapRevision: value.mapRevision,
       kit: value.kit as Loadout, resume: value.resume,
-      setup: coopSetup(setup.map, setup.tanks === true, setup.rain === true, setup.side === "red" ? "red" : "blue") };
+      setup: coopSetup(setup.map, setup.tanks === true, setup.rain === true, setup.side === "red" ? "red" : "blue"),
+      ...(value.listed === true ? { listed: true as const } : {}) };
   }
   if (value.type !== "input" || !roundNumber(value.round) || !roundNumber(value.sequence) ||
       !record(value.command)) return;

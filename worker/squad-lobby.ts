@@ -1,0 +1,60 @@
+import { DurableObject } from "cloudflare:workers";
+import { originAllowed, requestOrigin } from "./origins";
+import { coopSeats } from "../src/coop/protocol";
+import { openSquads, readListing, squadListingMs, type SquadList, type SquadListing } from "../src/coop/squads";
+
+// The quick-join list of open squads. One SQLite-backed object holds a row per
+// listed room; rooms report on change and once a minute, and visitors read a
+// 10 s copy kept in each Worker isolate, so the object sees few requests.
+export interface LobbyEnv {
+  SQUAD_LOBBY: DurableObjectNamespace<SquadLobby>;
+  COOP_ORIGIN?: string;
+  COOP_SQUADS?: string;
+}
+const localOrigins = new Set(["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:4173", "http://localhost:4173"]);
+const cacheMs = 10_000;
+let cached: { at: number; body: string } | undefined;
+
+/** Handles GET /coop-squads; returns null for any other path. */
+export async function lobbyRequest(request: Request, env: LobbyEnv): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (url.pathname !== "/coop-squads") return null;
+  const origin = requestOrigin(request) ?? "";
+  const allowed = env.COOP_ORIGIN ? originAllowed(env.COOP_ORIGIN, origin) : localOrigins.has(origin);
+  if (!allowed) return new Response("Origin not allowed", { status: 403 });
+  if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+  const headers = { "Access-Control-Allow-Origin": origin, Vary: "Origin", "Content-Type": "application/json", "Cache-Control": "no-store" };
+  if (env.COOP_SQUADS?.trim().toLowerCase() === "off") return new Response(JSON.stringify({ squads: [], at: Date.now() }), { headers });
+  const now = Date.now();
+  if (!cached || now - cached.at > cacheMs) {
+    try { cached = { at: now, body: JSON.stringify(await env.SQUAD_LOBBY.getByName("lobby").list()) }; }
+    catch { /* keep the last copy, if any */ }
+  }
+  if (!cached) return new Response("Squad list unavailable", { status: 503, headers });
+  return new Response(cached.body, { headers });
+}
+
+export class SquadLobby extends DurableObject<LobbyEnv> {
+  constructor(ctx: DurableObjectState, env: LobbyEnv) {
+    super(ctx, env);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS squads (room TEXT PRIMARY KEY, map TEXT NOT NULL, side TEXT NOT NULL,
+      players INTEGER NOT NULL, phase TEXT NOT NULL, updated INTEGER NOT NULL)`);
+  }
+
+  list(): SquadList {
+    const now = Date.now();
+    this.ctx.storage.sql.exec(`DELETE FROM squads WHERE updated < ?`, now - squadListingMs);
+    const rows = this.ctx.storage.sql.exec<SquadListing & { updated: number }>(
+      `SELECT room, map, side, players, phase, updated FROM squads`).toArray();
+    return { squads: openSquads(rows, coopSeats.length, now), at: now };
+  }
+
+  /** A room's current listing; null takes it off the list. */
+  report(room: string, listing: SquadListing | null): void {
+    if (!listing) { this.ctx.storage.sql.exec(`DELETE FROM squads WHERE room = ?`, room); return; }
+    const entry = readListing(listing);
+    if (!entry || entry.room !== room) return;
+    this.ctx.storage.sql.exec(`INSERT OR REPLACE INTO squads (room, map, side, players, phase, updated) VALUES (?, ?, ?, ?, ?, ?)`,
+      entry.room, entry.map, entry.side, entry.players, entry.phase, Date.now());
+  }
+}
