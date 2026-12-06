@@ -211,6 +211,13 @@ export function soldierCadence(always: boolean, dx: number, dy: number, dz: numb
 // Objective beacons outside Domination keep their bright signal colours.
 const beaconColors: Record<FlagState, string> = { neutral: "#d4c699", blue: "#46a9d8", red: "#de6e5f", contested: "#edc76d" };
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+// A soldier's weapon is hidden by scale, never by `enabled`: switching a
+// batched part off or on takes it out of or puts it into the soldiers' batch,
+// and every such change rebuilds the whole batch (100+ ms at 64 a side).
+const rifleShown = (rig: { rifle: pc.Entity }) => rig.rifle.getLocalScale().x !== 0;
+function showRifle(rig: { rifle: pc.Entity }, shown: boolean) {
+  if (rifleShown(rig) !== shown) rig.rifle.setLocalScale(shown ? pc.Vec3.ONE : pc.Vec3.ZERO);
+}
 // Scratch for leg IK, reused for every soldier each frame (no garbage per leg).
 const footResults:(ReturnType<typeof updateFootContact>)[]=[null,null];
 const legInverse=new pc.Mat4(),legTarget=new pc.Vec3(),legDirection=new pc.Vec3(),legBend=new pc.Vec3(),legScratch=new pc.Vec3(),legKnee=new pc.Vec3();
@@ -4416,7 +4423,7 @@ export class Renderer implements CollisionWorld {
     rig.gasMask?.setLocalScale(0, 0, 0);
     rig.heldGrenade?.setLocalScale(0, 0, 0);
     rig.magazine.setLocalScale(rig.magazineScale);
-    rig.rifle.enabled = true;
+    showRifle(rig, true);
     for (const patch of rig.woundPatches ?? []) { patch.part.reparent(rig.upper); patch.part.setLocalScale(0, 0, 0); }
     for (const patch of rig.mudPatches ?? []) patch.part.setLocalScale(0, 0, 0);
     this.people.push(root);
@@ -4758,6 +4765,7 @@ export class Renderer implements CollisionWorld {
     const source = this.soldiers[this.localPlayerId];
     const root = this.joint("first-person weapon and arms", this.camera);
     const rifle = source.rifle.clone();
+    rifle.setLocalScale(pc.Vec3.ONE); // The body's own may be hidden.
     root.addChild(rifle);
     // Charger and stripper clips stand in the guides while the thumb strips
     // them, then the bolt flicks them out: a copy of the carried clip.
@@ -5705,7 +5713,7 @@ export class Renderer implements CollisionWorld {
       bindings.set(leg.hip, `${side} thigh`); bindings.set(leg.knee, `${side} calf`); bindings.set(leg.ankle, `${side} foot`);
     }
     const wrist = rig.arms[1].elbow.getWorldTransform().transformPoint(new pc.Vec3(0, -armLengths.forearm, 0));
-    if (rig.rifle.enabled) parts.push({ name: "weapon", position: rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, -0.03, -0.2)), rotation: rig.rifle.getRotation().clone(), mass: 4, shape: "box", size: new pc.Vec3(0.045, 0.07, 0.7), parent: "right forearm", anchor: wrist, axis: rig.rifle.getWorldTransform().transformVector(pc.Vec3.FORWARD).normalize(), swing: 65, twist: 55 });
+    if (rifleShown(rig)) parts.push({ name: "weapon", position: rig.rifle.getWorldTransform().transformPoint(new pc.Vec3(0, -0.03, -0.2)), rotation: rig.rifle.getRotation().clone(), mass: 4, shape: "box", size: new pc.Vec3(0.045, 0.07, 0.7), parent: "right forearm", anchor: wrist, axis: rig.rifle.getWorldTransform().transformVector(pc.Vec3.FORWARD).normalize(), swing: 65, twist: 55 });
     return { parts, bindings, head: head.getPosition().clone(), up };
   }
   // A body whose ragdoll time is up stays where it lies as a settled body,
@@ -5783,7 +5791,8 @@ export class Renderer implements CollisionWorld {
   }
   // Down and bleeding, dragging a comrade, or kneeling to bandage one
   // (src/downed-pose.ts): laid over the ordinary pose.
-  private poseCasualtyCare(g: Game, p: Soldier, rig: SoldierRig, tick: number, dt: number) {
+  // Says whether the soldier's weapon lies on the ground.
+  private poseCasualtyCare(g: Game, p: Soldier, rig: SoldierRig, tick: number, dt: number): boolean {
     const rescuer = p.downed?.rescuer !== undefined ? g.players[p.downed.rescuer] : undefined;
     const dragged = !!rescuer?.tending?.dragging && rescuer.tending.target === p.id;
     rig.crawl = ((rig.crawl ?? 0) + Math.hypot(p.vx, p.vz) * dt * 6) % (Math.PI * 2);
@@ -5791,7 +5800,7 @@ export class Renderer implements CollisionWorld {
     const lifted = party?.liftedAt !== undefined;
     const pose = p.downed ? downedPose(p, tick, rig.crawl, dragged, lifted ? stretcherHeight : undefined)
       : party && lifted ? bearerPose(party.front === p.id) : rescuerPose(p, tick);
-    if (!pose) return;
+    if (!pose) return false;
     rig.feetActive = false; rig.feet = undefined;
     rig.body.setLocalPosition(0, pose.bodyY, 0);
     rig.body.setLocalEulerAngles(pose.bodyPitch, 0, pose.bodyRoll);
@@ -5804,7 +5813,7 @@ export class Renderer implements CollisionWorld {
       leg.knee.setLocalEulerAngles(l.knee, 0, 0);
       leg.ankle.setLocalEulerAngles(l.ankle, 0, 0);
     });
-    rig.rifle.enabled = pose.weapon !== "ground";
+    const grounded = pose.weapon === "ground";
     if (pose.weapon === "aim") {
       rig.rifle.setLocalPosition(weaponMount.x - 0.02, weaponMount.y - 0.08, weaponMount.z + 0.06);
       rig.rifle.setLocalEulerAngles(pose.weaponPitch, 0, 0);
@@ -5817,6 +5826,7 @@ export class Renderer implements CollisionWorld {
     pose.hands.forEach((hand, i) => {
       if (hand) this.poseArm(rig, i, new pc.Vec3(hand.x, hand.y, hand.z), i ? armLengths.upper : supportUpperLength, i ? armLengths.forearm : supportForearmLength);
     });
+    return grounded;
   }
   // One stretcher per party: two poles and a canvas, on the ground beside
   // the casualty while the bearers arrive, then carried between them.
@@ -5964,7 +5974,7 @@ export class Renderer implements CollisionWorld {
   private casualtyMesh(p: Soldier, pose = this.ragdollPose(p)) {
     this.casualtyTemplates ??= new Map();
     const look = this.soldiers[p.id]?.look;
-    const key = `${p.team}-${this.actorKits?.get(p.id) ?? `${p.faction}-${p.weapon}-${p.weaponId}`}${look === undefined ? "" : `-look${look}`}${this.soldiers[p.id]?.rifle.enabled === false ? "-bare" : ""}`;
+    const key = `${p.team}-${this.actorKits?.get(p.id) ?? `${p.faction}-${p.weapon}-${p.weaponId}`}${look === undefined ? "" : `-look${look}`}${this.soldiers[p.id] && !rifleShown(this.soldiers[p.id]) ? "-bare" : ""}`;
     const existing = this.casualtyTemplates.get(key);
     if (existing) return existing;
     const positions: number[] = [],
@@ -6806,10 +6816,10 @@ export class Renderer implements CollisionWorld {
     if (rig && this.actorKits.get(drop.owner)?.endsWith(`-${drop.weapon.kind}-${drop.weapon.id}`)) {
       const skip = new Set<pc.GraphNode>([rig.supportHand, rig.reloadMagazine, rig.heldGrenade].filter(Boolean) as pc.GraphNode[]);
       // Bake it whole: shown, and with its magazine in even if mid-reload.
-      const enabled = rig.rifle.enabled, magazine = rig.magazine.getLocalScale().clone();
-      rig.rifle.enabled = true; rig.magazine.setLocalScale(rig.magazineScale);
+      const shown = rifleShown(rig), magazine = rig.magazine.getLocalScale().clone();
+      showRifle(rig, true); rig.magazine.setLocalScale(rig.magazineScale);
       template = this.bakeWeapon(rig.rifle, skip);
-      rig.rifle.enabled = enabled; rig.magazine.setLocalScale(magazine);
+      showRifle(rig, shown); rig.magazine.setLocalScale(magazine);
     }
     if (!template.length) {
       const design = weaponDesign({ weapon: drop.weapon.kind, weaponId: drop.weapon.id });
@@ -7006,8 +7016,8 @@ export class Renderer implements CollisionWorld {
         this.visualWork.delete(`casualty:${p.id}`);
         this.pendingCasualties.delete(p.id);
         this.animateSoldier(visible, x, z, owed, tick, gesture);
-        rig.rifle.enabled = p.mountedGun === undefined;
-        if (visible.downed || visible.tending || visible.carrying) this.poseCasualtyCare(g, visible, rig, tick, owed);
+        const grounded = (visible.downed || visible.tending || visible.carrying) ? this.poseCasualtyCare(g, visible, rig, tick, owed) : false;
+        showRifle(rig, p.mountedGun === undefined && !grounded);
         this.applyModelDetail(p,rig);
         this.poseGasMask(rig, maskProgress(p, tick));
       } else {
@@ -7018,7 +7028,7 @@ export class Renderer implements CollisionWorld {
         }
         rig.alive = false;
         // The weapon in hand fell on its own (src/weapon-drops.ts).
-        rig.rifle.enabled = !p.weaponDropped;
+        showRifle(rig, !p.weaponDropped);
         if (!rig.remnantCreated) {
           e.setLocalScale(pc.Vec3.ONE);
           this.queueCasualty(p);
@@ -7585,7 +7595,7 @@ export class Renderer implements CollisionWorld {
     if (e.type === "death" && this.activeGame) {
       const p = this.activeGame.players[e.actor], rig = this.soldiers[e.actor], actor = this.people[e.actor];
       if (p && rig && actor && !rig.remnantCreated) {
-        rig.rifle.enabled = !p.weaponDropped;
+        showRifle(rig, !p.weaponDropped);
         rig.deathStyle = deathStyle(this.deathCauses?.get(e.actor));
         if (rig.standIn) { rig.standIn = false; rig.gait = undefined; rig.placed = undefined; actor.setPosition(p.x, p.y, p.z); }
         actor.setLocalScale(pc.Vec3.ONE);
