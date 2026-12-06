@@ -3,7 +3,7 @@ import { Game, TestCollision, idle } from "./simulation";
 import { trenchMap } from "./trench-map";
 import {
   RateLimit, TallyClient, TallyReporter, TallyTicker, batchCaps, batchProblem, emptyCounts, ratesFrom,
-  boardAllowed, reportingAllowed, tallyEvent, tallyVersion, type TallyBatch,
+  boardAllowed, compactFigure, isTallyKey, reportingAllowed, tallyBadge, tallyEvent, tallyVersion, type TallyBatch,
 } from "./war-tally";
 import { warOfficeHTML } from "./war-office-board";
 
@@ -139,5 +139,28 @@ describe("War Office tally", () => {
     const html = warOfficeHTML({ ...emptyCounts(), rounds: 1234, fallen: 1 });
     expect(html).toContain("Your battle added <b>1,234</b> rounds fired · <b>1</b> soldier fallen.");
     expect(warOfficeHTML()).not.toContain("Your battle added");
+  });
+});
+
+describe("War Office README badge", () => {
+  it("shortens big figures without rounding up", () => {
+    expect(compactFigure(0)).toBe("0");
+    expect(compactFigure(9_999)).toBe("9,999");
+    expect(compactFigure(12_345)).toBe("12.3K");
+    expect(compactFigure(1_000_000)).toBe("1M");
+    expect(compactFigure(1_299_999)).toBe("1.2M");
+    expect(compactFigure(999_999)).toBe("999K");
+    expect(compactFigure(2_500_000_000)).toBe("2.5B");
+    expect(compactFigure(Number.NaN)).toBe("0");
+  });
+  it("builds shields endpoint JSON, and says unavailable without totals", () => {
+    expect(tallyBadge({ ...emptyCounts(), shells: 1_234_567 })).toEqual(
+      { schemaVersion: 1, label: "Shells landed", message: "1.2M", color: "8a6d3b", cacheSeconds: 300 });
+    expect(tallyBadge({ ...emptyCounts(), rounds: 42 }, "rounds").message).toBe("42");
+    const down = tallyBadge(undefined);
+    expect(down).toMatchObject({ label: "Shells landed", message: "unavailable", isError: true });
+    expect(isTallyKey("fallen")).toBe(true);
+    expect(isTallyKey("constructor")).toBe(false);
+    expect(isTallyKey(null)).toBe(false);
   });
 });
