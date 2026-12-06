@@ -5,6 +5,7 @@ import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopDestruction, applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud, mates } from "./coop/hud";
+import { newSquadRoom, squadLink } from "./coop/squads";
 import { coopProtocol, coopSeats, coopSetup, coopTeamSize, isCoopMap, roomPattern, type CoopMapId, type CoopSetup, type Pings, type Presence, type RallyPoint, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { downloadNetProfile, maxNetProfileMs, NetProfileRecorder } from "./coop/net-profile";
 import { buildVersionLabel } from "./build-version";
@@ -560,7 +561,7 @@ function menu(
   const landing = !started && action === start && !coopMode;
   const beginButton = renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`;
   el("menu").innerHTML =
-    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${trainingLink()}<a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${extra}${training?trainingMenu(training,started):""}${started ? "" : sideChoiceHTML()}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div>${landing ? aboutGameHTML() : ""}<div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
+    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP SQUAD" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${trainingLink()}${squadLinkHTML()}<a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${extra}${training?trainingMenu(training,started):""}${started ? "" : sideChoiceHTML()}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div>${landing ? aboutGameHTML() : ""}<div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
   if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
   if (!training && warOfficeBoard) runWarOffice(document, warOffice);
   // The orders follow the choices.
@@ -847,7 +848,7 @@ function joinCoop() {
   primary.disabled = true;
   kit.disabled = true;
   countEvent("coop/join");
-  status.textContent = "Connecting to the test room…";
+  status.textContent = "Connecting to your squad…";
   audio ??= new BattleAudio();
   void audio.prepareCoopVoices();
   audio.resume();
@@ -856,12 +857,12 @@ function joinCoop() {
   catch {
     primary.disabled = false;
     kit.disabled = false;
-    status.textContent = "The test server address is invalid.";
+    status.textContent = "The co-op server address is invalid.";
     return;
   }
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
-    waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for another player…`; },
+    waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for a squadmate. Send them the invite link.`; },
     state: ({ state: snapshot, local, events, connected, pings, history, idle }, newRound) => {
       coopRoomSetup = snapshot.setup;
       coopRoomTeamSize = snapshot.teamSize;
@@ -967,7 +968,7 @@ function showCoopDebrief() {
   menu(result, `Operation complete · ${score}`, "Ready for rematch", () => {},
     (lives.length ? casualtyReturn(game, lives) : "") + table() +
     '<p id="coop-rematch-status" role="status">Waiting for the rematch lobby…</p>' +
-    '<button class="secondary" id="leave-room">Leave test room</button>');
+    '<button class="secondary" id="leave-room">Leave squad</button>');
   addLoadoutChoice(game.localPlayer.loadout ?? "rifleman", "Choose your kit for the next round");
   (el("primary") as HTMLButtonElement).disabled = true;
   el("leave-room").onclick = () => { coopClient?.leave(); location.reload(); };
@@ -1068,7 +1069,7 @@ function pause() {
   if (coopMode) {
     coopClient?.input({ ...idle(), yaw, pitch, crouch: game.localPlayer.crouched, prone: game.localPlayer.prone, firstPerson: preferredFirstPerson });
     menu("Operation menu", "The online match is still running.", "Resume operation", () => resume(),
-      '<button class="secondary" id="leave-room">Leave test room</button>');
+      '<button class="secondary" id="leave-room">Leave squad</button>');
     el("leave-room").onclick = () => { coopClient?.leave(); location.reload(); };
     return;
   }
@@ -1129,6 +1130,13 @@ async function phoneBriefing() {
   el("phone-notice-anyway").remove();
   if (label) { primary.dataset.label = label; primary.disabled = true; primary.setAttribute("aria-busy", "true"); primary.textContent = "Preparing battlefield…"; }
   primary.onclick = action;
+}
+// Raise a co-op squad: a fresh room on this battlefield (or Fort Vaux where
+// co-op doesn't fight) and side, whose briefing has the invite link to share.
+function squadLinkHTML() {
+  if (coopMode || !coopEndpoint || map.id === "training") return "";
+  const battlefield = coopMapFor(map.id) ?? defaultCoopMap;
+  return `<a class="secondary squad-link" href="${squadLink(location.pathname, newSquadRoom(), battlefield.id, playerSide())}" title="Play this battle with up to three friends">Raise a co-op squad</a>`;
 }
 // Everyone lands on the briefing with its clips; the Training Grounds are offered
 // from the hero, called out until this browser finishes the guided course.
@@ -2527,7 +2535,7 @@ try {
       : map.id === "trenches"
         ? `Frezenberg, east of Ypres, 16 August 1917. British battalions go over the top across the flooded Hanebeek toward the German pillboxes at Beck House and Borry Farm. Capture flags A–D in the front trenches and hold them to score. Use smoke and advancing squads to take enemy flags. Step down when pinned. ${teamSize} soldiers per team · domination · first to 300 or eight minutes.`
         : "Capture. Hold. Prevail. Lead Blue Team through an eight-minute fight for three industrial sectors."),
-    coopMode ? "Join test match" : "Begin operation",
+    coopMode ? "Join squad" : "Begin operation",
     start,
     coopMode ? `<p id="coop-status" role="status">Choose your kit before joining.</p><details class="training-settings coop-battlefields"><summary>Choose the battlefield · your teammate joins you there</summary>${battlefieldChoices()}</details>` : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `${careerCounts ? recordCard(career, factionFor(map, "blue"), preferredFirstPerson) : ""}<h2 class="step-head"><span class="step" aria-hidden="true"></span> Choose a battlefield</h2>${battlefieldChoices()}${campaignChapter === undefined ? modeChoice(chosenMap, gameMode, params) : ""}<div class="brief"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Read your orders</h2>${campaignChapter !== undefined ? chapterBrief(career, campaignChapter) : ""}${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture alone; each extra soldier on the flag speeds it up, to twice as fast with five. Enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : `Artillery: when the gold ARTILLERY READY banner shows, press ${keyLabel(settings.bindings.tactical)}, click a sector 15–70 m away and the shells land about 4 seconds later. Ready 10 seconds in, then every 30 seconds.${gasMap(map) ? ` Press F on the map to fire ${gasAgent(map).shells.toLowerCase()} instead.` : ""}`}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} Badly wounded, you go down and bleed: crawl, fire your pistol and wait for a comrade to bandage you, or hold ${keyLabel(settings.bindings.interact)} to give up. Hold it beside a downed comrade to save them. You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
   );

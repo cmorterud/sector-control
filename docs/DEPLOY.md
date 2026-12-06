@@ -16,6 +16,7 @@ The first job of every production run (**Check production settings**, in `build`
 | `VITE_COOP_URL` | variable | no | Where the game opens co-op rooms. Defaults to `https://bellummagnum.com` (the same Worker that serves the site). Leave it unset unless the Worker moves. |
 | `VITE_GOATCOUNTER_CODE` | variable | no | GoatCounter code for play counts ([ANALYTICS.md](ANALYTICS.md)). Without it the site counts nothing. |
 | `COOP_ORIGIN` | variable | no | The browser origins the Worker accepts, comma-separated (scheme and host, no path). Defaults to `https://bellummagnum.com,https://codymorterud.com`. Set it if the site moves. |
+| `COOP_SQUADS` | variable | no | `off` closes open co-op squads (anyone's `?coop=sq-…` rooms) while the private test rooms keep working. Unset means open. See [COOP_TEST.md](COOP_TEST.md#open-squads). |
 
 Secrets and variables live under the repository's **Settings → Secrets and variables → Actions**. PR builds never receive any of them: PR runs leave every `VITE_` value empty and deploy nothing.
 

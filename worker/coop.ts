@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import { originAllowed, requestOrigin } from "./origins";
+import { requestOrigin } from "./origins";
+import { liveRoom, roomAllowed, type AccessEnv } from "./access";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
@@ -10,14 +11,12 @@ import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopIdleKickM
 import type { Loadout } from "../src/loadouts";
 import { leaderboardRequest, type BoardEnv } from "./leaderboard";
 import { warOfficeRequest, type WarOfficeEnv } from "./war-office";
-import { countsTotal, emptyCounts, reportEveryMs, tallyEvent } from "../src/war-tally";
+import { RateLimit, countsTotal, emptyCounts, reportEveryMs, tallyEvent } from "../src/war-tally";
 export { TrainingBoard } from "./leaderboard";
 export { WarOffice } from "./war-office";
 
-interface Env extends BoardEnv, WarOfficeEnv {
+interface Env extends BoardEnv, WarOfficeEnv, AccessEnv {
   COOP_ROOMS: DurableObjectNamespace<FortVauxRoom>;
-  COOP_ORIGIN?: string;
-  COOP_TEST_ROOM?: string;
   COOP_TEST_SECONDS?: string;
   // Local test rooms only: how long a dropped seat is held (default 30 s).
   COOP_TEST_RETURN_SECONDS?: string;
@@ -44,14 +43,10 @@ const rematchTimeoutMs = 60_000;
 const maxPending = 2;
 const maxQueuedBytes = 512 * 1024;
 
-// The live test room, plus sibling rooms for the pipeline's live co-op test
-// (<room>-ci) and its co-op profiling run (<room>-profile), so CI never joins
-// a round real players are in, and the two pipelines never join each other's.
-// All need the private room code.
-function liveRoom(env: Env, room: string) {
-  const test = env.COOP_TEST_ROOM ?? "";
-  return test.length >= 24 && (room === test || room === `${test}-ci` || room === `${test}-profile`);
-}
+// One address may open this many squad connections (joins, rejoins and
+// setup lookups) in ten minutes: plenty for a few people behind one router
+// reconnecting through a bad evening, too few to churn through rooms.
+const squadJoins = new RateLimit(60, 10 * 60_000);
 
 export default {
   async fetch(request: Request, env: Env) {
@@ -76,13 +71,12 @@ export default {
     }
     if (setup && request.method !== "GET") return new Response("Method not allowed", { status: 405 });
     const origin = requestOrigin(request);
-    const localOrigin = origin === "http://127.0.0.1:5173" || origin === "http://localhost:5173" ||
-      origin === "http://127.0.0.1:4173" || origin === "http://localhost:4173";
-    // A live preview requires one explicit browser origin and a private test room.
-    const allowed = env.COOP_ORIGIN
-      ? originAllowed(env.COOP_ORIGIN, origin) && liveRoom(env, room)
-      : (url.hostname === "127.0.0.1" || url.hostname === "localhost") && localOrigin;
-    if (!allowed) return new Response("Room unavailable", { status: 403 });
+    if (!roomAllowed(env, room, origin, url.hostname)) return new Response("Room unavailable", { status: 403 });
+    if (env.COOP_ORIGIN && !liveRoom(env, room)) {
+      const address = request.headers.get("CF-Connecting-IP") ?? "local";
+      if (!squadJoins.take(address, Date.now()))
+        return new Response("Too many squad connections from this address. Try again in a few minutes.", { status: 429 });
+    }
     if (!setup) return env.COOP_ROOMS.getByName(room).fetch(request);
     // What the room is fighting, so an invite page opened without it (or on
     // another battlefield or side) can follow before anyone picks a kit.
@@ -128,7 +122,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     const full = !this.room && lobby.length - pending >= coopSeats.length;
     if (full || pending >= maxPending) {
       server.accept();
-      this.reject(server, full ? "This test room is full." : "The room is handling other joins. Try again shortly.");
+      this.reject(server, full ? "This squad is full." : "The room is handling other joins. Try again shortly.");
     } else {
       this.ctx.acceptWebSocket(server);
       const lobbyUntil = lobby[0]?.state.lobbyUntil ?? now + lobbyTimeoutMs;
@@ -143,20 +137,20 @@ export class FortVauxRoom extends DurableObject<Env> {
     const now = Date.now();
     const current = attached(socket);
     if (!current || !Number.isFinite(current.lobbyUntil)) {
-      this.reject(socket, "This test room was restarted. Open the test link again.");
+      this.reject(socket, "This squad's server restarted. Open the invite link again.");
       return;
     }
     if ("seat" in current) {
       const room = this.room;
       if (!room) {
         if (readClientMessage(data)?.type === "leave") socket.close(1000, "Left room");
-        else this.reject(socket, "Wait for another player before sending input.");
+        else this.reject(socket, "Wait for a squadmate before sending input.");
         return;
       }
       const session = this.sessions?.[current.seat];
       if (session?.socket !== socket) return;
       if (!session.rate.take(now)) {
-        this.release(current.seat, "This connection exceeded the test room's input limit.");
+        this.release(current.seat, "This connection exceeded the squad's input limit.");
         return;
       }
       const input = readClientMessage(data);
@@ -167,7 +161,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       } else if (input?.type === "rematch") {
         if (room.game.phase === "ended" && input.round === this.round) this.readyForRematch(current.seat, input, now);
       } else if (input?.type === "leave") this.release(current.seat);
-      else this.reject(socket, "Invalid input for the test room.");
+      else this.reject(socket, "Invalid input for the squad.");
       return;
     }
     if (now >= current.lobbyUntil || now >= current.joinBy) {
@@ -176,7 +170,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     }
     const message = readClientMessage(data);
     if (message?.type !== "join") {
-      this.reject(socket, "A valid join is required before entering the test room.");
+      this.reject(socket, "A valid join is required before joining the squad.");
       return;
     }
     if (message.version !== coopProtocol) {
@@ -214,7 +208,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     const players = lobby.flatMap(({ socket, state }) => "seat" in state ? [{ socket, claim: state }] : []);
     const seat = coopSeats.find(id => !players.some(player => player.claim.seat === id));
     if (seat === undefined) {
-      this.reject(socket, "This test room is full.");
+      this.reject(socket, "This squad is full.");
       return;
     }
     const player = { seat, kit: message.kit, lobbyUntil: current.lobbyUntil, token: crypto.randomUUID(),
@@ -232,7 +226,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       }
       catch (error) {
         this.countError("start", error);
-        this.stop("The test room could not start.");
+        this.stop("The squad's battle could not start.");
       }
     }
     await this.scheduleLobbyAlarm(now);
@@ -256,7 +250,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     const session = this.sessions?.find(player => player?.claim.token === message.resume);
     if (session) session.history = true;
     if (!room || !session || (session.returnBy !== undefined && now >= session.returnBy)) {
-      this.reject(socket, message.resume ? "Your previous match is no longer available." : "This test room is already playing.");
+      this.reject(socket, message.resume ? "Your previous match is no longer available." : "This squad is already fighting.");
       return;
     }
     const previous = session.socket;
@@ -324,7 +318,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       else socket.close(1000, "Left room");
     }
     if (!this.sessions!.some(Boolean)) {
-      this.stop(message ?? "Everyone left the test room.");
+      this.stop(message ?? "Everyone left the squad.");
       return;
     }
     if (this.room?.game.phase === "ended" && this.rematchUntil) this.tryRematch(Date.now());
@@ -443,7 +437,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       if (socket.readyState !== WebSocket.OPEN) return [];
       const state = attached(socket);
       if (!state || !Number.isFinite(state.lobbyUntil) || ("seat" in state && !state.token)) {
-        this.reject(socket, "This test room was restarted. Open the test link again.");
+        this.reject(socket, "This squad's server restarted. Open the invite link again.");
       } else if ("seat" in state && this.room) {
         return [];
       } else if (now >= state.lobbyUntil) {
@@ -503,7 +497,7 @@ export class FortVauxRoom extends DurableObject<Env> {
         }
       } catch (error) {
         this.countError("tick", error);
-        this.stop("The test match was interrupted.");
+        this.stop("The battle was interrupted.");
       }
     }, 1000 / coopTickRate);
   }

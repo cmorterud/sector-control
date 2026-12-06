@@ -368,6 +368,9 @@ jobs:
       # comma separated). The old address stays for tabs opened before the move.
       # The build job's "Check production settings" step already requires the secrets.
       COOP_ORIGIN: ${{ vars.COOP_ORIGIN || 'https://bellummagnum.com,https://codymorterud.com' }}
+      # Open co-op squads: set the Actions variable COOP_SQUADS to "off" and
+      # rerun the deploy to close them (the private test rooms keep working).
+      COOP_SQUADS: ${{ vars.COOP_SQUADS || 'on' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -438,7 +441,7 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             if npx wrangler deploy --config worker/wrangler.jsonc --assets playtest-artifacts/pages-site \
-                 --domain bellummagnum.com --old-asset-ttl 86400 --var "COOP_ORIGIN:$COOP_ORIGIN"; then exit 0; fi
+                 --domain bellummagnum.com --old-asset-ttl 86400 --var "COOP_ORIGIN:$COOP_ORIGIN" --var "COOP_SQUADS:$COOP_SQUADS"; then exit 0; fi
             echo "::warning::wrangler deploy failed (attempt $attempt); retrying."
             sleep $((attempt * 20))
           done
