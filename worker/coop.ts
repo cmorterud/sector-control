@@ -4,7 +4,7 @@ import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
 import { loadCoopMap } from "../src/coop/maps";
 import type { MapDefinition } from "../src/map";
-import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern, wireChange, wireEvents,
+import { coopMapNames, coopMapRevision, encodeState, coopProtocol, coopSeats, coopTickRate, readClientMessage, reconnectMs, roomPattern, wireChange, wireEvents, wireSnapshot, allCopies,
   type CoopMapId, type CoopSetup, type Join, type Pings, type Presence, type Rematch, type RoomMessage, type RoomStats, type Seat } from "../src/coop/protocol";
 import type { Loadout } from "../src/loadouts";
 import { leaderboardRequest, type BoardEnv } from "./leaderboard";
@@ -260,7 +260,8 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.send(socket, { type: "waiting", seat, token, ack: room.ack(seat) });
     if (room.game.phase === "ended") {
       session.history = false;
-      this.send(socket, { type: "state", round: this.round, state: room.snapshot(),
+      const snapshot = room.snapshot();
+      this.send(socket, { type: "state", round: this.round, state: wireSnapshot(snapshot), copies: allCopies(snapshot),
         local: room.localSnapshot(seat), ack: room.ack(seat), connected: this.connected(), pings: this.pings(), events: [],
         history: room.history.map(wireChange) });
       this.readyForRematch(seat, { type: "rematch", round: this.round, kit: this.nextKits[seat] }, now);
@@ -412,7 +413,7 @@ export class FortVauxRoom extends DurableObject<Env> {
         socket.close(1013, "Connection fell behind");
       }
     }
-    const state = room.snapshot();
+    const { snapshot: state, wire } = room.publishSnapshot();
     const events = room.takeEvents();
     try { for (const e of events) tallyEvent(this.tally, e); } catch { /* The tally never stops a match. */ }
     if (Date.now() - this.tallySentAt >= reportEveryMs) this.sendTally();
@@ -420,7 +421,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     const pings = this.pings();
     // Serialize the common presentation state once. Only the owner receives
     // their private movement and HUD details and input acknowledgement.
-    const body = '{"type":"state","round":' + this.round + ',"state":' + encodeState(state) +
+    const body = '{"type":"state","round":' + this.round + ',"state":' + encodeState(wire) +
       ',"events":' + JSON.stringify(wireEvents(events)) + ',"connected":' + JSON.stringify(connected) + ',"pings":' + JSON.stringify(pings);
     const now = Date.now();
     // Once a second, the room's stats ride along to players recording a profile.
@@ -437,7 +438,7 @@ export class FortVauxRoom extends DurableObject<Env> {
         this.stats.buffered(seat, socket.bufferedAmount);
         let history = "";
         if (session.history) {
-          history = ',"history":' + room.historyJson();
+          history = ',"history":' + room.historyJson() + ',"copies":' + encodeState(allCopies(state));
           session.history = false;
           session.slack = history.length;
           historyBytes += history.length;

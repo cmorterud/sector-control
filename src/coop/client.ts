@@ -4,7 +4,7 @@ import { supportHeight } from "../map";
 import { advanceSoldierStride, mantleLook, type Command, type Game, type Soldier } from "../simulation";
 import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
-import { readChange, readDrop } from "./protocol";
+import { ReceivedCopies, readChange, readDrop } from "./protocol";
 import type { MapDefinition } from "../map";
 import { Playout } from "./playout";
 import type { NetProbe } from "./net-profile";
@@ -36,7 +36,9 @@ export function applyCoopDestruction(game: Game, changes: readonly DestructionCh
   return true;
 }
 
-type StatePacket = Extract<RoomMessage, { type: "state" }>;
+type WirePacket = Extract<RoomMessage, { type: "state" }>;
+// A state message with the snapshot made whole again from the client's copies.
+type StatePacket = Omit<WirePacket, "state" | "copies"> & { state: Snapshot };
 export type ConnectionStats = {
   /** Input sent to input confirmed, smoothed; undefined before a sample. */
   latencyMs?: number;
@@ -86,6 +88,7 @@ export class CoopClient {
   private newestTick = -1;
   private lastEventId = 0;
   private queue: StatePacket[] = [];
+  private readonly copies = new ReceivedCopies();
   private playout = new Playout();
   private shownFrom = -1;
   private shownTick = -1;
@@ -150,8 +153,15 @@ export class CoopClient {
     socket.addEventListener("close", () => this.lost(socket));
   }
 
-  private receiveState(socket: WebSocket, packet: Extract<RoomMessage, { type: "state" }>, bytes = 0, parseMs = 0) {
-    if (packet.round < this.round) return;
+  private receiveState(socket: WebSocket, wire: WirePacket, bytes = 0, parseMs = 0) {
+    if (wire.round < this.round) return;
+    // Every snapshot of this connection updates the copies, in order, even one
+    // too old to show. A new round's first snapshot carries every copy.
+    if (wire.round > this.round) this.copies.clear();
+    const { copies, state: wireState, ...rest } = wire;
+    const state = this.copies.read(wireState, copies);
+    if (!state) { this.resync(); return; }
+    const packet: StatePacket = { ...rest, state };
     const newRound = packet.round > this.round;
     if (newRound) {
       this.probe?.mark(`round ${packet.round}`);
@@ -254,6 +264,7 @@ export class CoopClient {
     this.viewTick = undefined;
     this.pending.length = 0;
     this.sentAt.clear();
+    this.copies.clear();
     this.ready = false;
     socket.close();
     this.probe?.mark("connection lost");
