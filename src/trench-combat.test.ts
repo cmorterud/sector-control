@@ -166,4 +166,5 @@ it("keeps the firing-step battle active through a full eight-minute match", () =
     }),
   ).toBeGreaterThan(100);
   expect(lateDeaths).toBeGreaterThan(0);
-}, 60000);
+  // About 40 s alone; CI runs every core at once, which makes it ~1.7x slower.
+}, 150_000);
