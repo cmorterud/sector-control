@@ -119,13 +119,20 @@ describe("tanks", () => {
     const t = command(g);
     // Shellfire widens the fire trench where the tank will cross it.
     for (const x of [-25, -21, -17]) g.explode({ x, y: groundHeight(x, -34, g.map), z: -34 }, -1, null, artilleryExplosionProfile);
-    expect(tankPose(g.map, -19, -34, east).gap).toBeGreaterThanOrEqual(tankRules.ditchGap);
-    place(g, t, -34, -34, east);
+    // Find where, driving east along this stretch, the gap is too wide.
+    let wide: number | undefined;
+    for (let x = -30; x < -10 && wide === undefined; x += 0.25)
+      for (const z of [-34, -33, -35]) if (tankPose(g.map, x, z, east).gap >= tankRules.ditchGap) { wide = z; break; }
+    expect(wide).toBeDefined();
+    place(g, t, -38, wide!, east);
     const events = run(g, 30 * 20, { drive: { throttle: 1, turn: 0 }, yaw: east });
     expect(tankEvents(events, "ditched")).toHaveLength(1);
     expect(t.state).toBe("ditched");
     run(g, tankRules.ditchTicks + 2);
+    expect(t.state === "mobile" || t.state === "freeing").toBe(true);
+    run(g, 30 * 12);
     expect(t.state).toBe("mobile");
+    expect(t.gap).toBeLessThan(tankRules.ditchGap);
   });
 
   it("shrug off bullets, which only splash the crew's view", () => {
@@ -321,5 +328,61 @@ describe("tanks", () => {
     const events = run(g, 2);
     const spawn = events.find((e) => e.type === "tank" && e.phase === "spawn" && e.team === "red")!;
     expect(tankNotice(g, spawn, g.players[0])).toBe("ENEMY A7V REPORTED");
+  });
+
+  it("measure a trench's width smoothly as the hull creeps over it", () => {
+    const g = scene();
+    // Creep east across the fire trench in 5 cm steps: the bridged width must
+    // never jump, or whether a tank ditches would be a lottery.
+    let last: number | undefined, biggest = 0;
+    for (let x = -36; x < -8; x += 0.05) {
+      const gap = tankPose(g.map, x, -30, east).gap;
+      if (last !== undefined) biggest = Math.max(biggest, Math.abs(gap - last));
+      last = gap;
+    }
+    expect(biggest).toBeLessThan(0.35);
+  });
+
+  it("work themselves free when wedged with no way forward, back or round", () => {
+    const g = scene();
+    const t = command(g);
+    place(g, t, -70, -45, east);
+    // Boxes hard against both ends and both sides, taller than it can climb.
+    const wall = (x: number, z: number, w: number, d: number) => g.map.boxes.push({ x, z, w, d, h: 3.5, baseY: t.y - 0.5, kind: "masonry" } as (typeof g.map.boxes)[number]);
+    wall(-70 + tankRules.length / 2 + 0.35, -45, 0.6, 5);
+    wall(-70 - tankRules.length / 2 - 0.35, -45, 0.6, 5);
+    wall(-70, -45 + tankRules.width / 2 + 0.35, 9.5, 0.6);
+    wall(-70, -45 - tankRules.width / 2 - 0.35, 9.5, 0.6);
+    const events = run(g, 30 * 3, { drive: { throttle: 1, turn: 0 }, yaw: east });
+    expect(tankEvents(events, "freeing")).toHaveLength(1);
+    expect(t.state).toBe("freeing");
+    const freed = run(g, 30 * 15, { drive: { throttle: 1, turn: 0 }, yaw: east });
+    expect(tankEvents(freed, "freed")).toHaveLength(1);
+    expect(t.state).toBe("mobile");
+    expect(Math.hypot(t.x + 70, t.z + 45)).toBeGreaterThan(2);
+    // And it drives on from there.
+    const at = { x: t.x, z: t.z };
+    run(g, 30 * 5, { drive: { throttle: 1, turn: 0 }, yaw: t.yaw });
+    expect(Math.hypot(t.x - at.x, t.z - at.z)).toBeGreaterThan(2);
+  });
+
+  it("are not pinned by something that lands on them", () => {
+    const g = scene();
+    const t = command(g);
+    place(g, t, -70, -45, east);
+    // A fallen wall now overlaps the hull: the tank may still drive out of it.
+    g.map.boxes.push({ x: -70.5, z: -45, w: 2, d: 2, h: 3.5, baseY: t.y - 0.5, kind: "masonry" } as (typeof g.map.boxes)[number]);
+    run(g, 30 * 6, { drive: { throttle: 1, turn: 0 }, yaw: east });
+    expect(t.x + 70).toBeGreaterThan(3);
+  });
+
+  it("a tank already caught on a box still cannot drive into a fresh one", () => {
+    const g = scene();
+    const t = command(g);
+    place(g, t, -70, -45, east);
+    g.map.boxes.push({ x: -70.5, z: -45, w: 2, d: 2, h: 3.5, baseY: t.y - 0.5, kind: "masonry" } as (typeof g.map.boxes)[number]);
+    g.map.boxes.push({ x: -70 + tankRules.length / 2 + 1.5, z: -45, w: 1, d: 6, h: 3.5, baseY: t.y - 0.5, kind: "masonry" } as (typeof g.map.boxes)[number]);
+    run(g, 30 * 6, { drive: { throttle: 1, turn: 0 }, yaw: east });
+    expect(t.x + 70).toBeLessThan(1.6);
   });
 });
