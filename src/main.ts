@@ -8,7 +8,7 @@ import { CoopHud } from "./coop/hud";
 import { coopSeats, roomPattern, type Pings, type Presence, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { CoopVoices } from "./coop/salute";
 import { countEvent, eventName } from "./analytics";
-import { TallyClient, TallyReporter, reportingAllowed, type TallyCounts } from "./war-tally";
+import { TallyClient, TallyReporter, boardAllowed, reportingAllowed, type TallyCounts } from "./war-tally";
 import { runWarOffice, warOfficeHTML } from "./war-office-board";
 import { flightTicks, mortarAim, mortarMap, mortarSpread, mortarTargetBlocked, splashReport } from "./mortar";
 import { mortarFor, mortarRules } from "./mortar-stats";
@@ -356,6 +356,8 @@ const careerCounts = !training && !coopMode && !demo && !params.has("playtest");
 const tallyReports = !training && !coopMode && reportingAllowed({
   endpoint: coopEndpoint, hostname: location.hostname, pathname: location.pathname, search: location.search, webdriver: navigator.webdriver === true,
 });
+// The briefing's War Office board; never in automated or review browsers.
+const warOfficeBoard = boardAllowed({ endpoint: coopEndpoint, search: location.search, webdriver: navigator.webdriver === true });
 let tallyReporter: TallyReporter | undefined;
 let tallyAdded: TallyCounts | undefined;
 if (tallyReports) addEventListener("pagehide", () => tallyReporter?.flush(performance.now()));
@@ -466,7 +468,7 @@ function menu(
   el("menu").innerHTML =
     `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP TEST" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links"><a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${extra}${training?trainingMenu(training,started):""}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div><div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
   if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
-  if (!training) runWarOffice(document, warOffice);
+  if (!training && warOfficeBoard) runWarOffice(document, warOffice);
   // The orders follow the choices.
   const orders = el("menu").querySelector(".panel > .brief");
   if (orders) el("menu").querySelector(".match-setup")!.after(orders);
