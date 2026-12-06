@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { originAllowed } from "./origins";
+import { originAllowed, requestOrigin } from "./origins";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
@@ -75,7 +75,7 @@ export default {
       return new Response("WebSocket required", { status: 426 });
     }
     if (setup && request.method !== "GET") return new Response("Method not allowed", { status: 405 });
-    const origin = request.headers.get("Origin");
+    const origin = requestOrigin(request);
     const localOrigin = origin === "http://127.0.0.1:5173" || origin === "http://localhost:5173" ||
       origin === "http://127.0.0.1:4173" || origin === "http://localhost:4173";
     // A live preview requires one explicit browser origin and a private test room.

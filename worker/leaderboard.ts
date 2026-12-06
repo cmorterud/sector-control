@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { originAllowed } from "./origins";
+import { originAllowed, requestOrigin } from "./origins";
 import { leaderboardSize, submissionProblem, trainingCourseRevision, type BoardReply, type LeaderboardSubmission } from "../src/training-leaderboard";
 
 // One SQLite-backed object per course revision holds every browser's best run.
@@ -22,7 +22,7 @@ export async function leaderboardRequest(request: Request, env: BoardEnv): Promi
   const url = new URL(request.url);
   const revision = url.pathname.match(/^\/leaderboard\/training\/([0-9-]{10})$/)?.[1];
   if (!url.pathname.startsWith("/leaderboard/")) return null;
-  const origin = request.headers.get("Origin") ?? "";
+  const origin = requestOrigin(request) ?? "";
   const allowed = env.COOP_ORIGIN ? originAllowed(env.COOP_ORIGIN, origin) : localOrigins.has(origin);
   if (!allowed) return new Response("Origin not allowed", { status: 403 });
   const headers = cors(origin);

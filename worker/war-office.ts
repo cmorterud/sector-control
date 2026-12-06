@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { originAllowed } from "./origins";
+import { originAllowed, requestOrigin } from "./origins";
 import { RateLimit, addCounts, batchProblem, emptyCounts, isTallyKey, ratesFrom, tallyBadge, tallyKeys,
   type TallyBatch, type TallyCounts, type WarOfficeReply } from "../src/war-tally";
 
@@ -63,7 +63,7 @@ export async function warOfficeRequest(request: Request, env: WarOfficeEnv): Pro
     return badgeResponse(url, env);
   }
   if (url.pathname !== "/war-office") return null;
-  const origin = request.headers.get("Origin") ?? "";
+  const origin = requestOrigin(request) ?? "";
   const allowed = env.COOP_ORIGIN ? originAllowed(env.COOP_ORIGIN, origin) : localOrigins.has(origin);
   if (!allowed) return new Response("Origin not allowed", { status: 403 });
   const headers = cors(origin);
