@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { originAllowed } from "./origins";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
@@ -79,7 +80,7 @@ export default {
       origin === "http://127.0.0.1:4173" || origin === "http://localhost:4173";
     // A live preview requires one explicit browser origin and a private test room.
     const allowed = env.COOP_ORIGIN
-      ? origin === env.COOP_ORIGIN && liveRoom(env, room)
+      ? originAllowed(env.COOP_ORIGIN, origin) && liveRoom(env, room)
       : (url.hostname === "127.0.0.1" || url.hostname === "localhost") && localOrigin;
     if (!allowed) return new Response("Room unavailable", { status: 403 });
     if (!setup) return env.COOP_ROOMS.getByName(room).fetch(request);

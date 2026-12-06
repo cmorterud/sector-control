@@ -3,6 +3,12 @@
   "name": "sector-control-coop",
   "main": "./coop.ts",
   "compatibility_date": "2026-11-30",
+  // The game's home: production deploys (ci.yml publish) pass the built site
+  // with --assets and the custom domain with --domain bellummagnum.com, so
+  // this Worker serves the game files and the co-op rooms from one origin.
+  // Requests that match no file (/coop/..., /war-office, /leaderboard/...)
+  // reach the Worker code. The domain is not listed here as a route because
+  // `wrangler dev` would then rewrite local requests to that host.
   // Workers Logs: keeps every console line (the co-op rooms' per-minute stats,
   // errors). Set here so each deploy keeps it on rather than resetting the
   // dashboard toggle. No automatic log per invocation: each player input is

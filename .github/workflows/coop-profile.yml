@@ -56,8 +56,8 @@ jobs:
           node-version: "26"
       - name: Two players profile a match in the live profiling room
         env:
-          REVIEW_BASE_URL: ${{ vars.LIVE_SITE_URL || 'https://codymorterud.com/sector-control/' }}
-          COOP_URL: ${{ vars.VITE_COOP_URL || 'https://sector-control-coop.codymorterud.workers.dev' }}
+          REVIEW_BASE_URL: ${{ vars.LIVE_SITE_URL || 'https://bellummagnum.com/' }}
+          COOP_URL: ${{ vars.VITE_COOP_URL || 'https://bellummagnum.com' }}
           COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
           COOP_MAP: ${{ inputs.map || 'fort-vaux' }}
           SECONDS_ASKED: ${{ inputs.seconds || 180 }}

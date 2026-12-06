@@ -4,9 +4,9 @@ name: PR checks
 # the map renders join with the `render-maps` label) and manual branch runs,
 # which never deploy. "Production deploy" (production.yml) calls this same
 # file for every push to main and for Deploy now, with production: true:
-# build, tests and map renders, then pr-ready, then publish the site to
-# GitHub Pages, play it live, deploy the co-op Worker from the same commit,
-# test co-op live and stamp a vYYYY.MM.DD.N release. So the Actions list shows
+# build, tests and map renders, then pr-ready, then one Cloudflare deploy of
+# the site and co-op Worker, both live tests, forwarding the old address and
+# a vYYYY.MM.DD.N release. So the Actions list shows
 # PR checks and production deploys as two workflows.
 run-name: >-
   ${{ github.event_name == 'pull_request' && format('PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) ||
@@ -47,8 +47,8 @@ permissions:
   contents: read
 
 env:
-  PAGES_SITE_URL: https://codymorterud.com/sector-control/
-  PAGES_BASE_PATH: /${{ github.event.repository.name }}/${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
+  PAGES_SITE_URL: https://bellummagnum.com/
+  PAGES_BASE_PATH: /${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
 jobs:
   # A squash merge of a PR that was tested on top of the current main produces
@@ -173,8 +173,8 @@ jobs:
           # The corner version label: the PR's own head commit, not the merge commit.
           BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           BUILD_PR: ${{ github.event.pull_request.number }}
-          # Co-op server (worker/, deployed by the coop-worker job). The variable only overrides it.
-          VITE_COOP_URL: ${{ github.event_name != 'pull_request' && (vars.VITE_COOP_URL || 'https://sector-control-coop.codymorterud.workers.dev') || '' }}
+          # Co-op server: the same Worker that serves the site (publish job). The variable only overrides it.
+          VITE_COOP_URL: ${{ github.event_name != 'pull_request' && (vars.VITE_COOP_URL || 'https://bellummagnum.com') || '' }}
           # Play counts (src/analytics.ts): only the production site reports to GoatCounter.
           VITE_GOATCOUNTER_CODE: ${{ github.event_name != 'pull_request' && vars.VITE_GOATCOUNTER_CODE || '' }}
         run: npm run build -- --base "$PAGES_BASE_PATH"
@@ -264,7 +264,7 @@ jobs:
     with:
       groups: ${{ needs.build.outputs.render-groups }}
       # Same as PAGES_BASE_PATH (a called workflow's inputs can't read env).
-      base-path: /${{ github.event.repository.name }}/${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
+      base-path: /${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}/', github.event.pull_request.number) || '' }}
 
   pr-ready:
     if: always()
@@ -332,34 +332,42 @@ jobs:
           overwrite: true
 
   # ── Production (only when production.yml calls this; PRs deploy nothing) ─
-  # Each step runs only after the one before it passed, so the live Worker
-  # never runs ahead of the live site.
+  # One Cloudflare deploy ships the game files and the co-op Worker together
+  # (the Worker serves the site as static assets at bellummagnum.com), so the
+  # site and co-op server are always the same version.
   publish:
-    name: Publish site
+    name: Deploy to Cloudflare
     needs: [prior, pr-ready]
     if: >-
       ${{ !cancelled() && inputs.production && needs.pr-ready.result == 'success' && github.event_name != 'pull_request' &&
           github.ref == 'refs/heads/main' && needs.prior.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     # One publication at a time; waiting ones queue rather than cancel.
     concurrency:
       group: pages-publication
       queue: max
     permissions:
+      # contents: write records what is live on the pages-content branch.
       contents: write
       actions: read
-      pages: write
-      id-token: write
     environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url || steps.deploy_final.outputs.page_url }}
+      name: production
+      url: ${{ steps.context.outputs.url }}
     outputs:
       publish: ${{ steps.context.outputs.publish }}
       head: ${{ steps.context.outputs.head }}
       run: ${{ steps.context.outputs.run }}
       attempt: ${{ steps.context.outputs.attempt }}
       url: ${{ steps.context.outputs.url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
+      # Browser origins allowed to open co-op rooms (scheme and host, no path,
+      # comma separated). The old address stays for tabs opened before the move.
+      # The build job's "Check production settings" step already requires the secrets.
+      COOP_ORIGIN: ${{ vars.COOP_ORIGIN || 'https://bellummagnum.com,https://codymorterud.com' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -367,6 +375,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "26"
+          cache: npm
       - name: Download this run's production build
         uses: actions/download-artifact@v8
         with:
@@ -408,53 +417,50 @@ jobs:
           path: playtest-artifacts/pages-coverage
           run-id: ${{ steps.coverage.outputs.run }}
           github-token: ${{ github.token }}
-      - name: Stage the site (production only; old PR previews removed)
+      - name: Stage the site and record it as live
         if: steps.context.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node tools/pages-preview.mjs stage-production
-      - name: Upload complete Pages site
+        run: |
+          node tools/pages-preview.mjs stage-production
+          # Hashed build files never change, so browsers may keep them a year.
+          cp worker/_headers playtest-artifacts/pages-site/_headers
+      - name: Install dependencies
         if: steps.context.outputs.publish == 'true'
-        uses: actions/upload-pages-artifact@v5
-        with:
-          # One name per attempt; a re-run would otherwise add a second one.
-          name: github-pages-${{ github.run_attempt }}
-          path: playtest-artifacts/pages-site
-      - uses: actions/configure-pages@v6
+        run: npm ci
+      - name: Type-check the Worker
         if: steps.context.outputs.publish == 'true'
-      # deploy-pages looks the artifact up once, in a listing that lags a
-      # finished upload by a few seconds, so pause and retry up to twice.
-      - name: Let the artifact listing settle
+        run: npm run check:coop
+      # --old-asset-ttl keeps the previous build's files for a day, so a tab
+      # opened before this deploy can still load the code it lazily asks for.
+      - name: Deploy the site and co-op Worker
         if: steps.context.outputs.publish == 'true'
-        run: sleep 5
-      - uses: actions/deploy-pages@v5
+        run: |
+          for attempt in 1 2 3; do
+            if npx wrangler deploy --config worker/wrangler.jsonc --assets playtest-artifacts/pages-site \
+                 --domain bellummagnum.com --old-asset-ttl 86400 --var "COOP_ORIGIN:$COOP_ORIGIN"; then exit 0; fi
+            echo "::warning::wrangler deploy failed (attempt $attempt); retrying."
+            sleep $((attempt * 20))
+          done
+          exit 1
+      - name: Store the private test room
         if: steps.context.outputs.publish == 'true'
-        id: deploy
-        continue-on-error: true
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
-      - name: Wait before retrying the deployment
-        if: steps.context.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
-        run: sleep 20
-      - uses: actions/deploy-pages@v5
-        if: steps.context.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
-        id: deploy_retry
-        continue-on-error: true
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
-      - name: Wait before the final deployment attempt
-        if: steps.context.outputs.publish == 'true' && steps.deploy_retry.outcome == 'failure'
-        run: sleep 40
-      - uses: actions/deploy-pages@v5
-        if: steps.context.outputs.publish == 'true' && steps.deploy_retry.outcome == 'failure'
-        id: deploy_final
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
+        run: printf '%s' "$COOP_TEST_ROOM" | npx wrangler secret put COOP_TEST_ROOM --config worker/wrangler.jsonc
+      - name: Check the live Worker refuses strangers
+        if: steps.context.outputs.publish == 'true'
+        env:
+          COOP_URL: ${{ vars.VITE_COOP_URL || 'https://bellummagnum.com' }}
+        run: |
+          for attempt in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Upgrade: websocket' -H 'Origin: https://example.com' "${COOP_URL%/}/coop/not-the-room-not-the-room-x")
+            echo "A stranger's request to $COOP_URL answered $code (403 expected)"
+            [ "$code" = 403 ] && exit 0
+            sleep 5
+          done
+          exit 1
 
   # CI already played every map on these bytes; this checks the hosting: every
-  # published asset's hash, the base path, MIME types, caching and a real match.
-  # Solo play on the live page, as soon as Pages has it. It doesn't touch the
-  # co-op Worker; live-coop below checks that once both are deployed.
+  # published asset's hash, the base path, MIME types and a real match.
   live-check:
     name: Live site test (solo)
     needs: publish
@@ -491,90 +497,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The co-op Worker, from the same commit, as soon as the site it serves is
-  # published, so players never meet a "different game version". It does not
-  # wait for the live check: a site and Worker on different versions breaks
-  # co-op for everyone, which is worse than shipping past a failed smoke
-  # test. A failed live check still fails the run and skips the release.
-  # Skips until the Cloudflare secrets exist (docs/COOP_TEST.md).
-  coop-worker:
-    name: Deploy co-op Worker
-    needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.publish == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    concurrency:
-      group: coop-worker
-      cancel-in-progress: false
-    outputs:
-      deployed: ${{ steps.ready.outputs.ok }}
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
-      # The exact browser origin of the live site (scheme and host, no path).
-      COOP_ORIGIN: ${{ vars.COOP_ORIGIN || 'https://codymorterud.com' }}
-    steps:
-      - name: Skip until Cloudflare is configured
-        id: ready
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; the co-op Worker was not deployed."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "${#COOP_TEST_ROOM}" -lt 24 ] || ! printf '%s' "$COOP_TEST_ROOM" | grep -Eq '^[A-Za-z0-9_-]+$'; then
-            echo "::error::COOP_TEST_ROOM must be at least 24 URL-safe characters (letters, digits, - or _)."
-            exit 1
-          fi
-          # Deploy only while the live site is this commit. If a newer run has
-          # published since, that run deploys the matching Worker.
-          live=$(gh api "repos/$GITHUB_REPOSITORY/contents/revision.json?ref=pages-content" --jq .content | base64 -d | jq -r .head)
-          if [ "$live" != "$GITHUB_SHA" ]; then
-            echo "::notice::The live site is now ${live:0:7}; its own run deploys the Worker."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "ok=true" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
-        if: steps.ready.outputs.ok == 'true'
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        if: steps.ready.outputs.ok == 'true'
-        with:
-          node-version: "26"
-          cache: npm
-      - name: Install dependencies
-        if: steps.ready.outputs.ok == 'true'
-        run: npm ci
-      - name: Type-check the Worker
-        if: steps.ready.outputs.ok == 'true'
-        run: npm run check:coop
-      - name: Deploy the Worker
-        if: steps.ready.outputs.ok == 'true'
-        run: npx wrangler deploy --config worker/wrangler.jsonc --var "COOP_ORIGIN:$COOP_ORIGIN"
-      - name: Store the private test room
-        if: steps.ready.outputs.ok == 'true'
-        run: printf '%s' "$COOP_TEST_ROOM" | npx wrangler secret put COOP_TEST_ROOM --config worker/wrangler.jsonc
-      - name: Check the live Worker refuses strangers
-        if: steps.ready.outputs.ok == 'true' && vars.VITE_COOP_URL != ''
-        env:
-          COOP_URL: ${{ vars.VITE_COOP_URL }}
-        run: |
-          code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Upgrade: websocket' -H 'Origin: https://example.com' "${COOP_URL%/}/coop/not-the-room-not-the-room-x")
-          echo "A stranger's request to $COOP_URL answered $code (403 expected)"
-          [ "$code" = 403 ]
-
   # Two players join the live site's test room through the Worker just
-  # deployed, and must see each other in the round. Catches a site and Worker
-  # on different game versions before players do.
+  # deployed, and must see each other in the round.
   live-coop:
     name: Live site test (co-op)
-    needs: [publish, coop-worker]
-    if: ${{ !cancelled() && needs.publish.outputs.publish == 'true' && needs.coop-worker.result == 'success' && needs.coop-worker.outputs.deployed == 'true' }}
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -597,15 +525,67 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The game used to live at codymorterud.com/sector-control/ on GitHub Pages.
+  # Once the new address passed its live test, Pages serves a page there that
+  # forwards every old link (co-op invites included) to bellummagnum.com.
+  # Skips once the old address already forwards.
+  old-address:
+    name: Forward the old address
+    needs: [publish, live-check]
+    if: ${{ !cancelled() && needs.live-check.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check whether the old address already forwards
+        id: check
+        run: |
+          if curl -sfL "https://codymorterud.com/sector-control/" | grep -q 'bellum-magnum-forward'; then
+            echo "The old address already forwards." >> "$GITHUB_STEP_SUMMARY"
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v6
+        if: steps.check.outputs.needed == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        if: steps.check.outputs.needed == 'true'
+        with:
+          node-version: "26"
+      - name: Write the forwarding pages
+        if: steps.check.outputs.needed == 'true'
+        run: node tools/old-address.mjs playtest-artifacts/old-address
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.check.outputs.needed == 'true'
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: playtest-artifacts/old-address
+      - uses: actions/configure-pages@v6
+        if: steps.check.outputs.needed == 'true'
+      - name: Let the artifact listing settle
+        if: steps.check.outputs.needed == 'true'
+        run: sleep 5
+      - uses: actions/deploy-pages@v5
+        if: steps.check.outputs.needed == 'true'
+        id: deploy
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
   # Stamps each production deploy that passed its live check: release and tag
   # vYYYY.MM.DD.N on the deployed commit, notes generated from the PRs merged
   # since the previous release. The game's corner shows the same commit.
   release:
     name: Stamp release
-    needs: [publish, live-check, coop-worker, live-coop]
-    # Waits for both live tests. live-coop skips (and doesn't block) only
-    # when Cloudflare isn't configured or a newer publish took over.
-    if: ${{ !cancelled() && needs.live-check.result == 'success' && needs.coop-worker.result == 'success' && (needs.live-coop.result == 'success' || (needs.live-coop.result == 'skipped' && needs.coop-worker.outputs.deployed != 'true')) }}
+    needs: [publish, live-check, live-coop]
+    # Waits for both live tests.
+    if: ${{ !cancelled() && needs.live-check.result == 'success' && needs.live-coop.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     concurrency:

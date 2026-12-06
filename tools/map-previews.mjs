@@ -1,5 +1,5 @@
 // Renders the map picker's preview images from the game itself.
-//   npx vite build --base /sector-control/
+//   npx vite build
 //   node tools/map-previews.mjs [dist] [out] [map...]
 // Each picker map opens at quality=high with a fixed seed, runs the battle
 // for a fixed number of ticks and is captured with the HUD hidden. The frame
@@ -20,7 +20,7 @@ const [distArg,outArg,...only]=args;
 const dist=resolve(distArg??'dist'),out=resolve(outArg??'public/previews');
 const maps=only.length?only:Object.keys(previewShots);
 for(const map of maps)if(!previewShots[map])throw Error('Unknown picker map: '+map);
-const sitePath='/sector-control/';
+const sitePath='/';
 const chromePath=process.env.CHROME_PATH??(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':'/usr/bin/google-chrome');
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.svg':'image/svg+xml','.jpg':'image/jpeg','.png':'image/png','.glb':'model/gltf-binary','.wav':'audio/wav','.json':'application/json','.webmanifest':'application/manifest+json'};
 const generated=new Map();

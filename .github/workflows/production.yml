@@ -1,9 +1,9 @@
 name: Production deploy
 
 # Every run of this workflow is a production deployment of main: the same
-# pipeline as PR checks (ci.yml, called below), then publish to GitHub Pages,
-# the live solo test, the co-op Worker deploy, the live co-op test and a
-# vYYYY.MM.DD.N release. A main run that a newer push supersedes skips itself.
+# pipeline as PR checks (ci.yml, called below), then one Cloudflare deploy of
+# the site and co-op Worker, the live solo and co-op tests, forwarding the old
+# GitHub Pages address and a vYYYY.MM.DD.N release. A main run that a newer push supersedes skips itself.
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_now && format('🚀 Deploy now · {0}', github.sha) ||
       format('🚀 Production · {0}', github.sha) }}

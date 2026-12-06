@@ -24,10 +24,12 @@ const maxBatch = 20;
 const batchDir = 'playtest-artifacts/pages-batch';
 const batchFile = 'playtest-artifacts/pages-batch.json';
 
+// The site is served at the root of its own domain (bellummagnum.com), so the
+// repository name is not part of the path; previews live under /pr-preview/.
 export function basePath(repository, pr = 0) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw Error('Invalid repository');
   if (!Number.isSafeInteger(pr) || pr < 0) throw Error('Invalid PR number');
-  return `/${repository.split('/')[1]}/${pr ? `pr-preview/pr-${pr}/` : ''}`;
+  return `/${pr ? `pr-preview/pr-${pr}/` : ''}`;
 }
 
 export function safePath(path) {

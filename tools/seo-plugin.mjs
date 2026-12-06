@@ -4,6 +4,7 @@
 //     {{site.image}}, {{site.imageAlt}} in index.html and armory/index.html
 //   - <!--seo:head--> becomes the robots tag and structured data (JSON-LD)
 //   - sitemap.txt lists both pages (the Pages publisher serves .txt, not .xml)
+//   - robots.txt at the root points crawlers at it and keeps PR previews out
 // PR previews (base under /pr-preview/) say noindex, so search engines only
 // ever list the production site.
 import { siteConfig } from './site.mjs';
@@ -63,6 +64,12 @@ export function sitemap(site) {
   return pages.map(p => new URL(p.path, site.url).href).join('\n') + '\n';
 }
 
+// robots.txt counts only at the domain root, which the site owns on its own domain.
+// PR previews stay out of search (they also carry noindex).
+export function robots(site) {
+  return `User-agent: *\nDisallow: ${new URL('pr-preview/', site.url).pathname}\n\nSitemap: ${new URL('sitemap.txt', site.url).href}\n`;
+}
+
 export function seoPlugin(env = process.env) {
   const site = siteConfig(env);
   let base = '/';
@@ -78,6 +85,8 @@ export function seoPlugin(env = process.env) {
     },
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'sitemap.txt', source: sitemap(site) });
+      // A preview build lives under /pr-preview/, never the root, so only the site build writes robots.txt.
+      if (!base.includes('/pr-preview/')) this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robots(site) });
     },
   };
 }

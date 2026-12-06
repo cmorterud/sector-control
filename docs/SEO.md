@@ -13,11 +13,10 @@
 
 ## By hand (site owner)
 
-1. Google Search Console: add the property `https://codymorterud.com/` (Domain, DNS TXT record)
-   or the URL prefix `https://codymorterud.com/sector-control/`, then submit
-   `https://codymorterud.com/sector-control/sitemap.txt`. Do the same in Bing Webmaster Tools
+1. Google Search Console: add the Domain property `bellummagnum.com` (DNS TXT record at Cloudflare), then submit
+   `https://bellummagnum.com/sitemap.txt`. Do the same in Bing Webmaster Tools
    (it can import from Search Console).
-2. `robots.txt` only counts at the domain root, which this repository doesn't publish. If
-   `codymorterud.com/robots.txt` exists, add `Sitemap: https://codymorterud.com/sector-control/sitemap.txt`.
+2. `robots.txt` is built with the site now that it owns the domain root: it lists the sitemap
+   and keeps `/pr-preview/` out of search. Nothing to do by hand.
 3. Link to the game from the codymorterud.com home page and the repository's About box: links
    from other pages are what search engines rank on most.
