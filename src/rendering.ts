@@ -235,6 +235,7 @@ const woundPress = new pc.Vec3();
 const supportForearmLength = armLengths.forearm;
 // What a soldier's built model depends on, to match warm-up soldiers to a match's.
 // ANZAC soldiers differ by hat and by shorts, which follow their face.
+const actorBatchGroups = 4;
 const actorKit = (p: Soldier) => `${p.faction}-${p.weapon}-${p.weaponId}${p.unarmed ? "-unarmed" : ""}`;
 export const standInKit = (p: Soldier) => `${p.team}|${p.faction}|${p.weapon}|${p.weaponId}${p.faction === "anzac" ? `|${soldierLookFor(p.id)}` : ""}${p.unarmed ? "|unarmed" : ""}`;
 type SoldierRig = {
@@ -510,7 +511,12 @@ export class Renderer implements CollisionWorld {
     settled: 0,
   };
   private mapBatch = -1;
-  private actorBatch = -1;
+  // Soldiers are split over a few batch groups by id, so a soldier rebuilt
+  // mid-battle (a weapon change gives him a new kit) regenerates only his
+  // group's batch. One group for all 128 cost a 100-200 ms frame each time.
+  private actorBatches: number[] = [];
+  private actorBatchFor(id: number) { return this.actorBatches?.length ? this.actorBatches[id % this.actorBatches.length] : -1; }
+  private isActorBatch(group: number) { return this.actorBatches?.length ? this.actorBatches.includes(group) : group === -1; }
   private drawCount = 0;
   // Set when the simulation changed the world since the last frame was drawn,
   // and whether the last frame rebuilt terrain (so this one owes visual work).
@@ -605,11 +611,8 @@ export class Renderer implements CollisionWorld {
       false,
       200,
     ).id;
-    this.actorBatch = this.app.batcher!.addGroup(
-      "articulated soldiers",
-      true,
-      200,
-    ).id;
+    this.actorBatches = Array.from({ length: actorBatchGroups }, (_, i) =>
+      this.app.batcher!.addGroup(i ? `articulated soldiers ${i + 1}` : "articulated soldiers", true, 200).id);
     if (map.terrain) this.sceneryBatches = new SceneryBatches(this.app.batcher!);
     this.batchGroup = this.mapBatch;
     // Until a match is deployed, a draw whose shader is still compiling is
@@ -4549,7 +4552,7 @@ export class Renderer implements CollisionWorld {
       for (const child of joint.children as pc.Entity[]) {
         const render = child.render;
         if (!render || !child.enabled || child.children.length || keep.has(child) || child.name === "Luger toggle front link" || child.name === "head"
-          || render.batchGroupId !== this.actorBatch || render.meshInstances.length !== 1 || !render.meshInstances[0].mesh) continue;
+          || !this.isActorBatch(render.batchGroupId) || render.meshInstances.length !== 1 || !render.meshInstances[0].mesh) continue;
         const material = render.meshInstances[0].material;
         if (!material) continue;
         groups.set(material, [...(groups.get(material) ?? []), child]);
@@ -4579,7 +4582,7 @@ export class Renderer implements CollisionWorld {
         });
         const first = parts[0].render!, merged = new pc.Entity(`${parts[0].name} and ${parts.length - 1} more`);
         joint.addChild(merged);
-        merged.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, material, merged)], batchGroupId: this.actorBatch,
+        merged.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, material, merged)], batchGroupId: first.batchGroupId,
           castShadows: first.castShadows, receiveShadows: first.receiveShadows });
         for (const part of parts) part.destroy();
       }
@@ -4606,7 +4609,7 @@ export class Renderer implements CollisionWorld {
       if (!rig) return;
       rig.bounds ??= new pc.BoundingBox(root.getPosition().clone().add(pc.Vec3.UP), new pc.Vec3(1.7, 1.5, 1.7));
       for (const render of root.findComponents("render") as pc.RenderComponent[]) {
-        if (render.batchGroupId !== this.actorBatch) continue;
+        if (!this.isActorBatch(render.batchGroupId)) continue;
         for (const instance of render.meshInstances) {
           // The engine keeps this flag private; with it off, `aabb` is used as given.
           (instance as unknown as { _updateAabb: boolean })._updateAabb = false;
@@ -4653,7 +4656,7 @@ export class Renderer implements CollisionWorld {
     let material=textured?this.modelMaterial("#ffffff",true):this.materials.get("soldier-kit");
     if(!material){material=new pc.StandardMaterial();material.diffuse=new pc.Color(1,1,1);material.diffuseVertexColor=true;material.gloss=.1;material.update();this.materials.set("soldier-kit",material);}
     if(this.raining)material=this.wetKit(material,textured);
-    upper.addComponent("render",{meshInstances:[new pc.MeshInstance(this.kitMeshes.get(`${key}-near`)!,material,upper)],batchGroupId:textured?-1:this.actorBatch,castShadows:true,receiveShadows:true});
+    upper.addComponent("render",{meshInstances:[new pc.MeshInstance(this.kitMeshes.get(`${key}-near`)!,material,upper)],batchGroupId:textured?-1:this.actorBatchFor(p.id),castShadows:true,receiveShadows:true});
     upper.tags.add(`model-near:${key}-near`,`model-far:${key}-${textured?"far":"near"}`);
   }
   // Soaked kit for rain (polish E4): wool a shade darker, and a sheen that
@@ -6316,20 +6319,19 @@ export class Renderer implements CollisionWorld {
     this.effects = [];
     this.remember(g);
     this.soldiers = [];
-    this.batchGroup = this.actorBatch;
     let built = 0;
     const standInCount = standIns ? standIns.kits.length : 0;
     for (const p of g.players) {
       const reuse = kept.get(p.id);
       if (reuse) this.reuseSoldier(p, reuse.root, reuse.rig);
-      else { this.createSoldier(p); built++; yield "soldiers"; }
+      else { this.batchGroup = this.actorBatchFor(p.id); this.createSoldier(p); built++; yield "soldiers"; }
       this.actorKits.set(p.id, actorKit(p));
     }
     // Merge each distinct rendered kit once during deployment, not mid-blast.
     for (const p of g.players) { this.casualtyMesh(p); yield "soldiers"; }
     this.batchGroup = -1;
     // Stand-ins left over or rebuilt change the batch; otherwise it is current.
-    if (built || kept.size < standInCount || !standIns) this.app.batcher!.generate([this.actorBatch]);
+    if (built || kept.size < standInCount || !standIns) this.app.batcher!.generate(this.actorBatches);
     this.boundSoldiers();
     this.createFirstPersonRig(g.localPlayer?.faction);
     for (const rig of this.soldiers) rig.reloadMagazine.setLocalScale(0, 0, 0);
@@ -6467,7 +6469,7 @@ export class Renderer implements CollisionWorld {
       for (const root of people)
         for (const render of root.findComponents("render") as pc.RenderComponent[]) hidden.push(...render.meshInstances);
       for (const batch of (this.app.batcher as unknown as { _batchList: { batchGroupId: number; meshInstance: pc.MeshInstance | null }[] })._batchList)
-        if (batch.batchGroupId === this.actorBatch && batch.meshInstance) hidden.push(batch.meshInstance);
+        if (this.isActorBatch(batch.batchGroupId) && batch.meshInstance) hidden.push(batch.meshInstance);
       for (const instance of hidden) instance.visible = false;
       this.standIns = { game: g, map: this.map.id, kits: g.players.map(standInKit), hidden };
     });
@@ -7052,12 +7054,12 @@ export class Renderer implements CollisionWorld {
       const previousKit = this.actorKits.get(p.id);
       if (previousKit !== undefined && previousKit !== kit && p.hp > 0) {
         const old = this.people[p.id];
-        this.batchGroup = this.actorBatch;
+        this.batchGroup = this.actorBatchFor(p.id);
         this.createSoldier(visible);
         this.people[p.id] = this.people.pop()!;
         this.soldiers[p.id] = this.soldiers.pop()!;
         old.destroy(); this.batchGroup = -1;
-        this.app.batcher!.generate([this.actorBatch]);
+        this.app.batcher!.generate([this.actorBatchFor(p.id)]);
         this.boundSoldiers();
         if (p.id === this.localPlayerId) this.createFirstPersonRig(p.faction);
       }
