@@ -27,6 +27,10 @@ on:
         description: Deploy now (skip the map render checks)
         type: boolean
         default: false
+      skip_tests:
+        description: With Deploy now, also skip the game tests (build only)
+        type: boolean
+        default: false
       confirm:
         description: I understand this deploys straight to production without the map render checks
         type: boolean
@@ -174,7 +178,10 @@ jobs:
     name: Game tests (${{ matrix.shard }}/3)
     needs: prior
     # PRs skip "prior"; a failed lookup also leaves no run, so everything runs.
-    if: ${{ !cancelled() && needs.prior.outputs.run == '' && needs.prior.outputs.superseded != 'true' }}
+    # A confirmed Deploy now with "skip tests" ticked builds and deploys only.
+    if: >-
+      ${{ !cancelled() && needs.prior.outputs.run == '' && needs.prior.outputs.superseded != 'true' &&
+          !(inputs.deploy_now && inputs.skip_tests && inputs.confirm) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -227,6 +234,7 @@ jobs:
           RENDER_RESULT: ${{ needs.render.result }}
           RENDER_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'render-maps') }}
           DEPLOY_NOW: ${{ inputs.deploy_now }}
+          SKIP_TESTS: ${{ inputs.deploy_now && inputs.skip_tests && inputs.confirm }}
         run: |
           # A superseded main run checks nothing; the newest main run does.
           if [ "$SUPERSEDED" = true ]; then exit 0; fi
@@ -234,7 +242,8 @@ jobs:
           if { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$RENDER_LABEL" != true ]; } || [ "$DEPLOY_NOW" = true ]; then
             # PRs render only with the render-maps label;
             # a confirmed "Deploy now" run skips them on purpose.
-            test "$TEST_RESULT" = success && test "$RENDER_RESULT" = skipped
+            test "$RENDER_RESULT" = skipped
+            if [ "$SKIP_TESTS" = true ]; then test "$TEST_RESULT" = skipped; else test "$TEST_RESULT" = success; fi
           elif [ -n "$PRIOR_RUN" ]; then
             # The tests of this exact source already passed in that PR run.
             test "$TEST_RESULT" = skipped && test "$RENDER_RESULT" = success
@@ -451,10 +460,11 @@ jobs:
             echo "::error::COOP_TEST_ROOM must be at least 24 URL-safe characters (letters, digits, - or _)."
             exit 1
           fi
-          # The site just published this commit; if main has moved on since,
-          # its own run deploys both, in order.
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" != "$GITHUB_SHA" ]; then
-            echo "::notice::Main has moved on; its own run deploys the Worker."
+          # Deploy only while the live site is this commit. If a newer run has
+          # published since, that run deploys the matching Worker.
+          live=$(gh api "repos/$GITHUB_REPOSITORY/contents/revision.json?ref=pages-content" --jq .content | base64 -d | jq -r .head)
+          if [ "$live" != "$GITHUB_SHA" ]; then
+            echo "::notice::The live site is now ${live:0:7}; its own run deploys the Worker."
             echo "ok=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

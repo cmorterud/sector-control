@@ -357,7 +357,8 @@ export async function stageSite({download = downloadBuild, previews = true} = {}
     if (context.pr) {
       const pr = await api(`pulls/${context.pr}`);
       if (!isCurrentPR(pr, context.repository, context.head)) throw Error('PR changed while publication was preparing; rerun its latest CI');
-    } else if ((await api('git/ref/heads/main')).object.sha !== context.head) throw Error('Main changed while publication was preparing; publish the latest CI');
+    } else if (previews && (await api('git/ref/heads/main')).object.sha !== context.head) throw Error('Main changed while publication was preparing; publish the latest CI');
+    else if (!previews && !(await newerThanLive(context.head))) throw Error('The live site moved past this build while it was preparing');
     const incoming = await loadBuild(incomingDir, context);
     files = replaceBuild(files, incoming, context.pr, await previousBuildFiles(files, context.pr));
     if (!context.pr) files = await withCoverageBadge(files, previous.files);
@@ -407,6 +408,18 @@ export async function stageSite({download = downloadBuild, previews = true} = {}
   await appendFile(process.env.GITHUB_STEP_SUMMARY, `Published content snapshot: \`${commit.sha}\`\n\n${context.cleanup ? 'Closed previews removed.' : `[Play ${context.pr ? `PR #${context.pr}` : 'production'}](${context.url}) — browser verification follows.`}\n`);
 }
 
+// True unless the live production build already contains this commit. Main
+// keeps moving while a run builds and checks; publishing any build newer than
+// what is live means a burst of merges still ships, instead of every build
+// being thrown away for the next one.
+async function newerThanLive(head) {
+  const live = await stagedRevision((await readState()).files, 0);
+  if (!live?.head || !shaPattern.test(live.head)) return true;
+  if (live.head === head) return false;
+  const compare = await api(`compare/${live.head}...${head}`);
+  return compare.status === 'ahead';
+}
+
 // Production publication from inside the CI run that built and checked it
 // (ci.yml's publish job). The build artifact is already downloaded to
 // incomingDir; it must come from this run and this commit. Its attempt is read
@@ -417,7 +430,7 @@ export async function resolveCurrentRun(env = process.env) {
   const manifest = JSON.parse(await readFile(join(incomingDir, 'revision.json'), 'utf8'));
   if (!shaPattern.test(env.GITHUB_SHA) || manifest.run !== Number(env.GITHUB_RUN_ID) || manifest.head !== env.GITHUB_SHA) throw Error('Build artifact is not from this run');
   if (env.GITHUB_REF !== 'refs/heads/main') context.reason = 'Only main is published';
-  else if ((await api('git/ref/heads/main')).object.sha !== env.GITHUB_SHA) context.reason = 'A newer main revision supersedes this build';
+  else if (!(await newerThanLive(env.GITHUB_SHA))) context.reason = 'The live site already has this commit or a newer one';
   else Object.assign(context, {head: env.GITHUB_SHA, run: manifest.run, attempt: manifest.attempt, publish: true});
   await mkdir('playtest-artifacts', {recursive: true});
   await writeFile(contextFile, JSON.stringify(context));
