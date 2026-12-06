@@ -3,7 +3,7 @@ import { Game, TestCollision, idle } from "./simulation";
 import { trenchMap } from "./trench-map";
 import {
   RateLimit, TallyClient, TallyReporter, TallyTicker, batchCaps, batchProblem, emptyCounts, ratesFrom,
-  reportingAllowed, tallyEvent, tallyVersion, type TallyBatch,
+  boardAllowed, reportingAllowed, tallyEvent, tallyVersion, type TallyBatch,
 } from "./war-tally";
 import { warOfficeHTML } from "./war-office-board";
 
@@ -106,6 +106,16 @@ describe("War Office tally", () => {
     expect(reportingAllowed({ ...live, pathname: "/sector-control/pr-preview/pr-9/" })).toBe(false);
     for (const p of ["autoplay", "demo", "playtest", "renderReview", "coopReview", "perf", "coop=room"])
       expect(reportingAllowed({ ...live, search: `?map=verdun&${p}` })).toBe(false);
+  });
+
+  it("shows the board everywhere but automated and review browsers", () => {
+    const live = { endpoint: "https://coop.example", search: "?map=verdun", webdriver: false };
+    expect(boardAllowed(live)).toBe(true);
+    expect(boardAllowed({ ...live, search: "?coop=room" })).toBe(true);
+    expect(boardAllowed({ ...live, endpoint: undefined })).toBe(false);
+    expect(boardAllowed({ ...live, webdriver: true })).toBe(false);
+    for (const p of ["autoplay", "demo", "playtest", "renderReview", "coopReview", "perf"])
+      expect(boardAllowed({ ...live, search: `?map=verdun&${p}` })).toBe(false);
   });
 
   it("posts batches as simple requests and reads totals", async () => {
