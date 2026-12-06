@@ -4,7 +4,7 @@
 //   BRAND_NAME="Over the Bags" SITE_URL=https://overthebags.com/ npm run build
 // BRAND_URL (the address printed on the preview image) follows SITE_URL unless set.
 export function siteConfig(env = process.env) {
-  const name = env.BRAND_NAME || 'Sector Control';
+  const name = env.BRAND_NAME || 'Bellum Magnum';
   const url = new URL(env.SITE_URL || 'https://codymorterud.com/sector-control/');
   if (url.protocol !== 'https:' || url.search || url.hash) throw Error(`SITE_URL must be a plain https address: ${url.href}`);
   if (!url.pathname.endsWith('/')) url.pathname += '/';
