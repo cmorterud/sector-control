@@ -90,7 +90,7 @@ try {
  client.on('Network.responseReceived',p=>{if(p.response.status>=400&&!p.response.url.endsWith('/favicon.ico'))report.errors.push(`HTTP ${p.response.status}: ${p.response.url}`);});
  client.on('Network.loadingFailed',p=>{if(!p.canceled)report.errors.push(p.errorText);});
  await client.send('Runtime.enable');await client.send('Page.enable');await client.send('Network.enable');
- await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
+ await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:0.75,mobile:false});
  for(const mode of (gallipoliSmoke ? ['ground'] : ['overview','ground'])) {
   const query=new URLSearchParams({map,view:'first',autoplay:'',playtest:'',renderReview:'',video:'0',clip:'600',duration:'120',quality:process.env.REVIEW_QUALITY??'high'});if(mode==='overview')query.set('overview','');
   if(map==='fort-vaux'&&mode==='overview'&&!visualOnly&&!process.env.REVIEW_BASE_URL)query.delete('map');
@@ -293,10 +293,10 @@ try {
   await stage('death');
   await client.evaluate(`(()=>{const s=window.sectorRenderReview.state(),card=document.querySelector('.death-card');if(s.player.hp!==0||!s.combat.view||!card?.textContent.includes('AR-01')||!card.textContent.includes('100 damage'))throw Error('Death view or report did not reflect real shots');if(!document.querySelector('.kill-feed-entry.blue b.blue')?.textContent.includes('YOU'))throw Error('The death of a friendly soldier was not blue in the kill feed');})()`);
   await screenshot('combat-death-card');
-  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:600,deviceScaleFactor:1,mobile:false});
+  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:600,deviceScaleFactor:0.75,mobile:false});
   await client.evaluate(`(()=>{const r=document.querySelector('.death-card').getBoundingClientRect();if(r.top<0||r.bottom>innerHeight||r.left<0||r.right>innerWidth)throw Error('Death card is clipped at 600px height');})()`);
   await screenshot('combat-death-card-600');
-  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
+  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:0.75,mobile:false});
   await client.evaluate(`window.sectorRenderReview.advance(80)`);
   await client.evaluate(`(()=>{const s=window.sectorRenderReview.state();if(s.player.hp!==0||s.combat.view||s.combat.fov<69)throw Error('The brief death view did not end at a wide field of view');})()`);
   await stage('respawn');await key('KeyQ');await key('KeyQ','keyup');
@@ -476,10 +476,10 @@ try {
     throw Error('Fire support should ask the player to find a grid coordinate');
   })()`);
   await screenshot('training-artillery-map');
-  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:600,deviceScaleFactor:1,mobile:false});
+  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:600,deviceScaleFactor:0.75,mobile:false});
   await client.evaluate(`(()=>{const map=document.getElementById('tactical-map'),r=map.getBoundingClientRect(),c=map.querySelector(':scope > button').getBoundingClientRect();if(r.top<0||r.bottom>innerHeight||c.bottom>innerHeight)throw Error('Artillery panel is clipped at 600px height');})()`);
   await screenshot('training-artillery-map-600');
-  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:1,mobile:false});
+  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:0.75,mobile:false});
   const trainGun = async code => client.evaluate(`((code)=>{
    const b=window.sectorRenderReview;
    const press=key=>{window.dispatchEvent(new KeyboardEvent('keydown',{code:key,bubbles:true}));window.dispatchEvent(new KeyboardEvent('keyup',{code:key,bubbles:true}));};
