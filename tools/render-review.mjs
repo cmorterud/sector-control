@@ -126,8 +126,11 @@ try {
    await until(()=>client.evaluate(`(()=>{if(location.href!==${JSON.stringify(destination)}||document.readyState!=='complete'||!document.body)return false;if(document.body.innerText.includes('Unable to initialize'))throw Error(document.body.innerText);return document.querySelector('#menu')?.classList.contains('hidden')===false&&document.querySelector('#primary')?.textContent.trim().startsWith('Begin operation');})()`),120000);
    if(!published)break;
    // The page under test must be the published build, not a cached predecessor.
-   const root=new URL(base).pathname;
-   const loaded=await client.evaluate(`[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(e=>new URL(e.src||e.href,location.href).pathname)`);
+   // Only the site's own files count: the host may add its own scripts from
+   // elsewhere (Cloudflare's analytics beacon is static.cloudflareinsights.com).
+   const site=new URL(base),root=site.pathname;
+   const loaded=(await client.evaluate(`[...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map(e=>new URL(e.src||e.href,location.href).href)`))
+     .map(href=>new URL(href)).filter(url=>url.origin===site.origin).map(url=>url.pathname);
    const foreign=loaded.filter(path=>path.startsWith(root)&&!Object.hasOwn(published.files,path.slice(root.length)));
    if(loaded.some(path=>path.startsWith(root+'assets/'))&&!foreign.length)break;
    if(attempt===6)throw Error('The deployed page is not build '+published.head+': it loads '+(foreign.join(', ')||'no bundle'));
