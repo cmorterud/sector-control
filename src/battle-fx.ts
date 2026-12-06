@@ -577,7 +577,7 @@ export class BattleFxCore {
   tremor(eye: V3) {
     let total = 0;
     for (const s of this.shakes) {
-      const d = Math.hypot(s.at.x - eye.x, s.at.y - eye.y, s.at.z - eye.z);
+      const d = length3(s.at.x - eye.x, s.at.y - eye.y, s.at.z - eye.z);
       // Sound and ground shock arrive a little after the flash from far off.
       const arrive = d / 340, t = s.age - arrive;
       if (t < 0 || d > 90) continue;
@@ -657,11 +657,11 @@ export class BattleFxCore {
       const c = p.cool === 1 ? t : t ** p.cool;
       const r = lin(p.r + (p.r2 - p.r) * c) * k, g = lin(p.g + (p.g2 - p.g) * c) * k, b = lin(p.b + (p.b2 - p.b) * c) * k;
       if (p.stretch > 0 && !p.resting) {
-        const speed = Math.hypot(p.vx, p.vy, p.vz) || 1, length = Math.max(size, speed * p.stretch);
+        const speed = length3(p.vx, p.vy, p.vz) || 1, length = Math.max(size, speed * p.stretch);
         q.axial(p.x - p.vx / speed * length, p.y - p.vy / speed * length, p.z - p.vz / speed * length, p.vx, p.vy, p.vz, length, p.width, p.frame, r, g, b, a);
       } else {
         // Smoke right at the eye would fill the screen; thin it there.
-        const d = Math.hypot(p.x - eye.x, p.y - eye.y, p.z - eye.z), near = additive ? 1 : Math.min(1, Math.max(0, (d - size * 0.4) / (size * 0.8 + 0.5)), 1 - Math.max(0, d - 140) / 260);
+        const d = length3(p.x - eye.x, p.y - eye.y, p.z - eye.z), near = additive ? 1 : Math.min(1, Math.max(0, (d - size * 0.4) / (size * 0.8 + 0.5)), 1 - Math.max(0, d - 140) / 260);
         q.sprite(p.x, p.y, p.z, size, size, p.roll, p.frame, r, g, b, a * near);
       }
     };
@@ -839,3 +839,6 @@ export class BattleFx {
     for (const t of this.textures) t.destroy();
   }
 }
+// Per-particle lengths: Math.hypot allocates in V8, and this runs for every
+// particle every frame.
+const length3 = (x: number, y: number, z: number) => Math.sqrt(x * x + y * y + z * z);
