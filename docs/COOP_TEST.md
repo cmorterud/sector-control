@@ -37,7 +37,7 @@ A socket has five seconds to send a valid join before it is closed. Connected pl
 
 ## Live playtest on the production site
 
-The `coop-worker` job of **Production deploy** (`production.yml`, running the pipeline in `ci.yml`) publishes `worker/coop.ts` to Cloudflare on main, from the same commit and only after that commit's site is live and has passed its live check. The Worker and the game bundle share a protocol version, so they always ship together, site first. The job does nothing until the Cloudflare secrets below exist. The free Workers plan is enough, because Durable Objects with SQLite storage are included in it.
+The `coop-worker` job of **Production deploy** (`production.yml`, running the pipeline in `ci.yml`) publishes `worker/coop.ts` to Cloudflare on main, from the same commit, right after that commit's site is published. The Worker and the game bundle share a protocol version, so they always ship together, site first. Production runs fail early, naming what is missing, until the Cloudflare secrets below exist. [DEPLOY.md](DEPLOY.md) is the full runbook. The free Workers plan is enough, because Durable Objects with SQLite storage are included in it.
 
 One-time setup:
 
@@ -46,7 +46,7 @@ One-time setup:
 3. Copy the **Account ID** from the Workers & Pages overview.
 4. In the repository, under **Settings → Secrets and variables → Actions**, add the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `COOP_TEST_ROOM`. The room is a random string of at least 24 letters, digits, `-` or `_`, for example the output of `openssl rand -hex 16`.
 5. Merge to main, or use **Run workflow** (optionally with Deploy now) on main. The `coop-worker` job's log prints the Worker URL, `https://sector-control-coop.<subdomain>.workers.dev`.
-6. The production build in `ci.yml` points the game at `https://sector-control-coop.codymorterud.workers.dev`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Build, test, render and publish** on main. PR builds never connect.
+6. The production build in `ci.yml` points the game at `https://sector-control-coop.codymorterud.workers.dev`. If the Worker lives elsewhere, set the Actions **variable** `VITE_COOP_URL` to its URL and rerun **Production deploy** on main. PR builds never connect.
 
 Invite a tester with `https://codymorterud.com/sector-control/?coop=<COOP_TEST_ROOM>`, or click **Copy invite link** on the briefing. The Worker only accepts that room (plus `<room>-ci`, where the pipeline's live co-op test plays), and only from the `https://codymorterud.com` origin. If the site moves, set the Actions variable `COOP_ORIGIN` to the new origin, with no path, and rerun the Worker deploy. To change the room, update the secret and rerun the deploy.
 
