@@ -17,11 +17,12 @@ const room = `review-${randomUUID()}`;
 // map's second army, which the guest must follow.
 const mapId = process.env.COOP_MAP ?? "fort-vaux";
 const side = mapId === "fort-vaux" ? "blue" : "red";
-// A big battlefield takes a CI runner's software renderer far longer to
-// rebuild after the guest's mid-round tab reload, so its round runs longer and
-// the room holds the guest's seat longer (local test rooms only).
-const roundSeconds = mapId === "fort-vaux" ? 35 : 90;
-const returnSeconds = mapId === "fort-vaux" ? 30 : 75;
+// A CI runner's software renderer can take most of the 45 s briefing allowance
+// to rebuild the battlefield after the guest's mid-round tab reload (longer on
+// a big one), so the round must outlast that reload and the room holds the
+// guest's seat longer than the live 30 s (local test rooms only).
+const roundSeconds = mapId === "fort-vaux" ? 75 : 90;
+const returnSeconds = mapId === "fort-vaux" ? 60 : 75;
 const match = new URL(base, frontend);
 match.search = new URLSearchParams({ coop: room, map: mapId, coopReview: "smoke", quality: "low" });
 match.hash = "briefing";
