@@ -31,6 +31,8 @@ export function foldInputs(older: Input, newer: Input): Input {
 }
 const inputState = () => ({
   pending: [] as Input[], received: 0, applied: 0, lastReceivedAt: -Infinity, last: idle(),
+  // Since the room opened, for src/coop/room-stats.ts.
+  arrived: 0, folded: 0, backlogMax: 0,
 });
 
 export class CoopRoom {
@@ -60,13 +62,23 @@ export class CoopRoom {
     if (input.sequence <= state.received) return;
     state.received = input.sequence;
     state.lastReceivedAt = now;
+    state.arrived++;
     state.pending.push(input);
-    if (state.pending.length > maxPendingInputs) this.fold(state.pending);
+    state.backlogMax = Math.max(state.backlogMax, state.pending.length);
+    if (state.pending.length > maxPendingInputs) this.fold(state);
   }
 
-  private fold(pending: Input[]) {
-    const older = pending.shift()!;
+  private fold(state: ReturnType<typeof inputState>) {
+    const pending = state.pending, older = pending.shift()!;
     pending[0] = foldInputs(older, pending[0]);
+    state.folded++;
+  }
+
+  /** Running input counts for a seat; backlogMax restarts at each call. */
+  inputCounts(seat: Seat) {
+    const state = this.inputs[seat], counts = { arrived: state.arrived, folded: state.folded, backlogMax: state.backlogMax };
+    state.backlogMax = state.pending.length;
+    return counts;
   }
 
   /** Inputs waiting for a tick; more than a couple means added delay. */
@@ -89,7 +101,7 @@ export class CoopRoom {
         this.clearInput(seat);
         continue;
       }
-      if (state.pending.length > steadyPendingInputs) this.fold(state.pending);
+      if (state.pending.length > steadyPendingInputs) this.fold(state);
       const entry = state.pending.shift();
       const tick = this.game.tick, player = this.game.players[seat];
       let command: Command;

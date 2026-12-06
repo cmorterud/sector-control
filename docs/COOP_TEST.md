@@ -54,3 +54,34 @@ Invite a tester with `https://codymorterud.com/sector-control/?coop=<COOP_TEST_R
 Run `npm run check:coop` to type-check the Worker, and `npm test -- src/coop src/coop-simulation.test.ts` for room and simulation tests.
 
 Run `npm run build` followed by `npm run test:coop-browser` to run the automated playtest against a local Worker and the production build. Set `CHROME_PATH` if Chrome is installed somewhere other than `/usr/bin/google-chrome`. The playtest starts its own servers on ports 4173 and 8787 and also runs on pull requests.
+
+## Profiling a live match over the internet
+
+Each player records their own side of a real match on the live site, then sends the file.
+
+1. Add `&netprofile` to the invite link, for example `https://codymorterud.com/sector-control/?coop=<room>&map=spring-offensive&netprofile`. Recording starts with the first snapshot of the round, and the file downloads at the final whistle. You can also press **F9** during any co-op match to start recording, then press **F9** again to save. A red "Profiling" timer under the logo shows that a recording is running. A recording stops and saves by itself after 15 minutes or when the room closes.
+2. The download is `sector-control-coop-<host|guest>-<map>-<time>.json.gz`. "host" is the player who joined first and picked the battlefield. The Worker runs the battle for both players.
+3. Put both files in one folder and run `npm run profile:net -- host.json.gz guest.json.gz`. It prints a side-by-side table and writes `profiles/coop-<time>/summary.md` and `summary.json`. Add `--compare <earlier folder>` for a before/after table.
+
+The file contains:
+
+- Frame times and GPU time, where the browser offers timer queries.
+- The game's main-thread stages.
+- Every snapshot's arrival time, server tick, size and JSON parse time, plus the jitter, playout delay and input round trip at that moment.
+- How long the game took to apply each snapshot, and how long it waited to be drawn.
+- Inputs sent each second, and inputs held back because the upload was backed up.
+- Marks for lost connections, resyncs, a hidden tab or lost focus.
+- Once a second, the room's own numbers from the Worker: ticks run, ticks owed, catch-up bursts, timer gaps, snapshot size, each seat's inputs, folded inputs, input backlog and unsent socket bytes.
+
+A Worker's clock stands still while code runs, so a room short of CPU shows up as fewer than 30 ticks a second and as ticks owed, not as a tick time.
+
+The recording never includes the room code, the seat token, an address or a name. It holds timings, sizes and the browser's own description of the machine: user agent, core count, screen size, GPU name and the browser's network estimate. Nothing is uploaded. The file stays in the player's downloads until they send it. Without `&netprofile` or F9, none of this runs. The Worker only adds its numbers to a player's snapshots while that player's client says it is recording, every half second.
+
+### Room stats from Cloudflare
+
+The co-op Worker also keeps its own numbers for every round, whether or not anyone is recording:
+
+- Open `https://sector-control-coop.codymorterud.workers.dev/coop/<room>/stats` in a browser, using the same private room code as the invite. It returns JSON with the round, battlefield, phase and players connected, plus both pings. It also has last-minute and five-minute summaries: ticks a second, ticks owed, timer gaps, snapshots a second, snapshot size and KB a second to each player, inputs, folded inputs, input backlog and unsent bytes. Running totals cover joins, rounds, players dropped for falling behind, rejected joins by reason, and errors. The last 300 one-second windows come at the end. The numbers restart when Cloudflare restarts the room object.
+- Each minute of a round, and at the final whistle, the room writes one `coopRoom` JSON line to the Worker's log. Read it live with `npx wrangler tail sector-control-coop`, or later on the Logs (Observability) tab of sector-control-coop under Workers & Pages in the Cloudflare dashboard. `observability` is on in `worker/wrangler.jsonc`, so Workers Logs keeps those lines.
+- CPU time per request can't be measured from inside a Worker. It appears on the same dashboard page under Metrics.
+
