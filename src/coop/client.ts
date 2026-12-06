@@ -1,12 +1,12 @@
 import { replayDestruction, type DestructionChange } from "../destruction";
 import type { Loadout } from "../loadouts";
-import { supportHeight } from "../map";
-import { advanceSoldierStride, mantleLook, type Command, type Game, type Soldier } from "../simulation";
+import { mantleLook, type Command, type Game, type Soldier } from "../simulation";
 import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
 import { ReceivedCopies, readChange, readDrop } from "./protocol";
 import type { MapDefinition } from "../map";
 import { Playout } from "./playout";
+import { walkStep, walkingFreely, type Movement } from "./prediction";
 import type { NetProbe } from "./net-profile";
 import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
@@ -61,6 +61,10 @@ type Callbacks = {
 // delay; older ones would be confirmed before they could matter.
 const maxHistory = 32;
 const maxReplay = 24;
+// A correction this big is a teleport (a respawn, a resync), drawn at once.
+const maxCorrection = 1.5;
+// How fast a correction eases out, per second (about 0.1 s to fade to a third).
+const correctionRate = 10;
 // A hidden tab draws no frames, so snapshots queued for playout are applied
 // as they arrive past this many instead of piling up.
 const maxQueued = 20;
@@ -95,6 +99,11 @@ export class CoopClient {
   // The server tick the screen last drew remote soldiers at, sent with each
   // input so the room judges this player's shots where they aimed.
   private viewTick?: number;
+  // The last frame's walked soldier, to tell a correction from a step.
+  private predicted?: { soldier: Soldier; sequence: number; tick: number; shownTick: number; round: number; at: number };
+  private correction = { x: 0, y: 0, z: 0 };
+  // The last input the shown snapshot had taken.
+  private shownAck = 0;
   private sentAt = new Map<number, number>();
   private latencyMs?: number;
   private ended = false;
@@ -221,6 +230,7 @@ export class CoopClient {
 
   private show(packet: StatePacket, newRound: boolean) {
     this.pending = this.pending.filter(input => input.sequence > packet.ack);
+    this.shownAck = packet.ack;
     this.shownFrom = newRound || this.shownTick < 0 ? packet.state.tick : this.shownTick;
     this.shownTick = packet.state.tick;
     if (!this.probe) { this.callbacks.state(packet, newRound); return; }
@@ -365,23 +375,60 @@ export class CoopClient {
     };
   }
 
-  predict(game: Game, yaw: number, pitch: number, firstPerson: boolean): Soldier | undefined {
+  /**
+   * The player's own soldier as this frame should draw it: the shown
+   * snapshot's copy walked on through every input the server hadn't taken
+   * yet. `fraction` is how far the page is toward its next input (0 to 1),
+   * so the soldier glides between steps on a fast screen instead of moving
+   * thirty times a second. When a snapshot puts the soldier somewhere a
+   * little different from where this page had walked it (the server took an
+   * input a tick late, a lag spike), the difference is eased out over a
+   * tenth of a second instead of jumping the eye.
+   */
+  predict(game: Game, yaw: number, pitch: number, firstPerson: boolean, fraction = 1, now = performance.now()): Soldier | undefined {
     const base = game.localPlayer;
     // Mid-climb the server's path is drawn as it comes, but the eye answers
     // the mouse at once (held within the climb's look limit).
-    if (base.hp > 0 && base.mantle && !base.downed)
+    if (base.hp > 0 && base.mantle && !base.downed) {
+      this.predicted = undefined;
       return { ...base, yaw: mantleLook(base.mantle, yaw), pitch, command: { ...base.command, firstPerson } };
-    // Riding in a tank, down and crawling, or tending a comrade, the server's pose is drawn as it comes.
-    if (base.hp <= 0 || base.mantle || base.hop || base.fall || base.melee || base.mountedGun !== undefined ||
-        base.tank !== undefined || base.downed || base.tending) return;
-    const player = { ...base, yaw, pitch, command: { ...base.command, firstPerson } };
-    const movement = { tick: game.tick, map: game.map, collision: game.collision, rain: game.rain, rainSince: game.rainSince };
-    for (const { command } of this.pending.slice(0, maxReplay)) {
-      if (command.mantle || command.melee || !!command.crouch !== player.crouched || !!command.prone !== player.prone) break;
-      movement.tick++;
-      advanceSoldierStride(movement, player, command);
-      player.y = supportHeight(player.x, player.z, movement.map, player.y + 0.23, .45);
     }
-    return player;
+    if (!walkingFreely(base)) { this.predicted = undefined; return; }
+    const movement = { tick: game.tick, map: game.map, collision: game.collision, rain: game.rain, rainSince: game.rainSince };
+    const walked = this.walk(movement, { ...base }, this.pending.slice(0, maxReplay), this.shownAck);
+    const { soldier: player, before } = walked;
+    const last = this.predicted, correction = this.correction;
+    const dt = last ? Math.max(0, Math.min(.25, (now - last.at) / 1000)) : 0;
+    const keep = Math.exp(-correctionRate * dt);
+    correction.x *= keep; correction.y *= keep; correction.z *= keep;
+    if (last && last.round === this.round && last.shownTick !== this.shownTick && last.sequence >= this.shownAck) {
+      // Where the previous frame's walk would have reached with this frame's inputs.
+      const newer = this.pending.filter(input => input.sequence > last.sequence).slice(0, maxReplay);
+      const was = this.walk({ ...movement, tick: last.tick }, { ...last.soldier }, newer, last.sequence).soldier;
+      const gap = { x: was.x - player.x, y: was.y - player.y, z: was.z - player.z };
+      if (Math.hypot(gap.x + correction.x, gap.z + correction.z) < maxCorrection) {
+        correction.x += gap.x; correction.y += gap.y; correction.z += gap.z;
+      } else correction.x = correction.y = correction.z = 0;
+    }
+    this.predicted = { soldier: player, sequence: walked.sequence, tick: walked.tick, shownTick: this.shownTick, round: this.round, at: now };
+    // Drawn between the last two steps, as a solo game draws between ticks.
+    const t = Math.max(0, Math.min(1, fraction));
+    const drawn: Soldier = { ...player, yaw, pitch, command: { ...player.command, firstPerson } };
+    drawn.x = before.x + (player.x - before.x) * t + correction.x;
+    drawn.y = before.y + (player.y - before.y) * t + correction.y;
+    drawn.z = before.z + (player.z - before.z) * t + correction.z;
+    return drawn;
+  }
+
+  /** Walks a copy of the soldier through inputs until one only the server can play. */
+  private walk(movement: Movement, soldier: Soldier, inputs: readonly RoundInput[], sequence: number) {
+    let before = { x: soldier.x, y: soldier.y, z: soldier.z };
+    for (const { command, sequence: s } of inputs) {
+      const from = { x: soldier.x, y: soldier.y, z: soldier.z };
+      if (!walkStep(movement, soldier, command)) break;
+      before = from;
+      sequence = s;
+    }
+    return { soldier, before, sequence, tick: movement.tick };
   }
 }
