@@ -427,13 +427,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The co-op Worker, from the same commit and only once the site it serves
-  # is live, so players never meet a "different game version". Skips until
-  # the Cloudflare secrets exist (docs/COOP_TEST.md).
+  # The co-op Worker, from the same commit, as soon as the site it serves is
+  # published, so players never meet a "different game version". It does not
+  # wait for the live check: a site and Worker on different versions breaks
+  # co-op for everyone, which is worse than shipping past a failed smoke
+  # test. A failed live check still fails the run and skips the release.
+  # Skips until the Cloudflare secrets exist (docs/COOP_TEST.md).
   coop-worker:
     name: Deploy co-op Worker
-    needs: live-check
-    if: ${{ !cancelled() && needs.live-check.result == 'success' }}
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     concurrency:
@@ -525,11 +528,23 @@ jobs:
             echo "\`${HEAD:0:7}\` already has a release." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # Releases are immutable: each one is created and published in this
+          # single call (no draft, no assets added later), and a tag name that
+          # was ever used can't be taken again, even after its release is
+          # deleted. So number from the highest tag of the day and move on to
+          # the next number if the API refuses one.
           day="v$(date -u +%Y.%m.%d)"
-          n=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$day.?per_page=100" --jq length)
-          tag="$day.$((n + 1))"
-          gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$HEAD" -f name="$tag" \
-            -F generate_release_notes=true \
-            -f body="Deployed to $URL from \`${HEAD:0:7}\` (the version in the game's corner). [Pipeline run]($RUN_URL)." \
-            --jq .html_url > release-url
-          echo "## Released [$tag]($(cat release-url))" >> "$GITHUB_STEP_SUMMARY"
+          n=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$day.?per_page=100" \
+            --jq '[.[].ref | split(".")[-1] | tonumber? // 0] | max // 0')
+          for attempt in 1 2 3 4 5; do
+            tag="$day.$((n + attempt))"
+            if gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$tag" -f target_commitish="$HEAD" -f name="$tag" \
+              -F generate_release_notes=true -F draft=false -F prerelease=false \
+              -f body="Deployed to $URL from \`${HEAD:0:7}\` (the version in the game's corner). [Pipeline run]($RUN_URL)." \
+              --jq .html_url > release-url; then
+              echo "## Released [$tag]($(cat release-url))" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::Could not create $tag, trying the next number."
+          done
+          exit 1

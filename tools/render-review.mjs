@@ -542,7 +542,7 @@ try {
   await until(()=>client.evaluate(`location.href===${JSON.stringify(armoryURL+'?from=old-link')}&&!!document.querySelector('#armory .card')`));
   console.log(JSON.stringify({armory:report.armory}));
  }
- if(report.errors.length)throw Error(`${report.errors.length} browser errors`);
+ if(report.errors.length)throw Error(`${report.errors.length} browser errors:\n${report.errors.map(e=>`  ${String(e).slice(0,500)}`).join('\n')}`);
  if(report.deployment)await awaitPublishedManifest(base,{head:report.head,source:report.source,run:report.ciRun,attempt:report.ciAttempt});
  console.log(JSON.stringify({map,source:report.source,scenarios:report.scenarios.map(s=>({mode:s.mode,ticks:s.summary.ticks,frames:s.summary.frames,shots:s.summary.shots,artilleryImpacts:s.summary.artilleryImpacts,errors:s.summary.errors.length})),errors:report.errors}));
 }catch(error){report.errors.push(String(error));console.error(error);process.exitCode=1;if(client)try{await screenshot('failure');}catch{}}
