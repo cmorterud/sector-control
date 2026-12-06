@@ -119,6 +119,7 @@ import { blastFaces, boxMaterial, groundMaterial, impactDebris, impactStyles, im
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
 import { gallipoliDressed, gallipoliDressingBoxes, hollyOakMesh, hollyOakParts } from "./gallipoli-dressing";
+import { campChimneys, campFlagPixels, campSmokePuff, campSmokeRules, trainingCamp, trainingCampDressed, type CampMesh } from "./training-camp";
 import { FortDustView } from "./fort-dust-view";
 import { fortSiegeOn, siegeMarks, thumpShake } from "./fort-siege";
 import { HeatSeaView } from "./heat-sea-view";
@@ -838,9 +839,11 @@ export class Renderer implements CollisionWorld {
       if (map.terrain?.trenchLines?.length) { this.buildTrenchDressing(); yield "trench dressing"; }
       if (trenchGround(map) || map.noMansLand) { this.buildNoMansLand(); yield "no man's land"; }
     }
+    this.campSmoke = undefined;
+    if (trainingCampDressed(map)) { this.buildTrainingCamp(); yield "camp"; }
     if (this.look.atmosphere) { this.buildAtmosphere(); yield "atmosphere"; }
     if (map.night) { this.buildNight(); yield "night"; }
-    for (const [x, z, w, d] of map.coast || map.backdrop || map.sky ? [] : [
+    for (const [x, z, w, d] of map.coast || map.backdrop || map.sky || trainingCampDressed(map) ? [] : [
       [0, -map.depth / 2, map.width + 1, 1],
       [0, map.depth / 2, map.width + 1, 1],
       [-map.width / 2, 0, 1, map.depth],
@@ -2800,6 +2803,67 @@ export class Renderer implements CollisionWorld {
     instance.castShadow = false;
     lanes.addComponent("render", { meshInstances: [instance], castShadows: false });
   }
+  // The Training Grounds' depot (src/training-camp.ts): one painted mesh for
+  // everything solid, one swaying mesh for hedges and trees, and the flags.
+  private buildTrainingCamp() {
+    const device = this.app.graphicsDevice, root = this.joint("training camp", this.mapRoot);
+    const camp = trainingCamp(this.map);
+    const upload = (data: CampMesh) => {
+      const mesh = new pc.Mesh(device);
+      mesh.setPositions(data.positions);
+      mesh.setNormals(data.normals);
+      mesh.setColors(data.colors);
+      if (data.sway) mesh.setVertexStream(windSemantic, data.sway, 4);
+      mesh.setIndices(data.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      return mesh;
+    };
+    const instances = [new pc.MeshInstance(upload(camp.solid), this.paintedMaterial(), root)];
+    if (camp.foliage.indices.length)
+      instances.push(new pc.MeshInstance(upload(camp.foliage), this.windMaterial(this.paintedMaterial(), "crown", "camp foliage"), root));
+    root.addComponent("render", { meshInstances: instances, castShadows: true, receiveShadows: true });
+    const chimneys = campChimneys(this.map);
+    this.campSmoke = { chimneys, ...this.billboards("camp chimney smoke", root, chimneys.length * campSmokeRules.puffs, "#77756f", 0.5) };
+    for (const f of camp.flags) {
+      const key = `camp flag ${f.kind}`;
+      let cloth = this.materials.get(key) as pc.StandardMaterial | undefined;
+      if (!cloth) {
+        const base = new pc.StandardMaterial();
+        base.diffuseMap = this.texture(key, 64, 32, () => campFlagPixels(f.kind), false);
+        base.diffuseMap.srgb = true;
+        base.cull = pc.CULLFACE_NONE;
+        base.gloss = 0.05;
+        base.update();
+        cloth = this.wind.strength > 0 ? this.windMaterial(base, "flag", key) : base;
+        this.materials.set(key, cloth);
+      }
+      // The sector flag's cloth (src/flag.ts) with a picture on it: its
+      // vertices run pole to fly in 11 columns of 5, once per side.
+      const shape = flagCloth(f.length, f.height, flagDroop(this.wind)), mesh = new pc.Mesh(device), uvs: number[] = [];
+      for (let side = 0; side < 2; side++) for (let c = 0; c <= 10; c++) for (let r = 0; r <= 4; r++) uvs.push(c / 10, 1 - r / 4);
+      mesh.setPositions(shape.positions);
+      mesh.setNormals(shape.normals);
+      mesh.setUvs(0, uvs);
+      mesh.setVertexStream(windSemantic, clothSway(shape.positions, f.length), 4);
+      mesh.setIndices(shape.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      const flag = this.joint("camp flag", root, f.x + 0.06, f.y, f.z);
+      flag.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, cloth, flag)], castShadows: false });
+      flag.setLocalEulerAngles(0, this.downwindYaw, 0);
+    }
+  }
+  private campSmoke?: { chimneys: ReturnType<typeof campChimneys>; buffer: BillboardBuffer; mesh: pc.Mesh };
+  private drawCampSmoke(g: Game, alpha: number) {
+    const c = this.campSmoke;
+    if (!c || !trainingCampDressed(this.map)) return;
+    const smoke = this.beginBillboards(c), seconds = (g.tick + alpha) / 30;
+    for (const chimney of c.chimneys)
+      for (let i = 0; i < campSmokeRules.puffs; i++) {
+        const p = campSmokePuff(chimney, i, seconds, this.wind);
+        smoke.add(p.x, p.y, p.z, p.size, p.size * 1.1, i * 41 + chimney.x, p.alpha);
+      }
+    this.endBillboards(c);
+  }
   private buildTrenchDressing() {
     const device = this.app.graphicsDevice, root = this.joint("trench dressing", this.mapRoot);
     const props = trenchProps(this.map, brazierSites(this.map));
@@ -4666,13 +4730,23 @@ export class Renderer implements CollisionWorld {
     if (!this.rearPlan.figures.length) return;
     const seconds = g.tick / 30;
     for (const team of ["blue", "red"] as const) {
-      const key = this.distantSoldiers.anyKey(`${team}|`);
+      let key = this.distantSoldiers.anyKey(`${team}|`);
+      // The depot's figures are drawn near the course, where every soldier
+      // may still be close enough to be fully modelled: bake one to borrow.
+      if (!key && this.rearPlan.figures.some((f) => f.team === team && f.near !== undefined)) {
+        const q = g.players.find((o) => o.team === team && o.id !== this.localPlayerId && o.hp > 0 && this.actorKits.has(o.id) && !o.downed && o.mountedGun === undefined);
+        if (q) {
+          const kit = `${team}|${this.actorKits.get(q.id)}`;
+          this.bakeStandIn(q, kit);
+          if (this.distantSoldiers.has(kit)) key = kit;
+        }
+      }
       if (!key) continue;
       const enemies = g.players.filter((q) => q.team !== team && q.hp > 0);
       for (const f of this.rearPlan.figures) {
         if (f.team !== team) continue;
         const pose = rearPose(f, seconds);
-        if (!rearVisible(pose, eye, enemies)) continue;
+        if (!rearVisible(pose, eye, enemies, f.near)) continue;
         const swing = Math.sin(pose.phase) * standInRules.swing * .55 * pose.walking;
         this.distantSoldiers.add(key, pose.x, groundHeight(pose.x, pose.z, this.map), pose.z, -pose.yaw * 180 / Math.PI, swing, 0, crouchRules.drop);
       }
@@ -7246,6 +7320,7 @@ export class Renderer implements CollisionWorld {
       battlePerformance.end("kitCollapse", collapseStart);
     }
     this.drawBackdrop(g, alpha);
+    this.drawCampSmoke(g, alpha);
     this.drawSkyLife(g, alpha, dt, overview);
     this.drawAtmosphere(g, alpha);
     if (this.raining && this.rainView && !overview) {
