@@ -183,6 +183,7 @@ import {
   type Team,
   projectileRange,
   mantleProgress,
+  mantleBodyYaw,
   smooth,
   hopSpeed,
   hopGravity,
@@ -3808,6 +3809,26 @@ export class Renderer implements CollisionWorld {
     entity.render.meshInstances = [new pc.MeshInstance(this.kitMeshes.get(`rifle-${shape}-world`)!, material, entity)];
     return entity;
   }
+  // In co-op the player's own soldier is drawn ahead of the server while it
+  // walks (prediction) but from the server's copy while it climbs, hops or
+  // falls. Where it switches, the gap (the round trip's worth of walking) is
+  // eased out over a few frames instead of snapping the eye.
+  private localHandover = { source: "", last: { x: 0, y: 0, z: 0 }, offset: { x: 0, y: 0, z: 0 } };
+  private easeLocalHandover(source: string, at: V3, reset: boolean, dt: number): V3 {
+    const h = this.localHandover, o = h.offset;
+    if (reset || !h.source) o.x = o.y = o.z = 0;
+    else if (source !== h.source) {
+      const gx = h.last.x - at.x, gy = h.last.y - at.y, gz = h.last.z - at.z;
+      if (Math.hypot(gx, gy, gz) < 1.5) { o.x = gx; o.y = gy; o.z = gz; } else o.x = o.y = o.z = 0;
+    } else {
+      const keep = Math.exp(-14 * Math.max(0, dt));
+      o.x *= keep; o.y *= keep; o.z *= keep;
+    }
+    h.source = source;
+    const out = { x: at.x + o.x, y: at.y + o.y, z: at.z + o.z };
+    h.last = out;
+    return out;
+  }
   private createSoldier(p: Soldier) {
     const root = this.joint(`soldier-${p.id}`, this.app.root);
     root.setPosition(p.x, p.y, p.z);
@@ -6927,7 +6948,9 @@ export class Renderer implements CollisionWorld {
     this.gaitFlood = g.rain ? floodAt(g.tick + alpha - g.rainSince) : undefined;
     for (const soldier of g.players) {
       const p = soldier.id === g.localPlayerId ? predicted ?? soldier : soldier;
-      const blend = p === predicted ? 1 : alpha;
+      // A predicted soldier is drawn where it will be; a climbing one is drawn
+      // from the server's path, between snapshots like everyone else.
+      const blend = p === predicted && !p.mantle ? 1 : alpha;
       // Training reserves inactive actors for other stations.
       if (g.map.id === "training" && p.id !== this.localPlayerId && p.hp <= 0 && p.deaths === 0) {
         this.people[p.id].setLocalScale(pc.Vec3.ZERO);
@@ -6957,10 +6980,11 @@ export class Renderer implements CollisionWorld {
       const e = this.people[p.id],
         previous = this.previous[p.id] ?? p,
         teleported = Math.hypot(previous.x - p.x, previous.z - p.z) > 2;
-      const x = teleported ? p.x : previous.x + (p.x - previous.x) * blend,
+      let x = teleported ? p.x : previous.x + (p.x - previous.x) * blend,
         y = teleported ? p.y : previous.y + (p.y - previous.y) * blend,
-        z = teleported ? p.z : previous.z + (p.z - previous.z) * blend,
-        yaw = (-p.yaw * 180) / Math.PI;
+        z = teleported ? p.z : previous.z + (p.z - previous.z) * blend;
+      if (p.id === g.localPlayerId) ({ x, y, z } = this.easeLocalHandover(predicted ? (predicted.mantle ? "path" : "predicted") : "server", { x, y, z }, teleported || p.hp <= 0, dt));
+      const yaw = (-(p.mantle ? mantleBodyYaw(p.mantle, p.yaw, g.tick - 1 + alpha) : p.yaw) * 180) / Math.PI;
       const rig = this.soldiers[p.id],
         tick = g.tick - 1 + alpha;
       const gesture = gestureFor(p, tick);

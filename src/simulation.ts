@@ -298,6 +298,10 @@ export interface Projectile extends V3 {
 }
 export interface Mantle {
   vault?: boolean;
+  // Ground speed (m/s) carried in from the run-up and out onto the landing, so
+  // the body flows into and out of the climb instead of stopping dead.
+  entry?: { x: number; z: number };
+  exit?: { x: number; z: number };
   from: V3;
   to: V3;
   edge: V3;
@@ -390,20 +394,75 @@ export function mantlePosition(m: Mantle, tick: number): V3 {
         { t: 0.82, p: { ...m.to, y: m.to.y + 0.06 } },
         { t: 1, p: m.to },
       ];
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1],
-      b = points[i];
-    if (t <= b.t) {
-      const blend = smooth((t - a.t) / (b.t - a.t));
-      return {
-        x: a.p.x + (b.p.x - a.p.x) * blend,
-        y: a.p.y + (b.p.y - a.p.y) * blend,
-        z: a.p.z + (b.p.z - a.p.z) * blend,
-      };
-    }
-  }
-  return { ...m.to };
+  // One smooth curve through the keyframes (monotone cubic per axis): the body
+  // keeps moving through each one instead of easing to a stop at every key, and
+  // never overshoots past a key into the wall it is climbing.
+  const seconds = (m.endTick - m.startTick) / 30;
+  const start = { x: (m.entry?.x ?? 0) * seconds, y: 0, z: (m.entry?.z ?? 0) * seconds };
+  const end = { x: (m.exit?.x ?? 0) * seconds, y: 0, z: (m.exit?.z ?? 0) * seconds };
+  // Height stays strictly monotone between keys (never dips under the ground or
+  // rises past the lip); ground position flows through the corners, so the body
+  // is always going somewhere rather than parking at a key.
+  const axis = (k: "x" | "y" | "z") =>
+    monotoneCubic(points.map((q) => q.t), points.map((q) => q.p[k]), start[k], end[k], t, k === "y");
+  return t >= 1 ? { ...m.to } : { x: axis("x"), y: axis("y"), z: axis("z") };
 }
+// Cubic Hermite through (ts, vs) at t, with the given end slopes (value per
+// unit t). Monotone (Fritsch-Carlson): no segment overshoots its keys. Not
+// monotone: Catmull-Rom slopes, so motion carries through a key where one side
+// is flat, with a bounded overshoot.
+export function monotoneCubic(ts: number[], vs: number[], startSlope: number, endSlope: number, t: number, monotone = true): number {
+  const n = ts.length;
+  if (t <= ts[0]) return vs[0];
+  if (t >= ts[n - 1]) return vs[n - 1];
+  const delta = (i: number) => (vs[i + 1] - vs[i]) / (ts[i + 1] - ts[i]);
+  const limit = (slope: number, d: number) =>
+    d === 0 || Math.sign(slope) !== Math.sign(d) ? 0 : Math.sign(d) * Math.min(Math.abs(slope), 3 * Math.abs(d));
+  const slopes = ts.map((_, i) => {
+    if (i === 0) return limit(startSlope, delta(0));
+    if (i === n - 1) return limit(endSlope, delta(n - 2));
+    const a = delta(i - 1), b = delta(i);
+    if (!monotone) {
+      const slope = (vs[i + 1] - vs[i - 1]) / (ts[i + 1] - ts[i - 1]), bound = 3 * Math.max(Math.abs(a), Math.abs(b));
+      return Math.max(-bound, Math.min(bound, slope));
+    }
+    if (a === 0 || b === 0 || Math.sign(a) !== Math.sign(b)) return 0;
+    // Weighted harmonic mean keeps each segment monotone.
+    const wa = 2 * (ts[i + 1] - ts[i]) + (ts[i] - ts[i - 1]);
+    const wb = (ts[i + 1] - ts[i]) + 2 * (ts[i] - ts[i - 1]);
+    return (wa + wb) / (wa / a + wb / b);
+  });
+  let i = 0;
+  while (t > ts[i + 1]) i++;
+  const h = ts[i + 1] - ts[i], u = (t - ts[i]) / h, u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * vs[i] + (u3 - 2 * u2 + u) * h * slopes[i]
+    + (-2 * u3 + 3 * u2) * vs[i + 1] + (u3 - u2) * h * slopes[i + 1];
+}
+// How long a climb, vault or drop takes, in ticks: quick, a little longer for a
+// tall bank (a 2.4 m trench wall takes about 0.75 s, not the old 1.2 s).
+export function mantleTicks(from: V3, to: V3, vault?: boolean): number {
+  if (vault) return 17;
+  const rise = to.y - from.y;
+  return rise > 0 ? Math.round(Math.max(16, Math.min(23, 16 + rise * 3))) : 15;
+}
+// How far either side of the climb's heading the eye may look while climbing.
+export const mantleLookLimit = 1.3;
+export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+// The look yaw, held within mantleLookLimit of the climb's heading (keeps winding).
+export function mantleLook(m: Pick<Mantle, "yaw">, yaw: number): number {
+  const d = wrapAngle(yaw - m.yaw);
+  return yaw - d + Math.max(-mantleLookLimit, Math.min(mantleLookLimit, d));
+}
+// Speed carried onto the landing: walking pace or the run-up's, whichever is
+// more, capped below a sprint.
+// The body faces the climb while the hands are on the ledge, turning from
+// and back to where the soldier looks at either end, so it never snaps round.
+export function mantleBodyYaw(m: Mantle, look: number, tick: number): number {
+  const t = mantleProgress(m, tick);
+  const onLedge = smooth(t / 0.2) * (1 - smooth((t - 0.65) / 0.35));
+  return look - wrapAngle(look - m.yaw) * onLedge;
+}
+export const mantleExitSpeed = (entrySpeed: number) => Math.min(5.5, Math.max(3.2, entrySpeed));
 export interface Soldier extends Vec {
   // Unarmed model for the scripted Training Grounds instructor.
   unarmed?: boolean;
@@ -1694,11 +1753,20 @@ export class Game {
       }
       if (p.mantle) {
         const m = p.mantle;
-        p.yaw = m.yaw;
+        // The eye stays the player's own: free look within reach of the heading.
+        p.yaw = mantleLook(m, c.yaw);
+        const before = { x: p.x, z: p.z };
         Object.assign(p, mantlePosition(m, this.tick));
-        p.vx = p.vz = 0;
+        p.vx = (p.x - before.x) * 30;
+        p.vz = (p.z - before.z) * 30;
         p.mode = "Mantle";
         if (this.tick >= m.endTick) {
+          const moving = Math.hypot(c.x, c.z) > 0.1;
+          // Carry the climb's pace onto the landing; let go of the keys and it
+          // dies away within a step.
+          const keep = moving ? 1 : 0.35;
+          p.vx = (m.exit?.x ?? 0) * keep;
+          p.vz = (m.exit?.z ?? 0) * keep;
           p.mantle = null;
           p.landedAt = this.tick;
           this.emit({
@@ -1960,24 +2028,30 @@ export class Game {
       ...route.landing,
       y: route.landing.y ?? groundHeight(route.landing.x, route.landing.z, this.map),
     };
+    const from = { x: p.x, y: p.y, z: p.z }, ticks = mantleTicks(from, to, route.vault);
+    const run = Math.hypot(to.x - p.x, to.z - p.z) || 1, dirX = (to.x - p.x) / run, dirZ = (to.z - p.z) / run;
+    // Only the run-up's pace toward the ledge carries in (never a sideways drift).
+    const pace = Math.max(0, p.vx * dirX + p.vz * dirZ), out = mantleExitSpeed(pace);
     const m: Mantle = {
-      from: { x: p.x, y: p.y, z: p.z },
+      from,
       to,
       edge: { ...route.edge, y: route.edge.y ?? Math.max(p.y, to.y) },
       ...(route.vault ? {vault:true} : {}),
+      entry: { x: dirX * pace, z: dirZ * pace },
+      exit: { x: dirX * out, z: dirZ * out },
       yaw: Math.atan2(to.x - p.x, -(to.z - p.z)),
       startTick: this.tick,
-      endTick: this.tick + 36,
+      endTick: this.tick + ticks,
     };
     let previous = m.from;
     let previousLift = 0;
-    for (let i = 1; i <= 36; i++) {
+    for (let i = 1; i <= ticks; i++) {
       const next = mantlePosition(m, this.tick + i);
       const lift = mantleFootLift(m, this.tick + i);
       const sideX=Math.cos(m.yaw)*.3,sideZ=Math.sin(m.yaw)*.3;
       // While crossing, a vaulting body is tucked low enough to dive through
       // a window opening; it stands fully at the run-up and the landing.
-      const tucked = m.vault && i / 36 > vaultTuck.from && i / 36 < vaultTuck.to;
+      const tucked = m.vault && i / ticks > vaultTuck.from && i / ticks < vaultTuck.to;
       for (const [ox,oz] of (m.vault ? [[0,0],[sideX,sideZ],[-sideX,-sideZ]] : [[0,0]]))
       for (const height of tucked ? [0.1, 0.8, vaultTuck.height] : [0.1, 0.8, 1.8])
         if (
@@ -1994,7 +2068,7 @@ export class Game {
       previousLift = lift;
     }
     p.mantle = m;
-    p.nextMantle = m.endTick + 15;
+    p.nextMantle = m.endTick + 6;
     p.vx = p.vz = 0;
     this.emit({
       type: "mantle",

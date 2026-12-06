@@ -1,7 +1,7 @@
 import { replayDestruction, type DestructionChange } from "../destruction";
 import type { Loadout } from "../loadouts";
 import { supportHeight } from "../map";
-import { advanceSoldierStride, type Command, type Game, type Soldier } from "../simulation";
+import { advanceSoldierStride, mantleLook, type Command, type Game, type Soldier } from "../simulation";
 import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
 import { readDrop } from "./protocol";
@@ -299,6 +299,10 @@ export class CoopClient {
 
   predict(game: Game, yaw: number, pitch: number, firstPerson: boolean): Soldier | undefined {
     const base = game.localPlayer;
+    // Mid-climb the server's path is drawn as it comes, but the eye answers
+    // the mouse at once (held within the climb's look limit).
+    if (base.hp > 0 && base.mantle && !base.downed)
+      return { ...base, yaw: mantleLook(base.mantle, yaw), pitch, command: { ...base.command, firstPerson } };
     // Riding in a tank, down and crawling, or tending a comrade, the server's pose is drawn as it comes.
     if (base.hp <= 0 || base.mantle || base.hop || base.fall || base.melee || base.mountedGun !== undefined ||
         base.tank !== undefined || base.downed || base.tending) return;
