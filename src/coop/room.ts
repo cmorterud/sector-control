@@ -5,7 +5,7 @@ import type { MapDefinition } from "../map";
 import { HitHistory, rewindTicks } from "../lag-compensation";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
 import { coopSeats, coopTeamSize, coopTickRate, rallyCooldownTicks, rallyVisibleTicks,
-  saluteCooldownTicks, snapshotTicks, wireDrop, type CoopSetup, type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
+  saluteCooldownTicks, snapshotTicks, wireChange, wireDrop, type CoopSetup, type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
 import { beckonDurationTicks, beckonHandsFree, saluteActive, saluteHandsFree } from "./salute";
 import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
@@ -49,6 +49,8 @@ export class CoopRoom {
   // Every destruction change of the round, in order, for a player who joins
   // again (src/destruction.ts replayDestruction).
   readonly history: DestructionChange[] = [];
+  // The same changes as sent, each serialized once (see historyJson).
+  private readonly historyWire: string[] = [];
   readonly setup: CoopSetup;
 
   // map: the battlefield setup.map names (src/coop/maps.ts loads it).
@@ -156,9 +158,12 @@ export class CoopRoom {
     for (const e of this.game.events) if (e.type === "destruction") {
       recordShapes(this.game.map, e.change);
       this.history.push(e.change);
+      this.historyWire.push(JSON.stringify(wireChange(e.change)));
     }
   }
 
+  /** The whole history in its wire form, for a player who joins again. */
+  historyJson() { return "[" + this.historyWire.join(",") + "]"; }
   updateDue() { return this.game.tick % snapshotTicks === 0 || this.game.phase === "ended"; }
   ack(seat: Seat) { return this.inputs[seat].applied; }
   takeEvents() { return this.events.splice(0); }
