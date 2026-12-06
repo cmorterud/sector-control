@@ -33,14 +33,16 @@ export interface MapLook {
   sunPath?: { seconds: number; elevation: number; azimuth: number; intensity: number; color: string; shadowStrength: number };
 }
 
+// Daylight maps keep shadowStrength near 0.7 and ambient near 2 with a light
+// ground bounce: darker shadows over weaker fill read as one lamp (2026-12-06).
 export const mapLooks: Record<MapDefinition["id"], MapLook> = {
   // Smoky, hazy noon among the warehouses.
   industrial: {
-    sun: { color: "#ffe4b8", intensity: 1.55, elevation: 58, azimuth: -30, shadowStrength: 0.85 },
-    sky: { zenith: "#8a979e", horizon: "#b4b1a3", ground: "#5c584d", clouds: 0.55, cloud: "#c9c4b5", glow: "#f3e2bd" },
+    sun: { color: "#ffe4b8", intensity: 1.55, elevation: 58, azimuth: -30, shadowStrength: 0.68 },
+    sky: { zenith: "#8a979e", horizon: "#b4b1a3", ground: "#77725f", clouds: 0.55, cloud: "#c9c4b5", glow: "#f3e2bd" },
     fog: { start: 35, end: 115 },
-    grade: { brightness: 0, contrast: 1.05, saturation: 0.9, tint: "#fff3e3" },
-    vignette: 0.3, exposure: 1.05, ambient: 1.35,
+    grade: { brightness: 0, contrast: 1, saturation: 0.9, tint: "#fff3e3" },
+    vignette: 0.22, exposure: 1.08, ambient: 1.95,
   },
   // Cold grey dawn over no man's land: a low warm sun under a heavy cloud
   // deck, long shadows, mist lying in the field and pooled in the trenches.
@@ -107,19 +109,19 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
   },
   // Warm late afternoon; long shadows down the streets.
   village: {
-    sun: { color: "#ffdcb2", intensity: 1.65, elevation: 22, azimuth: -68, shadowStrength: 0.9 },
-    sky: { zenith: "#6a8bb2", horizon: "#c8c8bf", ground: "#5d5850", clouds: 0.35, cloud: "#eee6d8", glow: "#ffd9a6" },
+    sun: { color: "#ffdcb2", intensity: 1.65, elevation: 22, azimuth: -68, shadowStrength: 0.7 },
+    sky: { zenith: "#6a8bb2", horizon: "#c8c8bf", ground: "#7a7262", clouds: 0.35, cloud: "#eee6d8", glow: "#ffd9a6" },
     fog: { start: 50, end: 175 },
-    grade: { brightness: 0, contrast: 1.06, saturation: 0.96, tint: "#fff8ef" },
-    vignette: 0.3, exposure: 1, ambient: 1.35,
+    grade: { brightness: 0, contrast: 1.01, saturation: 0.96, tint: "#fff8ef" },
+    vignette: 0.22, exposure: 1.03, ambient: 1.95,
   },
   // Bright coastal light and clear distance.
   headland: {
-    sun: { color: "#fff4e2", intensity: 1.85, elevation: 50, azimuth: -45, shadowStrength: 0.85 },
-    sky: { zenith: "#5b8cc2", horizon: "#c8d7de", ground: "#5c6961", clouds: 0.25, cloud: "#f4f6f4", glow: "#fff6e3" },
+    sun: { color: "#fff4e2", intensity: 1.85, elevation: 50, azimuth: -45, shadowStrength: 0.66 },
+    sky: { zenith: "#5b8cc2", horizon: "#c8d7de", ground: "#7a857b", clouds: 0.25, cloud: "#f4f6f4", glow: "#fff6e3" },
     fog: { start: 70, end: 195 },
-    grade: { brightness: 0, contrast: 1.04, saturation: 1.06, tint: "#f6fbff" },
-    vignette: 0.25, exposure: 1, ambient: 1.35,
+    grade: { brightness: 0, contrast: 1, saturation: 1.06, tint: "#f6fbff" },
+    vignette: 0.18, exposure: 1.03, ambient: 2,
   },
   // Plain daylight for practice.
   // Dusk above a sea of cloud: a low sun warms the hull, the sky deepens overhead.
