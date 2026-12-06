@@ -84,6 +84,9 @@ export class CoopClient {
   private playout = new Playout();
   private shownFrom = -1;
   private shownTick = -1;
+  // The server tick the screen last drew remote soldiers at, sent with each
+  // input so the room judges this player's shots where they aimed.
+  private viewTick?: number;
   private sentAt = new Map<number, number>();
   private latencyMs?: number;
   private ended = false;
@@ -230,6 +233,7 @@ export class CoopClient {
     this.flush();
     this.playout.reset();
     this.shownTick = -1;
+    this.viewTick = undefined;
     this.pending.length = 0;
     this.sentAt.clear();
     this.ready = false;
@@ -292,6 +296,7 @@ export class CoopClient {
     if (this.latencyMs !== undefined && this.sequence % pingEvery === 0) message.ping = Math.min(9999, Math.round(this.latencyMs));
     if (signals?.salute) message.salute = true;
     if (signals?.rally) message.rally = true;
+    if (this.viewTick !== undefined && this.viewTick >= 0) message.view = Math.round(this.viewTick * 10) / 10;
     if (this.probe && this.sequence % pingEvery === 0) message.profile = true;
     const text = JSON.stringify(message);
     this.socket.send(text);
@@ -309,8 +314,13 @@ export class CoopClient {
   alpha(now: number) {
     const tick = this.playout.tick(now);
     while (this.queue.length && tick > this.shownTick) this.show(this.queue.shift()!, false);
-    if (this.shownTick <= this.shownFrom) return 1;
-    return Math.max(0, Math.min(1, (tick - this.shownFrom) / (this.shownTick - this.shownFrom)));
+    if (this.shownTick <= this.shownFrom) {
+      this.viewTick = this.shownTick;
+      return 1;
+    }
+    const alpha = Math.max(0, Math.min(1, (tick - this.shownFrom) / (this.shownTick - this.shownFrom)));
+    this.viewTick = this.shownFrom + alpha * (this.shownTick - this.shownFrom);
+    return alpha;
   }
 
   connection(now: number): ConnectionStats {

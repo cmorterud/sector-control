@@ -64,9 +64,12 @@ jobs:
   # superseded by the time it starts: Pages only publishes the newest main, so
   # a burst of merges runs one full check instead of one per merge. The run
   # still ends green, so the README badge shows the newest real result.
+  # Any earlier run of this workflow (PR, main or manual) that passed the
+  # tests or the map renders on this exact source tree lets this run skip
+  # those jobs. Keyed on the git tree, so a squash or merge commit with the
+  # same files counts. Build, deploy and live tests always run.
   prior:
-    name: Find a passed PR run of this exact source
-    if: github.event_name == 'push'
+    name: Find passed checks of this exact source
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -74,10 +77,12 @@ jobs:
       actions: read
     outputs:
       run: ${{ steps.find.outputs.run }}
+      render-run: ${{ steps.find.outputs.render-run }}
       superseded: ${{ steps.newest.outputs.superseded }}
     steps:
       - name: Skip if a newer push to main supersedes this one
         id: newest
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -86,7 +91,7 @@ jobs:
             echo "superseded=true" >> "$GITHUB_OUTPUT"
             echo "Main has moved on to \`$head\`; its own run checks and publishes it, so this run skips." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Look for the pr-ready record of this source tree
+      - name: Look for passed tests and renders of this source tree
         if: steps.newest.outputs.superseded != 'true'
         id: find
         env:
@@ -94,20 +99,28 @@ jobs:
           REPOSITORY_ID: ${{ github.repository_id }}
         run: |
           tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
-          # Only same-repository PR runs of this workflow count.
-          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=tested-tree-$tree&per_page=20" \
-              --jq ".artifacts[] | select((.expired | not) and .workflow_run.repository_id == $REPOSITORY_ID and .workflow_run.head_repository_id == $REPOSITORY_ID) | .workflow_run.id"); do
-            if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '.path + " " + .event')" = ".github/workflows/ci.yml pull_request" ]; then
-              echo "run=$run" >> "$GITHUB_OUTPUT"
-              echo "Source tree $tree passed every test shard in [PR run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run); reusing it." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          done
-          echo "No passed PR run of source tree $tree; running every check." >> "$GITHUB_STEP_SUMMARY"
+          # Only this workflow's runs from this repository count (no forks).
+          lookup() {
+            for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1-$tree&per_page=20" \
+                --jq ".artifacts[] | select((.expired | not) and .workflow_run.repository_id == $REPOSITORY_ID and .workflow_run.head_repository_id == $REPOSITORY_ID) | .workflow_run.id"); do
+              [ "$run" = "$GITHUB_RUN_ID" ] && continue
+              if [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path)" = ".github/workflows/ci.yml" ]; then
+                echo "$run"; return
+              fi
+            done
+          }
+          tests=$(lookup tested-tree); renders=$(lookup rendered-tree)
+          echo "run=$tests" >> "$GITHUB_OUTPUT"
+          echo "render-run=$renders" >> "$GITHUB_OUTPUT"
+          link() { echo "[run $1]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$1)"; }
+          if [ -n "$tests" ]; then echo "Source tree \`${tree:0:7}\` already passed every test shard in $(link "$tests"); skipping the tests." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$renders" ]; then echo "Source tree \`${tree:0:7}\` already passed every map render in $(link "$renders"); skipping the renders." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -z "$tests$renders" ]; then echo "No earlier run passed source tree \`${tree:0:7}\`; running every check." >> "$GITHUB_STEP_SUMMARY"; fi
 
   build:
     needs: prior
-    # PRs skip "prior"; a failed lookup also leaves no output, so the build runs.
+    # A failed lookup leaves no output, so the build runs. It always runs:
+    # publish deploys this run's own build.
     if: ${{ !cancelled() && needs.prior.outputs.superseded != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -177,7 +190,7 @@ jobs:
   tests:
     name: Game tests (${{ matrix.shard }}/3)
     needs: prior
-    # PRs skip "prior"; a failed lookup also leaves no run, so everything runs.
+    # A failed lookup leaves no run, so everything runs.
     # A confirmed Deploy now with "skip tests" ticked builds and deploys only.
     if: >-
       ${{ !cancelled() && needs.prior.outputs.run == '' && needs.prior.outputs.superseded != 'true' &&
@@ -211,7 +224,7 @@ jobs:
   render:
     needs: [prior, build]
     if: >-
-      ${{ !cancelled() && needs.build.result == 'success' && !inputs.deploy_now &&
+      ${{ !cancelled() && needs.build.result == 'success' && !inputs.deploy_now && needs.prior.outputs.render-run == '' &&
           (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'render-maps')) }}
     uses: ./.github/workflows/render-maps.yml
     with:
@@ -229,6 +242,7 @@ jobs:
         env:
           SUPERSEDED: ${{ needs.prior.outputs.superseded }}
           PRIOR_RUN: ${{ needs.prior.outputs.run }}
+          PRIOR_RENDER_RUN: ${{ needs.prior.outputs.render-run }}
           BUILD_RESULT: ${{ needs.build.result }}
           TEST_RESULT: ${{ needs.tests.result }}
           RENDER_RESULT: ${{ needs.render.result }}
@@ -239,32 +253,42 @@ jobs:
           # A superseded main run checks nothing; the newest main run does.
           if [ "$SUPERSEDED" = true ]; then exit 0; fi
           test "$BUILD_RESULT" = success
-          if { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$RENDER_LABEL" != true ]; } || [ "$DEPLOY_NOW" = true ]; then
-            # PRs render only with the render-maps label;
-            # a confirmed "Deploy now" run skips them on purpose.
+          # Tests: passed here, or skipped because an earlier run passed this
+          # exact source tree, or skipped on purpose by a confirmed Deploy now.
+          if [ "$SKIP_TESTS" = true ] || [ -n "$PRIOR_RUN" ]; then test "$TEST_RESULT" = skipped
+          else test "$TEST_RESULT" = success; fi
+          # Renders: PRs render only with the render-maps label, and a
+          # confirmed Deploy now skips them on purpose.
+          if { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$RENDER_LABEL" != true ]; } || [ "$DEPLOY_NOW" = true ] || [ -n "$PRIOR_RENDER_RUN" ]; then
             test "$RENDER_RESULT" = skipped
-            if [ "$SKIP_TESTS" = true ]; then test "$TEST_RESULT" = skipped; else test "$TEST_RESULT" = success; fi
-          elif [ -n "$PRIOR_RUN" ]; then
-            # The tests of this exact source already passed in that PR run.
-            test "$TEST_RESULT" = skipped && test "$RENDER_RESULT" = success
           else
-            test "$TEST_RESULT" = success && test "$RENDER_RESULT" = success
+            test "$RENDER_RESULT" = success
           fi
 
-      # Lets main reuse this run (see "prior") if the PR merges onto the same main.
+      # Lets a later run of the same source tree (the merge to main, a re-run,
+      # a label change) skip what passed here (see "prior").
       - name: Name the source tree that passed
         id: tree
-        if: github.event_name == 'pull_request'
+        if: env.SUPERSEDED != 'true' && (needs.tests.result == 'success' || needs.render.result == 'success')
         env:
           GH_TOKEN: ${{ github.token }}
+          SUPERSEDED: ${{ needs.prior.outputs.superseded }}
         run: |
           echo "tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)" >> "$GITHUB_OUTPUT"
           mkdir -p tested-tree && echo "$GITHUB_RUN_ID" > tested-tree/run
-      - name: Record that this source tree passed
-        if: github.event_name == 'pull_request'
+      - name: Record that the tests passed on this source tree
+        if: steps.tree.outcome == 'success' && needs.tests.result == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: tested-tree-${{ steps.tree.outputs.tree }}
+          path: tested-tree
+          retention-days: 14
+          overwrite: true
+      - name: Record that every map render passed on this source tree
+        if: steps.tree.outcome == 'success' && needs.render.result == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: rendered-tree-${{ steps.tree.outputs.tree }}
           path: tested-tree
           retention-days: 14
           overwrite: true
