@@ -259,6 +259,24 @@ it("passes the tactical map's calls, the gas mask, tank driving and a kit change
   expect(readClientMessage(JSON.stringify({ ...valid, command: { ...command, loadout: "general" } }))?.type).toBe("input");
 });
 
+it("puts both seats on the side the room's first player picked, on the server and both screens", () => {
+  expect((readClientMessage(JSON.stringify({ type: "join", version: 1, mapRevision: "x", kit: "rifleman",
+    setup: { map: "trenches", side: "red" } })) as { setup: unknown }).setup).toMatchObject({ map: "trenches", side: "red" });
+  expect((readClientMessage(JSON.stringify({ type: "join", version: 1, mapRevision: "x", kit: "rifleman",
+    setup: { map: "trenches", side: "green" } })) as { setup: unknown }).setup).toMatchObject({ side: "blue" });
+  const room = new CoopRoom(["rifleman", "marksman"], 480, { map: "fort-vaux", tanks: false, rain: false, side: "red" });
+  const [host, guest] = room.game.players;
+  expect([host.team, guest.team]).toEqual(["red", "red"]);
+  expect([host.faction, guest.faction]).toEqual(["german", "german"]);
+  const { state } = JSON.parse(JSON.stringify({ state: room.snapshot() }));
+  const client = new Game(new TestCollision(fortVauxMap), true, 14400, 12345, undefined,
+    { map: fortVauxMap, humanPlayerIds: coopSeats, teamSize: state.teamSize, humanTeam: state.setup.side });
+  client.localPlayerId = 1;
+  applyCoopSnapshot(client, state, JSON.parse(JSON.stringify(room.localSnapshot(1))));
+  expect(client.localPlayer.team).toBe("red");
+  expect(client.players.map(p => p.team)).toEqual(room.game.players.map(p => p.team));
+});
+
 it("accepts a kit or a ready cancellation for a specific finished round", () => {
   const ready = { type: "rematch", round: 2, kit: "marksman" };
   const cancel = { ...ready, kit: null };
