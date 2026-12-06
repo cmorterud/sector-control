@@ -90,33 +90,20 @@ jobs:
             echo "superseded=true" >> "$GITHUB_OUTPUT"
             echo "Main has moved on to \`$head\`; its own run checks and publishes it, so this run skips." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - uses: actions/checkout@v6
+        if: steps.newest.outputs.superseded != 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/prior-checks.mjs
+          sparse-checkout-cone-mode: false
       - name: Look for passed tests and renders of this source tree
         if: steps.newest.outputs.superseded != 'true'
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY_ID: ${{ github.repository_id }}
-        run: |
-          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
-          # Only this pipeline's runs (PR checks or Production deploy) from
-          # this repository count (no forks).
-          lookup() {
-            for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$1-$tree&per_page=20" \
-                --jq ".artifacts[] | select((.expired | not) and .workflow_run.repository_id == $REPOSITORY_ID and .workflow_run.head_repository_id == $REPOSITORY_ID) | .workflow_run.id"); do
-              [ "$run" = "$GITHUB_RUN_ID" ] && continue
-              path=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .path)
-              if [ "$path" = ".github/workflows/ci.yml" ] || [ "$path" = ".github/workflows/production.yml" ]; then
-                echo "$run"; return
-              fi
-            done
-          }
-          tests=$(lookup tested-tree); renders=$(lookup rendered-tree)
-          echo "run=$tests" >> "$GITHUB_OUTPUT"
-          echo "render-run=$renders" >> "$GITHUB_OUTPUT"
-          link() { echo "[run $1]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$1)"; }
-          if [ -n "$tests" ]; then echo "Source tree \`${tree:0:7}\` already passed every test shard in $(link "$tests"); skipping the tests." >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -n "$renders" ]; then echo "Source tree \`${tree:0:7}\` already passed every map render in $(link "$renders"); skipping the renders." >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -z "$tests$renders" ]; then echo "No earlier run passed source tree \`${tree:0:7}\`; running every check." >> "$GITHUB_STEP_SUMMARY"; fi
+        # Unit-tested in tools/prior-checks.test.mjs.
+        run: node tools/prior-checks.mjs
 
   build:
     needs: prior

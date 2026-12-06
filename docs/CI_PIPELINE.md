@@ -30,7 +30,7 @@ To publish main right away, open **Actions → Production deploy → Run workflo
 
 ## Reusing passed checks of the same source
 
-When `pr-ready` passes in any run (PR, main or manual), it uploads `tested-tree-<tree SHA>` if the test shards ran and passed, and `rendered-tree-<tree SHA>` if every map render ran and passed. A later run whose commit has the same git tree (the squash merge of a PR last tested on the current main, a re-run, a label change, a Deploy now of an already-tested main) skips those jobs and links the run it reused in its summary. The build, publish, Worker deploy and both live site tests always run. Records last 14 days.
+When `pr-ready` passes in any run (PR, main or manual), it uploads `tested-tree-<tree SHA>` if the test shards ran and passed, and `rendered-tree-<tree SHA>` if every map render ran and passed. A later run whose commit has the same git tree (the squash merge of a PR last tested on the current main, a re-run, a label change, a Deploy now of an already-tested main) skips those jobs and links the run it reused in its summary. The build, publish, Worker deploy and both live site tests always run. Records last 14 days. The lookup is `tools/prior-checks.mjs`, unit-tested in `tools/prior-checks.test.mjs`.
 
 ## Setup and safety
 

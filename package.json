@@ -12,7 +12,7 @@
     "profile:net": "node tools/net-profile.mjs",
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run",
-    "test:pages": "node --test tools/pages-preview.test.mjs tools/visual-comparison.test.mjs tools/coverage-badge.test.mjs tools/build-env.test.mjs tools/net-profile-summary.test.mjs",
+    "test:pages": "node --test tools/pages-preview.test.mjs tools/visual-comparison.test.mjs tools/coverage-badge.test.mjs tools/build-env.test.mjs tools/net-profile-summary.test.mjs tools/prior-checks.test.mjs",
     "coverage": "vitest run --coverage",
     "test:coop-browser": "node tools/coop-browser.mjs",
     "media": "node tools/readme-media.mjs",
