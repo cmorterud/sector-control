@@ -880,7 +880,19 @@ function joinCoop() {
   }
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const client = new CoopClient(url, chosenLoadout, {
-    waiting: seat => { status.textContent = `Player ${seat + 1} · Waiting for a squadmate. Send them the invite link.`; },
+    waiting: seat => {
+      status.textContent = `Player ${seat + 1} · Waiting for a squadmate. Send them the invite link, or start now and they can drop in later.`;
+      // Start now: the round begins with whoever is here, alone included.
+      if (!document.getElementById("coop-start-now")) {
+        status.insertAdjacentHTML("afterend", '<button type="button" class="secondary" id="coop-start-now">Start now</button>');
+        const startNow = el("coop-start-now") as HTMLButtonElement;
+        startNow.onclick = () => {
+          startNow.disabled = true;
+          status.textContent = "Starting the battle…";
+          client.startNow();
+        };
+      }
+    },
     state: ({ state: snapshot, local, events, connected, pings, history, idle }, newRound) => {
       coopRoomSetup = snapshot.setup;
       coopRoomTeamSize = snapshot.teamSize;

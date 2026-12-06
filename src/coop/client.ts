@@ -304,6 +304,11 @@ export class CoopClient {
     if (this.socket && !this.closed) this.lost(this.socket);
   }
 
+  /** Starts the round now with whoever is waiting, alone included. */
+  startNow() {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "start" }));
+  }
+
   leave() {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "leave" }));
     this.disconnect();

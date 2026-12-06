@@ -298,12 +298,15 @@ function numberWithin(value: unknown, min: number, max: number): value is number
 function roundNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
-export function readClientMessage(data: unknown): Join | RoundInput | Rematch | { type: "leave" } | undefined {
+// start: a player waiting in the lobby starts the round now, alone if need be;
+// others can still drop in while it runs.
+export function readClientMessage(data: unknown): Join | RoundInput | Rematch | { type: "leave" } | { type: "start" } | undefined {
   if (typeof data !== "string" || data.length > 2048) return;
   let value: unknown;
   try { value = JSON.parse(data); } catch { return; }
   if (!record(value)) return;
   if (value.type === "leave") return { type: "leave" };
+  if (value.type === "start") return { type: "start" };
   if (value.type === "rematch" && roundNumber(value.round) &&
       (value.kit === null || typeof value.kit === "string" && loadoutIds.includes(value.kit as Loadout))) {
     return { type: "rematch", round: value.round, kit: value.kit as Loadout | null };
