@@ -103,6 +103,7 @@ import { hillHeight,
   mantleRoute,
   walkSegment,
   terrainPatchSize,
+  terrainResolution,
   playArea,
   inWire,
   type Vec,
@@ -2750,7 +2751,7 @@ export class Game {
       return;
     }
     const bounds = navigationChangeBounds(this.map, change);
-    invalidateNavigationSegments(this.map, change, bounds);
+    invalidateNavigationSegments(this.map, change, navigationChangeBounds(this.map, change, true), bounds);
     // Keep the last complete graph available while new checks are scheduled.
     // Completed local checks survive cancellation by overlapping shell edits.
     if (navigationWork.delete(this.map)) battlePerformance.count("navigationRestarts");
@@ -2800,7 +2801,11 @@ export function navigationSegmentTouches(a: Vec, b: Vec, bounds: NavigationBound
   return Math.min(a.x,b.x) - .7 <= bounds.maxX && Math.max(a.x,b.x) + .7 >= bounds.minX &&
     Math.min(a.z,b.z) - .7 <= bounds.maxZ && Math.max(a.z,b.z) + .7 >= bounds.minZ;
 }
-function navigationChangeBounds(map: MapDefinition, change: DestructionChange): NavigationBounds | undefined {
+// The region whose retained walk checks a change makes stale. By default the
+// 8 m terrain patches it touched (soldiers' paths through them are dropped).
+// With `cells`, only the cut cells and one cell around them: the ground moved
+// nowhere else, and a height between cells is read from its four neighbours.
+function navigationChangeBounds(map: MapDefinition, change: DestructionChange, cells = false): NavigationBounds | undefined {
   let minX = Infinity,
     maxX = -Infinity,
     minZ = Infinity,
@@ -2811,7 +2816,11 @@ function navigationChangeBounds(map: MapDefinition, change: DestructionChange): 
     minZ = Math.min(minZ, z0);
     maxZ = Math.max(maxZ, z1);
   };
-  for (const key of change.patches) {
+  if (cells) for (const { key } of change.terrain) {
+    const [x, z] = key.split(",").map(Number);
+    include((x - 1) * terrainResolution, (x + 1) * terrainResolution, (z - 1) * terrainResolution, (z + 1) * terrainResolution);
+  }
+  else for (const key of change.patches) {
     const [x, z] = key.split(",").map(Number);
     include(
       x * terrainPatchSize,
@@ -2826,10 +2835,13 @@ function navigationChangeBounds(map: MapDefinition, change: DestructionChange): 
   }
   return Number.isFinite(minX) ? {minX,maxX,minZ,maxZ} : undefined;
 }
-function invalidateNavigationSegments(map: MapDefinition, change: DestructionChange, bounds?: NavigationBounds) {
+// Checks over `bounds` walk again; the rest of `recount` only count as walked
+// (NavigationEdges.invalidate), so graphs publish on the same tick as when
+// all of `recount` was walked again and seeded battles stay the same.
+function invalidateNavigationSegments(map: MapDefinition, change: DestructionChange, bounds?: NavigationBounds, recount?: NavigationBounds) {
   const memo = navigationSegments.get(map);
   if (!memo) return;
-  memo.edges.invalidate(bounds);
+  memo.edges.invalidate(recount && bounds, recount);
   memo.revision = map.destruction?.revision ?? 0;
 }
 const navigationWork = new WeakMap<MapDefinition, {
@@ -3002,6 +3014,24 @@ function graph(map: MapDefinition, shared = true): NavigationGraph {
   navigationWork.delete(map);
   battlePerformance.end("navigationBuild", start);
   return result;
+}
+// Retained walk checks whose kept result no longer matches walking the
+// segment on the map as it is now. Tests expect none after destruction.
+export function staleNavigationChecks(map: MapDefinition) {
+  const stale: { a: Vec; b: Vec; pass: boolean }[] = [];
+  let checked = 0;
+  for (const check of navigationSegments.get(map)?.edges.retained() ?? []) {
+    checked++;
+    if (walkSegment(check.a, check.b, map) !== check.pass) stale.push(check);
+  }
+  return { checked, stale };
+}
+// The graph for the map as it is now: from the retained walk checks, as play
+// builds it, or (fresh) from none. Tests compare the two after destruction.
+export function currentNavigationGraph(map: MapDefinition, fresh = false) {
+  if (!fresh) return graph(map, false);
+  const { nodes, nodeKeys } = navigationNodes(map);
+  return { nodes, edges: new NavigationEdges().build(nodes, nodeKeys, map.navSpacing, (a, b) => walkSegment(a, b, map)) };
 }
 // Build the graph ahead of a match, e.g. while the briefing is open. Passing
 // the authored map prepares every later match on it.
