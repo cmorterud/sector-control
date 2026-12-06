@@ -1,6 +1,7 @@
 import { groundHeight, type MapDefinition } from "./map";
 import { standInRules } from "./soldier-standins";
 import { trenchStretches } from "./trench-dressing";
+import { trainingCampDressed, trainingCampFigures } from "./training-camp";
 
 // Life behind the line (polish A5 PR 2). Purely cosmetic figures drawn with
 // their army's stand-in pieces (src/soldier-standins.ts): no colliders, no
@@ -30,9 +31,13 @@ export type RearFigure = {
   // Carriers walk from `at` to `to` and back; `offset` is metres behind the leader.
   to?: { x: number; z: number };
   offset?: number;
+  // Drawn nearer than stand-in distance (the depot's figures, which the
+  // course passes close by).
+  near?: number;
 };
 
 export function rearFigures(map: MapDefinition): RearFigure[] {
+  if (trainingCampDressed(map)) return trainingCampFigures(map);
   const t = map.terrain;
   if (!t?.trenchLines?.length) return [];
   const figures: RearFigure[] = [];
@@ -79,8 +84,8 @@ export function rearPose(f: RearFigure, seconds: number) {
 }
 
 // A figure is drawn only far from the eye and clear of any enemy.
-export function rearVisible(at: { x: number; z: number }, eye: { x: number; z: number }, enemies: { x: number; z: number }[]) {
-  if (Math.hypot(at.x - eye.x, at.z - eye.z) < standInRules.leave) return false;
+export function rearVisible(at: { x: number; z: number }, eye: { x: number; z: number }, enemies: { x: number; z: number }[], near: number = standInRules.leave) {
+  if (Math.hypot(at.x - eye.x, at.z - eye.z) < near) return false;
   for (const e of enemies) if (Math.hypot(at.x - e.x, at.z - e.z) < rearRules.clearOfFight) return false;
   return true;
 }
