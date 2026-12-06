@@ -47,3 +47,23 @@ test("incremental adjacency yields one new check at a time and preserves complet
  while(!result.done){const before=calls;result=work.next();expect(calls-before).toBe(result.done||!result.value?0:1);}
  expect(result.value).toEqual(rebuild(nodes,2,(a,b)=>a.x!==4 || b.x!==5));
 });
+
+test("checks only marked for recount keep their result, cost no walk, and still yield like a walk",()=>{
+ const nodes=Array.from({length:160},(_,i)=>({x:(i%16)*.8-6,z:Math.floor(i/16)*.8-4})),keys=nodes.map(p=>`${p.x},${p.z}`);
+ const walk=(a:Vec,b:Vec)=>{calls++;return Math.abs(a.x-b.x)<1.2;};let calls=0;
+ const steps=(cache:NavigationEdges)=>{const work=cache.slices(nodes,keys,2,walk);let yields=0;for(let r=work.next();!r.done;r=work.next())if(r.value)yields++;return yields;};
+ const wide={minX:-3,maxX:3,minZ:-2,maxZ:2},narrow={minX:-.3,maxX:.3,minZ:-.3,maxZ:.3};
+ const old=new NavigationEdges();old.build(nodes,keys,2,walk);
+ const marked=old.clone();
+ old.invalidate(wide);marked.invalidate(narrow,wide);
+ calls=0;const oldYields=steps(old),oldCalls=calls;
+ calls=0;const markedYields=steps(marked);
+ expect(markedYields).toBe(oldYields);
+ expect(calls).toBeGreaterThan(0);expect(calls).toBeLessThan(oldCalls/2);
+ expect(marked.build(nodes,keys,2,walk)).toEqual(rebuild(nodes,2,walk));
+ // Counted once: a second rebuild walks and yields nothing.
+ calls=0;expect(steps(marked)).toBe(0);expect(calls).toBe(0);
+ // The clone it came from (the shared pristine graph) is left as it was.
+ const pristine=new NavigationEdges();pristine.build(nodes,keys,2,walk);const copy=pristine.clone();
+ copy.invalidate(narrow,wide);calls=0;expect(steps(pristine)).toBe(0);
+});

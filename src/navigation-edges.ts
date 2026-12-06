@@ -1,6 +1,9 @@
 import { dist, type Vec } from "./map";
 export type NavigationBounds = {minX:number;maxX:number;minZ:number;maxZ:number};
-type Check = NavigationBounds & {pass:boolean};
+// recount: the check's ground did not change, but the old, wider
+// invalidation would have re-run it. It still counts as one check of the
+// rebuild (see invalidate), without walking the segment again.
+type Check = NavigationBounds & {pass:boolean;recount?:true};
 type Row = {point:Vec;targets?:string[];checks:Map<string,Check>};
 // Retain directed walk checks AND completed adjacency rows. A local blast only
 // invalidates intersecting checks; adding/removing a node invalidates nearby
@@ -15,12 +18,27 @@ export class NavigationEdges {
     for(const [key,row] of this.rows)copy.rows.set(key,{point:row.point,targets:row.targets,checks:new Map(row.checks)});
     return copy;
   }
-  invalidate(bounds?:NavigationBounds) {
+  // Checks overlapping `bounds` walk again. Checks overlapping only `recount`
+  // (a wider region around it) keep their result but are marked, and the next
+  // rebuild yields once for each as if it walked it. Bots' route timing then
+  // matches invalidating all of `recount`, while only `bounds` costs walks:
+  // a graph published even a few ticks sooner changes seeded battles.
+  invalidate(bounds?:NavigationBounds,recount?:NavigationBounds) {
+    const overlaps=(check:Check,b:NavigationBounds)=>check.minX<=b.maxX && check.maxX>=b.minX && check.minZ<=b.maxZ && check.maxZ>=b.minZ;
     for(const row of this.rows.values()) {
       if(!bounds){row.checks.clear();row.targets=undefined;continue;}
-      for(const [key,check] of row.checks)if(check.minX<=bounds.maxX && check.maxX>=bounds.minX && check.minZ<=bounds.maxZ && check.maxZ>=bounds.minZ){
-        row.checks.delete(key);row.targets=undefined;
+      for(const [key,check] of row.checks){
+        if(overlaps(check,bounds)){row.checks.delete(key);row.targets=undefined;}
+        // A new object: clones share Check objects with the pristine graph.
+        else if(recount && !check.recount && overlaps(check,recount)){row.checks.set(key,{...check,recount:true});row.targets=undefined;}
       }
+    }
+  }
+  // Every retained check, for tests that compare it with a fresh walk.
+  *retained():Generator<{a:Vec;b:Vec;pass:boolean}> {
+    for(const row of this.rows.values())for(const [key,check] of row.checks){
+      const b=this.points.get(key);
+      if(b)yield {a:row.point,b,pass:check.pass};
     }
   }
   build(nodes:Vec[],keys:string[],step:number,walk:(a:Vec,b:Vec)=>boolean) {
@@ -78,7 +96,12 @@ export class NavigationEdges {
       for(let x=cx-1;x<=cx+1;x++)for(let z=cz-1;z<=cz+1;z++)for(const j of getBuckets().get(`${x},${z}`)??[]){
         const b=nodes[j];if(j===i || dist(a,b)>step*1.45)continue;
         let check=row.checks.get(keys[j]);
-        if(!check){
+        if(check?.recount){
+          check={pass:check.pass,minX:check.minX,maxX:check.maxX,minZ:check.minZ,maxZ:check.maxZ};
+          row.checks.set(keys[j],check);
+          yield true;
+        }
+        else if(!check){
           check={pass:walk(a,b),minX:Math.min(a.x,b.x)-.61,maxX:Math.max(a.x,b.x)+.61,minZ:Math.min(a.z,b.z)-.61,maxZ:Math.max(a.z,b.z)+.61};
           row.checks.set(keys[j],check);
           yield true;
