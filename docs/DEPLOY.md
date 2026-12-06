@@ -2,7 +2,7 @@
 
 Production is the **Production deploy** workflow (`.github/workflows/production.yml`), which runs the pipeline in `ci.yml` for every push to `main` and for Deploy now. See [CI_PIPELINE.md](CI_PIPELINE.md) for the jobs. This page lists the settings that live outside the repository: the one-time steps, and what to do when something drifts.
 
-The game is hosted on Cloudflare: one Worker, `sector-control-coop`, serves the built site as static assets at `https://bellummagnum.com/` and runs the co-op rooms, the War Office tally and the Training leaderboard on the same origin. Each production run ships both with one `wrangler deploy`, so the site and co-op server are always the same version. The Worker is configured in code: `worker/wrangler.jsonc` (name, custom domain, Durable Objects and migrations, logs). Change it there, never in the Cloudflare dashboard, because each deploy overwrites dashboard edits.
+The game is hosted on Cloudflare: one Worker, `sector-control-coop`, serves the built site as static assets at `https://bellummagnum.com/` and runs the co-op rooms, the War Office tally and the Training leaderboard on the same origin. Each production run ships both with one `wrangler deploy --assets ... --domain bellummagnum.com`, so the site and co-op server are always the same version. The Worker is configured in code: `worker/wrangler.jsonc` (name, Durable Objects and migrations, logs). Change it there, never in the Cloudflare dashboard, because each deploy overwrites dashboard edits.
 
 ## What production needs
 

@@ -415,7 +415,7 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             if npx wrangler deploy --config worker/wrangler.jsonc --assets playtest-artifacts/pages-site \
-                 --old-asset-ttl 86400 --var "COOP_ORIGIN:$COOP_ORIGIN"; then exit 0; fi
+                 --domain bellummagnum.com --old-asset-ttl 86400 --var "COOP_ORIGIN:$COOP_ORIGIN"; then exit 0; fi
             echo "::warning::wrangler deploy failed (attempt $attempt); retrying."
             sleep $((attempt * 20))
           done
