@@ -304,7 +304,6 @@ export class FortVauxRoom extends DurableObject<Env> {
           if (room.game.phase === "ended") {
             clearInterval(this.timer);
             this.timer = undefined;
-            for (const e of room.takeEvents()) tallyEvent(this.tally, e);
             this.sendTally();
             this.rematchUntil = Date.now() + rematchTimeoutMs;
             this.publishRematch();
@@ -330,7 +329,7 @@ export class FortVauxRoom extends DurableObject<Env> {
     }
     const state = room.snapshot();
     const events = room.takeEvents();
-    for (const e of events) tallyEvent(this.tally, e);
+    try { for (const e of events) tallyEvent(this.tally, e); } catch { /* The tally never stops a match. */ }
     if (Date.now() - this.tallySentAt >= reportEveryMs) this.sendTally();
     const connected = this.connected();
     const pings = this.pings();
@@ -355,13 +354,19 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   // The room ran this battle itself, so it reports to the War Office
   // (worker/war-office.ts) for its players: guests' browsers don't.
+  // A missing binding, an outage or a slow War Office drops the counts and
+  // never reaches the match: nothing here throws or is awaited.
   private sendTally() {
     this.tallySentAt = Date.now();
     if (countsTotal(this.tally) === 0) return;
     const counts = this.tally;
     this.tally = emptyCounts();
-    this.ctx.waitUntil(this.env.WAR_OFFICE.getByName("war").addFromRoom(counts)
-      .catch(error => console.error("War Office report failed", error)));
+    try {
+      this.ctx.waitUntil(Promise.resolve(this.env.WAR_OFFICE?.getByName("war").addFromRoom(counts))
+        .catch(error => console.warn("War Office report dropped", error)));
+    } catch (error) {
+      console.warn("War Office report dropped", error);
+    }
   }
 
   private stop(message?: string) {

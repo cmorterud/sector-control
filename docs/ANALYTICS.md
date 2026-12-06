@@ -46,3 +46,9 @@ personal data: only five numbers.
 - No new secrets: it deploys with the co-op Worker (migration `v3`).
 - To reset or correct the tally, edit the `totals` row of the `WarOffice`
   object in the Cloudflare dashboard (Durable Objects, Data Studio).
+- If the War Office can't be reached (offline, DNS, blocked by an ad
+  blocker, timeout after 8 s, error status, unreadable reply), the board stays
+  hidden or keeps its last figures, reports are dropped, and the client waits
+  30 s, then 1, 2, 4… up to 30 minutes before trying again. The wait is kept
+  in `sessionStorage`, so reloading doesn't retry at once. Nothing throws into
+  the game; tests in `src/war-office-offline.test.ts`.

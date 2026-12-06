@@ -38,7 +38,11 @@ export async function warOfficeRequest(request: Request, env: WarOfficeEnv): Pro
   const office = env.WAR_OFFICE.getByName("war");
   if (request.method === "GET") {
     const now = Date.now();
-    if (!cached || now - cached.at > cacheMs) cached = { at: now, body: JSON.stringify(await office.totals()) };
+    if (!cached || now - cached.at > cacheMs) {
+      // A failing object still answers from the last copy, however old; else 503.
+      try { cached = { at: now, body: JSON.stringify(await office.totals()) }; }
+      catch { if (!cached) return new Response("War Office unavailable", { status: 503, headers }); }
+    }
     return new Response(cached.body, { headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "public, max-age=30" } });
   }
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers });
@@ -49,7 +53,9 @@ export async function warOfficeRequest(request: Request, env: WarOfficeEnv): Pro
   try { batch = JSON.parse(text); } catch { return new Response("Not JSON", { status: 400, headers }); }
   const problem = batchProblem(batch);
   if (problem) return new Response(problem, { status: 422, headers });
-  const status = await office.add(batch.counts, request.headers.get("CF-Connecting-IP") ?? "local");
+  let status: 204 | 429;
+  try { status = await office.add(batch.counts, request.headers.get("CF-Connecting-IP") ?? "local"); }
+  catch { return new Response("War Office unavailable", { status: 503, headers }); }
   return new Response(status === 204 ? null : "Too many reports; try again later", { status, headers });
 }
 
