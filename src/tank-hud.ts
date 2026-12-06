@@ -2,7 +2,8 @@
 import { factionFor, factions } from "./loadouts";
 import type { MapDefinition } from "./map";
 import type { Event, Game, Soldier } from "./simulation";
-import { cannonBears, crewTank, machineGunMounts, nearbyTank, supportsTanks, tankGun, tankLabel, tankModelFor, tankRules } from "./tanks";
+import { angleDelta } from "./awareness";
+import { cannonBears, crewTank, machineGunMounts, nearbyTank, supportsTanks, tankGun, tankLabel, tankModelFor, tankRules, type Tank } from "./tanks";
 
 export const tankStorageKey = "sector-control-tanks";
 
@@ -33,10 +34,33 @@ export function tankPanel(g: Game, p: Soldier, keys: { interact: string; forward
     : !t.cannon.clear ? line("GROUND IN THE WAY · THE GUN SITS LOW · AIM FARTHER OUT", refused)
     : line("READY · RMB");
   const gun = `<div>${line(tankGun(t.model).toUpperCase())}<strong>${t.cannon.ammo}<em> RDS</em></strong>${bar(1 - loading / tankRules.cannonReloadTicks)}${gunStatus}</div>`;
-  return `<small>${t.name.toUpperCase()} · ${Math.ceil((t.hp / tankRules.hp) * 100)}% HULL · ${tankLabel(t)}${t.splash > 0.35 ? " · SPLASH ON THE SLITS" : ""}</small>` +
-    `<div class="bar"><i style="width:${(t.hp / tankRules.hp) * 100}%"></i></div>` +
+  const kmh = Math.abs(t.speed) * 3.6;
+  const drive = t.state !== "mobile" ? tankLabel(t) : Math.abs(t.speed) < 0.05 ? "IDLING" : t.speed > 0 ? `AHEAD · ${kmh.toFixed(1)} KM/H` : `ASTERN · ${kmh.toFixed(1)} KM/H`;
+  return `<div class="tank-plate">${tankPlan(t, p.yaw, bears && !loading && t.cannon.clear && t.cannon.ammo > 0, !!mount)}<div>` +
+    `<small>${t.name.toUpperCase()} · ${Math.ceil((t.hp / tankRules.hp) * 100)}% HULL${t.splash > 0.35 ? " · SPLASH ON THE SLITS" : ""}</small>` +
+    `<div class="bar hull${t.hp < tankRules.hp * 0.4 ? " low" : ""}"><i style="width:${(t.hp / tankRules.hp) * 100}%"></i></div>` +
+    `<small class="tank-drive${t.state !== "mobile" ? " warn" : ""}">${drive}</small>` +
+    `<div class="bar engine"><i style="width:${Math.round((t.effort ?? 0) * 100)}%"></i></div></div></div>` +
     `<div class="tank-guns">${mg}${gun}</div>` +
     `<small>${keys.forward}/${keys.backward} THROTTLE · ${keys.left}/${keys.right} STEER · ${keys.interact} · CLIMB OUT</small>`;
+}
+
+// A plan of the hull from above, nose up: the main gun's arc (gold when it
+// bears), each machine gun's arc, and a line where the commander is looking.
+export function tankPlan(t: Pick<Tank, "model" | "yaw" | "state">, aimYaw: number, cannonReady: boolean, mgBears: boolean) {
+  const rel = angleDelta(t.yaw, aimYaw), size = 84, c = size / 2, scale = 7;
+  const wedge = (bearing: number, arc: number, r: number, cls: string, ox = 0, oy = 0) => {
+    const a0 = bearing - arc, a1 = bearing + arc;
+    const p = (a: number) => `${(c + ox + Math.sin(a) * r).toFixed(1)},${(c + oy - Math.cos(a) * r).toFixed(1)}`;
+    return `<path class="${cls}" d="M${(c + ox).toFixed(1)},${(c + oy).toFixed(1)} L${p(a0)} A${r},${r} 0 ${arc * 2 > Math.PI ? 1 : 0},1 ${p(a1)} Z"/>`;
+  };
+  const arcs = t.model === "mark-iv"
+    ? wedge(Math.PI / 2 + 0.2, 1.2, 36, `gun${cannonReady ? " ready" : ""}`) + wedge(-Math.PI / 2 - 0.2, 1.2, 36, `gun${cannonReady ? " ready" : ""}`)
+    : wedge(0, t.model === "a7v" ? 0.8 : 0.55, 38, `gun${cannonReady ? " ready" : ""}`);
+  const mgs = machineGunMounts[t.model].map(m => wedge(m.bearing, m.arc, 18, `mg${mgBears ? " live" : ""}`, m.s * scale * 0.6, -m.f * scale * 0.6)).join("");
+  const w = tankRules.width * scale * 0.6, l = tankRules.length * scale * 0.6;
+  const aim = `<line class="aim" x1="${c}" y1="${c}" x2="${(c + Math.sin(rel) * 40).toFixed(1)}" y2="${(c - Math.cos(rel) * 40).toFixed(1)}"/>`;
+  return `<svg class="tank-plan" viewBox="0 0 ${size} ${size}" aria-hidden="true">${arcs}${mgs}<rect class="hull${t.state === "immobilized" ? " hurt" : ""}" x="${c - w / 2}" y="${c - l / 2}" width="${w}" height="${l}" rx="2"/><path class="nose" d="M${c - 4},${c - l / 2 + 5} L${c},${c - l / 2 + 1} L${c + 4},${c - l / 2 + 5}"/>${aim}</svg>`;
 }
 
 // The prompt beside a friendly tank.

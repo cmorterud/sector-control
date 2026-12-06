@@ -1,43 +1,115 @@
 // Tank models and their per-frame pose (src/tanks.ts holds the simulation).
-// Built from boxes and cylinders like the rest of the battlefield: a British
-// Mark IV, a German A7V and a French Saint-Chamond. Local -Z is forward.
+// The hull is one merged, vertex-coloured mesh with plates, rivets, hatches
+// and mud (src/tank-geometry.ts); each side's track loop, sprocket, idler and
+// road wheels are baked at a few phases and swapped as the track runs, so the
+// running gear turns at no geometry cost. On top of the simulated pose the
+// hull rides a spring: it squats as it pulls away, noses down when it stops,
+// rocks back when the gun fires, jolts when hit and shudders with the engine.
+// Exhaust, thrown earth and track marks come from the shared battle effects.
+// Local -Z is forward.
 import * as pc from "playcanvas";
 import { angleDelta } from "./awareness";
+import type { BattleFxCore } from "./battle-fx";
 import type { Game } from "./simulation";
-import { machineGunMounts, mountAt, type Tank, type TankModel } from "./tanks";
+import { hullGeometry, runningGear, tankPalette, trackGeometry, trackPhases, trackPitch, type TankMeshData } from "./tank-geometry";
+import { machineGunMounts, mountAt, tankRules, type Tank, type TankModel } from "./tanks";
 
 type Cube = (name: string, x: number, y: number, z: number, w: number, h: number, d: number, c: string, solid?: boolean, parent?: pc.Entity) => pc.Entity;
 type Material = (c: string) => pc.StandardMaterial;
+
+// The hull's ride: spring stiffness and damping, how much it squats per
+// m/s² and how hard the gun and a hit kick it. Presentation only.
+export const tankRide = {
+  stiffness: 70,
+  damping: 5.5,
+  squat: 0.09,
+  recoil: 0.11,
+  hitKick: 0.05,
+  // Engine shudder: amplitude in metres at idle and flat out, and its rate.
+  idleShudder: 0.004,
+  loadShudder: 0.011,
+  shudderHz: 19,
+  // Ground roughness felt through the tracks while moving.
+  rough: 0.018,
+};
+
+interface Motion {
+  time: number;
+  pitch: number; pitchV: number;
+  roll: number; rollV: number;
+  // The simulated roll this frame, so the camera takes only the spring's swing.
+  baseRoll: number;
+  heave: number; heaveV: number;
+  speed: number;
+  yaw: number;
+  turned: number;
+  firedAt: number;
+  hp: number;
+  recoil: number;
+  effort: number;
+  exhaust: number;
+  dust: number;
+  ruts: [number, number];
+  travel: number;
+  seed: number;
+}
+
 interface TankMesh {
   root: pc.Entity;
   hull: pc.Entity;
-  guns: { pivot: pc.Entity; side: number }[];
+  tracks: { e: pc.Entity; side: -1 | 1; phase: number }[];
+  guns: { pivot: pc.Entity; tube: pc.Entity; length: number; side: number }[];
   // One per entry in machineGunMounts, in the same order.
   mgs: pc.Entity[];
-  treads: { e: pc.Entity; z0: number }[];
   wrecked: boolean;
   model: TankModel;
+  motion: Motion;
 }
 
-const palette: Record<TankModel, { body: string; frame: string; dark: string; trim: string }> = {
-  "mark-iv": { body: "#615b43", frame: "#4f4a37", dark: "#272520", trim: "#6c5a3c" },
-  a7v: { body: "#57604f", frame: "#454c40", dark: "#25271f", trim: "#6b6f60" },
-  "saint-chamond": { body: "#6f6a4c", frame: "#57543d", dark: "#282620", trim: "#625e45" },
-};
-const treadSpacing = 0.5;
 // Shells in flight, from a small fixed pool. The main gun's flash and barrel
 // smoke come from the shared weapon effects (src/weapon-fx.ts).
 const shellPool = 4;
 
+// Where each model's exhaust leaves the hull (render-local).
+const exhaustAt: Record<TankModel, [number, number, number][]> = {
+  "mark-iv": [[0.55, 2.66, 2.4]],
+  a7v: [[-0.9, 2.6, 3.15], [0.9, 2.6, 3.15]],
+  "saint-chamond": [[-0.9, 2.45, 2.85]],
+};
+
+export interface TankViewOptions {
+  // The merged, vertex-coloured material the hull and tracks draw with.
+  meshMaterial: () => pc.Material;
+  fx?: () => BattleFxCore | undefined;
+  ground?: (x: number, z: number) => number;
+  // Mud: clods and wet ruts instead of dust.
+  wet?: () => boolean;
+}
+
 export class TankView {
   private meshes = new Map<number, TankMesh>();
   private shells: pc.Entity[] = [];
-  constructor(private app: pc.Application, private cube: Cube, private material: Material) {}
+  // Baked meshes, shared by every tank of a model.
+  private hullMeshes = new Map<TankModel, pc.Mesh>();
+  private trackMeshes = new Map<string, pc.Mesh>();
+  private charred?: pc.Material;
+  private lastTime = -1;
+  constructor(private app: pc.Application, private cube: Cube, private material: Material, private options?: TankViewOptions) {}
+
+  // The hull's ride for the commander's camera: heave in metres, roll in
+  // radians off the simulated pose, gun recoil 0..1 and engine shudder.
+  rideOf(id: number) {
+    const m = this.meshes.get(id)?.motion;
+    if (!m) return undefined;
+    const t = tankRide;
+    return { heave: m.heave, roll: m.roll - m.baseRoll, recoil: m.recoil, shudder: t.idleShudder + (t.loadShudder - t.idleShudder) * m.effort };
+  }
 
   reset() {
     for (const mesh of this.meshes.values()) mesh.root.destroy();
     this.meshes.clear();
     for (const e of this.shells) e.enabled = false;
+    this.lastTime = -1;
   }
 
   // A glowing streak for each shell in flight.
@@ -64,7 +136,6 @@ export class TankView {
       e.enabled = !!s;
       if (!s) return;
       const speed = Math.hypot(s.vx, s.vy, s.vz), length = 6;
-      // Interpolate, and trail the streak behind the shell's nose.
       const x = s.previous.x + (s.x - s.previous.x) * alpha, y = s.previous.y + (s.y - s.previous.y) * alpha, z = s.previous.z + (s.z - s.previous.z) * alpha;
       const back = length / 2 / speed;
       e.setPosition(x - s.vx * back, y - s.vy * back, z - s.vz * back);
@@ -80,14 +151,6 @@ export class TankView {
     e.setLocalPosition(x, y, z);
     return e;
   }
-  // A plate between two points in the side (z, y) plane.
-  private beam(name: string, parent: pc.Entity, x: number, a: [number, number], b: [number, number], width: number, thickness: number, c: string) {
-    const holder = this.joint(name, parent, x, (a[1] + b[1]) / 2, (a[0] + b[0]) / 2);
-    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    holder.setLocalEulerAngles((Math.atan2(b[1] - a[1], -(b[0] - a[0])) * 180) / Math.PI, 0, 0);
-    this.cube(name, 0, 0, 0, width, thickness, length, c, false, holder);
-    return holder;
-  }
   private barrel(name: string, parent: pc.Entity, length: number, radius: number, c: string) {
     const tube = this.joint(name, parent, 0, 0, -length / 2);
     tube.addComponent("render", { type: "cylinder", material: this.material(c), castShadows: true, receiveShadows: true });
@@ -95,109 +158,83 @@ export class TankView {
     tube.setLocalScale(radius * 2, length, radius * 2);
     return tube;
   }
-  private treads(hull: pc.Entity, x: number, from: number, to: number, y: number, c: string, list: TankMesh["treads"]) {
-    for (let z = from; z <= to; z += treadSpacing) list.push({ e: this.cube("track shoe", x, y, z, 0.56, 0.06, 0.14, c, false, hull), z0: z });
+  private upload(data: TankMeshData) {
+    const mesh = new pc.Mesh(this.app.graphicsDevice);
+    mesh.setPositions(data.positions);
+    mesh.setNormals(data.normals);
+    mesh.setUvs(0, data.uvs);
+    mesh.setColors(data.colors);
+    mesh.setIndices(data.indices);
+    mesh.update(pc.PRIMITIVE_TRIANGLES);
+    mesh.incRefCount();
+    return mesh;
+  }
+  private meshEntity(name: string, parent: pc.Entity, mesh: pc.Mesh) {
+    const e = this.joint(name, parent);
+    const material = this.options?.meshMaterial() ?? this.material("#ffffff");
+    e.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, material)], castShadows: true, receiveShadows: true });
+    return e;
+  }
+  private trackMesh(model: TankModel, side: -1 | 1, phase: number) {
+    const key = `${model}:${side}:${phase}`;
+    let mesh = this.trackMeshes.get(key);
+    if (!mesh) {
+      const c = tankPalette[model];
+      this.trackMeshes.set(key, mesh = this.upload(trackGeometry(model, side, (phase / trackPhases) * trackPitch, { shoe: c.shoe, wheel: c.wheel, hub: c.dark }, { mud: c.mud, mudHeight: 1.7 })));
+    }
+    return mesh;
   }
 
   private build(t: Tank): TankMesh {
     const root = this.joint(`${t.name} tank`, this.app.root);
     const hull = this.joint("hull", root);
-    const colors = palette[t.model];
-    const mesh: TankMesh = { root, hull, guns: [], mgs: [], treads: [], wrecked: false, model: t.model };
-    if (t.model === "mark-iv") this.markIV(mesh, colors);
-    else if (t.model === "a7v") this.a7v(mesh, colors);
-    else this.saintChamond(mesh, colors);
-    // The machine guns, where the simulation fires them from.
+    const c = tankPalette[t.model];
+    let hullMesh = this.hullMeshes.get(t.model);
+    if (!hullMesh) this.hullMeshes.set(t.model, hullMesh = this.upload(hullGeometry(t.model)));
+    this.meshEntity("hull plates", hull, hullMesh);
+    const mesh: TankMesh = {
+      root, hull, tracks: [], guns: [], mgs: [], wrecked: false, model: t.model,
+      motion: {
+        time: -1, pitch: t.pitch, pitchV: 0, roll: t.roll, rollV: 0, baseRoll: t.roll, heave: 0, heaveV: 0, speed: t.speed, yaw: t.yaw, turned: 0,
+        firedAt: t.cannon.firedAt, hp: t.hp, recoil: 0, effort: 0, exhaust: 0, dust: 0, ruts: [0, 0], travel: t.travel, seed: t.id * 97.3,
+      },
+    };
+    for (const side of [-1, 1] as const) {
+      const e = this.meshEntity(side < 0 ? "left track" : "right track", hull, this.trackMesh(t.model, side, 0));
+      mesh.tracks.push({ e, side, phase: 0 });
+    }
+    // Main guns.
+    if (t.model === "mark-iv")
+      for (const side of [-1, 1]) {
+        const pivot = this.joint("sponson gun", hull, side * 2.15, 1.25, -1.25);
+        mesh.guns.push({ pivot, tube: this.barrel("6-pounder", pivot, 1.25, 0.065, c.dark), length: 1.25, side });
+      }
+    else if (t.model === "a7v") {
+      const pivot = this.joint("57 mm gun", hull, 0, 1.45, -3.55);
+      mesh.guns.push({ pivot, tube: this.barrel("57 mm gun", pivot, 1.0, 0.07, c.dark), length: 1, side: 0 });
+    } else {
+      const pivot = this.joint("75 mm gun", hull, 0, 1.25, -3.95);
+      mesh.guns.push({ pivot, tube: this.barrel("75 mm gun", pivot, 1.5, 0.085, c.dark), length: 1.5, side: 0 });
+    }
+    // The machine guns, where the simulation fires them from: a ball mount
+    // and a water-jacketed barrel.
     for (const m of machineGunMounts[t.model]) {
-      this.cube("gun mount", m.s, m.y, -m.f, 0.26, 0.26, 0.26, colors.frame, false, hull);
+      this.cube("gun mount", m.s, m.y, -m.f, 0.3, 0.3, 0.3, c.frame, false, hull);
       const pivot = this.joint(m.name, hull, m.s, m.y, -m.f);
-      this.barrel("machine gun", pivot, 0.6, 0.05, colors.dark);
+      this.barrel("machine gun jacket", pivot, 0.45, 0.06, c.dark);
+      const muzzle = this.barrel("machine gun", pivot, 0.7, 0.025, "#1a1a17");
+      muzzle.setLocalPosition(0, 0, -0.35);
       mesh.mgs.push(pivot);
     }
     return mesh;
   }
 
-  // The rhomboid British tank: tracks run right round each side frame, the
-  // 6-pounders sit in side sponsons and an unditching beam rides on top.
-  private markIV(m: TankMesh, c: (typeof palette)["mark-iv"]) {
-    const h = m.hull;
-    for (const side of [-1, 1]) {
-      const x = side * 1.42;
-      // The rhomboid outline of the track frame.
-      const outline: [number, number][] = [[-2.5, 0.25], [-4, 1.35], [-3, 2.35], [3.3, 2.35], [3.95, 1.5], [2.9, 0.25]];
-      for (let i = 0; i < outline.length; i++) this.beam("track frame", h, x, outline[i], outline[(i + 1) % outline.length], 0.56, 0.5, c.dark);
-      this.cube("side plate", x, 1.3, 0.25, 0.5, 1.7, 5.8, c.frame, false, h);
-      this.beam("side plate nose", h, x, [-2.6, 0.9], [-3.6, 1.45], 0.5, 1.0, c.frame);
-      this.beam("side plate nose", h, x, [-3.6, 1.45], [-2.8, 2.05], 0.5, 0.8, c.frame);
-      // A sponson with its 6-pounder, laid by the commander within its arc.
-      this.cube("sponson", side * 1.95, 1.2, -0.6, 0.7, 0.95, 1.7, c.body, false, h);
-      this.cube("sponson face", side * 2.12, 1.25, -1.5, 0.36, 0.7, 0.2, c.frame, false, h);
-      const pivot = this.joint("sponson gun", h, side * 2.15, 1.25, -1.25);
-      this.barrel("6-pounder", pivot, 1.25, 0.065, c.dark);
-      m.guns.push({ pivot, side });
-      // Recognition stripes, red-white-red, on the front horns.
-      for (const [i, stripe] of ["#8f2f26", "#d7d2c4", "#8f2f26"].entries())
-        this.cube("recognition stripe", x + side * 0.29, 1.62 - i * 0.18, -3.35, 0.02, 0.16, 0.9, stripe, false, h);
-      this.treads(h, x, -2.3, 2.7, 0.03, c.dark, m.treads);
-    }
-    this.cube("hull", 0, 1.45, 0.3, 2.4, 1.75, 6.2, c.body, false, h);
-    this.cube("cab", 0, 2.6, -2.45, 1.4, 0.5, 1.1, c.body, false, h);
-    this.cube("vision slits", 0, 2.65, -3.01, 1.1, 0.06, 0.02, "#111", false, h);
-    this.cube("cab front", 0, 2.3, -3.02, 1.4, 0.4, 0.06, c.frame, false, h);
-    for (const x of [-0.95, 0.95]) this.cube("beam rail", x, 2.62, 0.6, 0.1, 0.1, 6.0, c.dark, false, h);
-    this.cube("unditching beam", 0, 2.83, 2.6, 3.0, 0.3, 0.3, "#5a4630", false, h);
-    this.cube("exhaust", 0.55, 2.64, 0.9, 0.14, 0.14, 2.2, "#3a2e25", false, h);
-  }
-
-  // The German box on a tractor chassis: a 57 mm gun in the nose and
-  // machine guns all round, a cupola for the commander and driver.
-  private a7v(m: TankMesh, c: (typeof palette)["a7v"]) {
-    const h = m.hull;
-    for (const side of [-1, 1]) {
-      this.cube("track unit", side * 1.18, 0.38, 0, 0.62, 0.7, 6.0, c.dark, false, h);
-      this.treads(h, side * 1.18, -2.8, 2.8, 0.03, c.dark, m.treads);
-      // Balkenkreuz-style recognition cross on each side.
-      this.cube("cross ground", side * 1.56, 1.9, 0.8, 0.02, 0.62, 0.62, "#d8d4c6", false, h);
-      this.cube("cross bar", side * 1.57, 1.9, 0.8, 0.02, 0.44, 0.12, "#1c1c1a", false, h);
-      this.cube("cross bar", side * 1.57, 1.9, 0.8, 0.02, 0.12, 0.44, "#1c1c1a", false, h);
-    }
-    this.cube("skirt", 0, 0.95, 0, 3.05, 0.75, 7.0, c.frame, false, h);
-    this.cube("upper hull", 0, 1.85, 0.15, 3.1, 1.05, 6.4, c.body, false, h);
-    this.beam("glacis", h, 0, [-3.5, 1.35], [-3.0, 2.35], 3.1, 0.25, c.body);
-    this.beam("rear plate", h, 0, [3.5, 1.35], [3.25, 2.35], 3.1, 0.25, c.body);
-    this.cube("cupola", 0, 2.65, -0.7, 1.7, 0.55, 1.7, c.body, false, h);
-    this.cube("cupola slits", 0, 2.7, -1.56, 1.4, 0.06, 0.02, "#111", false, h);
-    this.cube("roof edge", 0, 2.39, 0.15, 3.12, 0.06, 6.42, c.trim, false, h);
-    const pivot = this.joint("57 mm gun", h, 0, 1.45, -3.55);
-    this.barrel("57 mm gun", pivot, 1.0, 0.07, c.dark);
-    m.guns.push({ pivot, side: 0 });
-  }
-
-  // The French Saint-Chamond: a long armoured body overhanging its short
-  // tracks, the 75 mm field gun in the nose and a cupola at each end.
-  private saintChamond(m: TankMesh, c: (typeof palette)["saint-chamond"]) {
-    const h = m.hull;
-    for (const side of [-1, 1]) {
-      this.cube("track unit", side * 1.1, 0.38, 0.3, 0.55, 0.7, 5.2, c.dark, false, h);
-      this.treads(h, side * 1.1, -2.2, 2.8, 0.03, c.dark, m.treads);
-      // Painted camouflage patches.
-      for (const [z, y, w, tint] of [[-2.2, 1.5, 1.6, "#7c5d3a"], [0.2, 1.9, 1.3, "#4e5a3a"], [2.3, 1.3, 1.5, "#a08850"]] as const)
-        this.cube("camouflage", side * 1.36, y, z, 0.02, 0.6, w, tint, false, h);
-    }
-    this.cube("body", 0, 1.55, 0.2, 2.7, 1.45, 7.4, c.body, false, h);
-    this.beam("nose", h, 0, [-3.5, 0.9], [-4.0, 1.9], 2.6, 0.3, c.body);
-    this.cube("nose plate", 0, 2.1, -3.65, 2.6, 0.45, 0.6, c.frame, false, h);
-    this.cube("front cupola", -0.55, 2.5, -2.7, 0.85, 0.45, 0.85, c.body, false, h);
-    this.cube("rear cupola", 0.55, 2.5, 3.0, 0.85, 0.45, 0.85, c.body, false, h);
-    this.cube("roof", 0, 2.3, 0.2, 2.5, 0.08, 7.0, c.trim, false, h);
-    const pivot = this.joint("75 mm gun", h, 0, 1.25, -3.95);
-    this.barrel("75 mm gun", pivot, 1.5, 0.085, c.dark);
-    m.guns.push({ pivot, side: 0 });
-  }
-
   draw(g: Game, alpha: number) {
     this.effects(g, alpha);
     const list = g.tanks?.list ?? [];
+    const now = (g.tick + alpha) / 30;
+    const dt = this.lastTime < 0 ? 1 / 60 : Math.max(0, Math.min(0.1, now - this.lastTime));
+    this.lastTime = now;
     for (const [id, mesh] of this.meshes)
       if (!list.some(t => t.id === id)) {
         mesh.root.destroy();
@@ -208,12 +245,26 @@ export class TankView {
       if (!mesh) this.meshes.set(t.id, (mesh = this.build(t)));
       const p = t.previous, lerp = (a: number, b: number) => a + (b - a) * alpha;
       const yaw = p.yaw + angleDelta(p.yaw, t.yaw) * alpha;
+      const m = mesh.motion;
+      this.ride(t, m, dt, lerp(p.pitch, t.pitch), lerp(p.roll, t.roll), yaw);
       // A ditched tank noses down into the gap.
       const dip = t.state === "ditched" ? 0.22 : 0;
-      mesh.root.setPosition(lerp(p.x, t.x), lerp(p.y, t.y) - dip * 2.5, lerp(p.z, t.z));
+      mesh.root.setPosition(lerp(p.x, t.x), lerp(p.y, t.y) - dip * 2.5 + m.heave, lerp(p.z, t.z));
       mesh.root.setEulerAngles(0, (-yaw * 180) / Math.PI, 0);
-      mesh.hull.setLocalEulerAngles(((lerp(p.pitch, t.pitch) - dip) * 180) / Math.PI, 0, (-lerp(p.roll, t.roll) * 180) / Math.PI);
-      // Guns follow the commander's aim within their arcs.
+      mesh.hull.setLocalEulerAngles(((m.pitch - dip) * 180) / Math.PI, 0, (-m.roll * 180) / Math.PI);
+      // Track loops: each side runs by the distance travelled plus its share
+      // of turning, so on a pivot turn the two run opposite ways.
+      const travel = t.travel - (t.speed / 30) * (1 - alpha);
+      for (const track of mesh.tracks) {
+        const run = -(travel + m.turned * track.side * -runningGear[t.model].x);
+        const phase = Math.floor((((run % trackPitch) + trackPitch) % trackPitch) / trackPitch * trackPhases) % trackPhases;
+        if (phase !== track.phase && !mesh.wrecked) {
+          track.phase = phase;
+          track.e.render!.meshInstances[0].mesh = this.trackMesh(t.model, track.side, phase);
+        }
+      }
+      // Guns follow the commander's aim within their arcs; the barrel runs
+      // back when it fires and eases out again.
       for (const gun of mesh.guns) {
         const rel = angleDelta(t.yaw, t.aimYaw);
         let local = gun.side === 0
@@ -221,30 +272,135 @@ export class TankView {
           : Math.sign(rel) === gun.side ? Math.max(-1.2, Math.min(1.2, rel - gun.side * Math.PI / 2)) : 0;
         if (t.state === "wreck") local = 0;
         gun.pivot.setLocalEulerAngles((t.aimPitch * 180) / Math.PI, (-(local + (gun.side ? gun.side * Math.PI / 2 : 0)) * 180) / Math.PI, 0);
+        const firing = gun.side === 0 || Math.sign(rel) === gun.side;
+        gun.tube.setLocalPosition(0, 0, -gun.length / 2 + (firing ? m.recoil * 0.45 : 0));
       }
       // The machine gun that bears follows the crosshair; the rest sit square.
-      machineGunMounts[t.model].forEach((m, i) => {
-        let yaw = m.bearing, pitch = 0;
+      machineGunMounts[t.model].forEach((mount, i) => {
+        let yawM = mount.bearing, pitch = 0;
         if (i === t.mg.mount && t.driver !== undefined && t.state !== "wreck") {
-          const at = mountAt(t, m), dx = t.aim.x - at.x, dz = t.aim.z - at.z;
-          const rel = angleDelta(t.yaw + m.bearing, Math.atan2(dx, -dz));
-          yaw = m.bearing + Math.max(-m.arc, Math.min(m.arc, rel));
+          const at = mountAt(t, mount), dx = t.aim.x - at.x, dz = t.aim.z - at.z;
+          const rel = angleDelta(t.yaw + mount.bearing, Math.atan2(dx, -dz));
+          yawM = mount.bearing + Math.max(-mount.arc, Math.min(mount.arc, rel));
           pitch = Math.max(-0.4, Math.min(0.4, Math.atan2(t.aim.y - at.y, Math.hypot(dx, dz))));
         }
-        mesh.mgs[i].setLocalEulerAngles((pitch * 180) / Math.PI, (-yaw * 180) / Math.PI, 0);
+        mesh.mgs[i].setLocalEulerAngles((pitch * 180) / Math.PI, (-yawM * 180) / Math.PI, 0);
       });
-      // Shoes slide back along the track as it moves.
-      const shift = ((t.travel % treadSpacing) + treadSpacing) % treadSpacing;
-      for (const tread of mesh.treads) {
-        const local = tread.e.getLocalPosition();
-        tread.e.setLocalPosition(local.x, local.y, tread.z0 + shift);
-      }
       if (t.state === "wreck" && !mesh.wrecked) {
         mesh.wrecked = true;
-        const char = this.material("#2b2723");
-        for (const render of mesh.root.findComponents("render") as pc.RenderComponent[]) render.material = char;
+        this.charred ??= this.charredMaterial();
+        const merged = this.options?.meshMaterial();
+        for (const render of mesh.root.findComponents("render") as pc.RenderComponent[])
+          for (const mi of render.meshInstances) mi.material = merged && mi.material === merged ? this.charred : this.material("#2b2723");
       }
+      if (t.state !== "wreck") this.exhaustAndEarth(t, mesh, dt, yaw);
+    }
+  }
+
+  private charredMaterial() {
+    const base = this.options?.meshMaterial();
+    if (!(base instanceof pc.StandardMaterial)) return this.material("#2b2723");
+    const m = base.clone();
+    m.diffuse = new pc.Color(0.16, 0.14, 0.12);
+    m.gloss = 0.15;
+    m.update();
+    return m;
+  }
+
+  // The hull's spring ride about the simulated pose.
+  private ride(t: Tank, m: Motion, dt: number, pitch: number, roll: number, yaw: number) {
+    if (m.time < 0) { m.pitch = pitch; m.roll = roll; m.yaw = yaw; m.time = 0; }
+    m.baseRoll = roll;
+    m.time += dt;
+    const r = tankRide;
+    // Turning: how far the hull has swung, for the tracks.
+    m.turned += angleDelta(m.yaw, yaw);
+    m.yaw = yaw;
+    if (dt <= 0) return;
+    const accel = (t.speed - m.speed) / dt;
+    m.speed = t.speed;
+    // Pulling away squats the tail (nose up); stopping pitches it forward.
+    m.pitchV += accel * r.squat * dt * 10;
+    // The main gun firing rocks the hull back from the gun.
+    if (t.cannon.firedAt !== m.firedAt) {
+      m.firedAt = t.cannon.firedAt;
+      if (t.cannon.firedAt > 0) {
+        m.recoil = 1;
+        const rel = angleDelta(t.yaw, t.aimYaw);
+        if (t.model === "mark-iv") m.rollV += Math.sign(rel || 1) * r.recoil * 9;
+        else m.pitchV += r.recoil * 9;
+        m.heaveV -= 0.25;
+      }
+    }
+    // A hit on the plates jolts it.
+    if (t.hp < m.hp) {
+      const hurt = Math.min(1, (m.hp - t.hp) / (tankRules.hp * 0.25));
+      m.rollV += (Math.sin(m.time * 37 + m.seed) > 0 ? 1 : -1) * r.hitKick * 12 * (0.4 + hurt);
+      m.pitchV += r.hitKick * 6 * (0.3 + hurt);
+    }
+    m.hp = t.hp;
+    m.recoil = Math.max(0, m.recoil - dt * 2.2);
+    const k = r.stiffness, c = r.damping;
+    m.pitchV += (k * (pitch - m.pitch) - c * m.pitchV) * dt;
+    m.rollV += (k * (roll - m.roll) - c * m.rollV) * dt;
+    m.heaveV += (k * (0 - m.heave) - c * m.heaveV) * dt;
+    m.pitch += m.pitchV * dt;
+    m.roll += m.rollV * dt;
+    m.heave += m.heaveV * dt;
+    // Keep the spring from running away on a long frame.
+    m.pitch = Math.max(pitch - 0.2, Math.min(pitch + 0.2, m.pitch));
+    m.roll = Math.max(roll - 0.2, Math.min(roll + 0.2, m.roll));
+    m.heave = Math.max(-0.15, Math.min(0.15, m.heave));
+    // Engine shudder and the ground coming up through the tracks.
+    m.effort += ((t.effort ?? 0) - m.effort) * Math.min(1, dt * 4);
+    if (t.state !== "wreck") {
+      const shudder = r.idleShudder + (r.loadShudder - r.idleShudder) * m.effort;
+      m.heave += Math.sin(m.time * Math.PI * 2 * r.shudderHz) * shudder * 0.5;
+      const moving = Math.min(1, Math.abs(t.speed) / tankRules.maxSpeed) + (t.state === "freeing" ? 1 : 0);
+      m.pitch += Math.sin(t.travel * 5.3 + m.seed) * Math.sin(t.travel * 1.7) * r.rough * 0.35 * moving;
+      m.roll += Math.sin(t.travel * 4.1 + m.seed * 2) * r.rough * 0.3 * moving;
+    }
+  }
+
+  // Exhaust from the stack, earth off the tracks and ruts behind them.
+  private exhaustAndEarth(t: Tank, mesh: TankMesh, dt: number, yaw: number) {
+    const fx = this.options?.fx?.();
+    if (!fx || dt <= 0) return;
+    const m = mesh.motion, xf = mesh.hull.getWorldTransform(), v = new pc.Vec3();
+    const world = (x: number, y: number, z: number) => { xf.transformPoint(new pc.Vec3(x, y, z), v); return { x: v.x, y: v.y, z: v.z }; };
+    const fw = { x: Math.sin(yaw), z: -Math.cos(yaw) };
+    const vel = { x: fw.x * t.speed, y: 0, z: fw.z * t.speed };
+    const load = Math.max(m.effort, t.state === "freeing" ? 1 : 0);
+    // Exhaust: puffs at the engine's beat, faster and darker under load,
+    // and a black cough as the throttle opens.
+    const cough = (t.effort ?? 0) - m.effort > 0.35;
+    m.exhaust += dt * (3 + load * 9);
+    for (const at of exhaustAt[t.model]) {
+      if (cough) fx.exhaust(world(...at), vel, 1, m.seed + m.time * 13, true);
+      if (m.exhaust >= 1) fx.exhaust(world(...at), vel, load, m.seed + m.time * 31 + at[0]);
+    }
+    if (m.exhaust >= 1) m.exhaust = 0;
+    if (cough) m.effort = t.effort ?? 0;
+    // Earth thrown off the tracks and ruts pressed into the ground.
+    const speed = Math.abs(t.speed) + (t.state === "freeing" ? 1 : 0);
+    if (speed < 0.05) return;
+    const gear = runningGear[t.model], rear = t.speed >= 0 ? Math.max(...gear.loop.map(p => p[0])) : Math.min(...gear.loop.map(p => p[0]));
+    const back = { x: -fw.x * Math.sign(t.speed || 1), y: 0, z: -fw.z * Math.sign(t.speed || 1) };
+    const wet = !!this.options?.wet?.();
+    m.dust += dt * speed * (wet ? 7 : 4);
+    while (m.dust >= 1) {
+      m.dust--;
+      for (const side of [-1, 1]) fx.trackDust(world(side * gear.x, 0.05, rear - Math.sign(t.speed || 1) * 0.2), back, Math.min(1, speed / tankRules.maxSpeed), m.seed + m.time * 17 + side, wet);
+    }
+    const ground = this.options?.ground;
+    if (!ground) return;
+    const travel = t.travel;
+    for (const [i, side] of ([[0, -1], [1, 1]] as const)) {
+      if (Math.abs(travel - m.ruts[i]) < 0.42) continue;
+      m.ruts[i] = travel;
+      const at = world(side * gear.x, 0, 0), floor = ground(at.x, at.z);
+      if (Math.abs(floor - at.y) > 0.35) continue;
+      fx.rut({ x: at.x, y: floor, z: at.z }, fw, gear.width * 1.25, 0.62, m.seed + travel * 7 + side, wet, { pitch: t.pitch, roll: t.roll });
     }
   }
 }
-

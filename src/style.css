@@ -344,6 +344,26 @@ em {
   justify-content: end;
   margin-bottom: 4px;
 }
+.tank-plate {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: end;
+  margin-bottom: 6px;
+}
+.tank-plate > div { min-width: 210px; }
+.tank-plan { width: 84px; height: 84px; flex: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+.tank-plan .hull { fill: rgba(30,32,26,.85); stroke: #d8cfb0; stroke-width: 1.4; }
+.tank-plan .hull.hurt { stroke: #f3b27b; }
+.tank-plan .nose { fill: none; stroke: #d8cfb0; stroke-width: 1.4; }
+.tank-plan .gun { fill: rgba(216,207,176,.10); stroke: rgba(216,207,176,.35); stroke-width: 1; }
+.tank-plan .gun.ready { fill: rgba(231,190,96,.28); stroke: #e7be60; }
+.tank-plan .mg { fill: rgba(216,207,176,.06); stroke: rgba(216,207,176,.18); stroke-width: .8; }
+.tank-plan .mg.live { stroke: rgba(216,207,176,.32); }
+.tank-plan .aim { stroke: #f4efe0; stroke-width: 1.6; stroke-dasharray: 3 2; }
+#ammo .bar.engine i { background: linear-gradient(90deg, #8a8f7a, #d9a441); }
+#ammo .bar.hull.low i { background: #c8613a; }
+.tank-drive { letter-spacing: .08em; }
 .tank-guns strong {
   font-size: 30px;
 }
