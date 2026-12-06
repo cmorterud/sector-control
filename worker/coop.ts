@@ -14,8 +14,11 @@ import { warOfficeRequest, type WarOfficeEnv } from "./war-office";
 import { RateLimit, countsTotal, emptyCounts, reportEveryMs, tallyEvent } from "../src/war-tally";
 export { TrainingBoard } from "./leaderboard";
 export { WarOffice } from "./war-office";
+export { SquadLobby } from "./squad-lobby";
+import { lobbyRequest, type LobbyEnv } from "./squad-lobby";
+import { isSquadRoom, squadHeartbeatMs, type SquadListing } from "../src/coop/squads";
 
-interface Env extends BoardEnv, WarOfficeEnv, AccessEnv {
+interface Env extends BoardEnv, WarOfficeEnv, AccessEnv, LobbyEnv {
   COOP_ROOMS: DurableObjectNamespace<FortVauxRoom>;
   COOP_TEST_SECONDS?: string;
   // Local test rooms only: how long a dropped seat is held (default 30 s).
@@ -24,8 +27,11 @@ interface Env extends BoardEnv, WarOfficeEnv, AccessEnv {
   // (default 90; the warning comes at two thirds of it).
   COOP_TEST_IDLE_SECONDS?: string;
 }
-type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string; setup: CoopSetup };
-type Pending = { joinBy: number; lobbyUntil: number };
+// name: the room's own name, kept on each socket so a room woken from
+// hibernation still knows it (only open squads keep one); listed: this
+// player chose "Open squad".
+type Claim = { seat: Seat; kit: Loadout; lobbyUntil: number; token: string; setup: CoopSetup; name?: string; listed?: true };
+type Pending = { joinBy: number; lobbyUntil: number; name?: string };
 type Connection = Claim | Pending;
 // history: the next state for this player carries the round's destruction so
 // far; slack: how many more queued bytes that large message may leave behind;
@@ -48,12 +54,19 @@ const maxQueuedBytes = 512 * 1024;
 // reconnecting through a bad evening, too few to churn through rooms.
 const squadJoins = new RateLimit(60, 10 * 60_000);
 
+// The listing fields a new seat carries: the room's name and the player's choice.
+function listingClaim(state: { name?: string }, message: Join): Pick<Claim, "name" | "listed"> {
+  return { ...(state.name ? { name: state.name } : {}), ...(message.listed ? { listed: true as const } : {}) };
+}
+
 export default {
   async fetch(request: Request, env: Env) {
     const board = await leaderboardRequest(request, env);
     if (board) return board;
     const tally = await warOfficeRequest(request, env);
     if (tally) return tally;
+    const squads = await lobbyRequest(request, env);
+    if (squads) return squads;
     const url = new URL(request.url);
     // GET /coop/<room>/stats: how the room is keeping up. Knowing the private
     // room code is the key, as it is for joining; it shows timings and counts only.
@@ -106,6 +119,12 @@ export class FortVauxRoom extends DurableObject<Env> {
   private startedAt = 0;
   private tally = emptyCounts();
   private tallySentAt = Date.now();
+  // What this room last told the quick-join list, and when. Unknown after a
+  // wake from hibernation, so the first look always reports (a squad whose
+  // last player left while it slept still comes off the list).
+  private listing?: string;
+  private listingAt = 0;
+  private name?: string;
 
   /** The battlefield, tanks, rain and side of the round or of the player waiting in the lobby. */
   currentSetup(): CoopSetup | null {
@@ -115,6 +134,8 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   async fetch(request: Request) {
     if (new URL(request.url).pathname.endsWith("/stats")) return Response.json(this.report(), { headers: { "Cache-Control": "no-store" } });
+    const room = new URL(request.url).pathname.match(/^\/coop\/([^/]+)$/)?.[1];
+    if (room && isSquadRoom(room)) this.name = room;
     const [client, server] = Object.values(new WebSocketPair());
     const now = Date.now();
     const lobby = this.lobbySockets(now);
@@ -126,13 +147,18 @@ export class FortVauxRoom extends DurableObject<Env> {
     } else {
       this.ctx.acceptWebSocket(server);
       const lobbyUntil = lobby[0]?.state.lobbyUntil ?? now + lobbyTimeoutMs;
-      server.serializeAttachment({ joinBy: now + joinTimeoutMs, lobbyUntil } satisfies Pending);
+      server.serializeAttachment({ joinBy: now + joinTimeoutMs, lobbyUntil, ...(this.name ? { name: this.name } : {}) } satisfies Pending);
       await this.scheduleLobbyAlarm(now);
     }
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
+    await this.handleMessage(socket, data);
+    this.reportListing(Date.now());
+  }
+
+  private async handleMessage(socket: WebSocket, data: string | ArrayBuffer) {
     if (socket.readyState !== WebSocket.OPEN) return;
     const now = Date.now();
     const current = attached(socket);
@@ -212,7 +238,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       return;
     }
     const player = { seat, kit: message.kit, lobbyUntil: current.lobbyUntil, token: crypto.randomUUID(),
-      setup: players[0]?.claim.setup ?? message.setup } satisfies Claim;
+      setup: players[0]?.claim.setup ?? message.setup, ...listingClaim(current, message) } satisfies Claim;
     socket.serializeAttachment(player);
     this.send(socket, { type: "waiting", seat, token: player.token, ack: 0 });
     this.totals.joins++;
@@ -235,6 +261,8 @@ export class FortVauxRoom extends DurableObject<Env> {
   webSocketClose(socket: WebSocket) {
     const session = this.sessions?.find(player => player?.socket === socket);
     if (session) this.drop(session);
+    // Left out by hand, in case the closing socket still reads as open here.
+    this.reportListing(Date.now(), socket);
   }
 
   webSocketError(socket: WebSocket) {
@@ -243,6 +271,7 @@ export class FortVauxRoom extends DurableObject<Env> {
 
   async alarm() {
     await this.scheduleLobbyAlarm(Date.now());
+    this.reportListing(Date.now());
   }
 
   private rejoin(socket: WebSocket, message: Join, now: number) {
@@ -282,7 +311,8 @@ export class FortVauxRoom extends DurableObject<Env> {
       this.reject(socket, `This room is full: ${coopSeats.length} players are already fighting.`);
       return;
     }
-    const claim = { seat, kit: message.kit, lobbyUntil, token: crypto.randomUUID(), setup: room.setup } satisfies Claim;
+    const claim = { seat, kit: message.kit, lobbyUntil, token: crypto.randomUUID(), setup: room.setup,
+      ...listingClaim(attached(socket) ?? {}, message) } satisfies Claim;
     socket.serializeAttachment(claim);
     const session: PlayerSession = { claim, rate: new InputRate(now), socket, history: true };
     sessions[seat] = session;
@@ -322,6 +352,7 @@ export class FortVauxRoom extends DurableObject<Env> {
       return;
     }
     if (this.room?.game.phase === "ended" && this.rematchUntil) this.tryRematch(Date.now());
+    this.reportListing(Date.now());
   }
 
   private drop(session: PlayerSession) {
@@ -454,7 +485,9 @@ export class FortVauxRoom extends DurableObject<Env> {
   private async scheduleLobbyAlarm(now: number) {
     const next = Math.min(...this.lobbySockets(now).map(({ state }) =>
       "joinBy" in state ? Math.min(state.joinBy, state.lobbyUntil) : state.lobbyUntil));
-    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next);
+    // A listed squad waiting for players wakes once a minute to stay on the list.
+    const heartbeat = !this.room && this.listingState(now) ? now + squadHeartbeatMs : Infinity;
+    if (Number.isFinite(Math.min(next, heartbeat))) await this.ctx.storage.setAlarm(Math.min(next, heartbeat));
     else await this.ctx.storage.deleteAlarm();
   }
 
@@ -484,6 +517,7 @@ export class FortVauxRoom extends DurableObject<Env> {
         for (let i = 0; i < steps; i++) {
           room.step(now);
           if (room.updateDue()) this.publish(room);
+          if (room.game.tick % coopTickRate === 0) this.reportListing(now);
           if (room.game.phase === "ended") {
             clearInterval(this.timer);
             this.timer = undefined;
@@ -605,6 +639,46 @@ export class FortVauxRoom extends DurableObject<Env> {
   // (worker/war-office.ts) for its players: guests' browsers don't.
   // A missing binding, an outage or a slow War Office drops the counts and
   // never reaches the match: nothing here throws or is awaited.
+  // An open squad's name: known since its first request, or read back from
+  // any of its sockets (closing ones too) after a wake from hibernation.
+  private roomName() {
+    this.name ??= this.ctx.getWebSockets().map(socket => attached(socket)?.name).find(Boolean);
+    return this.name;
+  }
+
+  /** This room as the quick-join list shows it, or null when it isn't listed. */
+  private listingState(now: number, closing?: WebSocket): SquadListing | null {
+    const claims = this.room
+      ? this.players().map(p => p.claim)
+      : this.lobbySockets(now).flatMap(({ socket, state }) => "seat" in state && socket !== closing ? [state] : []);
+    const name = this.roomName();
+    if (!name || !claims.length) return null;
+    // The player in the lowest seat speaks for the room (the first, while they stay).
+    const lead = [...claims].sort((a, b) => a.seat - b.seat)[0];
+    if (!lead.listed || claims.length >= coopSeats.length) return null;
+    const setup = this.room?.setup ?? lead.setup;
+    const phase = !this.room ? "waiting" : this.room.game.phase === "ended" ? "ended" : "playing";
+    return { room: name, map: setup.map, side: setup.side, players: claims.length, phase };
+  }
+
+  // Tells the lobby about a change at once, and repeats it once a minute.
+  private reportListing(now: number, closing?: WebSocket) {
+    let listing: SquadListing | null;
+    try { listing = this.listingState(now, closing); } catch { return; }
+    const key = JSON.stringify(listing);
+    if (key === this.listing && (listing === null || now - this.listingAt < squadHeartbeatMs)) return;
+    const name = listing?.room ?? this.roomName();
+    this.listing = key;
+    this.listingAt = now;
+    if (!name || !this.env.SQUAD_LOBBY) return;
+    try {
+      this.ctx.waitUntil(Promise.resolve(this.env.SQUAD_LOBBY.getByName("lobby").report(name, listing))
+        .catch(error => console.warn("Squad list report dropped", error)));
+    } catch (error) {
+      console.warn("Squad list report dropped", error);
+    }
+  }
+
   private sendTally() {
     this.tallySentAt = Date.now();
     if (countsTotal(this.tally) === 0) return;
@@ -632,5 +706,6 @@ export class FortVauxRoom extends DurableObject<Env> {
       if (message) this.send(socket, { type: "error", message });
       socket.close(1000, "Room closed");
     }
+    this.reportListing(Date.now());
   }
 }

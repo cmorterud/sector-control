@@ -45,3 +45,41 @@ describe("open co-op squads", () => {
     expect(roomAllowed({}, "fort-test", "http://127.0.0.1:5173", "bellummagnum.com")).toBe(false);
   });
 });
+
+import { openSquads, readListing, readSquadList, squadListingMs } from "./squads";
+import { readClientMessage } from "./protocol";
+
+describe("the quick-join list", () => {
+  const now = 1_000_000;
+  const squad = (room: string, players: number, phase: "waiting" | "playing" | "ended", age = 0) =>
+    ({ room, map: "verdun", side: "blue" as const, players, phase, updated: now - age });
+
+  it("lists squads with a free seat, waiting ones first, then the fullest", () => {
+    const list = openSquads([
+      squad("sq-aaaaaaaaaaaa", 1, "playing"), squad("sq-bbbbbbbbbbbb", 2, "waiting"), squad("sq-cccccccccccc", 4, "playing"),
+      squad("sq-dddddddddddd", 3, "playing"), squad("sq-eeeeeeeeeeee", 1, "waiting", squadListingMs + 1),
+    ], 4, now);
+    expect(list.map(s => s.room)).toEqual(["sq-bbbbbbbbbbbb", "sq-dddddddddddd", "sq-aaaaaaaaaaaa"]);
+    expect(list[0]).toEqual({ room: "sq-bbbbbbbbbbbb", map: "verdun", side: "blue", players: 2, phase: "waiting" });
+  });
+
+  it("reads only well-formed listings", () => {
+    expect(readListing({ room: "sq-bbbbbbbbbbbb", map: "verdun", side: "red", players: 2, phase: "ended" })).toBeDefined();
+    for (const bad of [null, {}, { room: "fort-test", map: "verdun", side: "red", players: 2, phase: "ended" },
+      { room: "sq-bbbbbbbbbbbb", map: "<b>", side: "red", players: 2, phase: "ended" },
+      { room: "sq-bbbbbbbbbbbb", map: "verdun", side: "green", players: 2, phase: "ended" },
+      { room: "sq-bbbbbbbbbbbb", map: "verdun", side: "red", players: 0, phase: "ended" },
+      { room: "sq-bbbbbbbbbbbb", map: "verdun", side: "red", players: 2, phase: "lobby" }]) expect(readListing(bad)).toBeUndefined();
+    expect(readSquadList({ squads: [{ room: "x" }, { room: "sq-bbbbbbbbbbbb", map: "verdun", side: "red", players: 2, phase: "ended" }], at: 5 }))
+      .toEqual({ squads: [{ room: "sq-bbbbbbbbbbbb", map: "verdun", side: "red", players: 2, phase: "ended" }], at: 5 });
+    expect(readSquadList("nonsense")).toEqual({ squads: [], at: 0 });
+  });
+
+  it("carries the Open squad choice in the join only when it is on", () => {
+    const join = (extra: object) => readClientMessage(JSON.stringify({ type: "join", version: 1, mapRevision: "r", kit: "rifleman",
+      setup: { map: "verdun" }, ...extra }));
+    expect(join({ listed: true })).toMatchObject({ type: "join", listed: true });
+    expect(join({ listed: "yes" })).not.toHaveProperty("listed");
+    expect(join({})).not.toHaveProperty("listed");
+  });
+});

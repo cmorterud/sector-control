@@ -5,7 +5,8 @@ import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopDestruction, applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud, mates } from "./coop/hud";
-import { newSquadRoom, squadLink } from "./coop/squads";
+import { isSquadRoom, newSquadRoom, squadLink, type SquadListing } from "./coop/squads";
+import { runSquadBoard, squadBoardHTML } from "./coop/squad-board";
 import { coopProtocol, coopSeats, coopSetup, coopTeamSize, isCoopMap, roomPattern, type CoopMapId, type CoopSetup, type Pings, type Presence, type RallyPoint, type RoomMessage, type Snapshot } from "./coop/protocol";
 import { downloadNetProfile, maxNetProfileMs, NetProfileRecorder } from "./coop/net-profile";
 import { buildVersionLabel } from "./build-version";
@@ -324,6 +325,10 @@ const bots = coopMode || params.get("bots") !== "0";
 const autoplay = !coopMode && params.has("autoplay");
 const demo = coopReview || (!coopMode && (params.has("demo") || autoplay));
 let coopClient: CoopClient | undefined;
+// The landing's "Join a squad" board (src/coop/squad-board.ts), and the
+// briefing's remembered "Open squad" choice.
+let stopSquadBoard: (() => void) | undefined;
+const squadOpenKey = "bellum-magnum.squad-open";
 let coopConnected: Presence = coopSeats.map(() => false);
 let coopPings: Pings = coopSeats.map(() => null);
 // The seats with a player in them; the rest of the soldiers are bots.
@@ -561,9 +566,11 @@ function menu(
   const landing = !started && action === start && !coopMode;
   const beginButton = renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`;
   el("menu").innerHTML =
-    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP SQUAD" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${trainingLink()}${squadLinkHTML()}<a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${extra}${training?trainingMenu(training,started):""}${started ? "" : sideChoiceHTML()}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div>${landing ? aboutGameHTML() : ""}<div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
+    `<section class="panel briefing" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')"><div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP SQUAD" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${trainingLink()}${squadLinkHTML()}<a class="secondary armory-link" href="armory/" target="_blank" rel="noopener">Armory</a></div></div>${landing ? clipReelHTML() : ""}</div>${training ? "" : warOfficeHTML(tallyAdded)}${landing && warOfficeBoard ? squadBoardHTML(raiseSquadHref()) : ""}${extra}${training?trainingMenu(training,started):""}${started ? "" : sideChoiceHTML()}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div>${landing ? aboutGameHTML() : ""}<div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
   if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
   if (!training && warOfficeBoard) runWarOffice(document, warOffice);
+  stopSquadBoard?.();
+  if (landing && warOfficeBoard && coopEndpoint) stopSquadBoard = runSquadBoard(el("menu"), coopEndpoint, squadNames);
   // The orders follow the choices.
   const orders = el("menu").querySelector(".panel > .brief");
   if (orders) el("menu").querySelector(".match-setup")!.after(orders);
@@ -575,6 +582,13 @@ function menu(
         <input id="coop-invite-url" type="text" aria-label="Room invite link" readonly hidden>
         <span id="coop-invite-status" role="status"></span>
       </div>`);
+    if (isSquadRoom(coopRoom)) {
+      el("coop-copy-invite").closest(".coop-invite")!.insertAdjacentHTML("afterend", `
+      <label class="squad-open"><input type="checkbox" id="squad-open" ${squadOpen() ? "checked" : ""}> Open squad: list it under Join a squad on the front page so anyone can drop in. The first player to join decides.</label>`);
+      (el("squad-open") as HTMLInputElement).onchange = (e) => {
+        try { localStorage.setItem(squadOpenKey, (e.target as HTMLInputElement).checked ? "1" : "0"); } catch { /* this visit only */ }
+      };
+    }
     bindCoopInvite(coopRoom);
     followCoopRoom(coopRoom);
   }
@@ -955,7 +969,8 @@ function joinCoop() {
         "Reload the invite link to join a new round.", "Return to briefing", () => location.reload());
       el("menu").querySelector("p")!.textContent = message;
     },
-  }, map, coopSetup(map.id as CoopMapId, tanksOn, rainOn, playerSide()));
+  }, map, coopSetup(map.id as CoopMapId, tanksOn, rainOn, playerSide()),
+  isSquadRoom(coopRoom) && ((document.getElementById("squad-open") as HTMLInputElement | null)?.checked ?? squadOpen()));
   coopClient = client;
 }
 function showCoopDebrief() {
@@ -1133,10 +1148,23 @@ async function phoneBriefing() {
 }
 // Raise a co-op squad: a fresh room on this battlefield (or Fort Vaux where
 // co-op doesn't fight) and side, whose briefing has the invite link to share.
+function raiseSquadHref() {
+  const battlefield = coopMapFor(map.id) ?? defaultCoopMap;
+  return squadLink(location.pathname, newSquadRoom(), battlefield.id, playerSide());
+}
 function squadLinkHTML() {
   if (coopMode || !coopEndpoint || map.id === "training") return "";
-  const battlefield = coopMapFor(map.id) ?? defaultCoopMap;
-  return `<a class="secondary squad-link" href="${squadLink(location.pathname, newSquadRoom(), battlefield.id, playerSide())}" title="Play this battle with up to three friends">Raise a co-op squad</a>`;
+  return `<a class="secondary squad-link" href="${raiseSquadHref()}" title="Play this battle with up to three friends">Raise a co-op squad</a>`;
+}
+function squadNames(listing: SquadListing) {
+  const battlefield = coopMapFor(listing.map);
+  if (!battlefield) return undefined;
+  return { map: battlefield.name, side: factions[factionFor(battlefield, listing.side)].name,
+    href: squadLink(location.pathname, listing.room, listing.map, listing.side) };
+}
+// "Open squad": the room goes on the landing's Join a squad board. Remembered per browser.
+function squadOpen() {
+  try { return localStorage.getItem(squadOpenKey) !== "0"; } catch { return true; }
 }
 // Everyone lands on the briefing with its clips; the Training Grounds are offered
 // from the hero, called out until this browser finishes the guided course.

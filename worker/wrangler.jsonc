@@ -23,12 +23,14 @@
     "bindings": [
       { "name": "COOP_ROOMS", "class_name": "FortVauxRoom" },
       { "name": "TRAINING_BOARD", "class_name": "TrainingBoard" },
-      { "name": "WAR_OFFICE", "class_name": "WarOffice" }
+      { "name": "WAR_OFFICE", "class_name": "WarOffice" },
+      { "name": "SQUAD_LOBBY", "class_name": "SquadLobby" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["FortVauxRoom"] },
     { "tag": "v2", "new_sqlite_classes": ["TrainingBoard"] },
-    { "tag": "v3", "new_sqlite_classes": ["WarOffice"] }
+    { "tag": "v3", "new_sqlite_classes": ["WarOffice"] },
+    { "tag": "v4", "new_sqlite_classes": ["SquadLobby"] }
   ]
 }

@@ -103,8 +103,9 @@ export class CoopClient {
   probe?: NetProbe;
 
   // map: the battlefield setup.map names, which this page has built.
+  // listed: the player chose "Open squad" (src/coop/squads.ts).
   constructor(private endpoint: URL, private kit: Loadout, private callbacks: Callbacks,
-    private map: MapDefinition, private setup: CoopSetup) {
+    private map: MapDefinition, private setup: CoopSetup, private listed = false) {
     try { this.token = sessionStorage.getItem(this.sessionKey) ?? undefined; } catch { /* In-memory reconnect remains available. */ }
     this.connect();
   }
@@ -126,7 +127,7 @@ export class CoopClient {
     socket.addEventListener("open", () => {
       if (socket !== this.socket || this.closed) return;
       socket.send(JSON.stringify({ type: "join", version: coopProtocol, mapRevision: coopMapRevision(this.map), kit: this.kit,
-        resume, setup: this.setup }));
+        resume, setup: this.setup, ...(this.listed ? { listed: true } : {}) }));
     });
     socket.addEventListener("message", ({ data }) => {
       if (socket !== this.socket || this.closed) return;
