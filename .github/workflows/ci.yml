@@ -216,7 +216,7 @@ jobs:
       - name: Run simulation and regression tests
         env:
           SHARD: ${{ matrix.shard }}
-        run: npm test -- --maxWorkers=1 --shard="$SHARD/3"
+        run: npm test -- --shard="$SHARD/3"
 
   # Map renders are about 70% of a PR run's runner time, so they run on main
   # (before anything publishes) and on PRs only with the `render-maps` label.
