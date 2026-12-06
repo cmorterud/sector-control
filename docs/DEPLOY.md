@@ -12,7 +12,7 @@ The first job of every production run (**Check production settings**, in `build`
 |---|---|---|---|
 | `CLOUDFLARE_API_TOKEN` | secret | yes | Cloudflare API token from the **Edit Cloudflare Workers** template, limited to this account. It lets `wrangler deploy` publish the Worker and set its secret. |
 | `CLOUDFLARE_ACCOUNT_ID` | secret | yes | The Account ID shown on the Cloudflare **Workers & Pages** overview. |
-| `COOP_TEST_ROOM` | secret | yes | The private co-op room code: at least 24 letters, digits, `-` or `_` (for example `openssl rand -hex 16`). The Worker accepts this room for players and `<room>-ci` for the pipeline's live co-op test. Changing it invalidates old invite links. |
+| `COOP_TEST_ROOM` | secret | yes | The private co-op room code: at least 24 letters, digits, `-` or `_` (for example `openssl rand -hex 16`). The Worker accepts this room for players `<room>-ci` for the pipeline's live co-op test and `<room>-profile` for the co-op profiling workflow. Changing it invalidates old invite links. |
 | `VITE_COOP_URL` | variable | no | The Worker's URL. Defaults to `https://sector-control-coop.codymorterud.workers.dev`. Set it only if the Worker moves (another account or a custom domain). |
 | `VITE_GOATCOUNTER_CODE` | variable | no | GoatCounter code for play counts ([ANALYTICS.md](ANALYTICS.md)). Without it the site counts nothing. |
 | `COOP_ORIGIN` | variable | no | The browser origin the Worker accepts (scheme and host, no path). Defaults to `https://codymorterud.com`. Set it if the site moves. |

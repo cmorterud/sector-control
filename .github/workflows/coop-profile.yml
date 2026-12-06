@@ -1,0 +1,86 @@
+name: Co-op profile (live)
+
+# Profiles a real co-op match against the live site and the live Cloudflare
+# Worker: two headless browsers join the Worker's profiling room
+# (<COOP_TEST_ROOM>-profile, never the players' room or the deploy pipeline's
+# <room>-ci), play for a few minutes with &netprofile on, and save both match
+# profiles. tools/net-profile.mjs turns them into the summary on the run page;
+# the raw profiles, the Worker's /stats and the summary are the artifact.
+#
+# What to read: snapshot timing, jitter, round trip and the room's ticks a
+# second are the network and Cloudflare side, and are real. The runners draw
+# with SwiftShader (no GPU), so their frame rate and main-thread costs say
+# nothing about players' machines: use `npm run profile` for those.
+#
+# It runs weekly and on "Run workflow", not on every deploy: the runners are
+# shared with the deploy pipeline. It only reads the live site and Worker.
+
+run-name: >-
+  ${{ github.event_name == 'schedule' && 'Weekly co-op profile' ||
+      format('Co-op profile · {0} · {1} s', inputs.map, inputs.seconds) }}
+
+on:
+  schedule:
+    - cron: "41 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      map:
+        description: Battlefield
+        type: choice
+        default: fort-vaux
+        options: [fort-vaux, zeppelin, trenches, night-raid, village, verdun, spring-offensive, gallipoli, headland]
+      seconds:
+        description: Seconds to play (at most 270, so the Worker's five-minute stats cover it)
+        type: number
+        default: 180
+
+permissions:
+  contents: read
+
+# One profiling match at a time: two runs would share the room.
+concurrency:
+  group: coop-profile
+  cancel-in-progress: false
+
+jobs:
+  profile:
+    name: Profile a live co-op match
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - name: Two players profile a match in the live profiling room
+        env:
+          REVIEW_BASE_URL: ${{ vars.LIVE_SITE_URL || 'https://codymorterud.com/sector-control/' }}
+          COOP_URL: ${{ vars.VITE_COOP_URL || 'https://sector-control-coop.codymorterud.workers.dev' }}
+          COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
+          COOP_MAP: ${{ inputs.map || 'fort-vaux' }}
+          SECONDS_ASKED: ${{ inputs.seconds || 180 }}
+        run: |
+          if [ "${#COOP_TEST_ROOM}" -lt 24 ]; then
+            echo "::error::Set the COOP_TEST_ROOM secret (see docs/DEPLOY.md)."
+            exit 1
+          fi
+          export COOP_PROFILE_SECONDS=$(( SECONDS_ASKED < 30 ? 30 : SECONDS_ASKED > 270 ? 270 : SECONDS_ASKED ))
+          node tools/coop-live.mjs playtest-artifacts/coop-profile
+      - name: Summary
+        if: always()
+        run: |
+          f=playtest-artifacts/coop-profile/summary.md
+          if [ -f "$f" ]; then
+            cat "$f" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No profile was saved; see the step log and the screenshots in the artifact." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coop-profile-${{ inputs.map || 'fort-vaux' }}
+          path: playtest-artifacts/coop-profile/
+          if-no-files-found: ignore
+          retention-days: 30
