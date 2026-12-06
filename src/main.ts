@@ -62,6 +62,7 @@ import { weaponProfiles } from "./weapons";
 import "./style.css";
 import "./briefing.css";
 import { ArtilleryMap, mapCallKey } from "./artillery-map";
+import { ArtilleryReadyWatch, artilleryReadiness, readyBanner, strikeBanner, type ArtilleryBanner } from "./artillery-prompt";
 import { Minimap } from "./minimap";
 import { frontLineAmmoShown, frontLineFlagShown, frontLineRules } from "./hud-preset";
 import { flagContains } from "./domination";
@@ -116,7 +117,7 @@ import { battleFxSettings } from "./battle-fx";
 import { FrameProfile } from "./frame-profile";
 import { tankBrief, tankChoice, tankNotice, tankPanel, tankPrompt, tankStorageKey } from "./tank-hud";
 const root = document.querySelector<HTMLDivElement>("#ui")!;
-root.innerHTML = `<div id="hud"><header><div class="brand">SC <span>SECTOR CONTROL</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
+root.innerHTML = `<div id="hud"><header><div class="brand">SC <span>SECTOR CONTROL</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-banner" hidden></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
 const el = (id: string) => document.getElementById(id)!;
 const tankHits=new TankHitFeedback();let tankHit:{kind:string;text:string;until:number}|undefined;
 const combatFeedback=new CombatFeedback(),combatOverlay=document.createElement("div");
@@ -271,6 +272,25 @@ const tacticalMap = new ArtilleryMap(
 );
 let artilleryNotice = "",
   artilleryNoticeUntil = 0;
+// The ready banner and the banner for a strike on its way (src/artillery-prompt.ts).
+const artilleryWatch = new ArtilleryReadyWatch();
+let shownBannerKey = "";
+function showArtilleryBanner(banner: ArtilleryBanner | null) {
+  const key = banner ? `${banner.tone}|${banner.title}|${banner.detail}` : "";
+  if (key === shownBannerKey) return;
+  const box = el("artillery-banner");
+  // Restart the entrance only when a new kind of banner goes up.
+  const fresh = !shownBannerKey || shownBannerKey.split("|")[0] !== banner?.tone;
+  shownBannerKey = key;
+  box.hidden = !banner;
+  if (!banner) return;
+  box.className = `banner-${banner.tone}`;
+  if (fresh) { box.style.animation = "none"; void box.offsetWidth; box.style.animation = ""; }
+  const title = document.createElement("strong"), detail = document.createElement("small");
+  title.textContent = banner.title;
+  detail.textContent = banner.detail;
+  box.replaceChildren(title, detail);
+}
 let audio: BattleAudio | undefined;
 const skyPlanes: Aircraft[] = [];
 const battlefield = new BattlefieldFeedback((cue) => audio?.play(cue));
@@ -742,6 +762,8 @@ function presentMatch(operationStart: number | undefined, walkingKeys: readonly 
   hitUntil = damageUntil = 0;
   artilleryNotice = "";
   artilleryNoticeUntil = 0;
+  artilleryWatch.reset();
+  showArtilleryBanner(null);
   callout = "";
   calloutUntil = 0;
   crouchInput.reset();
@@ -1134,11 +1156,8 @@ function handle(e: Event) {
     artilleryNoticeUntil = performance.now() + 3000;
     sound(880, 0.2, 0.05);
   }
-  if (e.type === "artilleryCall" && e.actor === game.localPlayerId) {
-    artilleryNotice = "FIRE MISSION CONFIRMED · FIRST IMPACT IN 4s";
-    artilleryNoticeUntil = performance.now() + 3500;
-    sound(620, 0.3, 0.07);
-  }
+  // The banner follows the mission; the telephone rings back to confirm it.
+  if (e.type === "artilleryCall" && e.actor === game.localPlayerId) audio?.fieldTelephone("confirm", 0.06);
   if (e.type === "artilleryImpact") {
     if (e.actor === game.localPlayerId && e.hits.some((hit) => hit.target !== game.localPlayerId))
       hitUntil = performance.now() + 200;
@@ -1229,9 +1248,7 @@ function handle(e: Event) {
   }
   if (e.type === "gasMask" && e.actor === game.localPlayerId) gasAudio.seal();
   if (e.type === "gasStrike" && e.phase === "call" && e.actor === game.localPlayerId) {
-    artilleryNotice = `${gasAgent(game.map).shells} AWAY · CLOUD IN 3s`;
-    artilleryNoticeUntil = performance.now() + 3000;
-    sound(520, 0.25, 0.06);
+    audio?.fieldTelephone("confirm", 0.06);
   }
   // The shells pop in battle audio; close by, someone shouts it.
   if (e.type === "gasStrike" && e.phase === "land" && game.localPlayer.hp > 0 && dist(game.localPlayer, e.at) < 40) {
@@ -1405,8 +1422,14 @@ function hud(now: number) {
   const flareIn = Math.max(0, Math.ceil((game.flares.readyAt[p.team] - game.tick) / 30));
   const whistleIn = Math.ceil(whistleReadyIn(game, p.team) / 30);
   staged.ammo += `<small>${keyLabel(settings.bindings.whistle)} · WHISTLE ${whistleIn ? whistleIn + "s" : "READY"}</small>`;
-  staged.ammo += `<small>${keyLabel(settings.bindings.tactical)} · ${game.map.artillery === false
-    ? "FLOOR PLAN" : `ARTILLERY ${readyIn ? readyIn + "s" : "READY"}${game.map.night ? ` · FLARE ${flareIn ? flareIn + "s" : "READY"}` : ""}`}</small>`;
+  const battery = artilleryReadiness(game, p);
+  staged.ammo += `<small${battery.ready ? ' class="artillery-ready"' : ""}>${keyLabel(settings.bindings.tactical)} · ${game.map.artillery === false
+    ? "FLOOR PLAN" : `${battery.ready ? "CALL ARTILLERY · READY" : `ARTILLERY ${readyIn ? readyIn + "s" : "FIRING"}`}${game.map.night ? ` · FLARE ${flareIn ? flareIn + "s" : "READY"}` : ""}`}</small>`;
+  if (!paused && artilleryWatch.update(game, p, now, !!training)) audio?.fieldTelephone("ready");
+  // Opening the map answers the prompt; it does not come back on closing.
+  if (tacticalMap.open) artilleryWatch.until = 0;
+  showArtilleryBanner(!playing || tacticalMap.open || p.hp <= 0 ? null
+    : strikeBanner(game, p) ?? (now < artilleryWatch.until ? readyBanner(keyLabel(settings.bindings.tactical), !!gasMap(game.map)) : null));
   if (gasMap(game.map)) staged.ammo += `<small>${gasStatus(game, p, keyLabel(settings.bindings.mask))}</small>`;
   tacticalMap.update();
   el("artillery-status").textContent =
@@ -1510,12 +1533,14 @@ function hud(now: number) {
     crewing: !!crewed || !!gun, reloading: !!p.reloadAt, overheated: p.weapon === "machineGun" && p.barrel.overheated,
     now, peekUntil: ammoPeekUntil,
   }));
-  updateControlHints(crewed ? { kind: "tank" } : gun ? { kind: gun.mortar ? "mortar" : "gun" } : {
+  const artilleryReady = p.hp > 0 && !p.downed && artilleryReadiness(game, p).ready;
+  updateControlHints(crewed ? { kind: "tank", artillery: artilleryReady } : gun ? { kind: gun.mortar ? "mortar" : "gun" } : {
     kind: "foot", scoped: scoped(p), flame: p.weapon === "flamethrower", gas: gasLine.danger,
     antiTank: p.loadout === "antiTank" && p.equippedSlot !== "sidearm",
     emplacement: placement ? "preview" : !setsUpKit(p) || p.emplacementLost ? undefined : game.emplacements.has(p.id) ? "placed" : "carry",
     mortar: p.loadout === "mortar",
     pickup: ground ? ground.weapon.id : undefined,
+    artillery: artilleryReady,
   });
   if (!gun && !crewed && p.weapon === "flamethrower") staged.ammo = `<small>WEX-INSPIRED FLAME KIT · ${flameRules.range}m</small><strong>${(p.ammo/30).toFixed(1)}<em>s FUEL</em></strong><small>${p.ammo > 0 ? "HOLD FIRE" : "OUT OF FUEL"} · ${keyLabel(settings.bindings.sidearm)} PISTOL</small>`;
   el("suppression").style.opacity =
@@ -2447,7 +2472,7 @@ try {
         : "Capture. Hold. Prevail. Lead Blue Team through an eight-minute fight for three industrial sectors."),
     coopMode ? "Join test match" : "Begin operation",
     start,
-    coopMode ? `<p id="coop-status" role="status">Choose your kit before joining.</p><details class="training-settings coop-battlefields"><summary>Choose the battlefield · your teammate joins you there</summary>${battlefieldChoices()}</details>` : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `${careerCounts ? recordCard(career, factionFor(map, "blue"), preferredFirstPerson) : ""}<h2 class="step-head"><span class="step" aria-hidden="true"></span> Choose a battlefield</h2>${battlefieldChoices()}${campaignChapter === undefined ? modeChoice(chosenMap, gameMode, params) : ""}<div class="brief"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Read your orders</h2>${campaignChapter !== undefined ? chapterBrief(career, campaignChapter) : ""}${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : "Press Q for the tactical map to call artillery: ready 10 seconds in, then every 30 seconds."}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} Badly wounded, you go down and bleed: crawl, fire your pistol and wait for a comrade to bandage you, or hold ${keyLabel(settings.bindings.interact)} to give up. Hold it beside a downed comrade to save them. You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
+    coopMode ? `<p id="coop-status" role="status">Choose your kit before joining.</p><details class="training-settings coop-battlefields"><summary>Choose the battlefield · your teammate joins you there</summary>${battlefieldChoices()}</details>` : training ? `<details class="training-settings"><summary>Choose another battlefield</summary>${battlefieldChoices()}</details>` : `${careerCounts ? recordCard(career, factionFor(map, "blue"), preferredFirstPerson) : ""}<h2 class="step-head"><span class="step" aria-hidden="true"></span> Choose a battlefield</h2>${battlefieldChoices()}${campaignChapter === undefined ? modeChoice(chosenMap, gameMode, params) : ""}<div class="brief"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Read your orders</h2>${campaignChapter !== undefined ? chapterBrief(career, campaignChapter) : ""}${operationOrderHead(firstSoldier(), map, recordSeed)}<b>${orderHeadings.intention} / ${ctfMode ? "CAPTURE THE FLAG" : map.offensive ? "ATTACK AND DEFEND" : map.scoring === "domination" ? "DOMINATION" : map.scoring === "eliminations" ? "HOLD THE LINE" : "CAPTURE"}</b><p>${ctfMode ? ctfBrief({ map }) : map.offensive ? offensiveBrief(map) : map.scoring === "domination" ? `Capture flags ${map.sectors[0].id}–${map.sectors.at(-1)!.id}. Each uncontested flag earns one point every three seconds. Neutral flags take 15 seconds to capture; enemy flags must first be neutralized. Stay near the flag with a clear path to it. First to 300 points wins, or the higher score after eight minutes. Kills do not award team points.` : map.scoring === "eliminations" ? "Eliminate exposed enemies from the firing step. The trench floor hides you from opposing trenches. Near misses can drive bots into cover, opening a chance to advance." : "Hold sectors A, B, and C to earn points."}</p><b>${orderHeadings.method} / ENGAGE</b><p>${trained ? "You know the drill from training." : "New to the front? Training teaches every control in about ten minutes."} Controls lists every key.${map.terrain ? (map.id === "trenches" ? " Shoot and throw over the trench lip from the raised firing steps." : " Use ruined walls and sunken approaches for cover.") : ""}</p><b>${orderHeadings.administration} / SURVIVE</b><p>${map.sky ? "Press Q to open the floor plan. Stair towers at each end and amidships climb to the gallery and the top walk; the engine stations' stairs reach the gallery. Rails keep you aboard, and grenades break only crates." : map.artillery === false ? "Press Q to open the floor plan. Use the service passage or sunken yard to go around a blocked gallery. Grenades can break timber cover." : `Artillery: when the gold ARTILLERY READY banner shows, press ${keyLabel(settings.bindings.tactical)}, click a sector 15–70 m away and the shells land about 4 seconds later. Ready 10 seconds in, then every 30 seconds.${gasMap(map) ? ` Press F on the map to fire ${gasAgent(map).shells.toLowerCase()} instead.` : ""}`}${map.navalGunfire ? ` ${factions[factionFor(map, map.navalGunfire.team)].name}'s guns are the warships offshore. They fire flat and cannot reach dead ground behind the ridges or down the gullies; those sectors are dimmed on the map.` : ""} Badly wounded, you go down and bleed: crawl, fire your pistol and wait for a comrade to bandage you, or hold ${keyLabel(settings.bindings.interact)} to give up. Hold it beside a downed comrade to save them. You redeploy five seconds after death.</p>${supportsTanks(map) ? `<b>${orderHeadings.tanks}</b><p>${tankBrief(keyLabel(settings.bindings.interact))}</p>` : ""}</div>`,
   );
   const warRestart = document.getElementById("war-restart");
   if (warRestart) warRestart.onclick = () => {
