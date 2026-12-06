@@ -4,7 +4,7 @@ Everything runs in one workflow, **Build, test, render and publish** (`.github/w
 
 | Job | Pull requests | Main and manual runs |
 |---|---|---|
-| `prior` | skipped | Skips a run a newer main push supersedes. Reuses a PR's passed tests when the merged tree is identical. |
+| `prior` | yes | Skips a main run a newer push supersedes. Finds an earlier run that passed the tests or the renders on this exact source tree, so this run skips them. |
 | `build` | yes (no co-op server, no play counts; plays a local co-op round) | yes (production settings) |
 | `tests` (3 shards) | yes | yes, unless reused |
 | `render` (every map, `render-maps.yml`) | only with the `render-maps` label | yes, unless **Deploy now** |
@@ -23,9 +23,9 @@ Runs are named for what they are: `PR #<n> · <title>`, `🚀 Production · <sha
 
 To publish main right away, open **Actions → Build, test, render and publish → Run workflow** on `main`. Tick **Deploy now** and **I understand this deploys straight to production without the map render checks**. The renders are skipped and the tests still run. Also tick **With Deploy now, also skip the game tests** to build and deploy only. Without the confirmation box ticked, the run fails at once. Running a workflow needs write access to the repository.
 
-## Main reuse of a PR's tests
+## Reusing passed checks of the same source
 
-When `pr-ready` passes on a PR, it uploads a `tested-tree-<tree SHA>` artifact. A squash merge of a PR last tested on top of the current main has exactly that tree, so main skips its test shards. The renders always run on main before anything publishes.
+When `pr-ready` passes in any run (PR, main or manual), it uploads `tested-tree-<tree SHA>` if the test shards ran and passed, and `rendered-tree-<tree SHA>` if every map render ran and passed. A later run whose commit has the same git tree (the squash merge of a PR last tested on the current main, a re-run, a label change, a Deploy now of an already-tested main) skips those jobs and links the run it reused in its summary. The build, publish, Worker deploy and both live site tests always run. Records last 14 days.
 
 ## Setup and safety
 
