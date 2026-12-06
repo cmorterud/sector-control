@@ -8,7 +8,8 @@
 // no build. Re-film those with `node tools/readme-media.mjs --social` when the
 // game's look changes (tools/readme-set-pieces.mjs frames them).
 // A new name or address needs no code change (npm run brand does both sizes):
-//   BRAND_NAME="Over the Bags" BRAND_URL=overthebags.com node tools/brand-images.mjs
+//   BRAND_NAME="Over the Bags" SITE_URL=https://overthebags.com/ node tools/brand-images.mjs
+// (tools/site.mjs holds the defaults the page head uses too).
 // Needs Chrome: CHROME_PATH overrides.
 import {createServer} from 'node:http';
 import {spawn} from 'node:child_process';
@@ -16,13 +17,15 @@ import {mkdtemp,readFile,writeFile,rm,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {siteConfig} from './site.mjs';
 
 const argv=process.argv.slice(2),github=argv.includes('--github');
 const outAt=argv.indexOf('--out'),out=resolve(outAt>=0?argv[outAt+1]:github?'.github':'public');
 const size=github?{width:1280,height:640}:{width:1200,height:630};
+const site=siteConfig();
 const brand={
- name:process.env.BRAND_NAME??'Sector Control',
- url:process.env.BRAND_URL??'codymorterud.com/sector-control',
+ name:site.name,
+ url:site.displayUrl,
  eyebrow:process.env.BRAND_EYEBROW??'First World War · Free in your browser',
  tagline:process.env.BRAND_TAGLINE??'Zero hour, the creeping barrage, and the stretcher bearers bringing your mates back in.',
 };

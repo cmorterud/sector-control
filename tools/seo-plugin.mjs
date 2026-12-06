@@ -1,0 +1,83 @@
+// Search and link-preview tags for the two pages, filled from tools/site.mjs so a
+// rebrand or a new address changes every tag at once.
+//   - {{site.name}}, {{site.url}}, {{site.title}}, {{site.description}},
+//     {{site.image}}, {{site.imageAlt}} in index.html and armory/index.html
+//   - <!--seo:head--> becomes the robots tag and structured data (JSON-LD)
+//   - sitemap.txt lists both pages (the Pages publisher serves .txt, not .xml)
+// PR previews (base under /pr-preview/) say noindex, so search engines only
+// ever list the production site.
+import { siteConfig } from './site.mjs';
+
+const escapeHTML = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// JSON inside <script> must not close the tag.
+const scriptJSON = value => JSON.stringify(value).replace(/</g, '\\u003c');
+
+export const pages = [
+  { path: '', file: 'index.html' },
+  { path: 'armory/', file: 'armory/index.html' },
+];
+
+// Pictures of real play, for search engines' image results.
+const screenshots = ['spring-offensive', 'verdun', 'trenches', 'gallipoli', 'fort-vaux'];
+
+export function structuredData(site) {
+  const game = `${site.url}#game`;
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { '@type': 'WebSite', '@id': `${site.url}#website`, name: site.name, url: site.url, inLanguage: 'en', about: { '@id': game } },
+      {
+        '@type': 'VideoGame', '@id': game, name: site.name, url: site.url, description: site.description,
+        image: site.image,
+        screenshot: screenshots.map(id => new URL(`previews/${id}.jpg`, site.url).href),
+        genre: ['First-person shooter', 'Third-person shooter', 'War game', 'Historical'],
+        keywords: 'WW1 game, First World War, trench warfare, browser shooter, Verdun, Ypres, Gallipoli, free online game',
+        gamePlatform: 'Web browser', applicationCategory: 'Game', operatingSystem: 'Any (desktop browser with WebGL 2)',
+        playMode: ['SinglePlayer', 'CoOp'], numberOfPlayers: { '@type': 'QuantitativeValue', minValue: 1, maxValue: 2 },
+        inLanguage: 'en', isAccessibleForFree: true,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', availability: 'https://schema.org/InStock', url: site.url },
+        gameLocation: ['Verdun', 'Ypres', 'Gallipoli', 'St. Quentin', 'Fort Vaux'].map(name => ({ '@type': 'Place', name })),
+        temporalCoverage: '1915/1918',
+        codeRepository: site.repository, license: 'https://www.gnu.org/licenses/gpl-3.0.html',
+      },
+    ],
+  };
+}
+
+export function fillTemplate(html, site) {
+  return html.replace(/\{\{site\.(\w+)\}\}/g, (match, key) => {
+    if (!(key in site)) throw Error(`Unknown page placeholder ${match}`);
+    return escapeHTML(site[key]);
+  });
+}
+
+export function headTags(site, base, page) {
+  const preview = base.includes('/pr-preview/');
+  const robots = preview ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
+  const tags = [`<meta name="robots" content="${robots}" />`];
+  if (page === 'index.html') tags.push(`<script type="application/ld+json">${scriptJSON(structuredData(site))}</script>`);
+  return tags.join('\n    ');
+}
+
+export function sitemap(site) {
+  return pages.map(p => new URL(p.path, site.url).href).join('\n') + '\n';
+}
+
+export function seoPlugin(env = process.env) {
+  const site = siteConfig(env);
+  let base = '/';
+  return {
+    name: 'sector-seo',
+    configResolved(config) { base = config.base; },
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, ctx) {
+        const page = ctx.path.replace(/^\//, '');
+        return fillTemplate(html, site).replace('<!--seo:head-->', headTags(site, base, page));
+      },
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'sitemap.txt', source: sitemap(site) });
+    },
+  };
+}
