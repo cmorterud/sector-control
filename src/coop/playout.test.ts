@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connectionText, linkQuality } from "./hud";
+import { connectionText, linkQuality, mates } from "./hud";
 import { maxPlayoutDelayMs, Playout } from "./playout";
 import { readClientMessage } from "./protocol";
 
@@ -76,10 +76,20 @@ describe("connection report", () => {
     expect(linkQuality(60, 120)).toBe("poor");
     expect(linkQuality(60, 0, 900)).toBe("poor");
     const base = { latencyMs: 55, jitterMs: 8, bufferMs: 75, silentMs: 30 };
-    expect(connectionText(base, 70, true)).toEqual({ line: "You 55 ms · Teammate 70 ms", warning: "", quality: "good" });
-    expect(connectionText(base, 320, true)).toMatchObject({ warning: "Teammate's connection is slow", quality: "poor" });
-    expect(connectionText({ ...base, jitterMs: 110 }, 70, true)).toMatchObject({ warning: "Your connection is uneven" });
-    expect(connectionText({ ...base, silentMs: 1200 }, 70, true).warning).toBe("No updates for 1.2 s");
-    expect(connectionText(base, null, false)).toMatchObject({ line: "You 55 ms · Teammate offline", warning: "" });
+    const one = (ping: number | null, connected = true) => mates(0, [0, 1], [true, connected], [null, ping]);
+    expect(connectionText(base, one(70))).toEqual({ line: "You 55 ms · Teammate 70 ms", warning: "", quality: "good" });
+    expect(connectionText(base, one(320))).toMatchObject({ warning: "Teammate's connection is slow", quality: "poor" });
+    expect(connectionText({ ...base, jitterMs: 110 }, one(70))).toMatchObject({ warning: "Your connection is uneven" });
+    expect(connectionText({ ...base, silentMs: 1200 }, one(70)).warning).toBe("No updates for 1.2 s");
+    expect(connectionText(base, one(null, false))).toMatchObject({ line: "You 55 ms · Teammate offline", warning: "" });
+  });
+
+  it("names each player in a fuller room and warns about the slow one", () => {
+    const base = { latencyMs: 55, jitterMs: 8, bufferMs: 75, silentMs: 30 };
+    const others = mates(1, [0, 1, 3], [true, true, false, true], [40, 55, null, 300]);
+    expect(others.map(m => m.name)).toEqual(["Player 1", "Player 4"]);
+    expect(connectionText(base, others)).toEqual({ line: "You 55 ms · Player 1 40 ms · Player 4 300 ms",
+      warning: "Player 4's connection is slow", quality: "poor" });
+    expect(mates(0, [0], [true], [null])).toEqual([]);
   });
 });

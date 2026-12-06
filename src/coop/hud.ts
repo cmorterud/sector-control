@@ -12,27 +12,39 @@ export function linkQuality(latencyMs: number | undefined | null, jitterMs = 0, 
 }
 const ms = (value: number | null | undefined) => value == null ? "–" : `${Math.round(value)} ms`;
 
-/** Both players' connection: one line in the corner, a warning when it degrades. */
 // Height above a tank's hull origin for a crewing teammate's marker.
 export const teammateTankRoof = 3.4;
-export function connectionText(stats: ConnectionStats, teammate: number | null, teammateConnected: boolean) {
+// Another player in the room, as this screen names them.
+export type Mate = { seat: number; name: string; ping: number | null; connected: boolean };
+/** The other seated players: "Teammate" when there is one, else "Player 3" and so on. */
+export function mates(localSeat: number, humans: readonly number[], connected: readonly boolean[], pings: readonly (number | null)[]): Mate[] {
+  const others = humans.filter(seat => seat !== localSeat);
+  return others.map(seat => ({ seat, name: others.length === 1 ? "Teammate" : `Player ${seat + 1}`,
+    ping: pings[seat] ?? null, connected: !!connected[seat] }));
+}
+
+/** Every player's connection: one line in the corner, a warning when it degrades. */
+export function connectionText(stats: ConnectionStats, others: readonly Mate[]) {
   const mine = linkQuality(stats.latencyMs, stats.jitterMs, stats.silentMs);
-  const theirs = teammateConnected ? linkQuality(teammate) : "poor";
-  const quality: LinkQuality = mine === "poor" || theirs === "poor" ? "poor"
-    : mine === "fair" || theirs === "fair" ? "fair" : "good";
-  const line = `You ${ms(stats.latencyMs)} · Teammate ${teammateConnected ? ms(teammate) : "offline"}`;
+  const theirs = others.map(m => m.connected ? linkQuality(m.ping) : "poor");
+  const all = [mine, ...theirs];
+  const quality: LinkQuality = all.includes("poor") ? "poor" : all.includes("fair") ? "fair" : "good";
+  const line = [`You ${ms(stats.latencyMs)}`, ...others.map(m => `${m.name} ${m.connected ? ms(m.ping) : "offline"}`)].join(" · ");
   let warning = "";
+  const slow = others.find((m, i) => m.connected && theirs[i] === "poor");
   if (stats.silentMs > 500 && Number.isFinite(stats.silentMs)) warning = `No updates for ${(stats.silentMs / 1000).toFixed(1)} s`;
   else if (mine === "poor") warning = stats.jitterMs > 80 ? "Your connection is uneven" : "Your connection is slow";
-  else if (teammateConnected && theirs === "poor") warning = "Teammate's connection is slow";
+  else if (slow) warning = `${slow.name}'s connection is slow`;
   return { line, warning, quality };
 }
 import { beckonDurationTicks, saluteActive } from "./salute";
 
+type MateMarker = { marker: HTMLDivElement; label: HTMLSpanElement; arrow: HTMLElement };
+
 export class CoopHud {
-  private marker = document.createElement("div");
-  private label = document.createElement("span");
-  private arrow = document.createElement("b");
+  private root: HTMLElement;
+  // One marker per other seat, made as players arrive.
+  private markers: MateMarker[] = [];
   private rally = document.createElement("div");
   private rallyLabel = document.createElement("span");
   private rallyArrow = document.createElement("b");
@@ -44,10 +56,7 @@ export class CoopHud {
   private rec = document.createElement("div");
 
   constructor(root: HTMLElement) {
-    this.marker.id = "coop-teammate";
-    this.marker.hidden = true;
-    this.marker.setAttribute("aria-hidden", "true");
-    this.marker.append(this.label, this.arrow);
+    this.root = root;
     this.rally.id = "coop-rally";
     this.rally.hidden = true;
     this.rally.setAttribute("aria-label", "Teammate regroup point");
@@ -65,13 +74,28 @@ export class CoopHud {
     this.ping.append(this.pingLine, this.pingWarning);
     this.rec.id = "coop-recording";
     this.rec.hidden = true;
-    root.append(this.marker, this.rally, this.link, this.salute, this.ping, this.rec);
+    root.append(this.rally, this.link, this.salute, this.ping, this.rec);
   }
 
-  connection(stats: ConnectionStats | undefined, teammate: number | null, teammateConnected: boolean) {
+  private markerAt(i: number): MateMarker {
+    while (this.markers.length <= i) {
+      const marker = document.createElement("div"), label = document.createElement("span"), arrow = document.createElement("b");
+      // The first keeps the id the live co-op test looks for.
+      if (!this.markers.length) marker.id = "coop-teammate";
+      marker.className = "coop-mate";
+      marker.hidden = true;
+      marker.setAttribute("aria-hidden", "true");
+      marker.append(label, arrow);
+      this.root.append(marker);
+      this.markers.push({ marker, label, arrow });
+    }
+    return this.markers[i];
+  }
+
+  connection(stats: ConnectionStats | undefined, others: readonly Mate[]) {
     this.ping.hidden = !stats;
     if (!stats) return;
-    const { line, warning, quality } = connectionText(stats, teammate, teammateConnected);
+    const { line, warning, quality } = connectionText(stats, others);
     if (this.pingLine.textContent !== line) this.pingLine.textContent = line;
     if (this.pingWarning.textContent !== warning) this.pingWarning.textContent = warning;
     this.pingWarning.hidden = !warning;
@@ -99,9 +123,11 @@ export class CoopHud {
     setTimeout(() => { if (performance.now() >= this.recNoteUntil) this.rec.hidden = true; }, 8100);
   }
 
-  salutes(tick: number, localSeat: number, salutes: Snapshot["salutes"], active: boolean) {
-    const other = 1 - localSeat;
-    const [mine, theirs] = [salutes[localSeat], salutes[other]];
+  salutes(tick: number, localSeat: number, salutes: Snapshot["salutes"], active: boolean, others: readonly Mate[]) {
+    const mine = salutes[localSeat] ?? -1;
+    // The other player who called Hold the line most recently.
+    let theirs = -1, name = "Teammate";
+    for (const m of others) if ((salutes[m.seat] ?? -1) > theirs) { theirs = salutes[m.seat]; name = m.name; }
     const latest = Math.max(mine, theirs);
     if (!active || latest < 0 || tick - latest > saluteVisibleTicks) {
       this.notice(this.salute, "");
@@ -109,21 +135,26 @@ export class CoopHud {
     }
     const exchanged = Math.min(mine, theirs) >= 0 && Math.abs(mine - theirs) <= saluteVisibleTicks;
     this.notice(this.salute, exchanged ? "Together · Hold the line!"
-      : latest === mine ? "You · Hold the line!" : "Teammate · Hold the line!");
+      : latest === mine ? "You · Hold the line!" : `${name} · Hold the line!`);
   }
 
-  // tank: the one the teammate crews, if any. The marker rides on its roof
-  // and names it, since the soldier inside can't be seen.
-  draw(renderer: Renderer, player: Soldier, teammate: Soldier | undefined, tick: number, saluteAt: number,
-    tank?: V3 & { name: string }) {
-    this.marker.hidden = !teammate || teammate.hp <= 0;
-    this.marker.toggleAttribute("data-saluting", !this.marker.hidden && saluteActive(saluteAt, tick));
-    this.marker.toggleAttribute("data-tank", !this.marker.hidden && !!tank);
-    if (this.marker.hidden || !teammate) return;
-    if (tank) {
-      const roof = { x: tank.x, y: tank.y + teammateTankRoof, z: tank.z };
-      this.positionMarker(renderer, player, roof, renderer.project(roof), this.marker, this.label, this.arrow, `Teammate · in the ${tank.name}`);
-    } else this.positionMarker(renderer, player, teammate, renderer.projectSoldier(teammate), this.marker, this.label, this.arrow, "Teammate");
+  // A marker over each other player; shown is false while sights or maps
+  // hide them. tank: the one that player crews, if any. Its marker rides on
+  // the roof and names it, since the soldier inside can't be seen.
+  draw(renderer: Renderer, player: Soldier, others: readonly { mate: Mate; soldier: Soldier; tank?: V3 & { name: string } }[],
+    tick: number, salutes: Snapshot["salutes"], shown: boolean) {
+    others.forEach(({ mate, soldier, tank }, i) => {
+      const { marker, label, arrow } = this.markerAt(i);
+      marker.hidden = !shown || !mate.connected || soldier.hp <= 0;
+      marker.toggleAttribute("data-saluting", !marker.hidden && saluteActive(salutes[mate.seat], tick));
+      marker.toggleAttribute("data-tank", !marker.hidden && !!tank);
+      if (marker.hidden) return;
+      if (tank) {
+        const roof = { x: tank.x, y: tank.y + teammateTankRoof, z: tank.z };
+        this.positionMarker(renderer, player, roof, renderer.project(roof), marker, label, arrow, `${mate.name} · in the ${tank.name}`);
+      } else this.positionMarker(renderer, player, soldier, renderer.projectSoldier(soldier), marker, label, arrow, mate.name);
+    });
+    for (let i = others.length; i < this.markers.length; i++) this.markers[i].marker.hidden = true;
   }
 
   drawRally(renderer: Renderer, player: Soldier, point: RallyPoint | null, tick: number) {

@@ -76,7 +76,8 @@ export function summarizeProfile(file) {
 
 function summarizeServer(rows, seat) {
   const per = (k, f = x => x) => rows.map(r => f(r[k]));
-  const other = 1 - seat;
+  // The teammate is the host, or for the host the second player.
+  const other = seat === 0 ? 1 : 0;
   const tps = rows.map(r => r.ticks * 1000 / Math.max(1, r.windowMs));
   return {
     samples: rows.length, ticksPerSecond: spread(tps), ticksPerSecondMin: r1(Math.min(...tps)),

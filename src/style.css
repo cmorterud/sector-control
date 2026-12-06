@@ -39,28 +39,28 @@
 #training-marker span {display:block;background:#192525f2;border:1px solid #e8c776;padding:3px 7px;white-space:nowrap;}
 #training-marker b {display:block;margin-top:1px;line-height:1;text-shadow:0 1px 4px #000,0 1px 4px #000;}
 #training-lesson[hidden],#training-action[hidden],#training-marker[hidden] {display:none;}
-#coop-teammate,#coop-rally {
+.coop-mate,#coop-rally {
   position:absolute;top:0;left:0;z-index:4;pointer-events:none;
   color:#a9e8ff;text-align:center;font-size:12px;font-weight:750;white-space:nowrap;
 }
-#coop-teammate span,#coop-rally span,.coop-notice {
+.coop-mate span,#coop-rally span,.coop-notice {
   background:#14262ef2;border:1px solid #74bdd6;color:#c4efff;padding:4px 8px;
 }
-#coop-teammate b,#coop-rally b {display:block;line-height:1.2;text-shadow:0 1px 4px #000;}
+.coop-mate b,#coop-rally b {display:block;line-height:1.2;text-shadow:0 1px 4px #000;}
 #coop-rally {color:#b4e5c1;}
 #coop-rally span {background:#172e23f2;border-color:#81bd96;color:#d0f4db;}
 #coop-rally[data-pulsing] span {box-shadow:0 0 0 calc(1px + 13px * var(--rally-pulse)) rgb(129 189 150 / calc(.7 * (1 - var(--rally-pulse))));}
-#coop-teammate[data-saluting] span {
+.coop-mate[data-saluting] span {
   background:#25382f;border-color:#ffe292;color:#fff0bc;
   animation:coop-salute-pulse .7s ease-out;
 }
-#coop-teammate[data-saluting] b {color:#ffe292;}
+.coop-mate[data-saluting] b {color:#ffe292;}
 @keyframes coop-salute-pulse {
   0% {box-shadow:0 0 0 1px #ffe292d0;}
   75%,100% {box-shadow:0 0 0 14px #ffe29200;}
 }
 @media (prefers-reduced-motion:reduce) {
-  #coop-teammate[data-saluting] span {animation:none;}
+  .coop-mate[data-saluting] span {animation:none;}
   #coop-rally[data-pulsing] span {box-shadow:none;}
 }
 .coop-notice {
@@ -72,7 +72,7 @@
 .coop-invite input {box-sizing:border-box;width:min(100%,400px);margin:6px auto;background:#182120;border:1px solid #73867c;color:#e0e8e1;padding:6px 8px;font:inherit;}
 .coop-invite [role="status"] {display:block;font-size:13px;}
 #coop-salute {bottom:clamp(106px,18vh,170px);}
-#coop-teammate[hidden],#coop-rally[hidden],.coop-notice[hidden] {display:none;}
+.coop-mate[hidden],#coop-rally[hidden],.coop-notice[hidden] {display:none;}
 .training-menu {margin:16px 0;padding:14px;border:1px solid #727b65;text-align:left;}
 .training-menu legend {padding:0 6px;color:#d1c69a;}
 .training-menu label {display:flex;align-items:center;gap:10px;justify-content:space-between;margin:8px 0;font-size:13px;}
@@ -1304,6 +1304,8 @@ body > #about-game { position: absolute; width: 1px; height: 1px; overflow: hidd
 /* Both players' connection, top right; a warning line appears when it degrades. */
 #coop-ping {
   position:absolute;z-index:5;top:8px;right:10px;pointer-events:none;text-align:right;
+  /* Four players make a long line: let it wrap rather than run off screen. */
+  max-width:min(46vw,440px);white-space:normal;
   font-size:11px;font-weight:700;color:#c4efff;text-shadow:0 1px 3px #000;
 }
 #coop-ping span::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:#7fd38f;vertical-align:1px;}
