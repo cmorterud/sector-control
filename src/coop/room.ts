@@ -2,6 +2,7 @@ import { recordShapes, type DestructionChange } from "../destruction";
 import type { Loadout } from "../loadouts";
 import { fortVauxMap } from "../fort-vaux-map";
 import type { MapDefinition } from "../map";
+import { HitHistory, rewindTicks } from "../lag-compensation";
 import { Game, TestCollision, idle, type Command, type Event } from "../simulation";
 import { coopSeats, coopTeamSize, coopTickRate, rallyCooldownTicks, rallyVisibleTicks,
   saluteCooldownTicks, snapshotTicks, wireDrop, type CoopSetup, type Input, type RallyPoint, type Seat, type Snapshot } from "./protocol";
@@ -31,6 +32,8 @@ export function foldInputs(older: Input, newer: Input): Input {
 }
 const inputState = () => ({
   pending: [] as Input[], received: 0, applied: 0, lastReceivedAt: -Infinity, last: idle(),
+  // Ticks the player's screen trails the server, from their latest input.
+  lag: 0,
 });
 
 export class CoopRoom {
@@ -53,6 +56,7 @@ export class CoopRoom {
       { difficulty: "regular" }, { map, humanPlayerIds: coopSeats, teamSize: coopTeamSize(map),
         tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side });
     for (const seat of coopSeats) this.game.selectLoadout(this.game.players[seat], kits[seat]);
+    this.game.hitHistory = new HitHistory();
   }
 
   input(seat: Seat, input: Input, now: number) {
@@ -78,6 +82,7 @@ export class CoopRoom {
     state.applied = state.received;
     state.lastReceivedAt = -Infinity;
     state.last = idle();
+    state.lag = 0;
   }
 
   step(now: number) {
@@ -96,6 +101,8 @@ export class CoopRoom {
       if (entry) {
         state.applied = entry.sequence;
         command = entry.command;
+        // Shots this tick are fired at tick + 1.
+        state.lag = rewindTicks(tick + 1, entry.view);
         const lastRally = this.rallies[seat];
         if (entry.rally && player.hp > 0 && !command.redeploy &&
             (!lastRally || tick - lastRally.tick >= rallyCooldownTicks)) {
@@ -119,6 +126,7 @@ export class CoopRoom {
       if (saluting) command = { ...command, aim: false, fire: false };
       if (entry) state.last = command;
       commands.set(seat, command);
+      this.game.viewLag.set(seat, state.lag);
     }
     this.game.stepPlayers(commands);
     this.events.push(...this.game.events);

@@ -8,7 +8,7 @@ import { supportsRain } from "../weather";
 import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 11;
+export const coopProtocol = 12;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -59,7 +59,9 @@ export type Join = { type: "join"; version: number; mapRevision: string; kit: Lo
   setup: CoopSetup };
 // ping: the sender's measured input round trip in ms, sent now and then so
 // each player can see the other's connection.
-export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true; ping?: number };
+// view: the server tick, to a tenth, the sender's screen was drawing when
+// this input was taken; the room judges their shots there (src/lag-compensation.ts).
+export type Input = { type: "input"; sequence: number; command: Command; salute?: true; rally?: true; ping?: number; view?: number };
 export type RallyPoint = { tick: number; at: V3; beckon?: true };
 export type RoundInput = Input & { round: number };
 export type Rematch = { type: "rematch"; round: number; kit: Loadout | null };
@@ -179,5 +181,6 @@ export function readClientMessage(data: unknown): Join | RoundInput | Rematch | 
   if (value.rally === true) input.rally = true;
   // A malformed report is ignored rather than ejecting the player.
   if (Number.isSafeInteger(value.ping) && numberWithin(value.ping, 0, maxReportedPing)) input.ping = value.ping as number;
+  if (numberWithin(value.view, 0, 1e9)) input.view = value.view;
   return input;
 }
