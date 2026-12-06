@@ -4,6 +4,8 @@ import { advanceEmplacements, checkEmplacementSupport, damageEmplacements, dismo
 import { damageAt, soldierHealth, type HitZone } from "./weapon-stats";
 import {rememberWound,reportDeath,type DamageDetails,type Wound,type DeathReport} from "./combat-history";
 import { recordHit, type HitRecord, type WoundMark } from "./hit-reaction";
+import { advanceStretchers, carried, createStretchers, stretcherBotCommand, stretcherRules, type StretcherEvent, type StretcherState } from "./stretcher";
+import { advanceDowned, downedBotCommand, downedRules, dressBotCommand, putDown, rescueBotCommand, restrainDowned, targetable, updateDressing, updateTending, woundsInstead, type Downed, type DownedEvent, type DownedFate, type Tending } from "./downed";
 import { pitchedBoxRay } from "./box-geometry";
 import { NavigationEdges, type NavigationBounds } from "./navigation-edges";
 import { battlePerformance } from "./battle-performance";
@@ -527,6 +529,19 @@ export interface Soldier extends Vec {
   gasEscape?: GasEscape | null;
   gasClearSince?: number;
   gasNoticed?: number;
+  // Wounded and down, bleeding out (src/downed.ts); once a life.
+  downed?: Downed | null;
+  downedThisLife?: boolean;
+  // Dragging or bandaging a downed comrade.
+  tending?: Tending | null;
+  // Self-dressing a light wound: ticks held, and whether this life's is used.
+  dressing?: number;
+  dressed?: boolean;
+  // Bots: the casualty this one is sent to help, and where to drag them.
+  rescueOf?: number;
+  rescueDrag?: { goal?: Vec; until: number };
+  // Bearing a stretcher with a casualty on it (src/stretcher.ts).
+  carrying?: boolean;
 }
 export interface Sector extends Vec {
   name?: string;
@@ -764,7 +779,9 @@ export type Event = { id: number; tick: number } & (
   | { type:"weaponPickup";actor:number;weaponId:string;ammo:number;reserve:number;owner:number }
   | { type:"flame";actor:number;from:V3;to:V3;fuel:number;impact:boolean }
   | { type: "damage"; actor: number; source: number; amount?:number; at?:V3; from?:V3; kind?:DamageDetails["kind"]; weapon?:string; zone?:DamageDetails["zone"] }
-  | { type: "death"; actor: number; report?:DeathReport; killer?: number }
+  | { type: "death"; actor: number; report?:DeathReport; killer?: number; fate?: DownedFate }
+  | DownedEvent
+  | StretcherEvent
   | { type: "assist"; actor:number; target:number; damage:number }
   | { type: "respawn" | "reload"; actor: number }
   | { type: "hop"; actor: number; phase: "start" | "land"; at: V3 }
@@ -1022,7 +1039,8 @@ export function capture(
 // Shared by the authoritative step and the client replay of grounded input.
 export function advanceSoldierStride(g: Pick<Game, "tick" | "map" | "collision" | "rain" | "rainSince">, p: Soldier, c: Command, meleeSpeed?: number) {
   const len = Math.max(1, Math.hypot(c.x, c.z));
-  const stride = g.tick < p.staggerUntil ? 1.2 : meleeSpeed ?? (p.crouched ? crouchRules.speed : c.sprint && !c.aim ? 7 : 4.5);
+  const stride = p.downed ? downedRules.crawlSpeed : p.tending?.dragging ? downedRules.dragSpeed : p.carrying ? stretcherRules.carrySpeed :
+    g.tick < p.staggerUntil ? 1.2 : meleeSpeed ?? (p.crouched ? crouchRules.speed : c.sprint && !c.aim ? 7 : 4.5);
   const muddy = g.rain ? stride * rainPace(p, g.map, floodAt(g.tick - g.rainSince)) : stride;
   const speed = inWire(p.x, p.z, g.map, p.team) ? Math.min(muddy, boundaryRules.wireSpeed) : muddy;
   p.vx += ((c.x / len) * speed - p.vx) * 0.24;
@@ -1094,6 +1112,9 @@ export class Game {
   reinforcements: ReinforcementState;
   // Attack and defend's phases and clock (src/offensive.ts).
   offensive?: OffensiveState;
+  wounds: boolean;
+  // Stretcher parties out fetching casualties (src/stretcher.ts).
+  stretchers: StretcherState = createStretchers();
   // In big battles each bot decides on every other tick, half of them on
   // odd ticks and half on even, and carries its last order in between
   // (carryCommand). Bot decisions were about two thirds of a 64-a-side tick
@@ -1115,10 +1136,13 @@ export class Game {
       ambientArtillery?: boolean;
       tanks?: boolean;
       rain?: boolean;
+      // Lethal hits may leave soldiers down and bleeding (src/downed.ts).
+      wounds?: boolean;
       // Attack and defend's opening bombardment and barrages (src/zero-hour.ts); on by default.
       zeroHour?: boolean;
     } = {},
   ) {
+    this.wounds = options.wounds ?? true;
     this.rain = !!options.rain && supportsRain(options.map ?? industrialMap);
     this.humanPlayerIds = [...(options.humanPlayerIds ?? [0])];
     this.map = runtimeMap(options.map ?? industrialMap);
@@ -1399,6 +1423,11 @@ export class Game {
     p.nextCombatReaction = p.nextCombatCover = this.tick;
     p.lastHit = null;
     p.woundMarks = [];
+    p.downed = p.tending = null;
+    p.downedThisLife = p.dressed = false;
+    p.dressing = 0;
+    p.rescueOf = p.rescueDrag = undefined;
+    p.carrying = false;
     p.duckUntil = 0;
     p.nextDuck = this.tick;
     p.nextNearMiss = this.tick;
@@ -1442,10 +1471,29 @@ export class Game {
     const p=this.players[actor];
     // With the pool spent there is nobody to redeploy as.
     if(this.phase!=="playing" || !p || p.hp<=0 || !reinforcementsLeft(this,p.team))return false;
+    // Down and bleeding, redeploying is giving up.
+    if(p.downed){this.finishDowned(p,"gaveUp");return true;}
     // Intentional self-death follows the same corpse/action/respawn lifecycle,
     // without awarding anyone a kill or changing domination team scores.
     this.damage(p,p.hp,-1,null,{kind:"redeploy",weapon:"Redeploy"});
     return true;
+  }
+  // A downed soldier dies of the wound that put them down: the soldier who
+  // fired it gets the kill, as if it had killed outright.
+  finishDowned(p: Soldier, fate: DownedFate) {
+    const d = p.downed;
+    if (!d || p.hp <= 0) return;
+    this.dyingFate = fate;
+    try { this.damage(p, p.hp, d.wound.source, d.team, { kind: d.wound.kind, weapon: d.wound.weapon, from: d.wound.from, zone: d.wound.zone }); }
+    finally { this.dyingFate = undefined; }
+  }
+  private dyingFate?: DownedFate;
+  // Brought in by stretcher bearers: back in the fight from the aid post at
+  // once, without a death or a reinforcement.
+  evacuate(p: Soldier) {
+    if (!p.downed || p.hp <= 0) return;
+    p.downed = null;
+    this.respawn(p);
   }
   step(human: Command) {
     // The browser and bot demos have always driven soldier zero through this entry point.
@@ -1520,13 +1568,18 @@ export class Game {
         p.suppression - suppressionRules.recoveryPerTick,
       );
       const crewed = crewTank(this, p);
+      let override: Command | undefined;
       if (crewed && !this.humanPlayerIds.includes(p.id)) p.command = tankBotCommand(this, p, crewed);
       else if (playerControlled) {
         // A missing update leaves the seat idle and preserves its last view and stance.
         p.command = input ?? { ...idle(), yaw: p.yaw, pitch: p.pitch, crouch: p.crouched, firstPerson: p.command.firstPerson };
-      } else if (this.commandOverride) p.command = this.commandOverride(this, p);
+      }
+      // An override that returns nothing leaves that soldier to its bot.
+      else if (this.commandOverride && (override = this.commandOverride(this, p))) p.command = override;
       else if (this.botThinkStride > 1 && (this.tick + p.id) % this.botThinkStride !== 0 && this.botThought.get(p.id) === this.tick - 1)
-        p.command = carryCommand(p.command, !(p.path.length === 1 && dist(p, p.path[0]) <= 0.6));
+        // Bandaging and dressing (src/downed.ts) hold Interact, so it carries too.
+        p.command = { ...carryCommand(p.command, !(p.path.length === 1 && dist(p, p.path[0]) <= 0.6)),
+          ...(p.tending || p.dressing ? { interact: p.command.interact } : {}) };
       else { p.command = botCommand(this, p); this.botThought.set(p.id, this.tick); }
       const c = p.command;
       // No sights to the eye through a gas mask's eyepieces. A tank's main
@@ -1537,10 +1590,20 @@ export class Game {
       if (!playerControlled) evadeFlame(this,p);
       const interactPressed = !!c.interact && !p.commandInteractHeld;
       p.commandInteractHeld = !!c.interact;
+      // Down: crawl and pistol only; held Interact gives up. On your feet,
+      // held Interact beside a downed comrade drags or bandages them, and
+      // otherwise dresses a light wound of your own.
+      let rescuing = false;
+      if (p.downed) {
+        if (restrainDowned(this, p, c)) { this.finishDowned(p, "gaveUp"); continue; }
+        // On a stretcher: carried, nothing else.
+        if (carried(this, p)) { c.x = c.z = 0; c.fire = c.aim = c.reload = false; }
+        rescuing = true;
+      } else if (updateTending(this, p, c)) rescuing = true;
       // Dropping the empty kit consumes this press, even beside another interactable.
-      const droppedFlame = interactPressed && canDropEmptyFlame(this,p);
+      const droppedFlame = interactPressed && !rescuing && canDropEmptyFlame(this,p);
       if (droppedFlame) dropFlame(this,p);
-      const interact = interactPressed && !droppedFlame;
+      const interact = interactPressed && !droppedFlame && !rescuing;
       const tankAction = tankInteraction(this, p, interact);
       const tank = crewTank(this, p);
       if (tank) {
@@ -1555,6 +1618,7 @@ export class Game {
         continue;
       }
       if (interact && !gunAction && !tankAction && !pickupFlame(this,p)) pickUpWeapon(this,p);
+      if (!rescuing) updateDressing(this, p, c);
       if (c.loadout) this.selectLoadout(p, c.loadout);
       const switched = c.equip ? switchWeapon(p, c.equip, this.tick) : false;
       if(switched)this.emit({type:"weaponAction",actor:p.id,action:"holster",weaponId:p.weaponChange?.fromId});
@@ -1684,6 +1748,8 @@ export class Game {
         if (action) this.emit({ type: "weaponAction", actor: p.id, action:action === "clip" && weaponDesign(p)?.reload === "tube" ? "cartridges" : action, weaponId:p.weaponId });
       }
     }
+    advanceStretchers(this, (p) => this.evacuate(p));
+    advanceDowned(this, (p, fate) => this.finishDowned(p, fate));
     for(const p of this.players){const action=reloadCue(p,this.tick);if(action)this.emit({type:"weaponAction",actor:p.id,action,weaponId:p.weaponId});}
     for (const p of this.players) advancePeriscope(this, p);
     advanceMelee(this, (target, amount, source, team, kind) =>
@@ -1728,7 +1794,7 @@ export class Game {
       const occupants = this.players.filter((p) =>
           this.scoring === "domination"
             ? flagOccupant(this, p, s)
-            : p.hp > 0 && !p.mantle && dist(p, s) <= 8,
+            : p.hp > 0 && !p.downed && !p.mantle && dist(p, s) <= 8,
         ),
         was = s.contested,
         owner = s.owner;
@@ -2206,12 +2272,27 @@ export class Game {
     details?:DamageDetails,
   ) {
     if(victim.hp<=0||!Number.isFinite(amount)||amount<=0)return;
+    // Down, any further wound is the last.
+    if(victim.downed)amount=victim.hp;
     const actual=Math.min(victim.hp,amount),shooter=this.players.find(p=>p.id===source);
     const wound:Wound={...(details??{kind:"bullet",weapon:shooter?.weaponId??(shooter?weaponProfiles[shooter.weapon].label:"Unknown attack"),from:this.attackOrigin(source)}),source,tick:this.tick,damage:actual};
+    const downs = amount >= victim.hp && woundsInstead(this, victim, amount, wound.kind, wound.zone);
     victim.hp = Math.max(0, victim.hp - actual);
     rememberWound(victim,wound);
+    if (downs) {
+      this.emit({ type: "damage", actor: victim.id, source,amount:actual,at:{x:victim.x,y:victim.y,z:victim.z},kind:wound.kind,weapon:wound.weapon,from:wound.from,...(wound.zone?{zone:wound.zone}:{}) });
+      dismount(this, victim);
+      dropFlame(this,victim);
+      cancelMelee(this, victim);
+      victim.meleeThreat = null;
+      putDown(this, victim, wound, team);
+      return;
+    }
     this.emit({ type: "damage", actor: victim.id, source,amount:actual,at:{x:victim.x,y:victim.y,z:victim.z},kind:wound.kind,weapon:wound.weapon,from:wound.from,...(wound.zone?{zone:wound.zone}:{}) });
     if (!victim.hp) {
+      const fate = victim.downed ? this.dyingFate ?? "finished" : undefined;
+      victim.downed = null;
+      victim.tending = null;
       dismount(this, victim);
       // Before the flame kit drops and gives back the rifle it replaced.
       if (wound.kind !== "redeploy") dropOnDeath(this, victim, { from: wound.from, kind: wound.kind });
@@ -2247,7 +2328,7 @@ export class Game {
       victim.combatReaction = victim.combatCover = null;
       victim.hop = null;
       victim.fall = null;
-      this.emit({ type: "death", actor: victim.id, report, ...(killer === undefined ? {} : { killer }) });
+      this.emit({ type: "death", actor: victim.id, report, ...(killer === undefined ? {} : { killer }), ...(fate ? { fate } : {}) });
     }
   }
   private projectileDamage(shot: Projectile, at: V3, victim: Soldier) {
@@ -3036,9 +3117,17 @@ export function carryCommand(c: Command, keepMoving = true): Command {
   return keepMoving ? { ...kept, grenade: false } : { ...kept, grenade: false, x: 0, z: 0, sprint: false };
 }
 export function botCommand(g: Game, p: Soldier): Command {
-  if (!battlePerformance.enabled) return zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p))));
+  if (!battlePerformance.enabled) return pickBotCommand(g,p);
   const start = battlePerformance.begin();
-  try { return zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p)))); } finally { battlePerformance.end("bots",start); }
+  try { return pickBotCommand(g,p); } finally { battlePerformance.end("bots",start); }
+}
+// Down, a bot lies still and fights with the pistol; sent to a downed
+// comrade, it goes to help; lightly wounded and out of the fight, it
+// dresses the wound.
+function pickBotCommand(g: Game, p: Soldier): Command {
+  if (p.downed) return downedBotCommand(chooseBotCommand(g, p));
+  return stretcherBotCommand(g, p, () => chooseBotCommand(g, p)) ?? rescueBotCommand(g, p, () => chooseBotCommand(g, p)) ?? dressBotCommand(g, p) ??
+    zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p))));
 }
 function chooseBotCommand(g: Game, p: Soldier): Command {
   const evasion = evadeArtillery(g, p);
@@ -3140,7 +3229,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     p.awareness.nextLook = g.tick + 5 + (p.id % 5);
     const visible = (q: Soldier) =>
       q.team !== p.team &&
-      q.hp > 0 &&
+      targetable(g, q) &&
       (canNotice(g, p, q) || (!!g.tactics && audible(g, p, q))) &&
       // At night an unlit soldier is only seen close up (src/night.ts).
       dist(q, p) < Math.min(range, sightLimit(g, q)) &&
@@ -3154,7 +3243,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
         { x: q.x, y: q.y + exposedAimHeight(g.map, q), z: q.z },
       ) > 0.99;
     const existing = g.players.find((q) => q.id === p.target);
-    const candidates = g.players.filter((q) => q.team !== p.team && q.hp > 0 && dist(q, p) < range);
+    const candidates = g.players.filter((q) => q.team !== p.team && targetable(g, q) && dist(q, p) < range);
     // With squad tactics, the most dangerous visible enemy among the nearest
     // few comes first; otherwise the nearest.
     const near = candidates.sort((a, b) => dist(a, p) - dist(b, p)).slice(0, 6);
@@ -3167,7 +3256,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       reportContact(g, p, target);
     } else listen(g, p);
   }
-  let target = g.players.find((q) => q.id === p.target && q.hp > 0);
+  let target = g.players.find((q) => q.id === p.target && targetable(g, q));
   if (target && p.focusUntil === 0 && g.botSettings.focusMaxTicks > 0)
     beginBotFocus(g, p);
   if (

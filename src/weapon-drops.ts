@@ -284,7 +284,7 @@ export function wakeWeaponDrops(g: Game, at: V3, radius: number, power = 0) {
 }
 
 export function canTakeWeapons(g: Game, p: Soldier) {
-  return p.hp > 0 && !!p.inventory && !p.unarmed && !(p as { downed?: unknown }).downed && p.tank === undefined && p.mountedGun === undefined &&
+  return p.hp > 0 && !!p.inventory && !p.unarmed && !p.downed && p.tank === undefined && p.mountedGun === undefined &&
     p.flameKit === undefined && p.loadout !== "emplacement" && p.loadout !== "mortar" &&
     !p.melee && !p.mantle && g.tick >= p.throwUntil && !g.ctf?.flags.some(f => f.carrier === p.id);
 }

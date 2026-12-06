@@ -135,6 +135,9 @@ describe("tanks", () => {
     const shooter = g.players.find((p) => p.team === "red" && p.tank === undefined)!;
     const from = toWorld(t, 0, tankRules.width / 2 + 12);
     Object.assign(shooter, { ...from, y: groundHeight(from.x, from.z, g.map) });
+    // The hull gunner answers; a shooter left wounded on the ground would
+    // fire his pistol from there instead of the rifle at the plates.
+    g.wounds = false;
     shooter.yaw = Math.atan2(t.x - shooter.x, shooter.z - t.z);
     shooter.pitch = Math.atan2(t.y + 1.2 - (shooter.y + 1.5), 12 + tankRules.width / 2);
     for (let i = 0; i < 40; i++) {

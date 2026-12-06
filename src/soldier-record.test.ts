@@ -41,7 +41,7 @@ it("writes armies' own ranks and naming: British numbers, Ottoman patronymics", 
 });
 
 it("heads the death card with a casualty note naming the fallen life and where it fell", () => {
-  const map = trenchMap, g = new Game(new TestCollision(map), true, 6000, 1, undefined, { map, teamSize: 5, ambientArtillery: false });
+  const map = trenchMap, g = new Game(new TestCollision(map), true, 6000, 1, undefined, { wounds: false, map, teamSize: 5, ambientArtillery: false });
   const f = new CombatFeedback(), p = g.players[0];
   const life = soldierIdentity(map, p.team, 9, 0);
   Object.assign(p, { protectedUntil: 0 });
@@ -59,7 +59,7 @@ it("heads the death card with a casualty note naming the fallen life and where i
 });
 
 it("returns both sides' losses and each of the player's lives at the end", () => {
-  const map = trenchMap, g = new Game(new TestCollision(map), true, 6000, 1, undefined, { map, teamSize: 4, ambientArtillery: false });
+  const map = trenchMap, g = new Game(new TestCollision(map), true, 6000, 1, undefined, { wounds: false, map, teamSize: 4, ambientArtillery: false });
   for (const p of g.players) p.deaths = p.team === "blue" ? 2 : 3;
   const first = { ...soldierIdentity(map, "blue", 2, 0), fate: { kind: "killed" as const, place: "flag B" } };
   const html = casualtyReturn(g, [first, soldierIdentity(map, "blue", 2, 1)]);

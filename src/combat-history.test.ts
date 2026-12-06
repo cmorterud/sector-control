@@ -7,7 +7,7 @@ import {switchWeapon,equipLoadout} from "./loadouts";
 import {pickupFlame} from "./flamethrower";
 
 const scene=()=>{
-  const g=new Game(new TestCollision(industrialMap),true,6000,1,undefined,{map:industrialMap,teamSize:5,ambientArtillery:false});
+  const g=new Game(new TestCollision(industrialMap),true,6000,1,undefined,{ wounds: false,map:industrialMap,teamSize:5,ambientArtillery:false});
   g.commandOverride=()=>idle();
   for(const [i,p] of g.players.entries())Object.assign(p,{x:-45+i*3,z:40,y:0,protectedUntil:0});
   g.events=[];return g;
@@ -45,7 +45,7 @@ it.each([299,300,301])("applies the ten-second assist window at %i ticks",ticks=
 });
 it("awards only the finishing kill's team point in elimination mode",()=>{
   const map={...industrialMap,scoring:"eliminations" as const};
-  const g=new Game(new TestCollision(map),true,6000,1,undefined,{map,teamSize:5,ambientArtillery:false});g.events=[];
+  const g=new Game(new TestCollision(map),true,6000,1,undefined,{ wounds: false,map,teamSize:5,ambientArtillery:false});g.events=[];
   hurt(g,g.players[5],25,0);hurt(g,g.players[5],75,1);
   expect(g.players[0].assists).toBe(1);expect(g.players[1].kills).toBe(1);
   expect(g.scores).toEqual({blue:1,red:0});expect(g.events.filter(e=>e.type==="score")).toHaveLength(1);

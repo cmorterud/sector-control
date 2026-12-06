@@ -62,6 +62,17 @@ export class CombatFeedback {
         }
       }
     }
+    // Wounding an enemy who goes down, or seeing a comrade patch you up.
+    if(e.type==="downed"&&e.source===g.localPlayerId&&e.actor!==g.localPlayerId) {
+      const victim=g.players[e.actor];
+      this.notices.push({tick:e.tick,text:`WOUNDED${victim?` · ${soldierName(victim,g.map)}`:""} · DOWN`});
+      this.notices=this.notices.slice(-3);
+    }
+    if(e.type==="revived"&&(e.actor===g.localPlayerId||e.rescuer===g.localPlayerId)) {
+      const other=g.players[e.actor===g.localPlayerId?e.rescuer:e.actor];
+      this.notices.push({tick:e.tick,text:e.actor===g.localPlayerId?`BANDAGED BY ${other?soldierName(other,g.map):"A COMRADE"}`:`YOU SAVED ${other?soldierName(other,g.map):"A COMRADE"} · NO REINFORCEMENT LOST`});
+      this.notices=this.notices.slice(-3);
+    }
     if(e.type==="respawn"&&e.actor === g.localPlayerId) {
       this.arcs=[];this.viewReport=undefined;
       if(this.deathMarker)this.deathMarker.expires=g.tick+combatRules.deathMarkerTicks;

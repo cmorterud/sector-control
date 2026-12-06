@@ -18,17 +18,21 @@ export const crouchRules = {
   standingTop: 1.98,
   crouchingTop: 1.37,
 };
-export const stanceDrop = (p?: { crouched?: boolean }) =>
-  p?.crouched ? crouchRules.drop : 0;
-export const eyeHeightOf = (p?: { crouched?: boolean }) => 1.65 - stanceDrop(p);
-export const cameraHeightOf = (p?: { crouched?: boolean }) =>
+// A downed soldier (src/downed.ts) lies propped on the ground.
+type Stance = { crouched?: boolean; downed?: unknown };
+export const downedDrop = 1.2;
+export const stanceDrop = (p?: Stance) =>
+  p?.downed ? downedDrop : p?.crouched ? crouchRules.drop : 0;
+export const eyeHeightOf = (p?: Stance) => 1.65 - stanceDrop(p);
+export const cameraHeightOf = (p?: Stance) =>
   2.5 - stanceDrop(p);
 const standingHits = [0.6, 1.1, 1.6] as const;
 const crouchingHits = [0.32, 0.67, 1.05] as const;
-export const hitHeights = (p: { crouched?: boolean }) =>
-  p.crouched ? crouchingHits : standingHits;
-export const hitRadius = (p: { crouched?: boolean }) =>
-  p.crouched ? 0.32 : 0.38;
+const downedHits = [0.18, 0.3, 0.45] as const;
+export const hitHeights = (p: Stance) =>
+  p.downed ? downedHits : p.crouched ? crouchingHits : standingHits;
+export const hitRadius = (p: Stance) =>
+  p.crouched || p.downed ? 0.32 : 0.38;
 
 export function canStand(g: Game, p: Soldier): boolean {
   // Check the crown and the horizontal footprint before raising the capsule.

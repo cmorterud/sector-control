@@ -71,6 +71,8 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number) 
       let life = lives.get(p.id);
       if (!life) lives.set(p.id, life = { at: { x: p.x, z: p.z }, tick: g.tick, left: false });
       if (life.left) continue;
+      // Time spent wounded, or bandaging (src/downed.ts), stops the clock.
+      if (p.downed || p.tending || p.dressing) { life.tick++; continue; }
       if (dist(p, life.at) >= botProgressRules.leave) life.left = true;
       else if (g.tick - life.tick === limit && !atPost(g, p, barrages))
         stranded.push(`${p.team} ${p.id} (${p.weapon}, ${p.mode}) spawned at ${life.at.x.toFixed(1)},${life.at.z.toFixed(1)}, now ${p.x.toFixed(1)},${p.z.toFixed(1)}`);

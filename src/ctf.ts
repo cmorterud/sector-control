@@ -173,6 +173,7 @@ export function flagPosition(g: Game, f: CtfFlag): V3 | null {
 export function touching(g: Game, p: Soldier, at: V3, radius: number) {
   return (
     p.hp > 0 &&
+    !p.downed &&
     !p.mantle &&
     p.mountedGun === undefined &&
     p.tank === undefined &&
@@ -208,7 +209,8 @@ export function advanceCtf(g: Game) {
   for (const f of ctf.flags) {
     if (f.state === "carried") {
       const p = g.players[f.carrier!];
-      if (p.hp <= 0) {
+      // A carrier who goes down wounded lets the flag fall too.
+      if (p.hp <= 0 || p.downed) {
         f.state = "dropped";
         f.carrier = null;
         f.at = landing(g, p);
