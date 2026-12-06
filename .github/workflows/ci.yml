@@ -391,8 +391,10 @@ jobs:
 
   # CI already played every map on these bytes; this checks the hosting: every
   # published asset's hash, the base path, MIME types, caching and a real match.
+  # Solo play on the live page, as soon as Pages has it. It doesn't touch the
+  # co-op Worker; live-coop below checks that once both are deployed.
   live-check:
-    name: Play the live site
+    name: Live site test (solo)
     needs: publish
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
@@ -442,6 +444,8 @@ jobs:
     concurrency:
       group: coop-worker
       cancel-in-progress: false
+    outputs:
+      deployed: ${{ steps.ready.outputs.ok }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -502,13 +506,44 @@ jobs:
           echo "A stranger's request to $COOP_URL answered $code (403 expected)"
           [ "$code" = 403 ]
 
+  # Two players join the live site's test room through the Worker just
+  # deployed, and must see each other in the round. Catches a site and Worker
+  # on different game versions before players do.
+  live-coop:
+    name: Live site test (co-op)
+    needs: [publish, coop-worker]
+    if: ${{ !cancelled() && needs.publish.outputs.publish == 'true' && needs.coop-worker.result == 'success' && needs.coop-worker.outputs.deployed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - name: Two players join the live co-op room
+        env:
+          REVIEW_BASE_URL: ${{ needs.publish.outputs.url }}
+          COOP_TEST_ROOM: ${{ secrets.COOP_TEST_ROOM }}
+        run: node tools/coop-live.mjs playtest-artifacts/coop-live
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: live-coop
+          path: playtest-artifacts/coop-live/
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Stamps each production deploy that passed its live check: release and tag
   # vYYYY.MM.DD.N on the deployed commit, notes generated from the PRs merged
   # since the previous release. The game's corner shows the same commit.
   release:
     name: Stamp release
-    needs: [publish, live-check, coop-worker]
-    if: ${{ !cancelled() && needs.live-check.result == 'success' && needs.coop-worker.result == 'success' }}
+    needs: [publish, live-check, coop-worker, live-coop]
+    # Waits for both live tests. live-coop skips (and doesn't block) only
+    # when Cloudflare isn't configured or a newer publish took over.
+    if: ${{ !cancelled() && needs.live-check.result == 'success' && needs.coop-worker.result == 'success' && (needs.live-coop.result == 'success' || (needs.live-coop.result == 'skipped' && needs.coop-worker.outputs.deployed != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     concurrency:

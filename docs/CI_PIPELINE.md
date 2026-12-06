@@ -10,9 +10,10 @@ Everything runs in one workflow, **Build, test, render and publish** (`.github/w
 | `render` (every map, `render-maps.yml`) | only with the `render-maps` label | yes, unless **Deploy now** |
 | `pr-ready` (the required check) | build and tests (and renders with the label) | everything above |
 | `publish` | — | Stages the build into `pages-content` and deploys GitHub Pages. |
-| `live-check` | — | Hashes every published asset and plays Industrial on the live site. |
+| `live-check` (**Live site test (solo)**) | — | Hashes every published asset and plays Industrial on the live site, as soon as Pages has it. |
 | `coop-worker` | — | Deploys the co-op Worker from the same commit as soon as the site is published (it does not wait for `live-check`, so site and Worker never drift apart). Skips until the Cloudflare secrets exist. |
-| `release` | — | Tags and releases `vYYYY.MM.DD.N` on the deployed commit, with notes from the PRs merged since the last one. |
+| `live-coop` (**Live site test (co-op)**) | — | After both the site and the Worker are deployed, two browsers join the live test room (`COOP_TEST_ROOM`) and must see each other in the round. Fails on a "different game version". It uses the real room, so it can fail if two people are playing there at that moment. |
+| `release` | — | Tags and releases `vYYYY.MM.DD.N` on the deployed commit once both live tests pass, with notes from the PRs merged since the last one. |
 
 PRs deploy nothing: there are no PR previews. Play a PR locally (`npm run dev`) or trust its CI. Adding the `render-maps` label starts a run with the renders, and so does any push while the label is on. Any other label also starts a fresh run.
 
