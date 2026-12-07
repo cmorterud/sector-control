@@ -7,8 +7,10 @@ export const previewShots={
  zeppelin:{view:'third',ticks:420,survey:'top'},
  training:{view:'third',ticks:60,survey:true},
  verdun:{view:'third',ticks:600},
- // Late enough that the morning fog has mostly lifted off the field.
- 'spring-offensive':{view:'third',ticks:3300},
+ // Late enough that the morning fog has mostly lifted off the field. The
+ // survey viewpoint stands behind a British trench looking into the ruined
+ // village; following the autoplay soldier left the camera against a wall.
+ 'spring-offensive':{view:'third',ticks:3300,survey:true},
  trenches:{view:'third',ticks:540},
  'night-raid':{view:'third',ticks:540,survey:'trench-dugout'},
  gallipoli:{view:'third',ticks:600,survey:'summit'},
