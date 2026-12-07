@@ -178,10 +178,12 @@ export class FortVauxRoom extends DurableObject<Env> {
       }
       const session = this.sessions?.[current.seat];
       if (session?.socket !== socket) return;
-      if (!session.rate.take(now)) {
+      const verdict = session.rate.take(now);
+      if (verdict === "flood") {
         this.release(current.seat, "This connection exceeded the squad's input limit.");
         return;
       }
+      if (verdict === "drop") return;
       const input = readClientMessage(data);
       if (input?.type === "input") {
         if (input.ping !== undefined) session.ping = input.ping;

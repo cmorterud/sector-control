@@ -2,23 +2,38 @@ import { expect, it } from "vitest";
 import { InputRate } from "./input-rate";
 import { coopTickRate } from "./protocol";
 
-it("accepts the normal input cadence and a short backlog after a network stall", () => {
-  const rate = new InputRate(0);
-  for (let frame = 0; frame < coopTickRate * 5; frame++)
-    expect(rate.take(frame * 1000 / coopTickRate)).toBe(true);
+const tickMs = 1000 / coopTickRate;
 
-  for (let frame = 0; frame < 15; frame++) expect(rate.take(5500)).toBe(true);
-  expect(rate.take(5550)).toBe(true);
+it("accepts the normal input cadence, slow-frame catch-ups and a stalled connection's backlog", () => {
+  const rate = new InputRate(0);
+  let now = 0;
+  // Five minutes at 30 a second, a slow frame's six owed inputs at once every second.
+  for (let second = 0; second < 300; second++) {
+    for (let i = 0; i < 24; i++) expect(rate.take(now += tickMs)).toBe("accept");
+    now += tickMs * 6;
+    for (let i = 0; i < 6; i++) expect(rate.take(now)).toBe("accept");
+  }
+  // A five-second network stall delivers 150 inputs in one go, then the cadence resumes.
+  now += 5000;
+  for (let i = 0; i < 150; i++) expect(rate.take(now)).toBe("accept");
+  for (let i = 0; i < coopTickRate * 60; i++) expect(rate.take(now += tickMs)).toBe("accept");
 });
 
-it("limits sustained traffic and caps the burst even after a long idle period", () => {
+it("drops traffic past the soft limit and only closes a sustained flood", () => {
   const rate = new InputRate(0);
-  for (let i = 0; i < 30; i++) expect(rate.take(0)).toBe(true);
-  expect(rate.take(0)).toBe(false);
-  expect(rate.take(20)).toBe(false);
-  expect(rate.take(23)).toBe(true);
-  expect(rate.take(23)).toBe(false);
-
-  for (let i = 0; i < 30; i++) expect(rate.take(60000)).toBe(true);
-  expect(rate.take(60000)).toBe(false);
+  // A page sending twice as fast as it should: never closed, the excess dropped.
+  const verdicts = Array.from({ length: 60 * 30 }, (_, i) => rate.take(i * 1000 / 60));
+  expect(verdicts).not.toContain("flood");
+  expect(verdicts.filter(v => v === "drop").length).toBeGreaterThan(0);
+  // A flood of thousands a second is closed within a fraction of a second.
+  const flood = new InputRate(0);
+  let closedAt = -1;
+  for (let i = 0; i < 2000 && closedAt < 0; i++) if (flood.take(i * .2) === "flood") closedAt = i * .2;
+  expect(closedAt).toBeGreaterThan(0);
+  expect(closedAt).toBeLessThan(200);
+  // The burst never grows past its cap, however long the connection idles.
+  const idle = new InputRate(0);
+  const late = Array.from({ length: 400 }, () => idle.take(600_000));
+  expect(late.filter(v => v === "accept").length).toBe(180);
+  expect(late).toContain("flood");
 });

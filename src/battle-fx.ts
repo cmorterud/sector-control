@@ -115,6 +115,10 @@ type Mark = Omit<Hole, "roll"> & { kind: MarkKind; frame: number; alpha: number 
 // A pressed track-shoe print: a dark flat quad on the ground.
 type Rut = { x: number; y: number; z: number; ax: number; az: number; bx: number; bz: number; ay: number; by: number; age: number; shade: number; wet: boolean };
 type HazeCell = { x: number; z: number; y: number; level: number; carry: number };
+// How a ball (non-tracer) round shows in flight: a 2.5 cm streak close up,
+// widened with distance so it never falls under minAngle radians across
+// (about 2 px at 1080p), with a faint warm glint at the head.
+export const roundRules = { width: 0.025, minAngle: 0.0022, alpha: 0.42, head: 2.2, glow: [0.55, 0.47, 0.34] as const };
 // A streak drawn this frame only: a round or shell in flight.
 // `width` thickens it (a far shell is drawn wider so it stays a visible speck).
 export type Streak = { x: number; y: number; z: number; dx: number; dy: number; dz: number; length: number; kind: "tracer" | "ball" | "snap" | "shell"; width?: number };
@@ -780,8 +784,14 @@ export class BattleFxCore {
         smoke.axial(s.x - s.dx * body, s.y - s.dy * body, s.z - s.dz * body, s.dx, s.dy, s.dz, body, 0.26 * w, smokeFrames.clod, lin(0.2), lin(0.19), lin(0.15), 1);
         fire.axial(s.x - s.dx * s.length, s.y - s.dy * s.length, s.z - s.dz * s.length, s.dx, s.dy, s.dz, s.length, 0.38 * w, flashFrames.glow, lin(0.8), lin(0.52), lin(0.26));
       } else {
-        const snap = s.kind === "snap";
-        smoke.axial(s.x - s.dx * s.length, s.y - s.dy * s.length, s.z - s.dz * s.length, s.dx, s.dy, s.dz, s.length, snap ? 0.05 : 0.025, smokeFrames.streak, lin(0.92), lin(0.9), lin(0.86), snap ? 0.55 : 0.22);
+        // A ball round: a pale streak with a warm glint at its head, never
+        // thinner on screen than roundRules.minAngle, so every shot can be
+        // followed out to where it lands, even end-on from the shooter's eye.
+        const snap = s.kind === "snap", d = length3(s.x - eye.x, s.y - eye.y, s.z - eye.z);
+        const w = Math.max(snap ? 0.05 : roundRules.width, d * roundRules.minAngle);
+        smoke.axial(s.x - s.dx * s.length, s.y - s.dy * s.length, s.z - s.dz * s.length, s.dx, s.dy, s.dz, s.length, w, smokeFrames.streak, lin(0.95), lin(0.92), lin(0.84), snap ? 0.6 : roundRules.alpha);
+        const head = w * roundRules.head;
+        fire.sprite(s.x, s.y, s.z, head, head, 0, flashFrames.glow, lin(roundRules.glow[0]), lin(roundRules.glow[1]), lin(roundRules.glow[2]));
       }
     }
     for (const p of this.smoke) put(smoke, p, false);
