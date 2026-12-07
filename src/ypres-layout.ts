@@ -1,0 +1,31 @@
+import type { MapDefinition } from "./map";
+
+// Ypres's no man's land is about 90 m across (Cody, 2026-12-07; it was about
+// 45 m). The layout is still authored in the old, narrower coordinates and
+// widened through `widenBy`: everything behind a front line (|x| past the
+// front trench, 21 m) moves straight out by the gap, and everything between
+// the front lines stretches in proportion, so a crater a third of the way
+// across stays a third of the way across. Every module that places Ypres
+// features by hand passes its x through here (via the map's layoutWiden), so
+// the day and night maps stay in step.
+//
+// The unwidened layout is kept as `classicTrenchMap` (src/trench-map.ts): the
+// many movement, earth and weapon tests written against its coordinates use
+// it as their trench fixture.
+export const ypresFront = 21;
+export const ypresWiden = 24;
+export const widenBy = (gap: number) => (x: number) =>
+  Math.abs(x) <= ypresFront ? (x * (ypresFront + gap)) / ypresFront : x + Math.sign(x) * gap;
+export const widenedBy = (gap: number) => {
+  const widen = widenBy(gap);
+  return <T extends { x: number }>(p: T): T => ({ ...p, x: widen(p.x) });
+};
+// Stretch across the old no man's land, for widths authored there.
+export const stretchOf = (gap: number) => (ypresFront + gap) / ypresFront;
+// The live Ypres layout's own widening.
+export const widen = widenBy(ypresWiden);
+// A map's own widening, for modules handed the map.
+export const layoutOf = (map: Pick<MapDefinition, "layoutWiden">) => {
+  const gap = map.layoutWiden ?? 0;
+  return { gap, widen: widenBy(gap), widened: widenedBy(gap) };
+};

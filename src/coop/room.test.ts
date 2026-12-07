@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
+import { groundHeight } from "../map";
 import { artilleryExplosionProfile, grenadeExplosionProfile } from "../destruction";
 import { fortVauxMap } from "../fort-vaux-map";
-import { trenchMap } from "../trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "../classic-trench-map";
 import { Game, TestCollision, idle, type Event } from "../simulation";
 import { reloadMotion, throwBody } from "../soldier-presentation";
 import { weaponAim } from "../recoil";
@@ -389,7 +391,11 @@ it("sends a crater's dug ground as compact runs that replay to the same cuts", (
   const room = new CoopRoom(["rifleman", "rifleman"], 480, setup, trenchMap);
   const client = new Game(new TestCollision(trenchMap), true, 14400, 12345, undefined,
     { map: trenchMap, humanPlayerIds: coopSeats });
-  for (const p of room.game.players.slice(2, 12)) room.game.explode({ x: p.x, y: p.y, z: p.z }, 0, "blue", artilleryExplosionProfile);
+  // Shells on the open ground of the spawn line, behind the reserve trench the soldiers deploy into.
+  for (const p of room.game.players.slice(2, 12)) {
+    const x = trenchMap.spawn[p.team].x;
+    room.game.explode({ x, y: groundHeight(x, p.z, trenchMap), z: p.z }, 0, "blue", artilleryExplosionProfile);
+  }
   const changes = room.game.events.flatMap(e => e.type === "destruction" ? [e.change] : []);
   const dug = changes.find(c => c.terrain.length > 4)!;
   expect(dug).toBeDefined();

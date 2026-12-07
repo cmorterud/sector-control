@@ -13,7 +13,8 @@ import {
   type Soldier,
 } from "./simulation";
 import { villageMap } from "./village-map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { industrialMap, dist, groundHeight, type Box, type MapDefinition, type Vec } from "./map";
 import { canNotice } from "./awareness";
 import { planVillageMove } from "./village-tactics";

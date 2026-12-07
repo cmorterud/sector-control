@@ -4,7 +4,8 @@ import {
   backdropBoxMesh, backdropGround, mirrorIntoMap, backdropHeight, backdropRules, backdropScenery, backdropTrenches,
   distantFlares, distantFlashes, flarePosition, flareTicks, trenchEnds,
 } from "./backdrop";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 
 const hx = trenchMap.width / 2, hz = trenchMap.depth / 2, bank = trenchMap.terrain!.bankHeight;
 const ground = backdropGround(trenchMap);

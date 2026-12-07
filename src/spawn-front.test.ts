@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { Game, TestCollision, pathfind } from "./simulation";
-import { blocked, dist, groundHeight, walkSegment, type MapDefinition } from "./map";
+import { blocked, dist, groundElevation, groundHeight, walkSegment, type MapDefinition } from "./map";
 import { trenchMap } from "./trench-map";
 import { nightRaidMap } from "./night-map";
 import { villageMap } from "./village-map";
@@ -11,7 +11,7 @@ import { fortVauxMap } from "./fort-vaux-map";
 import { zeppelinMap } from "./zeppelin-map";
 import { deploymentRules } from "./deployment";
 import { dominationMap, teamSpawn } from "./offensive";
-import { frontSlot, spawnFront, spawnFrontRules, spawnLineDistance, spreadsAlongFront } from "./spawn-front";
+import { frontSlot, spawnFront, spawnFrontRules, spawnLineDistance, spreadsAlongFront, trenchStandX } from "./spawn-front";
 import { ambientArtilleryRules } from "./artillery";
 
 const game = (map: MapDefinition, humanPlayerIds: number[] = []) =>
@@ -29,10 +29,16 @@ it("starts every side on the outdoor maps in a line along its whole front, not o
       // From one end of the line to the other, with no long gap.
       expect(zs[0] - front.z0, `${map.id} ${team}`).toBeLessThan(6);
       expect(front.z1 - zs.at(-1)!, `${map.id} ${team}`).toBeLessThan(6);
-      for (let i = 1; i < zs.length; i++) expect(zs[i] - zs[i - 1], `${map.id} ${team}`).toBeLessThan(8);
+      // Undug ground between a side's separate trench stretches (the village
+      // front's) leaves its own gap.
+      const dug = (z: number) => !front.trenches || front.trenches.some((t) => t.spans.some(([a, b]) => z >= a - 1 && z <= b + 1));
+      for (let i = 1; i < zs.length; i++)
+        if (dug((zs[i] + zs[i - 1]) / 2)) expect(zs[i] - zs[i - 1], `${map.id} ${team}`).toBeLessThan(8);
       for (const p of side) {
         const at = `${map.id} soldier ${p.id} at ${p.x},${p.z}`;
-        expect(Math.abs(p.x - front.x), at).toBeLessThan(8);
+        // In a trench where the side has one near its spawn; otherwise on the line.
+        if (front.trenches) expect(groundHeight(p.x, p.z, map) - groundElevation(p.x, p.z, map), at).toBeLessThan(1);
+        else expect(Math.abs(p.x - front.x), at).toBeLessThan(8);
         expect(blocked(p.x, p.z, 0.5, map), at).toBe(false);
         expect(p.y, at).toBeCloseTo(groundHeight(p.x, p.z, map));
         for (const s of map.sectors) expect(dist(p, s), at).toBeGreaterThanOrEqual(spawnFrontRules.flagClearance);
@@ -47,6 +53,26 @@ it("starts every side on the outdoor maps in a line along its whole front, not o
   const ypres = spawnFront(trenchMap, "blue");
   expect(ypres.z1 - ypres.z0).toBeGreaterThan(130);
   expect(spawnFront(nightRaidMap, "red")).toEqual(spawnFront(trenchMap, "red"));
+}, 120000);
+
+it("spawns in the side's own reserve trench where one runs near its spawn, not on open ground", () => {
+  // Ypres (day and night) and Verdun each have a reserve line behind the
+  // front; Gallipoli's lines are far from either spawn, and the village front
+  // keeps its line among the houses.
+  expect(spawnFront(villageMap, "blue").trenches).toBeUndefined();
+  for (const map of [trenchMap, nightRaidMap, verdunMap]) {
+    const g = game(map);
+    for (const team of ["blue", "red"] as const) {
+      const front = spawnFront(map, team);
+      expect(front.trenches?.length, `${map.id} ${team}`).toBeGreaterThan(0);
+      const side = g.players.filter((p) => p.team === team);
+      const dug = side.filter((p) => groundHeight(p.x, p.z, map) - groundElevation(p.x, p.z, map) < 1);
+      expect(dug.length / side.length, `${map.id} ${team}`).toBeGreaterThan(0.9);
+    }
+  }
+  // Ypres's reserve trench is the rearmost line, behind the front trench.
+  const ypres = spawnFront(trenchMap, "blue");
+  expect(ypres.trenches![0].line.role).toBe("rear");
 }, 120000);
 
 it("respawns each soldier at their own place on the line, and the player in the middle", () => {
@@ -84,9 +110,11 @@ it("spreads forward deployment across the flag's sector and never onto a flag", 
 }, 60000);
 
 it("keeps stray heavy shells and gas off the whole spawn line", () => {
-  const front = spawnFront(trenchMap, "blue");
-  expect(spawnLineDistance(trenchMap, "blue", { x: front.x, z: front.z1 - 1 })).toBe(0);
-  expect(spawnLineDistance(trenchMap, "blue", { x: front.x + 10, z: front.z0 })).toBeCloseTo(10);
-  expect(spawnLineDistance(trenchMap, "blue", { x: front.x, z: front.z1 + 5 })).toBeCloseTo(5);
+  // Ypres spawns along its reserve trench, so the line follows that trench's bends.
+  const front = spawnFront(trenchMap, "blue"), line = front.trenches![0].line;
+  const at = (z: number) => trenchStandX(line, Math.min(front.z1, Math.max(front.z0, z)));
+  expect(spawnLineDistance(trenchMap, "blue", { x: at(front.z1 - 1), z: front.z1 - 1 })).toBe(0);
+  expect(spawnLineDistance(trenchMap, "blue", { x: at(front.z0) + 10, z: front.z0 })).toBeCloseTo(10);
+  expect(spawnLineDistance(trenchMap, "blue", { x: at(front.z1), z: front.z1 + 5 })).toBeCloseTo(5);
   expect(ambientArtilleryRules.spawnLineClearance).toBeGreaterThan(18);
 });

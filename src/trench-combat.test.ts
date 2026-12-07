@@ -7,7 +7,8 @@ import {
   defaultBotSettings,
   botCommand,
 } from "./simulation";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 
 function scene(range = 0) {
   const world = new TestCollision(trenchMap);

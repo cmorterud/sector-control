@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { widen } from "./ypres-layout";
 import {
   blocked,
   dist,
@@ -17,6 +18,8 @@ import {
   firingPosition,
   rifleHeight,
   resolveTeamSize,
+  projectileRange,
+  botSettingsFor,
 } from "./simulation";
 
 const createGame = (seconds = 60) =>
@@ -27,7 +30,7 @@ const createGame = (seconds = 60) =>
   });
 
 describe("trench prototype", () => {
-  it("spawns 50 soldiers on each side in clear ground behind their first trench, spread along the front", () => {
+  it("spawns 50 soldiers on each side along their reserve trench, spread along the front", () => {
     const game = createGame();
     expect(game.players).toHaveLength(100);
     expect(game.snapshot()).toMatchObject({ mapId: "trenches", teamSize: 50 });
@@ -42,8 +45,9 @@ describe("trench prototype", () => {
       for (let i = 1; i < zs.length; i++) expect(zs[i] - zs[i - 1]).toBeLessThan(6);
       for (const p of soldiers) {
         expect(p.y).toBeCloseTo(groundHeight(p.x, p.z, trenchMap));
-        expect(p.y).toBeGreaterThan(1.5);
-        expect(Math.abs(p.x)).toBeGreaterThan(50);
+        // On the reserve trench's floor, not open ground behind it.
+        expect(p.y).toBeLessThan(0.1);
+        expect(Math.abs(p.x)).toBeGreaterThan(55);
         expect(p.team === "blue" ? p.x < 0 : p.x > 0).toBe(true);
         expect(blocked(p.x, p.z, 0.5, trenchMap)).toBe(false);
         for (const s of trenchMap.sectors) expect(dist(p, s)).toBeGreaterThan(8);
@@ -83,7 +87,7 @@ describe("trench prototype", () => {
     for (const z of [-59, -29, 25, 57]) {
       let bands = 0,
         inTrench = false;
-      for (let x = -77; x <= 77; x += 0.5) {
+      for (let x = -101; x <= 101; x += 0.5) {
         const dug =
           groundHeight(x, z, trenchMap) - groundElevation(x, z, trenchMap) <
           1.5;
@@ -215,7 +219,7 @@ describe("trench prototype", () => {
         continue;
       let bands = 0,
         inside = false;
-      for (let x = -77; x <= 77; x += 0.5) {
+      for (let x = -101; x <= 101; x += 0.5) {
         const dug = groundHeight(x, z, map) - groundElevation(x, z, map) < 1.5;
         if (dug && !inside) bands++;
         inside = dug;
@@ -234,13 +238,13 @@ describe("trench prototype", () => {
       const stopped = moveOnMap(floor, { x: -side * 14, z: 0 }, map);
       // Setbacks can now drop into their adjacent elbow, but the front bank stays sealed.
       expect(groundHeight(stopped.x, stopped.z, map)).toBeLessThan(1.2);
-      expect(Math.abs(stopped.x)).toBeGreaterThanOrEqual(17.8);
-      expect(walkSegment(floor, { x: side * 10, z: station.z }, map)).toBe(
+      expect(Math.abs(stopped.x)).toBeGreaterThanOrEqual(widen(17.8));
+      expect(walkSegment(floor, { x: side * widen(10), z: station.z }, map)).toBe(
         false,
       );
       expect(
-        groundHeight(side * 14, station.z, map) -
-          groundElevation(side * 14, station.z, map),
+        groundHeight(side * widen(14), station.z, map) -
+          groundElevation(side * widen(14), station.z, map),
       ).toBeCloseTo(2.4);
       for (const height of [0.6, 1.1, 1.6, 1.98])
         expect(
@@ -249,17 +253,22 @@ describe("trench prototype", () => {
             { ...floor, y: height },
           ),
         ).toBeLessThan(1);
-      expect(
-        game.collision.ray(
+      // A standing enemy's chest out on the level of the field (hollows out
+      // there are meant to hide him). Only a shattered tree or a landmark's
+      // ruin standing in no man's land may be in the way, never the parapet.
+      const out = side * widen(14),
+        seen = game.collision.ray(
           { ...station, y: 2.5 },
-          { x: side * 14, y: 2.5, z: station.z },
+          { x: out, y: Math.max(2.4, groundHeight(out, station.z, map)) + 1.25, z: station.z },
         ),
-      ).toBe(1);
+        hit = station.x + (out - station.x) * seen;
+      if (seen < 1)
+        expect(map.boxes.some((b) => (b.kind === "tree" || !!b.landmark) && Math.abs(b.x - hit) < b.w / 2 + 0.6 && Math.abs(b.z - station.z) < b.d / 2 + 0.6)).toBe(true);
     }
     expect(
       map
         .terrain!.ramps.filter((r) => r.high === 2.4)
-        .every((r) => Math.abs(r.x) > 40),
+        .every((r) => Math.abs(r.x) > widen(40)),
     ).toBe(true);
     const entry = map.terrain!.ramps.find((r) => r.high === 2.4 && r.z === -1)!;
     expect(groundHeight(entry.x, entry.z, map)).toBeCloseTo(1.2);
@@ -336,14 +345,19 @@ describe("trench prototype", () => {
           // Intact parapets keep teams inside. Blasts can open real passages;
           // after excavation the shared-height and collision checks above apply.
           if (!game.map.destruction!.craters.length)
-            expect(p.team === "blue" ? p.x < -17.8 : p.x > 17.8).toBe(true);
+            expect(p.team === "blue" ? p.x < -widen(17.8) : p.x > widen(17.8)).toBe(true);
         }
     }
     expect(maxProjectiles).toBeLessThan(1000);
     expect(counts.mantle ?? 0).toBe(0);
-    expect(counts.fire).toBeGreaterThan(100);
-    expect(counts.damage).toBeGreaterThan(0);
-    expect(counts.death).toBeGreaterThan(0);
+    // No man's land is about 90 m across: the lines fight each other from
+    // their steps only once bullets carry that far and bots open fire at that
+    // range; until then they hold without a shot.
+    if (Math.min(projectileRange, botSettingsFor(trenchMap).engagementRange) > 95) {
+      expect(counts.fire).toBeGreaterThan(100);
+      expect(counts.damage).toBeGreaterThan(0);
+      expect(counts.death).toBeGreaterThan(0);
+    } else expect(counts.fire ?? 0).toBe(0);
     expect(counts.capture).toBe(4);
     expect(game.sectors.every((s) => s.owner === s.home)).toBe(true);
     expect(game.scores).toEqual(income);

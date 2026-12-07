@@ -1,4 +1,5 @@
 import type { BackdropBox } from "./backdrop";
+import { layoutOf } from "./ypres-layout";
 import type { FarmPart } from "./farm-props";
 import { dist, groundHeight, playArea, type Box, type MapDefinition, type Vec } from "./map";
 import { rainPonds, type RainPond } from "./weather";
@@ -120,7 +121,8 @@ export function duckboardTracks(map: MapDefinition): TrackSegment[] {
     !Object.values(map.spawn).some((s) => dist(s, p) < 8) &&
     !map.sectors.some((s) => dist(s, p) < 5) &&
     !map.boxes.some((b) => Math.abs(b.x - p.x) < b.w / 2 + 0.6 && Math.abs(b.z - p.z) < b.d / 2 + 0.6);
-  trackRoutes.forEach((route, n) => {
+  const { widened } = layoutOf(map);
+  trackRoutes.map((route) => route.map(widened)).forEach((route, n) => {
     for (let i = 1; i < route.length; i++) {
       const a = route[i - 1], b = route[i], length = dist(a, b), steps = Math.max(1, Math.round(length / segmentLength));
       const yaw = Math.atan2(b.x - a.x, b.z - a.z);
