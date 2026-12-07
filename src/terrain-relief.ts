@@ -53,7 +53,9 @@ export function scarRubble(scar: Depression) {
 
 // Broad, fixed landforms sampled on the existing mesh grid, rather than refining
 // the entire battlefield to crater resolution. No gameplay RNG or runtime noise.
-export function buildTrenchElevation(map: MapDefinition): TerrainElevation {
+// `crestFrom`: how far out from the centre line the larger rear-ground rises
+// begin (just inside the front lines; Ypres's are further out).
+export function buildTrenchElevation(map: MapDefinition, crestFrom = 30): TerrainElevation {
   const terrain = map.terrain!,
     spacing = 2,
     originX = -map.width / 2,
@@ -135,7 +137,7 @@ export function buildTrenchElevation(map: MapDefinition): TerrainElevation {
       // Keep crests below the firing-step muzzle line in no man's land. Larger
       // rear-ground rises blend in outside the front lines; hollows carry most
       // of the visible relief across the exposed central field.
-      const crest = 0.06 + 0.26 * smooth((Math.abs(x) - 30) / 22);
+      const crest = 0.06 + 0.26 * smooth((Math.abs(x) - crestFrom) / 22);
       values[row * columns + col] =
         (rolling > 0
           ? crest * Math.tanh(rolling / crest)

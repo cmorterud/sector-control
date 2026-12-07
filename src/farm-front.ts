@@ -1,4 +1,5 @@
 import {groundHeight,dist,playArea,type MapDefinition,type Box,type Depression,type Vec} from "./map";
+import {layoutOf} from "./ypres-layout";
 
 export interface FarmFront {
   tracks: {points:Vec[];width:number}[];
@@ -11,6 +12,7 @@ export const farmDrainage:Depression[] = [
 ];
 export function buildFarmFront(map:MapDefinition):{parts:Box[];farm:FarmFront} {
   const parts:Box[]=[];
+  const {widen,widened}=layoutOf(map);
   const place=(id:string,x:number,z:number,w:number,d:number,h:number,kind:Box['kind'],farmProp?:Box['farmProp'],lift=0)=>{
     if(Math.abs(x)>playArea(map).width/2-4 || Math.abs(z)>playArea(map).depth/2-3)return;
     if(Object.values(map.spawn).some(p=>dist(p,{x,z})<13))return;
@@ -25,13 +27,15 @@ export function buildFarmFront(map:MapDefinition):{parts:Box[];farm:FarmFront} {
     parts.push({id:`farm-${id}`,landmark:'farm',kind,x,z,w,d,h:h+groundHeight(x,z,map)-bottom,baseY:bottom+lift,...(farmProp?{farmProp,footingY:bottom}:{})});
   };
   // The supply districts are asymmetric, behind each force's front line.
-  for(const [group,cx,cz] of [['west',-55,-49],['east',55,43]] as const){
+  for(const [group,ax,cz] of [['west',-55,-49],['east',55,43]] as const){
+    const cx=widen(ax);
     for(let i=0;i<7;i++)place(`${group}-crate-${i}`,cx+(i%3)*2.1-2.2,cz+Math.floor(i/3)*2.4,1.1,.9,.65+(i%2)*.13,'wood','crate');
     place(`${group}-cart`,cx+2,cz-4,2.8,1.5,.85,'wood','cart');
     for(let i=0;i<6;i++)place(`${group}-orchard-${i}`,cx-8+(i%3)*4.2,cz-8+Math.floor(i/3)*4.6,.45,.45,2.9+(i%3)*.45,'tree');
   }
   // Broken farm boundaries offer crouched pauses without screening standing fire.
-  for(const [group,cx,cz] of [['north',-8,-55],['south',8,52],['west-yard',-33,-43],['east-yard',34,49],['drain-edge',-10,-24],['ruined-garden',9,28],['west-orchard',-66,-56],['east-orchard',63,55],['west-reserve',-34,22],['east-reserve',34,-28]] as const){
+  for(const [group,ax,cz] of [['north',-8,-55],['south',8,52],['west-yard',-33,-43],['east-yard',34,49],['drain-edge',-10,-24],['ruined-garden',9,28],['west-orchard',-66,-56],['east-orchard',63,55],['west-reserve',-34,22],['east-reserve',34,-28]] as const){
+    const cx=widen(ax);
     for(let i=0;i<5;i++){
       const z=cz+(i-2)*3.3;
       place(`${group}-post-${i}`,cx,z,.16,.16,.9,'wood','fence');
@@ -55,8 +59,8 @@ export function buildFarmFront(map:MapDefinition):{parts:Box[];farm:FarmFront} {
   for(const b of parts)if(b.kind==='tree')b.treeStyle='bare';
   return {parts,farm:{
     tracks:[
-      {width:2.8,points:[{x:-65,z:-37},{x:-54,z:-46},{x:-34,z:-49},{x:-12,z:-53}]},
-      {width:2.7,points:[{x:66,z:34},{x:55,z:44},{x:35,z:49},{x:12,z:54}]},
+      {width:2.8,points:[{x:-65,z:-37},{x:-54,z:-46},{x:-34,z:-49},{x:-12,z:-53}].map(widened)},
+      {width:2.7,points:[{x:66,z:34},{x:55,z:44},{x:35,z:49},{x:12,z:54}].map(widened)},
     ],
     pools:(map.terrain?.shelterBays??[]).filter((_,i)=>i%2===0).slice(0,4).map(p=>({x:p.x,z:p.z})),
   }};

@@ -9,7 +9,8 @@ import {
   groundRubble,
 } from "./ground-surface";
 import { soilColor } from "./battlefield-look";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { verdunMap } from "./verdun-map";
 import { villageMap } from "./village-map";
 import { groundHeight, industrialMap } from "./map";

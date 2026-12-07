@@ -5,6 +5,7 @@
 //
 // Plain serializable state on Game.ctf, advanced once a tick after movement
 // and damage. Bots get their CTF orders from ctfGoal; see docs/GAME_GUIDE.md.
+import { widenBy, widenedBy } from "./ypres-layout";
 import { dist, groundHeight, mantleLanding, playArea, type MapDefinition, type Vec } from "./map";
 import type { Command, Game, Soldier, Team, V3 } from "./simulation";
 import { behind } from "./bot-engage";
@@ -39,22 +40,31 @@ export interface CtfLayout {
 }
 // Blue (west) and red (east) lines. Ypres's pickups stand on the front
 // trench floors north of, at and south of the centre, about 33 m apart: closer
-// in than the domination flags, since carries die on longer runs; the
-// drop point is the rear trench's centre bay behind them.
-const trenchLayout: CtfLayout = {
+// in than the domination flags, since carries die on longer runs.
+// Authored on the old, narrower layout; widened with the map's lines.
+const trenchLayout = (gap: number): CtfLayout => ({
   pickups: [
-    { id: "A", team: "blue", name: "North bay", x: -21, z: -33 },
-    { id: "B", team: "blue", name: "Centre bay", x: -21, z: -1 },
-    { id: "C", team: "blue", name: "South bay", x: -24, z: 33 },
-    { id: "D", team: "red", name: "North bay", x: 22, z: -27 },
-    { id: "E", team: "red", name: "Centre bay", x: 21, z: -1 },
-    { id: "F", team: "red", name: "South bay", x: 28, z: 31 },
-  ],
-  drops: {
-    blue: { name: "Support trench", x: -37, z: -1 },
-    red: { name: "Support trench", x: 37, z: -1 },
-  },
-};
+    { id: "A", team: "blue" as const, name: "North bay", x: -21, z: -33 },
+    { id: "B", team: "blue" as const, name: "Centre bay", x: -21, z: -1 },
+    { id: "C", team: "blue" as const, name: "South bay", x: -24, z: 33 },
+    { id: "D", team: "red" as const, name: "North bay", x: 22, z: -27 },
+    { id: "E", team: "red" as const, name: "Centre bay", x: 21, z: -1 },
+    { id: "F", team: "red" as const, name: "South bay", x: 28, z: 31 },
+  ].map(widenedBy(gap)),
+  // On the classic layout the drop is the support trench's centre bay. On the
+  // widened one (90 m of no man's land) it moves up into the front trench's
+  // centre bay, a dozen metres along from the centre pickup, so a carry is
+  // the crossing and no further (Cody, 2026-12-07).
+  drops: gap
+    ? {
+        blue: { name: "Front trench", x: widenBy(gap)(-21) + 1, z: 11 },
+        red: { name: "Front trench", x: widenBy(gap)(21) - 1, z: -13 },
+      }
+    : {
+        blue: { name: "Support trench", x: -37, z: -1 },
+        red: { name: "Support trench", x: 37, z: -1 },
+      },
+});
 // Verdun: the two forward strongpoints of each side and its front trench's
 // centre bay; the drop point is the rear trench's centre.
 const verdunLayout: CtfLayout = {
@@ -71,14 +81,14 @@ const verdunLayout: CtfLayout = {
     red: { name: "Support trench", x: 75, z: -8 },
   },
 };
-const layouts: Partial<Record<MapDefinition["id"], CtfLayout>> = {
-  trenches: trenchLayout,
-  "night-raid": trenchLayout,
-  verdun: verdunLayout,
+const layouts: Partial<Record<MapDefinition["id"], (map: Pick<MapDefinition, "layoutWiden">) => CtfLayout>> = {
+  trenches: (map) => trenchLayout(map.layoutWiden ?? 0),
+  "night-raid": (map) => trenchLayout(map.layoutWiden ?? 0),
+  verdun: () => verdunLayout,
 };
 // A map can also carry its own layout (MapDefinition.ctfLayout).
-export const ctfLayout = (map: Pick<MapDefinition, "id" | "ctfLayout">): CtfLayout | undefined => layouts[map.id] ?? map.ctfLayout;
-export const supportsCtf = (map: Pick<MapDefinition, "id" | "ctfLayout">) => !!ctfLayout(map);
+export const ctfLayout = (map: Pick<MapDefinition, "id" | "ctfLayout" | "layoutWiden">): CtfLayout | undefined => layouts[map.id]?.(map) ?? map.ctfLayout;
+export const supportsCtf = (map: Pick<MapDefinition, "id" | "ctfLayout" | "layoutWiden">) => !!ctfLayout(map);
 
 // The same battlefield with the pickup points as its objectives. They are the
 // map's sectors so everything that reads objectives (labels, the minimap,
@@ -288,6 +298,17 @@ export function ctfBotCommand(g: Game, p: Soldier, c: Command): Command {
   if (g.ctf) pressOn(g, p, c);
   return c;
 }
+const aroundCompass = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.71, 0.71], [0.71, -0.71], [-0.71, 0.71], [-0.71, -0.71]].map(([x, z]) => ({ x, z }));
+// Where each party member stood a second ago, to tell a wedged one.
+const headway = new WeakMap<Soldier, { x: number; z: number; tick: number }>();
+function wedged(g: Game, p: Soldier) {
+  const last = headway.get(p);
+  if (!last || g.tick - last.tick > 60 || dist(p, last) > 0.6) {
+    headway.set(p, { x: p.x, z: p.z, tick: g.tick });
+    return false;
+  }
+  return g.tick - last.tick >= 30;
+}
 function pressOn(g: Game, p: Soldier, c: Command) {
   const role = g.ctf!.roles[p.id];
   const goal = role && moving.has(role.kind) ? ctfGoal(g, p) : undefined;
@@ -314,8 +335,20 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     if (!scanning) p.mode = c.aim ? "Engage" : "Crossing";
   }
   if (direct && g.tick >= p.nextMantle && g.tick % 6 === p.id % 6 && !p.crouched) {
-    const landing = mantleLanding(p, c, g.map);
-    c.mantle = !!landing && dist(landing, goal) + 0.3 < dist(p, goal);
+    // Straight for the goal first; in a trench corner, where that runs into
+    // the angle of two walls, climb a wall square on instead (a party spawned
+    // down in its reserve trench can start in one).
+    // Wedged there (no headway for a second), a climb out sideways that
+    // costs a pace or two is still the way on: from up on the bank the party
+    // walks straight again.
+    const square = wedged(g, p) ? [c, ...aroundCompass] : [c];
+    for (const way of square) {
+      const landing = mantleLanding(p, way, g.map);
+      if (!landing || dist(landing, goal) + (way === c ? 0.3 : -2) >= dist(p, goal)) continue;
+      c.mantle = true;
+      if (way !== c) { c.x = way.x; c.z = way.z; if (!c.aim) c.yaw = Math.atan2(c.x, -c.z); }
+      break;
+    }
   }
   const front = frontLine(g, p.team);
   if (front === undefined || (role.kind !== "raid" && role.kind !== "carry")) return;

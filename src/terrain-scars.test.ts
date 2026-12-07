@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { Entity } from "playcanvas";
 import { authoredTerrainCut, groundHeight, type MapDefinition } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { buildTrenchRelief, scarRubble } from "./terrain-relief";
 import { TerrainPhysics } from "./physics";
 import { terrainGeometry } from "./terrain-geometry";

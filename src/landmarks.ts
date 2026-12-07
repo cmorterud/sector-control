@@ -1,4 +1,5 @@
 import { groundHeight, type Box, type MapDefinition, type Vec } from "./map";
+import { layoutOf } from "./ypres-layout";
 import type { Destructible } from "./destruction";
 
 export interface Landmark extends Vec {
@@ -13,6 +14,7 @@ export function buildLandmarks(map: MapDefinition): {
 } {
   const parts: Box[] = [],
     landmarks: Landmark[] = [];
+  const { gap, widen, widened } = layoutOf(map);
   // Keep complete soldier-width clearance around every existing low trench lane.
   const place = (b: Box, low = false): Box | undefined => {
     const ys: number[] = [];
@@ -97,7 +99,7 @@ export function buildLandmarks(map: MapDefinition): {
     { x: -32, z: -53 },
     { x: -33, z: -49 },
     { x: -32, z: -39 },
-  ];
+  ].map(widened);
   const selected = choices
     .map((c) => ({ c, parts: house(c) }))
     .sort((a, b) => b.parts.length - a.parts.length)[0];
@@ -126,7 +128,10 @@ export function buildLandmarks(map: MapDefinition): {
       supports: houseSupports.map((b) => b.id!),
     });
 
-  const wood = { x: -13, z: 46 };
+  // Copse and gun pit stand just out past each side's wire, in front of the
+// flag they name: shifted with the lines rather than stretched into the
+// middle of no man's land (src/ypres-layout.ts).
+  const wood = { x: -13 - (gap * 3) / 4, z: 46 };
   landmarks.push({
     id: "B",
     name: "Frezenberg Copse",
@@ -153,7 +158,7 @@ export function buildLandmarks(map: MapDefinition): {
       d: 0.75,
       h: 3.2 + (i % 3) * 1.7,
       treeStyle: i % 2 ? "bare" : "snapped",
-    });
+    }, true);
     if (tree) parts.push(tree);
   }
   for (const [i, dx] of [-2, 2].entries()) {
@@ -166,11 +171,11 @@ export function buildLandmarks(map: MapDefinition): {
       w: 2.7,
       d: 0.6,
       h: 0.6,
-    });
+    }, true);
     if (log) parts.push(log);
   }
 
-  const pit = { x: 9, z: -35 };
+  const pit = { x: 9 + gap, z: -35 };
   landmarks.push({
     id: "C",
     name: "Beck House",
@@ -241,7 +246,7 @@ export function buildLandmarks(map: MapDefinition): {
   };
   const bunkerSites: Vec[] = [];
   for (let x = 31; x <= 35; x++)
-    for (let z = 35; z <= 48; z++) bunkerSites.push({ x, z });
+    for (let z = 35; z <= 48; z++) bunkerSites.push({ x: widen(x), z });
   const site = bunkerSites
     .map((c) => ({ c, parts: bunker(c) }))
     .sort((a, b) => b.parts.length - a.parts.length)[0];

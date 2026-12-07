@@ -7,7 +7,8 @@ import {
   type SoundCue,
 } from "./battlefield";
 import { Game, TestCollision, idle, type Event } from "./simulation";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { industrialMap } from "./map";
 import { grenadeExplosionProfile } from "./destruction";
 import { artilleryExplosionProfile } from "./destruction";

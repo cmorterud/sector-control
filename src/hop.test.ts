@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { Game, hopHeight, idle, TestCollision } from "./simulation";
 import { eyeHeightOf } from "./crouch";
 import { groundHeight, mantleLanding } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 
 const scene = () => {
   const game = new Game(

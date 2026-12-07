@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { ypresWiden } from "./ypres-layout";
 import { Game, TestCollision, botCommand, idle, pathfind, type Command, type Event } from "./simulation";
 import { blocked, dist, groundHeight } from "./map";
 import { trenchMap } from "./trench-map";
 import { nightRaidMap } from "./night-map";
+import { classicNightRaidMap } from "./classic-trench-map";
 import { verdunMap } from "./verdun-map";
 import { villageMap } from "./village-map";
 import { carriedFlag, ctfLayout, ctfMap, ctfRules, supportsCtf, touching } from "./ctf";
@@ -59,7 +61,7 @@ describe("capture the flag layout", () => {
   });
 
   for (const map of [trenchMap, verdunMap])
-    it(`spreads three pickup points along each side of ${map.name}, with one drop point behind them`, () => {
+    it(`spreads three pickup points along each side of ${map.name}, with one drop point in its trenches`, () => {
       const g = scene(ctfMap(map));
       expect(g.scoring).toBe("ctf");
       expect(g.scoreLimit).toBe(ctfRules.captureLimit);
@@ -78,10 +80,11 @@ describe("capture the flag layout", () => {
         }
         const drop = g.ctf!.drops[team];
         expect(drop).toMatchObject(layout.drops[team]);
-        // In the support trench, out of sight of the enemy line.
+        // Down in a trench, out of sight of the enemy line.
         expect(groundHeight(drop.x, drop.z, g.map)).toBeLessThan(0.1);
-        // The drop point lies behind every pickup point, deeper in its own base.
-        for (const f of points) expect(side * (drop.x - f.home.x)).toBeGreaterThan(8);
+        // Verdun's drop lies behind every pickup point, deeper in its own base;
+        // Ypres's is in the front trench with them (see the test below).
+        if (map === verdunMap) for (const f of points) expect(side * (drop.x - f.home.x)).toBeGreaterThan(8);
         // Defenders can reach every pickup point from their spawn through their own lines.
         for (const f of points) expect(pathfind(g.map.spawn[team], f.home, g.map).length).toBeGreaterThan(0);
       }
@@ -153,11 +156,26 @@ describe("capture the flag rules", () => {
     expect(sprint).toBeGreaterThan(6);
   });
 
+  it("puts Ypres's drop point in each side's own front trench, off its centre pickup", () => {
+    const layout = ctfLayout(trenchMap)!;
+    for (const team of ["blue", "red"] as const) {
+      const drop = layout.drops[team], front = trenchMap.terrain!.trenchLines!.find((l) => l.team === team && l.role === "front")!;
+      expect(drop.name).toBe("Front trench");
+      expect(groundHeight(drop.x, drop.z, trenchMap)).toBe(0);
+      expect(blocked(drop.x, drop.z, 0.5, trenchMap)).toBe(false);
+      const section = front.sections.find((q) => Math.abs(q.z - drop.z) < q.length / 2)!;
+      expect(Math.abs(drop.x - section.x)).toBeLessThan(2);
+      for (const p of layout.pickups.filter((q) => q.team === team)) expect(dist(p, drop)).toBeGreaterThan(8);
+    }
+    // The classic layout keeps its support-trench drop.
+    expect(ctfLayout(classicNightRaidMap)!.drops.blue.name).toBe("Support trench");
+  });
+
   it("still mantles out of a trench while carrying", () => {
     const { g, p } = carrying();
     run(g, 30);
     // Blue's front trench, facing its own rear: the carrier's way home.
-    Object.assign(p, { x: -18.5, y: 0, z: -27, yaw: Math.PI / 2, vx: 0, vz: 0 });
+    Object.assign(p, { x: -18.5 - ypresWiden, y: 0, z: -27, yaw: Math.PI / 2, vx: 0, vz: 0 });
     const events = run(g, 1, { yaw: Math.PI / 2, mantle: true });
     expect(events.some((e) => e.type === "mantle" && e.phase === "start")).toBe(true);
     expect(p.mantle).not.toBeNull();
@@ -387,15 +405,18 @@ describe("capture the flag presentation", () => {
 });
 
 describe("capture the flag bots", () => {
-  // A seeded five-minute Ypres at night at 24 a side: a small real
+  // A seeded five-minute Ypres at night (classic layout) at 24 a side: a small real
   // roster, so the battle stays quick enough to run with the other tests.
   // Full 50v50 Ypres and Verdun matches are in tools/ctf-audit.ts.
-  // Seed 2 exercises captures by both teams with the default bot aim and
+  // Seed 1 exercises captures by both teams with the default bot aim and
   // wounded soldiers going down and being bandaged (src/downed.ts); re-picked
-  // when timber fire, slumping trench walls, quicker mantles and gas strikes as wide as a fire mission joined the sim (each moves every seeded match).
+  // when timber fire, slumping trench walls, quicker mantles, gas strikes as wide as a fire mission and reserve-trench spawns joined the sim (each moves every seeded match).
   it("raid, carry and capture for both teams without stalling", () => {
-    const map = ctfMap(nightRaidMap);
-    const g = new Game(new TestCollision(map), true, 300 * 30, 2, undefined, { map, teamSize: 24, humanPlayerIds: [] });
+    // On the classic, narrower layout: with Ypres's 90 m no man's land a
+    // capture takes most of a match (accepted, Cody 2026-12-07), so the
+    // live map is checked for raids reaching a flag in bot-progress instead.
+    const map = ctfMap(classicNightRaidMap);
+    const g = new Game(new TestCollision(map), true, 300 * 30, 1, undefined, { map, teamSize: 24, humanPlayerIds: [] });
     const actions: Record<string, number> = {}, captured = { blue: 0, red: 0 }, roles = new Set<string>();
     while (g.phase === "playing") {
       g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());

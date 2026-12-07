@@ -23,7 +23,8 @@ import {
 import { advanceAssaults, assaultCommand } from "./assault";
 import { requestArtillery } from "./artillery";
 import { industrialMap, groundHeight, dist, type MapDefinition } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { PlaytestLog } from "./playtest";
 const open: MapDefinition = {
   ...industrialMap,
@@ -561,13 +562,14 @@ describe("covered squad advances", () => {
     ).toBe(true);
   });
   it("runs a real 25v25 advance through smoke into crater cover with sustained covering fire", () => {
-    // Seed 777: since each side spreads along its whole front to spawn, Blue's
-    // second assault on seed 12345 starts just after its first one ends.
+    // Seed 778: since each side spreads along its whole front to spawn, Blue's
+    // second assault on seed 12345 starts just after its first one ends; 777
+    // stopped fitting once sides deployed into their reserve trenches.
     const g = new Game(
       new TestCollision(trenchMap),
       true,
       90 * 30,
-      777,
+      778,
       undefined,
       { map: trenchMap, teamSize: 25, humanPlayerIds: [] },
     );

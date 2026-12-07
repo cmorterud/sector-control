@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { Game, TestCollision, idle, type Command, type Event } from "./simulation";
 import { groundHeight } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { verdunMap } from "./verdun-map";
 import { villageMap } from "./village-map";
 import { artilleryExplosionProfile, grenadeExplosionProfile } from "./destruction";

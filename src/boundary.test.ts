@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { boundaryCountdown, boundaryRules, salvoTargets } from "./boundary";
 import { beyondPlayArea, groundHeight, inBoundaryWire, playArea } from "./map";
 import { Game, TestCollision, botCommand, idle, type Command, type Event as GameEvent } from "./simulation";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 
 const area = playArea(trenchMap);
 const solo = () => {

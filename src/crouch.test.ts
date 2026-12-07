@@ -13,7 +13,8 @@ import {
 } from "./simulation";
 import { CrouchToggle, canStand, eyeHeightOf, cameraHeightOf } from "./crouch";
 import { industrialMap, type MapDefinition } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { requestArtillery } from "./artillery";
 import { PlaytestLog } from "./playtest";
 const open: MapDefinition = { ...industrialMap, boxes: [] };

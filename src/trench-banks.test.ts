@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { Entity } from "playcanvas";
 import { buildTrenchBanks } from "./trench-banks";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { groundHeight, industrialMap, moveOnMap, walkSegment } from "./map";
 import { TerrainPhysics } from "./physics";
 import { terrainGeometry } from "./terrain-geometry";

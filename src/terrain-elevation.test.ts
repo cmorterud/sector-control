@@ -9,7 +9,8 @@ import {
   walkSegment,
   type MapDefinition,
 } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { buildTrenchElevation } from "./terrain-relief";
 import { terrainGeometry } from "./terrain-geometry";
 import { TerrainPhysics } from "./physics";

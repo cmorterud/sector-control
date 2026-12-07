@@ -4,7 +4,8 @@ import { groundSurfacePixels, groundSurfacePixelsWork } from "./ground-surface";
 import { earthPixels } from "./environment-surface";
 import { skyCubemapFaces, skyCubemapFacesWork } from "./sky";
 import { lookFor } from "./map-look";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { verdunMap } from "./verdun-map";
 import { springOffensiveMap } from "./spring-offensive-map";
 import { createHash } from "node:crypto";

@@ -6,7 +6,8 @@ import {
   moveOnMap,
   type MapDefinition,
 } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import {
   damageVegetation,
   grenadeExplosionProfile,
