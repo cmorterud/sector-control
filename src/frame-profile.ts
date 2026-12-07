@@ -13,6 +13,8 @@ export const frameColumns = [
   "t", "intervalMs", "tick", "gpuMs", "drawCalls", "forwardDraws", "shadowDraws", "skinnedDraws", "culled",
   "triangles", "shaderSwitches", "materialSwitches", "cameras", "shadowMapMs", "cullMs", "sortMs", "skinMs",
   "forwardMs", "updateMs", "renderMs", "shadersLinked", "shaderCompileMs", "vramMB", "heapMB",
+  // The 3D scene's share of the canvas, in percent (automatic resolution, src/dynamic-resolution.ts).
+  "renderScalePct",
 ] as const;
 
 type Device = pc.GraphicsDevice & { shaders?: { name?: string }[]; gpuProfiler?: { enabled: boolean; frameTime?: number }; extDisjointTimerQuery?: unknown; gl?: WebGL2RenderingContext };
@@ -30,7 +32,7 @@ export class FrameProfile {
   // Shaders first created while recording: what the briefing warm-up missed.
   private newShaders: { t: number; name: string }[] = [];
   private shadersSeen = 0;
-  constructor(private app: pc.AppBase, private tick: () => number) {
+  constructor(private app: pc.AppBase, private tick: () => number, private renderScale: () => number = () => 1) {
     const device = app.graphicsDevice as Device;
     if (device.gpuProfiler) device.gpuProfiler.enabled = true;
     app.on("frameupdate", (ms: number) => { if (this.recording) this.sample(ms); });
@@ -49,6 +51,7 @@ export class FrameProfile {
       f.shadowMapTime ?? 0, f.cullTime ?? 0, f.sortTime ?? 0, f.skinTime ?? 0, f.forwardTime ?? 0,
       f.updateTime ?? 0, f.renderTime ?? 0,
       stats.shaders.linked, stats.shaders.compileTime, (v.tex + v.vb + v.ib + v.ub + v.sb) / 1048576, heap / 1048576,
+      Math.round(this.renderScale() * 100),
     ]);
   }
   start() {

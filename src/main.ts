@@ -2685,7 +2685,7 @@ try {
   // ?standIns=0 draws every soldier in full; ?standIns=<metres> moves the switch.
   // ?profile: per-frame GPU and draw statistics for `npm run profile`.
   if (params.has("profile")) {
-    const profile = new FrameProfile(renderer.app, () => (started ? game.tick : 0));
+    const profile = new FrameProfile(renderer.app, () => (started ? game.tick : 0), () => renderer!.resolutionScale);
     Object.assign(window, { sectorProfile: {
       start: () => profile.start(), mark: (label: string) => profile.mark(label), stop: () => profile.stop(), info: () => profile.info(),
       started: () => started && game.tick > 0, warmedUp: () => warmedUp, perf: () => battlePerformance.summary(),

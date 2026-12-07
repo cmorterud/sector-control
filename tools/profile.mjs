@@ -154,7 +154,7 @@ function frameStats(rows,col){
  const ms=rows.at(-1)[c.t]-rows[0][c.t]+iv[0];
  return {frames:rows.length,fps:r1(rows.length/(ms/1000)),frameMs:spread(iv),over16_7ms:r1(100*iv.filter(x=>x>1000/60).length/iv.length),over33_3ms:r1(100*iv.filter(x=>x>1000/30).length/iv.length),
   gpuMs:spread(rows.map(r=>r[c.gpuMs]).filter(x=>x>=0)),drawCalls:spread(rows.map(r=>r[c.drawCalls])),shadowDraws:spread(rows.map(r=>r[c.shadowDraws])),skinnedDraws:spread(rows.map(r=>r[c.skinnedDraws])),
-  triangles:spread(rows.map(r=>r[c.triangles])),shaderSwitches:spread(rows.map(r=>r[c.shaderSwitches])),materialSwitches:spread(rows.map(r=>r[c.materialSwitches])),
+  triangles:spread(rows.map(r=>r[c.triangles])),renderScalePct:spread(rows.map(r=>r[c.renderScalePct])),shaderSwitches:spread(rows.map(r=>r[c.shaderSwitches])),materialSwitches:spread(rows.map(r=>r[c.materialSwitches])),
   engine:{renderMs:spread(rows.map(r=>r[c.renderMs])),updateMs:spread(rows.map(r=>r[c.updateMs])),forwardMs:spread(rows.map(r=>r[c.forwardMs])),shadowMapMs:spread(rows.map(r=>r[c.shadowMapMs])),cullMs:spread(rows.map(r=>r[c.cullMs])),sortMs:spread(rows.map(r=>r[c.sortMs])),skinMs:spread(rows.map(r=>r[c.skinMs]))}};
 }
 
@@ -232,8 +232,8 @@ function markdown(results,before){
  }
  for(const r of results){
   L.push('',`## ${r.key}`,'',`${r.scene?`${r.scene.soldiers} soldiers (${r.scene.alive} alive at the end), ${r.scene.tanks} tanks, ${r.scene.drawables} mesh instances. `:''}Events: ${Object.entries(r.events??{}).filter(([k])=>!/navigation/.test(k)).map(([k,v])=>`${k} ${v}`).join(', ')||'none'}.`,'');
-  L.push('| Window | FPS | Frame ms p50 / p95 / p99 / max | GPU ms p50 / p95 / max | Draw calls p50 / p95 | Shadow draws p50 |','|---|---|---|---|---|---|');
-  for(const [name,w] of [[`whole ${seconds} s`,r.all],[`opening ${traceSeconds} s (traced)`,r.opening],['after the opening',r.steady]])if(w)L.push(`| ${name} | ${w.fps} | ${d(w.frameMs)} | ${w.gpuMs?`${w.gpuMs.p50} / ${w.gpuMs.p95} / ${w.gpuMs.max}`:'–'} | ${w.drawCalls?.p50} / ${w.drawCalls?.p95} | ${fmt(w.shadowDraws?.p50)} |`);
+  L.push('| Window | FPS | Frame ms p50 / p95 / p99 / max | GPU ms p50 / p95 / max | Draw calls p50 / p95 | Shadow draws p50 | Scene scale % p50 / mean |','|---|---|---|---|---|---|---|');
+  for(const [name,w] of [[`whole ${seconds} s`,r.all],[`opening ${traceSeconds} s (traced)`,r.opening],['after the opening',r.steady]])if(w)L.push(`| ${name} | ${w.fps} | ${d(w.frameMs)} | ${w.gpuMs?`${w.gpuMs.p50} / ${w.gpuMs.p95} / ${w.gpuMs.max}`:'–'} | ${w.drawCalls?.p50} / ${w.drawCalls?.p95} | ${fmt(w.shadowDraws?.p50)} | ${w.renderScalePct?`${w.renderScalePct.p50} / ${w.renderScalePct.mean}`:'–'} |`);
   L.push('','CPU per frame, ms (mean / p95 / max):','');
   for(const [k,v] of Object.entries(r.cpuStages))L.push(`- game ${k}: ${v.mean} / ${v.p95} / ${v.max}`);
   if(r.profilerCounters&&r.all)for(const [k,v] of Object.entries(r.all.engine))if(v)L.push(`- engine ${k}: ${v.mean} / ${v.p95} / ${v.max}`);
