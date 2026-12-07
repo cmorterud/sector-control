@@ -622,7 +622,7 @@ describe("training grounds",()=>{
     expect(trainingPrompt(session,g,controls)).not.toContain("<kbd>Shift</kbd>");
     session.free=true;expect(trainingPrompt(session,g,controls)).toBe("");
     expect(trainingHUD(session,g)).not.toContain('aria-label="Exercise progress"');
-    const menu=trainingMenu(session,true);for(const s of trainingStations)expect(menu).toContain(s.name.replace("&","&amp;"));
+    const menu=trainingMenu(session,true);for(const s of trainingStations)expect(menu).toContain(s.name.replace(/&/g,"&amp;"));
     // The armory is the loadout screen, mounted into this slot (src/loadout-picker.ts).
     expect(menu).toContain('id="training-kit-slot"');for(const role of ["rifleman","marksman","support","emplacement"] as const)expect(issuedKits(trainingMap,"british")).toContain(role);
     expect(trainingLessons).toHaveLength(trainingStations.length);
