@@ -1,0 +1,103 @@
+// Automatic resolution on High (after cordon's dyn-res). The canvas is drawn
+// at the screen's own pixel ratio (up to 2, so Retina is sharp), and the 3D
+// scene renders at a scale of that, stepped by frame times:
+//
+// - the lowest step is 1 / pixelRatio: the same number of pixels as the old
+//   fixed 1x canvas, so it never costs more than before;
+// - it climbs a step while frames keep up with the display (or 60 fps on a
+//   faster one), and drops as soon as they don't. A step that had to be dropped is barred for a while,
+//   doubling each time, so it doesn't see-saw at the edge of the budget.
+//
+// WebGL2 gives no reliable GPU timer, so frame intervals are the signal: a
+// frame that keeps pace with the display's refresh is taken as headroom.
+// The refresh interval is learned from the fastest frames seen, including the
+// landing page's, snapped to a common rate.
+//
+// `?dynres=0` keeps the old fixed 1x canvas.
+
+export const dynamicResolutionRules = {
+  maxPixelRatio: 2,
+  // Frame rate that counts as keeping up, even on a faster display: a 120 Hz
+  // screen at a steady 60 fps gets the sharper image rather than more frames.
+  targetFps: 60,
+  // Steps between the floor and full resolution.
+  steps: 4,
+  // Frames per decision window.
+  window: 45,
+  // Mean interval over the refresh interval that counts as missing frames.
+  missAt: 1.12,
+  // ... and that drops two steps at once.
+  bigMissAt: 1.6,
+  // Mean interval under which frames are keeping pace (vsync jitter).
+  keepAt: 1.04,
+  // Windows in a row that must keep pace before a step up.
+  keepWindows: 2,
+  // A dropped step is barred for this long at first (ms), doubling to the max.
+  barMs: 8000,
+  maxBarMs: 120000,
+};
+
+const rates = [240, 165, 144, 120, 100, 90, 75, 60, 50, 30];
+
+// The display's refresh interval nearest to a frame interval.
+export function snapRefresh(ms: number) {
+  let best = 1000 / 60;
+  for (const hz of rates) if (Math.abs(1000 / hz - ms) < Math.abs(best - ms)) best = 1000 / hz;
+  return best;
+}
+
+export const pixelRatioFor = (devicePixelRatio: number, rules = dynamicResolutionRules) =>
+  Math.max(1, Math.min(rules.maxPixelRatio, devicePixelRatio || 1));
+
+export class DynamicResolution {
+  readonly floor: number;
+  level = 0;
+  private samples: number[] = [];
+  private refreshMs?: number;
+  private kept = 0;
+  private clock = 0;
+  private barredUntil = new Map<number, number>();
+  private barMs: number;
+  constructor(pixelRatio: number, private rules = dynamicResolutionRules) {
+    this.floor = 1 / Math.max(1, pixelRatio);
+    this.barMs = rules.barMs;
+  }
+  get scale() {
+    return this.floor >= 1 ? 1 : this.floor + (1 - this.floor) * this.level / this.rules.steps;
+  }
+  get refresh() { return this.refreshMs; }
+  // One frame's interval. Returns the new scale when it changes. Frames while
+  // inactive (menus, pause, review) only teach the refresh interval.
+  frame(ms: number, active: boolean): number | undefined {
+    if (!(ms > 0) || ms > 250) return undefined;
+    this.clock += ms;
+    this.samples.push(ms);
+    if (this.samples.length < this.rules.window) return undefined;
+    const sorted = [...this.samples].sort((a, b) => a - b), mean = this.samples.reduce((a, b) => a + b, 0) / this.samples.length;
+    this.samples = [];
+    // The fastest tenth of a window is close to the refresh interval when the
+    // display is the limit; keep the fastest rate ever seen.
+    const fast = snapRefresh(sorted[Math.floor(sorted.length * 0.1)]);
+    this.refreshMs = Math.min(this.refreshMs ?? fast, fast);
+    if (!active || this.floor >= 1) { this.kept = 0; return undefined; }
+    const budget = Math.max(this.refreshMs, 1000 / this.rules.targetFps), before = this.level;
+    if (mean > budget * this.rules.missAt && this.level > 0) {
+      const drop = mean > budget * this.rules.bigMissAt ? 2 : 1;
+      this.barredUntil.set(this.level, this.clock + this.barMs);
+      this.barMs = Math.min(this.rules.maxBarMs, this.barMs * 2);
+      this.level = Math.max(0, this.level - drop);
+      this.kept = 0;
+    } else if (mean < budget * this.rules.keepAt) {
+      this.kept++;
+      const next = this.level + 1;
+      if (this.kept >= this.rules.keepWindows && next <= this.rules.steps && (this.barredUntil.get(next) ?? 0) <= this.clock) {
+        this.level = next;
+        this.kept = 0;
+      }
+    } else this.kept = 0;
+    return this.level === before ? undefined : this.scale;
+  }
+}
+
+export const dynamicResolutionEnabled = () =>
+  typeof location === "undefined" || new URLSearchParams(location.search).get("dynres") !== "0";

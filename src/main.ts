@@ -2040,6 +2040,7 @@ function updateTrainingMarker(){
 function frame(now: number) {
   battlePerformance.frame(now, game?.tick ?? 0, !started || paused);
   rawFrameMs = now - last;
+  renderer?.resolutionFrame(rawFrameMs, started && !paused && !renderReview && !(qualityChoice === "auto" && !autoQualityStored));
   if (started && !paused && !renderReview && qualityChoice === "auto" && !autoQualityStored) {
     const next = autoQuality.frame(rawFrameMs);
     if (next) renderer.setQuality(next);
