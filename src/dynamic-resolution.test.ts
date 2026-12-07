@@ -8,9 +8,10 @@ const run = (d: DynamicResolution, ms: number, windows: number, active = true) =
 };
 
 describe("dynamic resolution", () => {
-  it("starts at the old pixel count and never goes below it", () => {
+  it("starts at the old 1x canvas and never goes below it", () => {
     const d = new DynamicResolution(2);
     expect(d.scale).toBe(0.5);
+    expect(d.pixelRatio).toBe(1);
     run(d, 40, 10);
     expect(d.scale).toBe(0.5);
   });
@@ -35,6 +36,7 @@ describe("dynamic resolution", () => {
     const d = new DynamicResolution(2);
     run(d, 1000 / 60, rules.keepWindows * rules.steps + 2);
     expect(d.scale).toBe(1);
+    expect(d.pixelRatio).toBe(2);
   });
 
   it("only learns the refresh while inactive", () => {
