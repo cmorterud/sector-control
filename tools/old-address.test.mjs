@@ -24,7 +24,7 @@ test('the page forwards in the browser and carries the marker the pipeline looks
   const page = forwardPage(site, 'Bellum Magnum');
   assert.match(page, /bellum-magnum-forward/);
   assert.match(page, /noindex/);
-  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const script = page.match(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/i)[1];
   let target;
   const location = Object.assign(at('https://codymorterud.com/sector-control/?coop=room1'), {replace: url => { target = url; }});
   vm.runInNewContext(script, {location, URL});
@@ -37,7 +37,7 @@ test('the page forwards in the browser and carries the marker the pipeline looks
 test('the page hands the game storage over in the hash, unless the link has its own hash', () => {
   const page = forwardPage(site, 'Bellum Magnum');
   assert.match(page, /bellum-magnum-carry/);
-  const script = page.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const script = page.match(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/i)[1];
   const data = new Map([['sector-control-career', '{"battles":3}'], ['elsewhere', 'x']]);
   const localStorage = {get length() { return data.size; }, key: i => [...data.keys()][i] ?? null, getItem: k => data.get(k) ?? null};
   const run = href => {
