@@ -47,6 +47,7 @@ import {footRules,footCycle,gaitFrequency,updateFootContact,strideDip,advanceSta
 import {gripHandGeometry, type HandPose} from "./hand-geometry";
 import {viewCuffParts} from "./soldier-kit";
 import {ResolvedDepthCameraFrame} from "./camera-frame-depth";
+import { applyPostFinish, postFinishEnabled, postFinishFor } from "./post-finish";
 import {TerrainBlocks, boxesGeometry} from "./terrain-blocks";
 import {modelSurfaceAtlas,modelAtlasSize,modelUV,modelSurfaceFor,type ModelSurface} from "./model-surfaces";
 import {farmPropParts} from "./farm-props";
@@ -3569,6 +3570,7 @@ export class Renderer implements CollisionWorld {
       frame.ssao.scale = profile.ssao.scale;
       frame.ssao.blurEnabled = true;
     }
+    applyPostFinish(this.app, frame, postFinishFor(!!this.map.night, postFinishEnabled()));
     frame.update();
   }
   // Smoke and dust are drawn unlit. At night that would make them glow, so
