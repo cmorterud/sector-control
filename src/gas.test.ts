@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { artilleryRules } from "./artillery";
-import { cloudDensity, cloudExposure, gasAgent, gasRules, gasStrikeReason, gasStrikeRules, maskProgress, masked } from "./gas";
+import { cloudDensity, cloudExposure, cloudPatches, gasAgent, gasShellOffsets, gasShellTarget, gasStrikeSpan, gasRules, gasStrikeReason, gasStrikeRules, maskProgress, masked } from "./gas";
 import { groundHeight } from "./map";
 import { Game, TestCollision, botCommand, idle, type Command, type Event as GameEvent } from "./simulation";
 import { trenchMap } from "./trench-map";
@@ -93,7 +93,7 @@ it("drops a cloud that lingers about 25 seconds, drifts and hurts the unmasked m
   const cloud = g.gas.clouds[0];
   place(g, cloud.x, cloud.z, 3);
   place(g, cloud.x + 0.5, cloud.z + 0.5, 4);
-  expect(cloud.endsAt - cloud.landAt).toBe(gasStrikeRules.lifetime);
+  expect(cloud.endsAt - cloud.landAt).toBe(gasStrikeSpan());
   expect(cloudDensity(cloud, cloud.landAt - 1)).toBe(0);
   run(g, gasStrikeRules.flightTicks + 2 * 30);
   expect(unmasked.hp).toBeLessThan(100);
@@ -157,4 +157,42 @@ it("fires phosgene at Verdun in June 1916 and mustard on the 1917 maps", () => {
   expect(gasAgent(verdunMap)).toMatchObject({ shells: "PHOSGENE SHELLS", weapon: "Phosgene shell", masked: "MASK LEAKING" });
   expect(gasAgent(trenchMap)).toMatchObject({ shells: "GAS SHELLS", weapon: "Gas shell", masked: "STILL BURNING" });
   expect(gasAgent(verdunMap).cloud).not.toBe(gasAgent(trenchMap).cloud);
+});
+
+it("fires the same salvo as a fire mission: shell count, scatter circle and arrival span", () => {
+  expect(gasStrikeRules.shells).toBe(artilleryRules.shellCount);
+  expect(gasStrikeRules.shellScatter).toBe(artilleryRules.scatterRadius);
+  expect(gasStrikeRules.deployClearance).toBe(artilleryRules.scatterRadius + gasStrikeRules.radius);
+  let far = 0;
+  for (let id = 1; id <= 60; id++) {
+    const cloud = { id, x: 0, z: 0 };
+    const offsets = gasShellOffsets(cloud);
+    expect(offsets).toHaveLength(artilleryRules.shellCount);
+    expect(offsets[0]).toBe(0);
+    expect(offsets.at(-1)).toBe(artilleryRules.barrageDuration);
+    for (let i = 0; i < gasStrikeRules.shells; i++) {
+      const r = Math.hypot(gasShellTarget(cloud, i).x, gasShellTarget(cloud, i).z);
+      expect(r).toBeLessThanOrEqual(artilleryRules.scatterRadius + 1e-9);
+      // The first shell marks the aim point; the rest spread over the circle.
+      if (i === 0) expect(r).toBeLessThan(0.1 * artilleryRules.scatterRadius + 1e-9);
+      if (r > artilleryRules.scatterRadius * 0.7) far++;
+    }
+  }
+  // About half a uniform disc's shells fall in its outer 30%.
+  expect(far / (60 * 7)).toBeGreaterThan(0.35);
+});
+
+it("leaves a patch of gas where each shell landed, the aim point gassed first", () => {
+  const g = new Game(new TestCollision(trenchMap), true, 480 * 30, 5, undefined, { map: trenchMap, ambientArtillery: false, teamSize: 3 });
+  g.tick = 600;
+  cloudAt(g, 0, 0);
+  const cloud = g.gas.clouds[0];
+  expect(cloudPatches(cloud, cloud.landAt + 1)).toHaveLength(1);
+  expect(cloudExposure(g, { x: 0, z: 0 })).not.toBeNull();
+  g.tick = cloud.landAt + artilleryRules.barrageDuration + 30;
+  const patches = cloudPatches(cloud, g.tick);
+  expect(patches).toHaveLength(gasStrikeRules.shells);
+  // Gas over each shell's ground, none past the circle and a patch.
+  for (const patch of patches) expect(cloudExposure(g, patch)).not.toBeNull();
+  expect(cloudExposure(g, { x: 0, z: artilleryRules.scatterRadius + gasStrikeRules.radius + 12 })).toBeNull();
 });

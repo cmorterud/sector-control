@@ -106,7 +106,7 @@ export class ArtilleryMap {
     this.exerciseIntro = false;
     this.intro.textContent = !artillery ? "Barracks, cistern and east casemate. Battle continues."
       : flare ? `Lights about ${flareRules.radius} m of ground for ${flareRules.burnTicks / 30} seconds. Its own cooldown. Battle continues.`
-      : gas ? `A low cloud about ${gasStrikeRules.radius * 2} m across for ${gasStrikeRules.lifetime / 30} seconds, drifting slowly along the front. It harms anyone unmasked, your own side too. Uses the artillery cooldown. Battle continues.`
+      : gas ? `${gasStrikeRules.shells} shells over the same ground as a fire mission, each leaving a low cloud about ${gasStrikeRules.radius * 2} m across for ${gasStrikeRules.lifetime / 30} seconds, drifting slowly along the front. It harms anyone unmasked, your own side too. Uses the artillery cooldown. Battle continues.`
       : "Broad coordinates, imperfect fire. Battle continues.";
     const modes = this.modes(), next = modes[(modes.indexOf(this.mode) + 1) % modes.length];
     this.modeButton.hidden = modes.length < 2;
@@ -288,7 +288,7 @@ export class ArtilleryMap {
       this.status.classList.toggle("can-fire", !reason);
       // The circle the shells (or the gas, or the flare's light) will cover.
       const area = playArea(g.map);
-      const radius = flare ? flareRules.radius : gas ? gasStrikeRules.radius : artilleryRules.scatterRadius + error;
+      const radius = flare ? flareRules.radius : gas ? gasStrikeRules.shellScatter + gasStrikeRules.radius : artilleryRules.scatterRadius + error;
       this.impact.style.left = `${(selected.x / area.width + 0.5) * 100}%`;
       this.impact.style.top = `${(selected.z / area.depth + 0.5) * 100}%`;
       this.impact.style.width = `${(radius * 2 / area.width) * 100}%`;
