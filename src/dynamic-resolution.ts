@@ -1,12 +1,18 @@
-// Automatic resolution on High (after cordon's dyn-res). The canvas is drawn
-// at the screen's own pixel ratio (up to 2, so Retina is sharp), and the 3D
-// scene renders at a scale of that, stepped by frame times:
+// Automatic resolution on High (after cordon's dyn-res). The canvas pixel
+// ratio steps between 1 (the old fixed canvas) and the screen's own ratio (up
+// to 2, so Retina is sharp), by frame times:
 //
-// - the lowest step is 1 / pixelRatio: the same number of pixels as the old
-//   fixed 1x canvas, so it never costs more than before;
+// - the lowest step is pixel ratio 1: exactly the old canvas, every pass
+//   included, so it never costs more than before;
 // - it climbs a step while frames keep up with the display (or 60 fps on a
-//   faster one), and drops as soon as they don't. A step that had to be dropped is barred for a while,
-//   doubling each time, so it doesn't see-saw at the edge of the budget.
+//   faster one), and drops as soon as they don't. A step that had to be
+//   dropped is barred for a while, doubling each time, so it doesn't see-saw
+//   at the edge of the budget.
+//
+// The whole canvas steps, not just the 3D scene: the final pass (bloom mix,
+// sharpening, grain, vignette) and the UI layers run at canvas resolution, and
+// scaling only the scene left them at full Retina size, ~2.8 ms more than the
+// old canvas on Spring Offensive on an M3 (2026-12-07 profiles).
 //
 // WebGL2 gives no reliable GPU timer, so frame intervals are the signal: a
 // frame that keeps pace with the display's refresh is taken as headroom.
@@ -50,6 +56,7 @@ export const pixelRatioFor = (devicePixelRatio: number, rules = dynamicResolutio
   Math.max(1, Math.min(rules.maxPixelRatio, devicePixelRatio || 1));
 
 export class DynamicResolution {
+  // Lowest scale: pixel ratio 1 as a share of the screen's ratio.
   readonly floor: number;
   level = 0;
   private samples: number[] = [];
@@ -58,13 +65,16 @@ export class DynamicResolution {
   private clock = 0;
   private barredUntil = new Map<number, number>();
   private barMs: number;
-  constructor(pixelRatio: number, private rules = dynamicResolutionRules) {
-    this.floor = 1 / Math.max(1, pixelRatio);
+  constructor(private maxRatio: number, private rules = dynamicResolutionRules) {
+    this.maxRatio = Math.max(1, maxRatio);
+    this.floor = 1 / this.maxRatio;
     this.barMs = rules.barMs;
   }
   get scale() {
     return this.floor >= 1 ? 1 : this.floor + (1 - this.floor) * this.level / this.rules.steps;
   }
+  // The canvas pixel ratio for the current step: 1 up to the screen's ratio.
+  get pixelRatio() { return this.scale * this.maxRatio; }
   get refresh() { return this.refreshMs; }
   // One frame's interval. Returns the new scale when it changes. Frames while
   // inactive (menus, pause, review) only teach the refresh interval.
