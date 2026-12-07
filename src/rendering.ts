@@ -7765,9 +7765,10 @@ export class Renderer implements CollisionWorld {
     return this.materials.get(key)!;
   }
   // Rounds in flight, written as streaks into the pooled battle effects:
-  // machine-gun tracers burn red-orange with a soft halo; ball rounds are a
-  // faint grey line that only shows close, and snaps past the eye on a near
-  // miss. Nothing is created per round.
+  // machine-gun tracers burn red-orange with a soft halo; every other round
+  // is a pale streak with a glint at its head, kept visible at any range
+  // (roundRules in battle-fx.ts), that snaps past the eye on a near miss.
+  // Nothing is created per round.
   private drawProjectiles(g: Game, alpha: number) {
     if (!g.projectiles.length) return;
     const core = this.battle().core, eye = this.camera.getPosition();
@@ -7784,8 +7785,10 @@ export class Renderer implements CollisionWorld {
       const back = Math.max(-speed / 30, Math.min(0, along));
       const miss = Math.hypot(ex - dx * back, ey - dy * back, ez - dz * back);
       const snap = !lit && p.actor !== this.localPlayerId && miss < 2.2 && along < 0;
-      const length = Math.max(0.12, Math.min(lit ? 5 : snap ? 3.5 : 1.2, travelled));
-      if (!lit && !snap && Math.hypot(ex, ey, ez) > 60) continue;
+      // A far ball round is drawn longer, up to one tick's flight, so its
+      // motion reads at a distance as well as its streak.
+      const far = Math.hypot(ex, ey, ez);
+      const length = Math.max(0.12, Math.min(lit ? 5 : snap ? 3.5 : Math.min(speed / 30, 1.6 + far * 0.03), travelled));
       core.streaks.push({ x, y, z, dx, dy, dz, length, kind: lit ? "tracer" : snap ? "snap" : "ball" });
     }
   }

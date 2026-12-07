@@ -257,7 +257,29 @@ export interface Grenade extends V3 {
   explodeAt: number;
 }
 export const projectileSpeed = weaponProfiles.rifle.projectileSpeed;
-export const projectileRange = 60;
+// How far any carried or mounted round flies before it is spent: past the
+// longest shot any battlefield allows (Spring Offensive's diagonal is about
+// 380 m). Rounds that leave the battlefield are dropped sooner.
+export const projectileRange = 420;
+// How far bots pick and fire at a target, whatever the round could reach:
+// they stay intelligent but not deadly at range (each map's engagementRange
+// is at most this).
+export const botEngagementCap = 59;
+// Where a bot's sights converge with its barrel when nothing nearer is under
+// them: the old 60 m reach, which its aim was tuned against.
+export const botSightReach = 60;
+// Near misses suppress only over a round's first stretch, the old reach the
+// bots' nerve was tuned for: a spent round cracking over a far trench would
+// pin men who are not in the fight and stall every battle.
+export const suppressionReach = 60;
+// A round climbing this high above the battlefield can strike nothing more.
+export const projectileCeiling = 120;
+// A round past the battlefield's edge, or climbing above anything it could
+// strike, flies on unseen; drop it so long reach costs nothing there.
+export function spentRound(map: MapDefinition, shot: { x: number; y: number; z: number; vy: number }) {
+  return Math.abs(shot.x) > map.width / 2 + 2 || Math.abs(shot.z) > map.depth / 2 + 2 ||
+    (shot.y > projectileCeiling && shot.vy >= 0);
+}
 export const rifleHeight = (map: MapDefinition, p?: Soldier) =>
   Math.max(0.3, (map.terrain ? 1.65 : 1.45) - stanceDrop(p));
 // Where a bot looks for and aims at an enemy. A raised periscope rifle shows
@@ -2216,10 +2238,14 @@ export class Game {
             z: pivot.z + (desired.z - pivot.z) * f,
           }
         : pivot);
+    // A player's round flies to whatever the sights rest on, however far;
+    // a bot's sights converge where they always did, so long reach leaves
+    // its accuracy as it was.
+    const sights = playerControlled ? projectileRange : botSightReach;
     let aim = {
-      x: camera.x + dir.x * projectileRange,
-      y: camera.y + dir.y * projectileRange,
-      z: camera.z + dir.z * projectileRange,
+      x: camera.x + dir.x * sights,
+      y: camera.y + dir.y * sights,
+      z: camera.z + dir.z * sights,
     };
     let first = Math.min(this.collision.ray(camera, aim), this.tanks.list.length ? rayTanks(this, camera, aim).t : 1);
     // A co-op player's sights were on the soldiers their screen showed.
@@ -2275,7 +2301,7 @@ export class Game {
       vx: ((aim.x - from.x) / length) * speed,
       vy: ((aim.y - from.y) / length) * speed,
       vz: ((aim.z - from.z) / length) * speed,
-      remaining: weapon === "pistol" && !equippedStats(p) ? 25 : projectileRange,
+      remaining: projectileRange,
       bornAt: this.tick,
       ...(past ? { rewind } : {}),
     };
@@ -2421,7 +2447,8 @@ export class Game {
       shot.x = from.x + (to.x - from.x) * nearest;
       shot.y = from.y + (to.y - from.y) * nearest;
       shot.z = from.z + (to.z - from.z) * nearest;
-      for (
+      const o = shot.origin, nerveReach = !o || Math.hypot(from.x - o.x, from.y - o.y, from.z - o.z) < suppressionReach;
+      if (nerveReach) for (
         let cx = Math.floor(
           (Math.min(from.x, shot.x) - suppressionRules.radius) / 4,
         );
@@ -2457,7 +2484,7 @@ export class Game {
         this.emit({ type: "impact", actor: shot.actor, projectile: shot.id, at: { x: shot.x, y: shot.y, z: shot.z }, target: null, hit: false, tank: armour.tank.id });
       } else if (nearest < 1)
         this.impact(shot, shift ? { x: shot.x + shift.x, y: shot.y + shift.y, z: shot.z + shift.z } : { x: shot.x, y: shot.y, z: shot.z }, victim, from);
-      else if (shot.remaining > 0) active.push(shot);
+      else if (shot.remaining > 0 && !spentRound(this.map, shot)) active.push(shot);
     }
     this.projectiles = active;
   }
@@ -3428,7 +3455,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       else p.path = pathfind(p, g.sectors[p.objective], g.map, true, dangerCost(g, p.team));
     }
   }
-  const range = Math.min(projectileRange - 1, g.botSettings.engagementRange);
+  const range = Math.min(botEngagementCap, g.botSettings.engagementRange);
   if (
     p.target >= 0 &&
     p.focusUntil > 0 &&
