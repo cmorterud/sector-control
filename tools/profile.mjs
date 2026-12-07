@@ -22,6 +22,7 @@
 //   --trace 15         seconds of Chrome trace from the Begin click (0: none)
 //   --quality high     low | medium | high
 //   --size 1600x900    browser window size
+//   --query shafts=1   extra page options (URL query) for every scenario, e.g. a feature switch
 //   --uncapped         turn off vsync and the frame-rate limit, to see headroom past the display rate
 //   --compare <dir|summary.json>   add a before/after table against an earlier run
 //   --no-build         reuse dist-profile/ from the last run
@@ -44,6 +45,7 @@ const option=(name,fallback)=>{const i=argv.indexOf(name);if(i<0)return fallback
 const flag=name=>argv.includes(name);
 if(flag('--help')||flag('-h')){console.log((await readFile(new URL(import.meta.url),'utf8')).split('\n').filter(l=>l.startsWith('//')).map(l=>l.slice(3)).join('\n'));process.exit(0);}
 const headless=flag('--headless'),uncapped=flag('--uncapped'),rush=flag('--rush');
+const extraQuery=Object.fromEntries(new URLSearchParams(option('--query','')));
 const seconds=Number(option('--seconds',60)),traceSeconds=Math.min(Number(option('--trace',15)),seconds);
 const quality=option('--quality','high');
 const [width,height]=option('--size','1600x900').split('x').map(Number);
@@ -160,7 +162,7 @@ async function run(s){
  log(`${s.key}: loading`);
  errors=[];
  const dir=join(out,s.key.replace('@','-'));await mkdir(dir,{recursive:true});
- const q=new URLSearchParams({map:s.map,autoplay:'',perf:'',profile:'',view:'first',quality,record:'1',duration:String(Math.max(600,seconds+60)),...(s.teamSize?{teamSize:String(s.teamSize)}:{})});
+ const q=new URLSearchParams({map:s.map,autoplay:'',perf:'',profile:'',view:'first',quality,record:'1',duration:String(Math.max(600,seconds+60)),...(s.teamSize?{teamSize:String(s.teamSize)}:{}),...extraQuery});
  const navStart=Date.now();
  await page.send('Page.navigate',{url:base+'?'+q});
  await until(`document.querySelector('#primary')?.disabled===false`,300000);
@@ -258,7 +260,7 @@ try{
 }
 const ok=results.filter(r=>!r.failed);
 await writeFile(join(out,'system.json'),JSON.stringify(system,null,1));
-await writeFile(join(out,'summary.json'),JSON.stringify({system,options:{seconds,traceSeconds,quality,uncapped,headless,rush,window:[width,height]},results},null,1));
+await writeFile(join(out,'summary.json'),JSON.stringify({system,options:{seconds,traceSeconds,quality,uncapped,headless,rush,query:extraQuery,window:[width,height]},results},null,1));
 await writeFile(join(out,'summary.md'),markdown(ok,before)+results.filter(r=>r.failed).map(r=>`\n## ${r.key}: FAILED\n\n${r.failed}\n`).join(''));
 let zip=`${out}.zip`;
 try{execFileSync('zip',['-qr',zip,basename(out)],{cwd:dirname(out)});}

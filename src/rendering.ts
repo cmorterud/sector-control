@@ -49,6 +49,7 @@ import {viewCuffParts} from "./soldier-kit";
 import {ResolvedDepthCameraFrame} from "./camera-frame-depth";
 import { applyPostFinish, postFinishEnabled, postFinishFor } from "./post-finish";
 import { DynamicResolution, dynamicResolutionEnabled, pixelRatioFor } from "./dynamic-resolution";
+import { lightShaftsEnabled, lightShaftsFor, shaftAir } from "./light-shafts";
 import {TerrainBlocks, boxesGeometry} from "./terrain-blocks";
 import {modelSurfaceAtlas,modelAtlasSize,modelUV,modelSurfaceFor,type ModelSurface} from "./model-surfaces";
 import {farmPropParts} from "./farm-props";
@@ -3578,6 +3579,19 @@ export class Renderer implements CollisionWorld {
       frame.ssao.blurEnabled = true;
     }
     applyPostFinish(this.app, frame, postFinishFor(!!this.map.night, postFinishEnabled()));
+    // Light shafts through the mist on misty maps, High only (src/light-shafts.ts).
+    const shafts = quality === "high" && !this.raining ? lightShaftsFor(this.map, lightShaftsEnabled()) : undefined;
+    frame.volumetricFog.enabled = !!shafts;
+    if (shafts) {
+      const fog = frame.volumetricFog;
+      fog.light = this.sun.light!;
+      fog.tint = color(look.sky.horizon);
+      fog.ambientColor = color(look.sky.horizon);
+      fog.ambientIntensity = shaftAir.ambientIntensity;
+      fog.extinction = shaftAir.extinction;
+      fog.heightBase = 0;
+      Object.assign(fog, { density: shafts.density, heightFalloff: shafts.heightFalloff, anisotropy: shafts.anisotropy, intensity: shafts.intensity, maxDistance: shafts.maxDistance, steps: shafts.steps, scale: shafts.scale });
+    }
     frame.update();
   }
   // Automatic resolution on High: one frame's interval, and whether the
