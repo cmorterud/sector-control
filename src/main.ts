@@ -54,6 +54,9 @@ import { publicAsset } from "./public-assets";
 import { bindPhoneNotice, phoneNoticeHTML, touchVisit } from "./device-gate";
 import { clipReelHTML, startClipReel } from "./landing-clips";
 import { LandingShowcase, showcaseRefusal } from "./showcase";
+import { arrangeLandingPage } from "./landing-page";
+import "@fontsource/cinzel/latin-400.css";
+import "@fontsource/cinzel/latin-700.css";
 import wordmarkURL from "../docs/brand/wordmark-light.svg?url";
 import { loadControls, saveControls, keyLabel, SprintInput, type ControlAction } from "./controls";
 import { ControlsPanel } from "./controls-panel";
@@ -317,6 +320,8 @@ const browserStorage = (() => { try { return localStorage; } catch { return unde
 let trained = trainingDone(browserStorage);
 // The service record across battles (src/career.ts), in this browser only.
 let career = loadRecord(browserStorage);
+// Someone who has fought here before (or chosen a kit): the landing page offers to carry on.
+const returningSoldier = career.battles > 0 || storedLoadout !== null;
 {
   // A battle left unfinished last time goes on the record now.
   const settled = settleOpenBattle(career, browserStorage);
@@ -414,7 +419,10 @@ let reviewManual = false;
 // sectorRenderReview.film's still anchor (follow.fixed).
 let filmAnchor: { x: number; z: number } | null = null;
 const duration = Number(params.get("duration") ?? 480);
-const requestedMap = params.get("map");
+// The battlefield you last deployed to opens the next visit (main.ts start()).
+const lastMapKey = "bellum-last-map";
+const lastMap = (() => { try { return localStorage.getItem(lastMapKey); } catch { return null; } })();
+const requestedMap = params.get("map") ?? (params.has("mode") ? null : lastMap);
 // Co-op fights on any battlefield but training; the room's first player picks it.
 const coopMapFor = (id: unknown) => isCoopMap(id) ? battlefields.find(battlefield => battlefield.id === id) : undefined;
 const defaultCoopMap = fortVauxMap;
@@ -581,12 +589,12 @@ function menu(
   const facts = info && !coopMode ? `<ul class="hero-facts"><li>${info.setting}</li><li>${info.factions}</li>${!training && bots ? `<li>${teamSize} v ${teamSize}</li>` : ""}</ul>` : "";
   // Only the landing briefing shows the reel of in-game clips (src/landing-clips.ts).
   // The co-op lobby is an invite page: it leaves the reel out.
-  const landing = !started && action === start && !coopMode;
+  const landing = !started && action === start && !coopMode && !training;
   const beginButton = renderer || action !== start ? `<button id="primary">${button} <span>→</span></button>` : `<button id="primary" disabled aria-busy="true" data-label="${button}">Preparing battlefield…</button>`;
   el("menu").innerHTML =
     `<section class="panel briefing${landing ? " landing-page" : ""}" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')">${landing ? landingHeroHTML(subtitle, facts) : `<div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP SQUAD" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${heroLinksHTML()}</div></div></div>`}${landing ? landingClipsHTML() : ""}${training ? "" : warOfficeHTML(tallyAdded)}${landing && warOfficeBoard ? squadBoardHTML(raiseSquadHref()) : ""}${extra}${training?trainingMenu(training,started):""}${started ? "" : sideChoiceHTML()}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div>${landing ? aboutGameHTML() : ""}<div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
   el("menu").classList.toggle("landing", landing);
-  if (landing) { startClipReel(el("menu"), undefined, battlefieldReady); wireLandingHero(); }
+  if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
   if (!training && warOfficeBoard) runWarOffice(document, warOffice);
   stopSquadBoard?.();
   if (landing && warOfficeBoard && coopEndpoint) stopSquadBoard = runSquadBoard(el("menu"), coopEndpoint, squadNames);
@@ -686,6 +694,7 @@ function menu(
   };
   el("camera-reactions").onchange = (e) =>
     (cameraReactions = (e.target as HTMLInputElement).checked);
+  if (landing) wireLandingHero();
 }
 function unpause() {
   controlsPanel.close();
@@ -735,6 +744,8 @@ function start(arrival?: TrainingArrival) {
   if (coopMode) { joinCoop(); return; }
   // The landing page's live battle gives the renderer up to the match.
   showcase?.stop(); showcase = undefined;
+  if (!training && !coopMode && campaignChapter === undefined && !demo && map.id !== "industrial")
+    try { localStorage.setItem(lastMapKey, map.id); } catch { /* the next visit opens the default */ }
   // Redeploying mid-battle leaves that battle: it goes on the record first.
   if (serviceCounts) { const settled = settleOpenBattle(career, browserStorage); if (settled !== career) { career = settled; saveRecord(career, browserStorage); } }
   const operationStart = battlePerformance.begin();
@@ -1239,11 +1250,11 @@ function landingHeroHTML(subtitle: string, facts: string) {
       <div class="hero-actions"><button type="button" class="hero-deploy" id="hero-deploy" disabled>Preparing battlefield…</button><div class="hero-links">${heroLinksHTML()}</div></div>
     </div>
     <aside class="hero-now" aria-label="Your battlefield">
-      <div class="eyebrow">YOUR BATTLEFIELD</div>
+      <div class="eyebrow">${returningSoldier ? "WHERE YOU LEFT OFF" : "YOUR BATTLEFIELD"}</div>
       <h2>${map.name}</h2>
       ${facts}
       <p>${subtitle}</p>
-      <a class="hero-change" href="#battlefields">Choose another battlefield</a>
+      <a class="hero-change" href="#landing-fields">Choose another battlefield</a>
     </aside>
     <a class="hero-scroll" href="#landing-briefing" aria-label="Read the briefing">Briefing</a>
   </div>`;
@@ -1310,19 +1321,35 @@ function wireLandingHero() {
     deploy = document.getElementById("hero-deploy") as HTMLButtonElement | null,
     primary = document.getElementById("primary") as HTMLButtonElement | null;
   if (!panel || !hero || !deploy || !primary) return;
+  const page = arrangeLandingPage(panel, { returning: returningSoldier, battlefieldName: map.name, monogram: publicAsset("favicon.svg"), kitName: () => loadoutPicker?.selected?.name });
+  // A returning soldier carries on with one click as the kit they chose last;
+  // anyone else opens the deploy sheet to choose a side and kit first.
+  const carryOn = returningSoldier && !panel.classList.contains("phone");
+  if (carryOn) {
+    deploy.insertAdjacentHTML("afterend", `<button type="button" class="hero-sheet-link">Change side or kit</button>`);
+    hero.querySelector<HTMLButtonElement>(".hero-sheet-link")!.onclick = (e) => page?.open(e.currentTarget as HTMLElement);
+  }
   const mirror = () => {
     const busy = primary.disabled || primary.hasAttribute("aria-busy");
-    deploy.disabled = busy;
-    // Begin reads "Deploy" here; anything else it says (a phone's "Play on a
-    // computer · share link", the build's progress) is said here too.
     const text = (primary.textContent ?? "").replace("→", "").trim();
-    if (!busy && /^begin operation$/i.test(text)) deploy.innerHTML = `Deploy <span aria-hidden="true">→</span>`;
-    else deploy.textContent = text || "Preparing battlefield…";
+    if (!carryOn) {
+      deploy.disabled = false;
+      deploy.classList.remove("busy");
+      deploy.innerHTML = `Deploy <span aria-hidden="true">→</span>`;
+      return;
+    }
+    // Begin reads "Continue as <kit>" here; anything else it says (the
+    // build's progress) is said here too.
+    deploy.disabled = busy;
     deploy.classList.toggle("busy", busy);
+    const kit = loadoutPicker?.selected?.name;
+    if (!busy && /^begin operation$/i.test(text)) deploy.innerHTML = `${kit ? `Continue as ${escapeText(kit)}` : "Deploy"} <span aria-hidden="true">→</span>`;
+    else deploy.textContent = text || "Preparing battlefield…";
   };
   mirror();
   new MutationObserver(mirror).observe(primary, { attributes: true, childList: true, characterData: true, subtree: true });
-  deploy.onclick = () => primary.click();
+  loadoutPicker?.element.addEventListener("kitchange", mirror);
+  deploy.onclick = () => carryOn ? primary.click() : page?.open(deploy);
   // The page's own colour starts where the hero ends.
   const measure = () => panel.style.setProperty("--hero-h", `${hero.offsetHeight}px`);
   measure();
@@ -1335,12 +1362,14 @@ function wireLandingHero() {
   }, { root: panel, threshold: [0, 0.35] });
   heroObserver.observe(hero);
   for (const link of Array.from(panel.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'))) link.addEventListener("click", (e: MouseEvent) => {
+    if (link.hasAttribute("data-close")) return;
     const target = panel.querySelector(link.getAttribute("href")!);
     if (!target) return;
     e.preventDefault();
     target.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   });
 }
+const escapeText = (text: string) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 document.addEventListener("visibilitychange", () => showcase?.show(heroVisible && !document.hidden));
 // Enable the briefing's Begin button once the renderer is built.
 function armPrimary() {
