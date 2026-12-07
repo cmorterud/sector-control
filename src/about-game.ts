@@ -4,6 +4,15 @@
 // so the words people read and the words search engines index stay the same.
 let about: { title: string; body: string } | undefined;
 
+function escapeHTML(text: string) {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 export function takeAboutGame(doc: Document = document) {
   if (about) return about;
   const article = doc.getElementById("about-game");
@@ -19,5 +28,5 @@ export function takeAboutGame(doc: Document = document) {
 
 export function aboutGameHTML(doc: Document = document) {
   const { title, body } = takeAboutGame(doc);
-  return body ? `<details class="about-game"><summary><h2>${title}</h2></summary>${body}</details>` : "";
+  return body ? `<details class="about-game"><summary><h2>${escapeHTML(title)}</h2></summary>${body}</details>` : "";
 }
