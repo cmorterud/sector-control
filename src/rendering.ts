@@ -164,6 +164,7 @@ import { GroundScatterView } from "./scatter-render";
 import { dropFrame, type DroppedWeapon, type DropPoints } from "./weapon-drops";
 import { forestGeometry, forestVariant, type ForestShape } from "./forest-geometry";
 import { SkyLifeView } from "./sky-life-view";
+import { pixelsPerMetre, wireOpacityPS, wireRules } from "./wire-lines";
 import { phaseOf, centredSway, clothSway, flagDroop, mapWind, rootedSway, swayKinds, windStrength, windTransformVS, driftSpeed, type SwayKind, type Wind } from "./wind";
 import { hillHeight, baseGroundHeight,
   playArea,
@@ -2540,7 +2541,7 @@ export class Renderer implements CollisionWorld {
       wires.update(pc.PRIMITIVE_LINES);
     }
     // A backdrop may have no silhouettes or wires (Gallipoli): an empty mesh cannot be drawn.
-    const instances = [new pc.MeshInstance(land, soil, root), ...(solids.indices.length ? [new pc.MeshInstance(shapes, painted, root)] : []), ...(wireLines.length ? [new pc.MeshInstance(wires, this.material("#2b2824"), root)] : [])];
+    const instances = [new pc.MeshInstance(land, soil, root), ...(solids.indices.length ? [new pc.MeshInstance(shapes, painted, root)] : []), ...(wireLines.length ? [new pc.MeshInstance(wires, this.wireMaterial("#2b2824"), root)] : [])];
     for (const instance of instances) instance.castShadow = false;
     root.addComponent("render", { meshInstances: instances });
     const life = this.joint("backdrop life", root);
@@ -2735,7 +2736,7 @@ export class Renderer implements CollisionWorld {
     strands.setPositions(lines);
     strands.setNormals(new Float32Array(lines.length).map((_, i) => (i % 3 === 1 ? 1 : 0)));
     strands.update(pc.PRIMITIVE_LINES);
-    const instances = [new pc.MeshInstance(posts, this.paintedMaterial(), root), new pc.MeshInstance(strands, this.material("#2b2824"), root)];
+    const instances = [new pc.MeshInstance(posts, this.paintedMaterial(), root), new pc.MeshInstance(strands, this.wireMaterial("#2b2824"), root)];
     instances[0].castShadow = true;
     instances[1].castShadow = false;
     root.addComponent("render", { meshInstances: instances });
@@ -2907,7 +2908,7 @@ export class Renderer implements CollisionWorld {
       water.setIndices(wi);
       water.update(pc.PRIMITIVE_TRIANGLES);
     }
-    const solidsInstance = new pc.MeshInstance(shapes, this.paintedMaterial(), root), cableInstance = new pc.MeshInstance(cable, this.material("#1f1c18"), root), waterInstance = new pc.MeshInstance(water, this.sumpWater(), root);
+    const solidsInstance = new pc.MeshInstance(shapes, this.paintedMaterial(), root), cableInstance = new pc.MeshInstance(cable, this.wireMaterial("#1f1c18"), root), waterInstance = new pc.MeshInstance(water, this.sumpWater(), root);
     solidsInstance.castShadow = true;
     cableInstance.castShadow = waterInstance.castShadow = false;
     // Short lines (Gallipoli's) may have no cable or sump water: leave empty meshes out.
@@ -3175,7 +3176,7 @@ export class Renderer implements CollisionWorld {
     strands.update(pc.PRIMITIVE_LINES);
     const posts = new pc.MeshInstance(pickets, this.material("#3a332a"), root);
     posts.castShadow = true;
-    const wires = new pc.MeshInstance(strands, this.material("#2b2824"), root);
+    const wires = new pc.MeshInstance(strands, this.wireMaterial("#2b2824"), root);
     wires.castShadow = false;
     root.addComponent("render", { meshInstances: [posts, wires] });
   }
@@ -3604,6 +3605,19 @@ export class Renderer implements CollisionWorld {
     }
     return this.materials.get(c)!;
   }
+  // Line strands (wire, cable): lit like material(c), with alpha-to-coverage
+  // from their apparent thickness (src/wire-lines.ts).
+  wireMaterial(c: string) {
+    const key = `wire:${c}`;
+    if (!this.materials.has(key)) {
+      const m = this.material(c).clone();
+      m.alphaToCoverage = true;
+      m.getShaderChunks().set("opacityPS", wireOpacityPS);
+      m.update();
+      this.materials.set(key, m);
+    }
+    return this.materials.get(key)!;
+  }
   cube(
     name: string,
     x: number,
@@ -3697,8 +3711,16 @@ export class Renderer implements CollisionWorld {
     this.windGust[0] = wind.gust;
     scope.resolve("wind_state").setValue(this.windState);
     scope.resolve("wind_gust").setValue(this.windGust);
+    // Line strands' apparent thickness, from last frame's camera.
+    const camera = this.camera?.camera, eye = this.camera?.getPosition();
+    if (camera && eye) {
+      const v = this.wireView, height = this.app.graphicsDevice.height;
+      v[0] = eye.x; v[1] = eye.y; v[2] = eye.z; v[3] = wireRules.thickness * pixelsPerMetre(camera.fov, height);
+      scope.resolve("wire_view").setValue(v);
+    }
   }
   private windState = new Float32Array(4);
+  private wireView = new Float32Array([0, 0, 0, 1e4]);
   private windGust = new Float32Array(4);
   // A copy of a material whose vertices bend with the wind. The mesh must carry
   // the sway stream (src/wind.ts); the cost is a few vertex instructions.

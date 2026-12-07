@@ -5,9 +5,9 @@
 // cloud never fills the screen; the screen haze in src/gas-ui.ts says you are
 // in it.
 import type { BillboardBuffer } from "./billboards";
-import { cloudDensity, cloudPosition, cloudRadius, gasAgent, gasStrikeRules } from "./gas";
+import { cloudPatches, gasAgent, gasStrikeRules } from "./gas";
 import type { Quality } from "./graphics-quality";
-import { groundHeight, type MapDefinition } from "./map";
+import { groundHeight, playArea, type MapDefinition } from "./map";
 import type { Game } from "./simulation";
 
 type Batch = { buffer: BillboardBuffer };
@@ -42,7 +42,7 @@ export class GasView {
   private earth: Batch;
   constructor(private hooks: GasViewHooks) {
     const agent = gasAgent(hooks.map);
-    this.clouds = hooks.billboards("gas shell clouds", 160, agent.cloud, gasLook.cloudOpacity);
+    this.clouds = hooks.billboards("gas shell clouds", 256, agent.cloud, gasLook.cloudOpacity);
     this.bursts = hooks.billboards("gas shell bursts", 96, agent.burst, gasLook.burstOpacity);
     this.earth = hooks.billboards("gas shell earth", 48, gasLook.earth, gasLook.earthOpacity);
   }
@@ -57,18 +57,19 @@ export class GasView {
       return d < gasLook.hideWithin ? 0 : Math.min(1, (d - gasLook.hideWithin) / gasLook.fadeOver);
     };
     const clouds = this.hooks.begin(this.clouds);
-    for (const cloud of gas.clouds) {
-      const density = cloudDensity(cloud, tick);
-      if (density <= 0) continue;
-      const at = cloudPosition(cloud, tick), r = cloudRadius(density), puffs = quality === "low" ? 10 : 22;
-      for (let i = 0; i < puffs; i++) {
-        const seed = cloud.id * 97 + i, a = i * 2.39996 + t * 0.05 * (i % 2 ? 1 : -1), d = r * 0.85 * Math.sqrt((i + 0.5) / puffs);
-        const x = at.x + Math.cos(a) * d, z = at.z + Math.sin(a) * d;
-        const size = (3.2 + hash(seed) * 2.4) * (0.6 + 0.4 * density) * (quality === "low" ? 1.4 : 1);
-        const y = groundHeight(x, z, map) + size * 0.3 + (i % 3) * 0.25;
-        clouds.add(x, y, z, size * 1.3, size * 0.75, (hash(seed + 1) - 0.5) * 40, density * fade(x, y, z));
+    const area = playArea(map);
+    for (const cloud of gas.clouds)
+      for (const patch of cloudPatches(cloud, tick, area)) {
+        // One low cloud where each shell burst.
+        const { density, radius: r } = patch, at = patch, puffs = quality === "low" ? 4 : 8;
+        for (let i = 0; i < puffs; i++) {
+          const seed = cloud.id * 97 + patch.index * 13 + i, a = i * 2.39996 + patch.index + t * 0.05 * (i % 2 ? 1 : -1), d = r * 0.85 * Math.sqrt((i + 0.5) / puffs);
+          const x = at.x + Math.cos(a) * d, z = at.z + Math.sin(a) * d;
+          const size = (3.2 + hash(seed) * 2.4) * (0.6 + 0.4 * density) * (quality === "low" ? 1.4 : 1);
+          const y = groundHeight(x, z, map) + size * 0.3 + (i % 3) * 0.25;
+          clouds.add(x, y, z, size * 1.3, size * 0.75, (hash(seed + 1) - 0.5) * 40, density * fade(x, y, z));
+        }
       }
-    }
     this.hooks.end(this.clouds);
     const bursts = this.hooks.begin(this.bursts), earth = this.hooks.begin(this.earth);
     for (const cloud of gas.clouds)

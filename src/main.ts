@@ -2536,7 +2536,7 @@ try {
       // `faces` masked comrades standing in a row facing the camera, for close looks.
       const mates=game.players.filter(o=>o!==p&&o.team===p.team);
       mates.slice(0,opts.faces??0).forEach((s,i)=>{const side=(i-(opts.faces!-1)/2)*.75,fx=Math.sin(p.yaw),fz=-Math.cos(p.yaw);const sx=x+fx*2.2+fz*-side,sz=z+fz*2.2-fx*-side;game.respawn(s);Object.assign(s,{x:sx,z:sz,y:groundHeight(sx,sz,game.map),yaw:p.yaw+Math.PI,pitch:0,protectedUntil:Infinity,vx:0,vz:0,gasMask:{worn:true,since:game.tick-60,from:1}});s.command={...idle()};});
-      if(cloud)game.gas.clouds.push({id:++game.gas.sequence,team:"red",actor:game.teamSize,x:cloud.x,z:cloud.z,heading:Math.PI/2,...(cloud.shells?{landAt:game.tick+30,endsAt:game.tick+780,launched:0,bursts:[]}:{landAt:game.tick-120,endsAt:game.tick+630})});
+      if(cloud)game.gas.clouds.push({id:++game.gas.sequence,team:"red",actor:game.teamSize,x:cloud.x,z:cloud.z,heading:Math.PI/2,...(cloud.shells?{landAt:game.tick+30,endsAt:game.tick+900,launched:0,bursts:[]}:{landAt:game.tick-150,endsAt:game.tick+720})});
       yaw=p.yaw;pitch=p.pitch;preferredFirstPerson=firstPerson;p.command={...idle(),firstPerson};
       renderer.remember(game);renderer.draw(game,1,0,false);hud(performance.now());
       return {tick:game.tick,hp:p.hp,masked:masked(p,game.tick)};
