@@ -1,3 +1,4 @@
+import { layoutOf } from "./ypres-layout";
 import "./carry-over-start";
 import type { DamageKind } from "./combat-history";
 import type { HitZone } from "./weapon-stats";
@@ -2486,7 +2487,8 @@ try {
       }
       // Across the boundary wire behind Blue's spawn, and up Blue's front line to its trench block.
       // "no-mans-land" looks from the centre over a crater pond to Blue's wire belt.
-      const trenchDetails:Record<string,[number,number,number,number]>={"boundary-wire":[-76,30,-84,42],"trench-block":[-28,70,-28,88],"boundary-walk":[-76,22,-92,22],"no-mans-land":[-3,-25,-12,-17],"flooded-crater":[-12,29,-7,34]};
+      // Authored on the old 45 m layout; layoutOf carries them to Ypres's wider one.
+      const {widen:wideX}=layoutOf(map),trenchDetails:Record<string,[number,number,number,number]>=Object.fromEntries(Object.entries({"boundary-wire":[-76,30,-84,42],"trench-block":[-28,70,-28,88],"boundary-walk":[-76,22,-92,22],"no-mans-land":[-3,-25,-12,-17],"flooded-crater":[-12,29,-7,34]}).map(([k,[x,z,tx,tz]])=>[k,[wideX(x),z,wideX(tx),tz]]));
       // Along a rear trench to its first dugout, and in front of the first signboard.
       const dressed=map.backdrop&&!!map.terrain?.trenchLines?.length,dugout=dressed?dugouts(map)[0]:undefined,sign=dressed?signboards(map)[0]:undefined;
       // From the trench floor behind a Blue firing step, east toward the parapet

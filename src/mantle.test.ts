@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { mantleLanding, groundHeight } from "./map";
 import { Game, idle, TestCollision, mantleFootLift, mantleBodyYaw, mantleLookLimit, mantlePosition, wrapAngle } from "./simulation";
 import { decodeSoldier, soldierSnapshot } from "./coop/soldier-snapshot";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 
 function scene() {
   const game = new Game(

@@ -263,6 +263,9 @@ export interface MapDefinition {
   // Draw distant land, the continuing front and its life past the terrain edge
   // (src/backdrop.ts) instead of a perimeter wall.
   backdrop?: boolean;
+  // Ypres: how far its trench lines stand out from the coordinates the layout
+  // was authored in (src/ypres-layout.ts).
+  layoutWiden?: number;
   scoring?: "sectors" | "eliminations" | "domination" | "ctf";
   // Attack and defend (src/offensive.ts): the flags fall in order, phase by
   // phase, to an attacker with a limited pool and a clock. Flag capture works

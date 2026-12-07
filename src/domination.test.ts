@@ -7,7 +7,8 @@ import {
   firingPosition,
   type Event,
 } from "./simulation";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { industrialMap, groundHeight, dist } from "./map";
 import { dominationRules, flagContains, flagOccupant } from "./domination";
 import { advanceAssaults } from "./assault";

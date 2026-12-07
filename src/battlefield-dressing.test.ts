@@ -4,7 +4,8 @@ import { treeHasCrown, foliageBlocks, vegetationFor } from "./vegetation";
 import { blocked, groundHeight, industrialMap, type Box } from "./map";
 import { runtimeMap } from "./destruction";
 import { TestCollision } from "./simulation";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 
 it("authors mostly bare or snapped trees with ground-anchored roots and physical short trunks", () => {
   const trees = trenchMap.vegetation!.filter((b) => b.kind === "tree");

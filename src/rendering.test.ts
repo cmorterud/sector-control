@@ -15,7 +15,8 @@ import {
   mantlePosition,
   type Soldier,
 } from "./simulation";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { eyeHeightOf } from "./crouch";
 import { weaponAim } from "./recoil";
 import { viewDirection } from "./player-view";

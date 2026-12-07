@@ -80,7 +80,8 @@ it("initializes real Ammo wall raycasts and stops a sight-aligned traveling roun
 });
 
 it("uses real Ammo earth banks for trench protection, firing steps, ramps, and mantling", async () => {
-  const { trenchMap } = await import("./trench-map");
+  // The classic, narrower Ypres layout these coordinates were written for.
+  const { classicTrenchMap: trenchMap } = await import("./classic-trench-map");
   const { moveOnMap, groundHeight } = await import("./map");
   const physics = new TerrainPhysics(),
     root = new Entity("rounded trench earth");
@@ -210,7 +211,8 @@ it("releases replaced terrain mesh data immediately and preserves collision acro
 });
 
 it("clears either front parapet from the firing step at a level look, while crouching and floor throws still hit earth", async () => {
-  const { trenchMap } = await import("./trench-map");
+  // The classic, narrower Ypres layout these coordinates were written for.
+  const { classicTrenchMap: trenchMap } = await import("./classic-trench-map");
   const { groundHeight } = await import("./map");
   const physics = new TerrainPhysics(), root = new Entity("grenade step clearance");
   try {

@@ -10,7 +10,8 @@ import {
   type Command,
 } from "./simulation";
 import { industrialMap, type MapDefinition } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { PlaytestLog, eventTimeline } from "./playtest";
 
 const map: MapDefinition = {

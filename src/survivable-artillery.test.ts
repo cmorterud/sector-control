@@ -10,7 +10,8 @@ import {
   perceivedArtillery,
   evadeArtillery,
 } from "./artillery";
-import { trenchMap } from "./trench-map";
+// The classic, narrower Ypres layout these coordinates were written for.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { terrainRayCeiling } from "./terrain-ray-bounds";
 import { Renderer } from "./rendering";
 const flat = { ...industrialMap, boxes: [] };

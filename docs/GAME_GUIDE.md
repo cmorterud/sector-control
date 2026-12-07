@@ -53,6 +53,8 @@ npm run preview
 
 On Ypres (by day and at night), Verdun sector, Spring Offensive, Village front and Lighthouse point each side deploys in a line along the whole length of its front, at its spawn's distance from the enemy, instead of in one group. At the start of a match the soldiers stand roughly 2.5 m apart from one flank to the other, and each soldier respawns at their own place in that line, so respawns come in all along it too. You start in the middle; your squadmates stand beside you. No place is on a flag (within 9 m of one), in a wall, the wire, the sea or beside a tank. Stray heavy shells keep 20 m off the line and gas shells 24 m. Fort Vaux, the Zeppelin, Training and the Industrial district keep their own spawns.
 
+On Ypres (day and night) and Verdun sector that line runs along the side's own reserve trench instead of the open ground behind it, so soldiers come up out of cover. Each soldier stands on the trench floor, in its rear half and clear of any firing step, about 1.6 m apart along the dug stretches; a side too big for one trench fills the next one forward. The rule (`spawnsInTrenches`, `src/spawn-front.ts`) takes the rearmost of the side's own trench lines within 32 m of its spawn point. The village front's line already stands just behind its short trench stretches among the houses, and the Spring Offensive keeps its forward deployment points, so both keep their open-ground lines.
+
 Use **Redeploy** in the pause menu to die at your current position and return to your team spawn after the normal five-second delay. It adds one death without awarding a kill or changing domination team scores. In a domination match's final phase it spends a reinforcement like any other respawn, and it is unavailable once your team has none left.
 
 Use **Select map** in the pause menu to leave the current match and open another battlefield’s start screen. The results screen also offers map choices. Your selected camera view carries over.
@@ -141,7 +143,7 @@ Ypres, Ypres at night and Verdun sector offer a second mode beside domination. C
 | --- | --- | --- |
 | Blue pickup points | A North bay, B Centre bay, C South bay, on the front trench floor | A Chapitre Wood, B front trench centre, C Fleury |
 | Red pickup points | D North bay, E Centre bay, F South bay | D Dame Ravine, E front trench centre, F Hardaumont Work |
-| Drop points | The centre bay of each side's support (rear) trench | The centre of each side's rear trench |
+| Drop points | Each side's own front trench, in its centre stretch a dozen metres along from the centre pickup | The centre of each side's rear trench |
 
 Rules and why:
 
@@ -161,7 +163,7 @@ Bots: every half second each team's orders are redrawn from public flag state (w
 
 ## Ypres at night
 
-Choose **Ypres at night** in the start menu or open `?map=night-raid`. It is Ypres's ground after dark, 160 by 160 m with 50 soldiers a side as by day: the same trenches, wire and four flags, so knowing the day map is knowing this one.
+Choose **Ypres at night** in the start menu or open `?map=night-raid`. It is Ypres's ground after dark, 208 by 160 m with 50 soldiers a side as by day: the same trenches, wire and four flags, so knowing the day map is knowing this one.
 
 - **You see about fifteen meters.** Beyond that the ground is black. Bots follow the same rule: a soldier in the dark is seen only within 15 m, however clear the line to them.
 - **A fire gives you away.** Braziers burn in the rear trenches and light about seven meters around them. A soldier standing in that light is seen from across the field, by players and bots alike.
@@ -408,7 +410,7 @@ Choose **Ypres** on the start screen, or open [the 50v50 trench map](http://loca
 
 The map was called Trench front until it was given a setting: Frezenberg, east of Ypres, on 16 August 1917, when the 16th (Irish) and 36th (Ulster) Divisions attacked across the flooded Hanebeek valley toward German pillboxes in ruined farms. The British flags are **Hanebeek Farm** (A) and **Frezenberg Copse** (B), both invented in the style of British trench maps; the German flags take the names of real strongpoints from that attack, **Beck House** (C) and **Borry Farm** (D). The roofless Cloth Hall and St Martin's tower of Ypres stand on the western skyline behind the British line.
 
-The 160 × 160-meter battlefield (128 m along the line before it was widened; each half of the line moved 10 m out from the centre crossing, so no-man's land is still about 45 m across) has **four zigzag trench lines: two per team**. Each team enters its rear line from open-ground spawns, then follows short dogleg communication trenches into its front line. Blue has longer uneven stretches and setbacks; Red has more frequent, independently placed bends. Six alternate connections create short loops around earth islands, and six recessed 4 × 4 m shelter bays have screened, turning access from the rear lines. These are open-topped earth shelters: a direct shell can still kill. The six original communication routes bridge **16–20 m** between paired lines, with offset entrances and earth traverses blocking straight shots. Spawns remain behind the rear lines. **The front parapets are continuous: there are no ramps or walk-through exits into no man's land.** Rear entry ramps remain.
+The battlefield is 208 m front to back and 160 m along the line. It was 160 × 160 m with about 45 m of no man's land until December 2026, when each side's trench system moved 24 m further back so no man's land is about 90 m across; features that lay between the lines stretched with it. It has **four zigzag trench lines: two per team**. Each team spawns down in its rear (reserve) line, then follows short dogleg communication trenches into its front line. Blue has longer uneven stretches and setbacks; Red has more frequent, independently placed bends. Six alternate connections create short loops around earth islands, and six recessed 4 × 4 m shelter bays have screened, turning access from the rear lines. These are open-topped earth shelters: a direct shell can still kill. The six original communication routes bridge **16–20 m** between paired lines, with offset entrances and earth traverses blocking straight shots. **The front parapets are continuous: there are no ramps or walk-through exits into no man's land.** Rear entry ramps remain.
 
 Support and communication trenches retain **2 m floor lanes**, with compact dogleg turns instead of broad junctions. Rounded bank shoulders open outward by roughly 0.65–0.8 m, softening the corners while keeping the floor narrow. Front firing trenches are **4 m across**, including a two-meter floor lane, a one-meter ramp and a one-meter firing step. The six rear shelter bays are smaller, and rear entry ramps are four meters across. Timber, duckboards, abandoned kit and bot routes follow the tighter layout.
 
