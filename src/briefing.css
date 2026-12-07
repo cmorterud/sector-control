@@ -237,9 +237,6 @@
 .hero-scroll::after { content: ""; width: 10px; height: 10px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); animation: hero-scroll 1.8s ease-in-out infinite; }
 .hero-scroll:hover { opacity: 1; color: #fbf3e2; }
 @keyframes hero-scroll { 0%, 100% { transform: translateY(0) rotate(45deg); } 50% { transform: translateY(5px) rotate(45deg); } }
-/* The deploy bar steps aside while the hero, with its own button, is on screen. */
-.panel.landing-page .deploy-bar { transition: transform .35s ease, opacity .35s ease; }
-.panel.landing-page.hero-in-view .deploy-bar { transform: translateY(110%); opacity: 0; pointer-events: none; }
 /* The filmed reel, under the hero. */
 .landing-clips { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 1.6fr); gap: 24px 48px; align-items: center; padding: 34px 0 10px; }
 .landing-clips-text .eyebrow { font-size: 10px; letter-spacing: .3em; color: #d9a441; }
@@ -264,7 +261,90 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .hero-scroll::after, .hero-live-tag span::before { animation: none; }
-  .landing-hero::before, .panel.landing-page .deploy-bar { transition: none; }
+  .landing-hero::before, .deploy-sheet-card, .deploy-sheet-scrim, .landing-nav { transition: none; }
 }
 /* The battle behind the landing hero is not your match: no match HUD over it. */
 #ui:has(> #menu.landing:not(.hidden)) > #hud { visibility: hidden; }
+
+/* The landing page's sections (src/landing-page.ts): headings in memorial
+   capitals, generous space, the page's own colour under the hero. */
+.landing-page .landing-section { position: relative; padding: clamp(48px, 7vw, 96px) 0 0; }
+.landing-page .landing-section + .landing-section::before { content: ""; position: absolute; top: clamp(20px, 3.5vw, 46px); left: 0; width: 64px; height: 2px; background: #c8452f; }
+.landing-section-head { max-width: 760px; margin-bottom: 26px; }
+.landing-section-head .eyebrow, .landing-clips-text .eyebrow { font-size: 10px; letter-spacing: .32em; color: #d9a441; }
+.landing-section-head h2, .landing-clips-text h2, .hero-now h2, .deploy-sheet-head h2 { font-family: Cinzel, Georgia, serif; font-weight: 700; letter-spacing: .02em; }
+.landing-section-head h2 { margin: 10px 0 12px; font-size: clamp(28px, 3vw, 44px); line-height: 1.12; color: #fbf3e2; }
+.landing-section-head p { margin: 0; font-size: 15px; line-height: 1.7; color: #c9d0c8; }
+.landing-page .landing-clips { padding-top: clamp(40px, 6vw, 80px); }
+.landing-clips-text h2 { font-size: clamp(26px, 2.6vw, 38px); }
+.landing-page .landing-section .war-office, .landing-page .landing-section .squad-board { margin-top: 12px; }
+.landing-page #landing-fields .map-choice { margin-top: 0; }
+.landing-about-text { columns: 2 380px; column-gap: 56px; color: #d8d2c1; font-size: 15px; line-height: 1.7; }
+.landing-about-text > p:first-child { column-span: all; max-width: 900px; margin-top: 0; font-size: 17px; color: #ece4d0; }
+.landing-about-text h3 { break-after: avoid; margin: 22px 0 6px; font-family: Cinzel, Georgia, serif; font-size: 16px; letter-spacing: .08em; color: #d9a441; }
+.landing-about-text ul { margin: 0; padding-left: 18px; }
+.landing-about-text li { break-inside: avoid; margin-bottom: 8px; }
+.landing-about-text a { color: #f3d49a; }
+.landing-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: clamp(56px, 7vw, 96px); padding: 26px 0 40px; border-top: 1px solid #ece4d01f; font-size: 12px; letter-spacing: .08em; color: #9fb0aa; }
+.landing-footer img { width: 40px; height: 40px; }
+.landing-footer span { flex: 1 1 260px; }
+.landing-footer-link { color: #d9cfb8; text-transform: uppercase; letter-spacing: .14em; text-decoration: none; }
+.landing-footer-link:hover { color: #fbf3e2; }
+.landing-footer-link.armory-link::after { content: " ↗"; }
+
+/* The bar along the top once the hero has scrolled away. */
+.landing-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 5; display: flex; align-items: center; gap: 28px; padding: 10px clamp(22px, 4.5vw, 72px); background: #0d1717ee; border-bottom: 1px solid #ece4d01f; box-shadow: 0 8px 24px #0006; backdrop-filter: blur(8px); transition: transform .3s ease, opacity .3s ease; }
+.panel.landing-page.hero-in-view .landing-nav, .panel.landing-page.sheet-open .landing-nav { transform: translateY(-110%); opacity: 0; pointer-events: none; }
+.landing-nav-mark { display: flex; align-items: center; gap: 10px; color: #ece4d0; text-decoration: none; font-family: Cinzel, Georgia, serif; font-weight: 700; font-size: 15px; letter-spacing: .12em; }
+.landing-nav-links { display: flex; gap: 22px; flex: 1; }
+.landing-nav-links a { color: #c9d0c8; font-size: 11px; letter-spacing: .2em; text-transform: uppercase; text-decoration: none; }
+.landing-nav-links a:hover { color: #fbf3e2; }
+.landing-nav-deploy { width: auto; margin: 0; padding: 11px 20px; background: #c8452f; color: #fbf3e2; font-size: 12px; font-weight: 800; letter-spacing: .22em; }
+.landing-nav-deploy span { float: none; margin-left: 10px; }
+.landing-nav-deploy:hover { background: #dc5a40; }
+.hero-actions .hero-sheet-link { width: auto; margin: 0 14px 0 4px; padding: 8px 2px; background: none; color: #ece4d0; font-size: 12px; letter-spacing: .14em; text-decoration: underline; text-underline-offset: 5px; text-decoration-color: #c8452f; text-shadow: 0 1px 8px #000; }
+.hero-actions .hero-sheet-link:hover { background: none; color: #fbf3e2; text-decoration-thickness: 2px; }
+.hero-actions .hero-links { flex-basis: 100%; }
+
+/* The deploy sheet: side, kit, mode and settings, then Begin. */
+.deploy-sheet { position: fixed; inset: 0; z-index: 8; }
+.deploy-sheet[hidden] { display: none; }
+.deploy-sheet-scrim { position: absolute; inset: 0; background: #050909a6; opacity: 0; transition: opacity .3s ease; }
+.deploy-sheet.open .deploy-sheet-scrim { opacity: 1; }
+.deploy-sheet-card { position: absolute; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(1040px, 100vw); background: #142222; border-left: 2px solid #c8452f; box-shadow: -24px 0 60px #000a; transform: translateX(40px); opacity: 0; transition: transform .32s cubic-bezier(.2, .8, .2, 1), opacity .25s ease; }
+.deploy-sheet.open .deploy-sheet-card { transform: none; opacity: 1; }
+.deploy-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 30px 16px; border-bottom: 1px solid #ece4d01a; background: linear-gradient(180deg, #0f1b1b, #142222); }
+.deploy-sheet-head .eyebrow { font-size: 10px; letter-spacing: .32em; color: #d9a441; }
+.deploy-sheet-head h2 { margin: 6px 0 4px; font-size: 30px; color: #fbf3e2; }
+.deploy-sheet-change { color: #f3d49a; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
+.deploy-sheet-change:hover { color: #fbf3e2; }
+.deploy-sheet-close { width: 44px; height: 44px; margin: 0; padding: 0; background: transparent; border: 1px solid #ece4d033; color: #ece4d0; font-size: 26px; line-height: 1; text-align: center; }
+.deploy-sheet-close:hover { background: #ece4d01a; }
+.deploy-sheet-body { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 4px 30px 26px; counter-reset: step; }
+.deploy-sheet-body > * { margin-left: 0; margin-right: 0; }
+.deploy-sheet-body .step-head { margin-top: 24px; }
+.deploy-sheet-body .mode-choice { margin-top: 18px; }
+.deploy-sheet-body details { margin-top: 14px; background: #1b2d2d; border: 1px solid #b5b39a33; }
+.deploy-sheet-body details > summary { padding: 13px 16px; font-size: 14px; font-weight: 700; cursor: pointer; list-style-position: inside; color: #edf0e7; }
+.deploy-sheet-body details[open] > summary { border-bottom: 1px solid #b5b39a22; }
+.deploy-sheet-body details > :not(summary) { margin: 12px 16px 16px; }
+.deploy-sheet-body .deploy-orders .brief { margin-top: 0; }
+.deploy-sheet-body .briefing-settings { margin-top: 12px; padding-top: 0; border-top: 0; }
+.deploy-sheet-card .deploy-bar { position: static; margin: 0; padding: 14px 30px; }
+@media (max-width: 900px) { .landing-nav-links { display: none; } }
+@media (max-width: 700px) {
+  .landing-nav { gap: 12px; padding: 8px 14px; }
+  .landing-nav-mark span { display: none; }
+  .deploy-sheet-card { width: 100vw; border-left: 0; }
+  .deploy-sheet-head { padding: 16px 14px 12px; }
+  .deploy-sheet-body { padding: 0 14px 20px; }
+  .deploy-sheet-card .deploy-bar { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+}
+.panel.briefing > .landing-nav, .panel.briefing > .deploy-sheet { margin: 0; }
+.deploy-sheet-label { margin: 18px 0 8px; font-size: 10px; font-weight: 700; letter-spacing: .3em; color: #a9ad9c; }
+.deploy-sheet-body .deploy-sheet-label + .mode-choice { margin-top: 0; }
+.deploy-sheet-card .deploy-bar #primary:not(:disabled) { background: #c8452f; color: #fbf3e2; box-shadow: 0 8px 22px #0008, inset 0 -3px 0 #0003; }
+.deploy-sheet-card .deploy-bar #primary:not(:disabled):hover { background: #dc5a40; }
+/* Nothing to show yet (the War Office offline, no open squads): no empty section. */
+.landing-page .landing-section:not(:has(> :not(.landing-section-head):not([hidden]))) { display: none; }
+.landing-nav-deploy { margin-left: auto; }

@@ -52,7 +52,17 @@ export function checkBriefing(map, maps, newer = false) {
     if (!card.href || new URL(card.href).searchParams.get('map') !== card.dataset.battlefield)
       throw Error(`Battlefield menu links ${card.dataset.battlefield} to the wrong destination`);
   }
-  return { map, loadouts: expected, order };
+  // The landing page (src/landing-page.ts): a hero with one Deploy button, and
+  // the side, kit and Begin in the deploy sheet it opens. Older builds have none.
+  const landing = document.querySelector('.panel.landing-page');
+  if (landing && map !== 'training') {
+    const sheet = document.getElementById('deploy-sheet');
+    if (!document.getElementById('hero-deploy') || !sheet) throw Error('The landing page needs a hero Deploy button and a deploy sheet');
+    for (const part of ['.side-choice', '#loadout', '#primary'])
+      if (!sheet.querySelector(part)) throw Error(`The deploy sheet is missing ${part}`);
+    if (!landing.querySelector('#landing-fields .map-choice')) throw Error('The landing page lists no battlefields');
+  }
+  return { map, loadouts: expected, order, landing: !!landing };
 }
 
 // Compares visible DOM text to the independently bundled game profiles.
