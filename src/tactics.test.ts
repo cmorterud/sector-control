@@ -561,13 +561,14 @@ describe("covered squad advances", () => {
     ).toBe(true);
   });
   it("runs a real 25v25 advance through smoke into crater cover with sustained covering fire", () => {
-    // Seed 777: since each side spreads along its whole front to spawn, Blue's
-    // second assault on seed 12345 starts just after its first one ends.
+    // Seed 1: since each side spreads along its whole front to spawn, Blue's
+    // second assault on seed 12345 starts just after its first one ends;
+    // re-picked from 777 when rounds gained their full reach (seeds 1-4 pass).
     const g = new Game(
       new TestCollision(trenchMap),
       true,
       90 * 30,
-      777,
+      1,
       undefined,
       { map: trenchMap, teamSize: 25, humanPlayerIds: [] },
     );

@@ -8,11 +8,12 @@ import {
   pathfind,
   botCommand,
   projectileSpeed,
+  projectileRange,
   type Sector,
   type Soldier,
   type CollisionWorld,
 } from "./simulation";
-import { sectors, spawn, blocked, dist } from "./map";
+import { sectors, spawn, blocked, dist, industrialMap } from "./map";
 const empty: CollisionWorld = {
   move: (p, d) => ({ x: p.x + d.x, z: p.z + d.z }),
   ray: () => 1,
@@ -63,9 +64,11 @@ describe("capture", () => {
   });
 });
 describe("combat and lifecycle", () => {
-  function scene(stationaryTarget = false) {
+  // wounds: false, where a round to the body must kill outright rather than
+  // down him (src/downed.ts).
+  function scene(stationaryTarget = false, wounds = true) {
     const g = new Game({ ...empty, move: (p) => ({ x: p.x, z: p.z }) }, false,
-      14400, 12345, undefined, {humanPlayerIds: stationaryTarget ? [0, 1] : [0]});
+      14400, 12345, undefined, {humanPlayerIds: stationaryTarget ? [0, 1] : [0], ...(wounds ? {} : { wounds: false })});
     g.botSettings.engagementRange = 0;
     g.players[0].x = 0;
     g.players[0].z = 0;
@@ -105,7 +108,7 @@ describe("combat and lifecycle", () => {
     expect(enemy.protectedUntil).toBe(g.tick + 60);
   });
   it("counts a single death when several traveling rounds arrive on the same tick", () => {
-    const { g, p, enemy } = scene();
+    const { g, p, enemy } = scene(false, false);
     enemy.hp = 25;
     g.fire(p);
     g.fire(p);
@@ -261,7 +264,7 @@ describe("combat and lifecycle", () => {
   });
   it("checks spawn protection at impact and preserves rounds after the shooter dies", () => {
     for (const protectedUntil of [2,3]) {
-      const { g, p, enemy } = scene();
+      const { g, p, enemy } = scene(false, false);
       enemy.protectedUntil = protectedUntil;
       enemy.hp = 25;
       enemy.z = -14;
@@ -276,10 +279,12 @@ describe("combat and lifecycle", () => {
       expect(p.hp).toBe(0);
     }
   });
-  it("expires rounds at sixty meters and clears them at match end", () => {
-    const g = new Game(empty, false);
+  it("expires rounds at the end of their reach and clears them at match end", () => {
+    // Open ground wide enough that the round stays on the battlefield for its whole reach.
+    const g = new Game(empty, false, undefined, undefined, undefined, { map: { ...industrialMap, width: 1000, depth: 1000 } });
+    Object.assign(g.players[0], { x: 0, z: 0 });
     g.fire(g.players[0]);
-    advance(g, Math.ceil((60 / projectileSpeed) * 30) - 1);
+    advance(g, Math.ceil((projectileRange / projectileSpeed) * 30) - 1);
     expect(g.projectiles).toHaveLength(1);
     advance(g, 1);
     expect(g.projectiles).toHaveLength(0);

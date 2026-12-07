@@ -19,7 +19,7 @@ import { crushWire, damageVegetation, type DestructionChange, type ExplosionProf
 import type { DamageDetails } from "./combat-history";
 import { factionFor, type FactionId } from "./loadouts";
 import { beyondPlayArea, bodyBlocked, dist, groundHeight, outOfBounds, supportHeight, type MapDefinition, type Vec } from "./map";
-import { idle, raySphere, type Command, type Game, type Projectile, type Soldier, type Team, type V3 } from "./simulation";
+import { idle, projectileRange, raySphere, type Command, type Game, type Projectile, type Soldier, type Team, type V3 } from "./simulation";
 import { hitCentres, hitRadius } from "./crouch";
 import { tankHullPoints, tankImmobilizedBelow, weaponStats } from "./weapon-stats";
 import { equippedStats, weaponProfile } from "./weapons";
@@ -997,7 +997,7 @@ function fireMachineGun(g: Game, t: Tank, p: Soldier) {
     origin: { ...from }, weapon: "machineGun", weaponId: gun.weaponId,
     id: ++g.projectileSequence, damage: profile.damage, actor: p.id, team: p.team, ...from,
     vx: (d.x / n) * speed, vy: (d.y / n) * speed, vz: (d.z / n) * speed,
-    remaining: 70, bornAt: g.tick,
+    remaining: projectileRange, bornAt: g.tick,
   };
   gun.ammo--;
   gun.nextShot = g.tick + tankRules.mgShotTicks;
@@ -1008,7 +1008,7 @@ function fireMachineGun(g: Game, t: Tank, p: Soldier) {
   g.emit({
     type: "fire", weapon: "machineGun", weaponId: gun.weaponId, actor: p.id, projectile: shot.id,
     recoil: { pitch: 0, yaw: 0 }, from,
-    to: { x: from.x + (shot.vx / speed) * 70, y: from.y + (shot.vy / speed) * 70, z: from.z + (shot.vz / speed) * 70 },
+    to: { x: from.x + (shot.vx / speed) * projectileRange, y: from.y + (shot.vy / speed) * projectileRange, z: from.z + (shot.vz / speed) * projectileRange },
   });
 }
 
