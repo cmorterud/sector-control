@@ -53,21 +53,25 @@ export class NavigationEdges {
   // route tie-breaking.
   *slices(nodes:Vec[],keys:string[],step:number,walk:(a:Vec,b:Vec)=>boolean,near:Vec[]=[]): Generator<boolean,number[][]> {
     const current=new Map(nodes.map((p,i)=>[keys[i],p]));
+    yield false;
     const oldOrder=new Map([...this.points.keys()].map((key,i)=>[key,i]));
     let lastIndex=-1,reordered=false;
     for(const key of keys){const index=oldOrder.get(key);if(index===undefined)continue;if(index<lastIndex)reordered=true;lastIndex=index;}
     if(reordered)for(const row of this.rows.values())row.targets=undefined;
+    yield false;
     const changed:Vec[]=[];
     for(const [key,p] of current)if(!this.points.has(key))changed.push(p);
     for(const [key,p] of this.points)if(!current.has(key)){changed.push(p);this.rows.delete(key);}
     // Rows near a changed node, found by grid cell: a crater moves hundreds of
     // nodes at once, and testing each against every row was most of a rebuild.
+    yield false;
     if(changed.length){
       const cells=new Map<string,Row[]>();
       for(const row of this.rows.values()){
         const key=`${Math.floor(row.point.x/step)},${Math.floor(row.point.z/step)}`,list=cells.get(key);
         if(list)list.push(row);else cells.set(key,[row]);
       }
+      yield false;
       for(const p of changed){
         const cx=Math.floor(p.x/step),cz=Math.floor(p.z/step);
         for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++)for(const row of cells.get(`${x},${z}`)??[])
@@ -75,6 +79,7 @@ export class NavigationEdges {
       }
     }
     this.points=current;
+    yield false;
     const indices=new Map(keys.map((key,i)=>[key,i]));
     // Construct buckets only if at least one row needs computing.
     let buckets:Map<string,number[]>|undefined;
