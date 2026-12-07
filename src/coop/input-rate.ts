@@ -1,18 +1,45 @@
-const inputsPerSecond = 45;
-const burst = 30;
+// An honest page sends one input per 33 ms of its own clock (30 a second)
+// and never more on average: after a slow frame it sends the few it owed,
+// and a network stall (Wi-Fi retransmits, a busy room) can hold a few
+// seconds of them and deliver them at once. Two buckets keep such bursts
+// from ever costing a player their seat while still stopping a flood:
+// beyond the soft one, inputs are dropped (the room folds a backlog anyway);
+// only a sustained flood past the hard one closes the connection.
+const soft = { perSecond: 45, burst: 180 };
+const hard = { perSecond: 90, burst: 360 };
 
-export class InputRate {
-  private available = burst;
+class Bucket {
+  private available: number;
 
-  constructor(private updatedAt: number) {}
+  constructor(private readonly rule: { perSecond: number; burst: number }, private updatedAt: number) {
+    this.available = rule.burst;
+  }
 
   take(now: number) {
     if (now > this.updatedAt) {
-      this.available = Math.min(burst, this.available + (now - this.updatedAt) * inputsPerSecond / 1000);
+      this.available = Math.min(this.rule.burst, this.available + (now - this.updatedAt) * this.rule.perSecond / 1000);
       this.updatedAt = now;
     }
     if (this.available < 1) return false;
     this.available--;
     return true;
+  }
+}
+
+export type InputVerdict = "accept" | "drop" | "flood";
+
+export class InputRate {
+  private readonly soft: Bucket;
+  private readonly hard: Bucket;
+
+  constructor(now: number) {
+    this.soft = new Bucket(soft, now);
+    this.hard = new Bucket(hard, now);
+  }
+
+  /** Whether to use a message that arrived now, ignore it, or close a flooding connection. */
+  take(now: number): InputVerdict {
+    if (!this.hard.take(now)) return "flood";
+    return this.soft.take(now) ? "accept" : "drop";
   }
 }
