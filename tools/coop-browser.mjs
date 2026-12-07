@@ -334,10 +334,12 @@ try {
   }, 8_000);
   assert.equal(resumed.players[1].loadout, "marksman");
   assert.equal(resumed.coopVoicesPlayed, 2);
-  await key(second, "KeyW");
+  // Back the way the first walk came: that ground is known to be clear, where
+  // forward may now be a trench wall (Ypres spawns in the reserve trench).
+  await key(second, "KeyS");
   await waitFor("the host to see the resumed player's new movement", async () =>
     moved(resumed.players[1], (await state(first)).players[1]) > .65, 6_000);
-  await key(second, "KeyW", "keyup");
+  await key(second, "KeyS", "keyup");
 
   // A reload rebuilds the whole battlefield, as the first load does, while the
   // host's round keeps running, so it gets the first load's time.

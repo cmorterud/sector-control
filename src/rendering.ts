@@ -5169,7 +5169,8 @@ export class Renderer implements CollisionWorld {
     rig.reloadMagazine.setLocalScale(source.reloadMagazine.getLocalScale());
     this.showViewClips(rig, source, loading);
     rig.arms[0].shoulder.setLocalPosition(-0.22, -0.3, -0.12 + rig.pullback);
-    rig.arms[1].shoulder.setLocalPosition(0.24, -0.3, -0.1 + (throwing ? 0 : rig.pullback));
+    // A throw or a raised fist leaves the rifle: that arm stays out of a wall's pull-back.
+    rig.arms[1].shoulder.setLocalPosition(0.24, -0.3, -0.1 + (throwing ? 0 : rig.pullback * (1 - lift)));
     const left = rig.rifle.getLocalTransform().transformPoint(rig.supportHand.getLocalPosition());
     this.poseArm(rig, 0, left, armLengths.upper, armLengths.forearm);
     let right = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
