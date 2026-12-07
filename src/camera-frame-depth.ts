@@ -1,4 +1,5 @@
 import * as pc from "playcanvas";
+import { fadeSsaoPass } from "./ssao-fade";
 
 // Ambient occlusion reads the scene's depth. With multisampling on (Medium
 // and High), PlayCanvas's CameraFrame cannot write that depth alongside the
@@ -22,6 +23,8 @@ type Hooks = {
   scenePass?: pc.RenderPass & { after(): void };
   createRenderTarget(name: string, depth: boolean, stencil: boolean, samples: number, sceneTextures?: pc.Texture[]): pc.RenderTarget;
   setupScenePrepass(options: FrameOptions): void;
+  setupSsaoPass(options: FrameOptions): void;
+  ssaoPass?: { shader: pc.Shader } | null;
   setupScenePass(options: FrameOptions): unknown;
   frameUpdate(): void;
   reset(): void;
@@ -32,7 +35,7 @@ const enginePrepass = typeof location !== "undefined" && new URLSearchParams(loc
 export function resolvedDepthSupported(device: pc.GraphicsDevice) {
   const proto = pc.FramePassCameraFrame?.prototype as unknown as Partial<Hooks> | undefined;
   return !enginePrepass && device.isWebGL2 && !!proto &&
-    ["createRenderTarget", "setupScenePrepass", "setupScenePass", "frameUpdate", "reset"].every((k) => typeof proto[k as keyof Hooks] === "function");
+    ["createRenderTarget", "setupScenePrepass", "setupScenePass", "setupSsaoPass", "frameUpdate", "reset"].every((k) => typeof proto[k as keyof Hooks] === "function");
 }
 
 class ResolvedDepthFramePass extends pc.FramePassCameraFrame {
@@ -76,6 +79,11 @@ class ResolvedDepthFramePass extends pc.FramePassCameraFrame {
       pass.depthStencilOps.resolveDepth = true;
     }
     return result;
+  }
+  // Occlusion fades out with distance (src/ssao-fade.ts).
+  setupSsaoPass(options: FrameOptions) {
+    super.setupSsaoPass(options);
+    fadeSsaoPass(this.hooks.ssaoPass, this.app.graphicsDevice as pc.GraphicsDevice, this.cameraComponent);
   }
   frameUpdate() {
     super.frameUpdate();

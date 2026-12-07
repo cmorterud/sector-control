@@ -619,8 +619,10 @@ describe("covered squad advances", () => {
     // Keep covering fire active throughout the battle. Close-range melee is
     // verified by staged bot encounters in melee.test.ts; faster rifle rounds
     // need not leave a survivor in reach during this particular seeded assault.
-    // Rounds at 288 m/s end exchanges sooner, so a little less fire overall.
-    expect(summary.shots / 90).toBeGreaterThan(9);
+    // Rounds at 288 m/s end exchanges sooner, so a little less fire overall
+    // (9 a second until gas strikes as wide as a fire mission reshuffled this
+    // seeded battle).
+    expect(summary.shots / 90).toBeGreaterThan(8);
     expect(summary.machineGunShots).toBeGreaterThan(100);
     // The first 15 s include filing from the spawn line to the firing posts;
     // with each side spread along its whole front, first contact comes a

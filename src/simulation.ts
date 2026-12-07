@@ -1191,6 +1191,10 @@ export class Game {
   // deadline can't bound the work there (src/coop/room.ts).
   navigationChecks = navigationChecksPerTick;
   navigationSteps = Infinity;
+  // false: a rebuild under way runs to the end when more ground changes, and
+  // the next one catches up. Under steady shellfire a rebuild that restarts
+  // at every crater never finishes (the co-op room, src/coop/room.ts).
+  navigationRestart = true;
   duration: number;
   phase: "playing" | "ended" = "playing";
   winner: Team | "draw" = "draw";
@@ -1669,7 +1673,7 @@ export class Game {
     advanceMortars(this);
     for (const p of this.players) coolBarrel(p.barrel);
     advanceTanks(this);
-    advanceNavigation(this.map, this.players.filter(p => p.hp > 0), this.navigationChecks, this.navigationDeadline, this.navigationSteps);
+    advanceNavigation(this.map, this.players.filter(p => p.hp > 0), this.navigationChecks, this.navigationDeadline, this.navigationSteps, this.navigationRestart);
     this.smokeClouds = this.smokeClouds.filter((s) => {
       if (this.tick < s.expiresAt) return true;
       this.emit({ type: "smokeEnd", cloud: s.id });
@@ -2884,7 +2888,7 @@ export class Game {
     invalidateNavigationSegments(this.map, change, navigationChangeBounds(this.map, change, true), bounds);
     // Keep the last complete graph available while new checks are scheduled.
     // Completed local checks survive cancellation by overlapping shell edits.
-    if (navigationWork.delete(this.map)) battlePerformance.count("navigationRestarts");
+    if (this.navigationRestart && navigationWork.delete(this.map)) battlePerformance.count("navigationRestarts");
     this.collision.updateWorld?.(change);
     checkEmplacementSupport(this);
     for (const p of this.players) {
@@ -2993,14 +2997,14 @@ export const navigationChecksPerTick = 256;
 // maxSteps also caps the bookkeeping steps (the co-op Worker, whose clock
 // can't serve as a deadline).
 export function advanceNavigation(map: MapDefinition, near: Vec[] = [], budget = navigationChecksPerTick, deadline = Infinity,
-  maxSteps = Infinity) {
+  maxSteps = Infinity, restart = true) {
   const revision = map.destruction?.revision ?? 0;
   const cached = navigation.get(map);
   if (cached?.revision === revision || (!cached && !revision)) return;
   const start = battlePerformance.begin();
   try {
     let pending = navigationWork.get(map);
-    if (!pending || pending.revision !== revision) {
+    if (!pending || (restart && pending.revision !== revision)) {
       pending = { revision, work: navigationRebuild(map, near) };
       navigationWork.set(map, pending);
     }
@@ -3105,7 +3109,7 @@ function* navigationNodeWork(map: MapDefinition): Generator<boolean, { nodes: Ve
       add(crater.x + dx * crater.radius, crater.z + dz * crater.radius);
   for (let i = 0; i < candidates.length; i++) {
     evaluate(...candidates[i]);
-    if (i % 64 === 63) yield false;
+    if (i % 16 === 15) yield false;
   }
   return { nodes, nodeKeys };
 }

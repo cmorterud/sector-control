@@ -12,7 +12,7 @@ import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
 
 const inputExpiresMs = 500;
 export const coopNavigationChecks = 64;
-export const coopNavigationSteps = 256;
+export const coopNavigationSteps = 64;
 const maxPendingInputs = 8;
 // Inputs arrive at the tick rate and one is used per tick, so a backlog left
 // by a lag spike would otherwise stay for the rest of the match as added
@@ -96,11 +96,17 @@ export class CoopRoom {
     // Offensive at 32 a side (2026-12-06), rebuilding the route graph after
     // shellfire took 37% of the server's time in slices of up to 73 ms, and
     // these spikes held back both players' snapshots. A quarter of the rebuild
-    // budget per tick, counted rather than timed, keeps ticks short. (Bots
+    // budget per tick, counted rather than timed, keeps ticks short. Under
+    // Spring's shellfire a rebuild restarted at every crater almost never
+    // finished (8 graphs in 90 s, a quarter of the tick, slices to 25 ms, and
+    // each spike went straight onto players' round trip), so here a rebuild
+    // runs to its end and the next catches up: 15 graphs, slices under 13 ms,
+    // tick p95 22 -> 11 ms (2026-12-07). (Bots
     // deciding every other tick here made a reloaded guest fall behind at the
     // rematch in the browser test, so co-op keeps solo play's rule.)
     this.game.navigationChecks = coopNavigationChecks;
     this.game.navigationSteps = coopNavigationSteps;
+    this.game.navigationRestart = false;
     this.game.hitHistory = new HitHistory();
   }
 

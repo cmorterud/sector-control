@@ -2,9 +2,11 @@
 // minimap and tactical map, the mask's lens, the haze of standing in gas, and
 // the alarm gong and breathing. Plain DOM and Web Audio only.
 import "./gas.css";
-import { cloudDensity, cloudPosition, cloudRadius, cloudExposure, gasAgent, gasRules, maskProgress, masked } from "./gas";
+import { cloudPatches, cloudExposure, gasAgent, gasRules, maskProgress, masked } from "./gas";
 import { playArea } from "./map";
 import type { Game, Soldier } from "./simulation";
+import { BreathClock, breathing, dropletLayer, faceLayer, filmLayer, fogLayer, handsLayer, maskKindFor, maskPose, maskStyles, type MaskKind } from "./gas-mask-look";
+import { looksFor, soldierLookFor } from "./soldier-kit";
 
 // The standing line at the top of the screen while you are in a cloud.
 // Empty when there is nothing to say.
@@ -29,11 +31,12 @@ export class GasOverlay {
     this.root.setAttribute("aria-hidden", "true");
   }
   update(g: Game, container: HTMLElement) {
-    const live = g.gas.clouds.filter((c) => cloudDensity(c, g.tick) > 0);
+    const { width, depth } = playArea(g.map);
+    // One patch of gas on the map for each shell that has burst.
+    const live = g.gas.clouds.flatMap((c) => cloudPatches(c, g.tick, { width, depth }));
     this.root.hidden = !live.length;
     if (!live.length) return;
     if (this.root.parentElement !== container) container.append(this.root);
-    const { width, depth } = playArea(g.map);
     while (this.clouds.length < live.length) {
       const dot = document.createElement("b");
       dot.className = "gas-cloud";
@@ -41,107 +44,111 @@ export class GasOverlay {
       this.clouds.push(dot);
     }
     this.clouds.forEach((dot, i) => {
-      const cloud = live[i];
-      dot.hidden = !cloud;
-      if (!cloud) return;
-      const at = cloudPosition(cloud, g.tick), r = cloudRadius(cloudDensity(cloud, g.tick));
-      dot.style.left = `${(at.x / width + 0.5) * 100}%`;
-      dot.style.top = `${(at.z / depth + 0.5) * 100}%`;
+      const patch = live[i];
+      dot.hidden = !patch;
+      if (!patch) return;
+      const r = patch.radius;
+      dot.style.left = `${(patch.x / width + 0.5) * 100}%`;
+      dot.style.top = `${(patch.z / depth + 0.5) * 100}%`;
       dot.style.width = `${(2 * r / width) * 100}%`;
       dot.style.height = `${(2 * r / depth) * 100}%`;
     });
   }
 }
 
-// The mask's eyepieces in first person, and the yellow haze of standing in
-// gas. Both are screen overlays, so the gas billboards can stay out of the
-// camera's way instead of washing out the view.
+// The mask in first person, and the yellow haze of standing in gas. Both are
+// screen overlays, so the gas billboards can stay out of the camera's way
+// instead of washing out the view.
 //
-// The view is a period small box respirator from inside: two round glass
-// eyepieces in pressed metal rims, set apart by the bridge of the nose in a
-// dark rubberised facepiece. The eyepieces stay round on any screen shape
-// (the drawing is cropped, never stretched). Putting it on, the facepiece
-// comes up from under the chin, tilted, and settles; the glass mists over as
-// it seals and then with each breath out.
-// The eyepieces: radius, centre height and how far apart. Large and set wide,
-// so the facepiece frames the view rather than hiding it.
-const lens = { r: 35, cy: 45, left: 41, right: 119 };
-const eyepiece = (cx: number) => {
-  const { r, cy } = lens, k = r / 25;
-  const at = (dx: number, dy: number) => `${cx + dx * k} ${cy + dy * k}`;
-  return `
-  <circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#gas-glass)"/>
-  <circle cx="${cx}" cy="${cy}" r="${r}" fill="url(#gas-glass-edge)"/>
-  <circle class="gas-fog-seal" cx="${cx}" cy="${cy}" r="${r}" fill="url(#gas-fog)"/>
-  <circle class="gas-fog-breath" cx="${cx}" cy="${cy}" r="${r}" fill="url(#gas-fog)"/>
-  <path d="M${at(-17, -13)} A${21 * k} ${21 * k} 0 0 1 ${at(2, -21)}" fill="none" stroke="#f4f6e6" stroke-opacity=".16" stroke-width="${2.2 * k}" stroke-linecap="round" filter="url(#gas-soft)"/>
-  <path d="M${at(14, 15)} A${20 * k} ${20 * k} 0 0 0 ${at(20, 6)}" fill="none" stroke="#f4f6e6" stroke-opacity=".08" stroke-width="${1.4 * k}" stroke-linecap="round" filter="url(#gas-soft)"/>
-  <path d="M${at(-9, 9)} l${7 * k} ${-3 * k} M${at(6, -15)} l${4 * k} ${2.5 * k}" stroke="#e8ead8" stroke-opacity=".07" stroke-width=".3"/>
-  <g filter="url(#gas-soft)">
-    <circle cx="${cx}" cy="${cy}" r="${r - 1.4}" fill="none" stroke="#090806" stroke-width="1.6"/>
-    <circle cx="${cx}" cy="${cy}" r="${r + 0.9}" fill="none" stroke="url(#gas-rim)" stroke-width="3.4"/>
-    <circle cx="${cx}" cy="${cy}" r="${r + 2.8}" fill="none" stroke="#0c0b08" stroke-opacity=".8" stroke-width="1"/>
-  </g>`;
-};
-const maskDrawing = `<svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMid slice"><defs>
-  <mask id="gas-eyepieces"><rect x="-80" y="-1" width="320" height="131" fill="#fff"/><circle cx="${lens.left}" cy="${lens.cy}" r="${lens.r}" fill="#000"/><circle cx="${lens.right}" cy="${lens.cy}" r="${lens.r}" fill="#000"/></mask>
-  <filter id="gas-soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation=".45"/></filter>
-  <filter id="gas-weave" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="7"/><feColorMatrix values="0 0 0 0 .16  0 0 0 0 .15  0 0 0 0 .1  0 0 0 .22 0"/><feGaussianBlur stdDeviation=".25"/><feComposite in2="SourceGraphic" operator="in"/></filter>
-  <radialGradient id="gas-face" cx="50%" cy="48%" r="62%"><stop offset=".3" stop-color="#26241a"/><stop offset=".75" stop-color="#121109"/><stop offset="1" stop-color="#050504"/></radialGradient>
-  <radialGradient id="gas-bridge" cx="50%" cy="30%" r="50%"><stop offset="0" stop-color="#3b3828" stop-opacity=".7"/><stop offset="1" stop-color="#3b3828" stop-opacity="0"/></radialGradient>
-  <radialGradient id="gas-nose" cx="50%" cy="100%" r="60%"><stop offset="0" stop-color="#000" stop-opacity=".7"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
-  <linearGradient id="gas-rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8a8266"/><stop offset=".35" stop-color="#4c4632"/><stop offset=".6" stop-color="#25221a"/><stop offset="1" stop-color="#5e5741"/></linearGradient>
-  <radialGradient id="gas-glass"><stop offset="0" stop-color="#b9c08e" stop-opacity=".05"/><stop offset="1" stop-color="#b9c08e" stop-opacity=".1"/></radialGradient>
-  <radialGradient id="gas-glass-edge"><stop offset=".72" stop-color="#0e0f0a" stop-opacity="0"/><stop offset="1" stop-color="#0e0f0a" stop-opacity=".55"/></radialGradient>
-  <radialGradient id="gas-fog" cx="50%" cy="95%" r="85%"><stop offset="0" stop-color="#e9ecdf" stop-opacity=".75"/><stop offset=".55" stop-color="#e2e6d6" stop-opacity=".4"/><stop offset="1" stop-color="#dde2d0" stop-opacity="0"/></radialGradient>
-  <linearGradient id="gas-chin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".65"/></linearGradient>
-</defs>
-<g mask="url(#gas-eyepieces)">
-  <rect x="-80" y="-1" width="320" height="131" fill="url(#gas-face)"/>
-  <rect x="-80" y="-1" width="320" height="131" fill="#000" filter="url(#gas-weave)"/>
-  <ellipse cx="80" cy="42" rx="4" ry="26" fill="url(#gas-bridge)"/>
-  <ellipse cx="80" cy="92" rx="26" ry="24" fill="url(#gas-nose)"/>
-  <rect x="-80" y="64" width="320" height="66" fill="url(#gas-chin)"/>
-</g>
-${eyepiece(lens.left)}${eyepiece(lens.right)}
-</svg>`;
-
-const smooth = (v: number) => { const t = Math.max(0, Math.min(1, v)); return t * t * (3 - 2 * t); };
+// The view is your own army's respirator from inside (src/gas-mask-look.ts):
+// the facepiece, rims and scratched glass drawn once, then separate layers for
+// the breath's mist, the condensation that gathers, a film of gas on the glass
+// and your hands while it goes on. Per frame only those layers' opacity and the
+// mask's transform change, which the compositor does without repainting.
+const reducedMotion = () => { try { return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
 export class GasScreen {
   private lens = document.createElement("div");
   private haze = document.createElement("div");
+  private layers: Record<"face" | "fog" | "drops" | "film" | "hands", HTMLElement>;
+  private drawn?: MaskKind;
+  private last = 0;
+  readonly breath = new BreathClock();
+  kind: MaskKind = "sbr";
   constructor(parent: HTMLElement) {
     this.lens.className = "gas-lens";
     this.lens.setAttribute("aria-hidden", "true");
-    this.lens.innerHTML = maskDrawing;
+    this.lens.hidden = true;
+    this.layers = Object.fromEntries((["face", "fog", "drops", "film", "hands"] as const).map((name) => {
+      const layer = document.createElement("div");
+      layer.className = `gas-layer gas-${name}`;
+      this.lens.append(layer);
+      return [name, layer];
+    })) as unknown as GasScreen["layers"];
+    this.layers.hands.innerHTML = handsLayer();
     this.haze.className = "gas-haze";
     this.haze.setAttribute("aria-hidden", "true");
     // First in the HUD, so health, ammo and notices draw over them.
     parent.prepend(this.haze, this.lens);
   }
+  private draw(kind: MaskKind) {
+    if (this.drawn === kind) return;
+    this.drawn = kind;
+    const s = maskStyles[kind];
+    this.layers.face.innerHTML = faceLayer(s);
+    this.layers.fog.innerHTML = fogLayer(s);
+    this.layers.drops.innerHTML = dropletLayer(s);
+    this.layers.film.innerHTML = filmLayer(s);
+    this.lens.dataset.mask = kind;
+  }
   update(g: Game | undefined, p: Soldier | undefined, firstPerson: boolean, visible: boolean) {
+    const now = performance.now(), dt = this.last ? (now - this.last) / 1000 : 0;
+    this.last = now;
     const live = !!g && !!p && p.hp > 0 && visible;
     const progress = live ? maskProgress(p!, g!.tick) : 0;
     const lens = firstPerson ? progress : 0;
-    const style = this.lens.style;
-    style.opacity = lens > 0 ? "1" : "0";
-    // Up from under the chin, tilted and too close, then settled square on the face.
-    const e = smooth(lens);
-    style.transform = lens > 0 ? `translateY(${(1 - e) * 115}%) rotate(${(1 - e) * -7}deg) scale(${1 + (1 - e) * 0.25})` : "";
-    // The glass mists as the seal closes, clears over a second and a half,
-    // then fogs a little with each breath out.
-    const m = p?.gasMask, sealed = live && firstPerson && masked(p!, g!.tick);
-    const sinceSeal = sealed && m ? (g!.tick - m.since - (1 - m.from) * gasRules.donTicks) / 30 : Infinity;
-    style.setProperty("--gas-seal-fog", sealed ? (0.15 + 0.6 * Math.exp(-sinceSeal / 0.7)).toFixed(3) : "0");
-    this.lens.classList.toggle("sealed", sealed);
+    if (p) this.kind = maskKindFor(p.faction, p.team);
+    const sealed = live && masked(p!, g!.tick);
+    // Effort: running, then wounds. Breathing follows it over a few seconds.
+    const effort = live ? Math.min(1, Math.max(0, (Math.hypot(p!.vx, p!.vz) - 3) / 4) * 0.85 + (p!.command.sprint ? 0.15 : 0) + (1 - p!.hp / 100) * 0.45) : 0;
+    this.breath.advance(dt, effort);
+    if (!sealed) this.breath.phase = 0;
+    // Condensation gathers over a minute of wear.
+    const wornFor = sealed ? (g!.tick - p!.gasMask!.since) / 30 : 0;
+    const wet = Math.min(1, wornFor / 45);
+    this.lens.hidden = lens <= 0;
     let haze = 0;
     if (live) {
       const cloud = cloudExposure(g!, p!, 2);
       haze = cloud ? Math.min(0.85, 0.3 + cloud.strength * 0.6) : 0;
       // Through a mask the gas is still there, but the glass keeps it off your eyes.
-      if (masked(p!, g!.tick)) haze *= 0.5;
+      if (sealed) haze *= 0.5;
     }
     this.haze.style.opacity = haze.toFixed(2);
+    if (lens <= 0) return;
+    this.draw(this.kind);
+    const s = maskStyles[this.kind], m = p!.gasMask!, pose = maskPose(lens, !!m.worn);
+    this.lens.style.transform = `translateY(${pose.y.toFixed(2)}%) rotate(${pose.rotate.toFixed(2)}deg) scale(${pose.scale.toFixed(3)})`;
+    // The glass mists as the seal closes and you blow out hard to clear it,
+    // clears over a second and a half, then mists with each breath out.
+    const sinceSeal = sealed ? (g!.tick - m.since - (1 - m.from) * gasRules.donTicks) / 30 : Infinity;
+    const seal = sealed ? 0.8 * Math.exp(-sinceSeal / 0.8) : 0;
+    const mist = sealed ? (reducedMotion() ? 0.4 : this.breath.mist()) * s.breathFog * (0.65 + 0.7 * this.breath.effort) : 0;
+    this.layers.fog.style.opacity = Math.min(0.92, Math.max(seal, mist) + (sealed ? 0.06 : 0)).toFixed(3);
+    this.layers.drops.style.opacity = (wet * Math.min(1, 0.4 + s.droplets)).toFixed(3);
+    const cloud = sealed ? cloudExposure(g!, p!, 1) : undefined;
+    const film = cloud ? Math.min(0.85, 0.25 + cloud.strength * 0.7) : 0;
+    this.layers.film.hidden = film <= 0;
+    if (film > 0) {
+      this.layers.film.style.opacity = film.toFixed(3);
+      this.lens.style.setProperty("--gas-film", gasAgent(g!.map).cloud);
+    }
+    this.layers.hands.hidden = pose.hands <= 0;
+    if (pose.hands > 0) {
+      const look = looksFor(p!.faction)[soldierLookFor(p!.id) % 4];
+      this.lens.style.setProperty("--gas-skin", look?.skin ?? "#bba185");
+      this.layers.hands.style.opacity = pose.hands.toFixed(3);
+      this.layers.hands.style.transform = `translateY(${(-pose.spread * 30).toFixed(1)}%) scaleX(${(1 + pose.spread * 0.9).toFixed(3)})`;
+    }
   }
 }
 
@@ -149,7 +156,6 @@ export class GasScreen {
 export class GasAudio {
   private out?: GainNode;
   private noise?: AudioBuffer;
-  private nextBreath = 0;
   constructor(private context: () => { context: AudioContext; capture: MediaStreamAudioDestinationNode } | undefined) {}
   private output() {
     const a = this.context();
@@ -188,38 +194,81 @@ export class GasAudio {
         o.onended = () => { o.disconnect(); g.disconnect(); };
       }
   }
-  // Filtered breath, and the rubbery seal as the mask goes on or off.
-  private breath(at: number, length: number, freq: number, level: number) {
+  // A burst of filtered noise: breath, cloth, rubber. `flutter` shakes it at
+  // that rate, as a rubber exhale valve does; `sweep` slides the filter.
+  private noiseBurst(at: number, length: number, freq: number, q: number, level: number, opts: { flutter?: number; sweep?: number; attack?: number } = {}) {
     const out = this.output();
     if (!out || !this.noise) return;
     const c = out.context, source = c.createBufferSource(), filter = c.createBiquadFilter(), g = c.createGain();
     source.buffer = this.noise;
     source.loop = true;
     filter.type = "bandpass";
-    filter.frequency.value = freq;
-    filter.Q.value = 0.9;
+    filter.frequency.setValueAtTime(freq, at);
+    if (opts.sweep) filter.frequency.exponentialRampToValueAtTime(opts.sweep, at + length);
+    filter.Q.value = q;
     g.gain.setValueAtTime(0.0001, at);
-    g.gain.linearRampToValueAtTime(level, at + length * 0.35);
+    g.gain.linearRampToValueAtTime(level, at + length * (opts.attack ?? 0.35));
     g.gain.linearRampToValueAtTime(0.0001, at + length);
-    source.connect(filter).connect(g).connect(out);
+    let tail: AudioNode = g;
+    const nodes: AudioNode[] = [source, filter, g];
+    if (opts.flutter) {
+      const shake = c.createGain(), lfo = c.createOscillator(), depth = c.createGain();
+      shake.gain.value = 0.55;
+      lfo.frequency.value = opts.flutter;
+      depth.gain.value = 0.45;
+      lfo.connect(depth).connect(shake.gain);
+      g.connect(shake);
+      tail = shake;
+      lfo.start(at);
+      lfo.stop(at + length + 0.05);
+      nodes.push(shake, lfo, depth);
+    }
+    source.connect(filter).connect(g);
+    tail.connect(out);
     source.start(at, Math.random());
     source.stop(at + length + 0.05);
-    source.onended = () => { source.disconnect(); filter.disconnect(); g.disconnect(); };
+    source.onended = () => { for (const n of nodes) n.disconnect(); };
   }
-  seal() {
+  // Putting it on: cloth and rubber at the face, the straps snapped back over
+  // the head, and the hard breath out that clears the facepiece of gas, as
+  // drilled. Taking it off: rubber peeling from the skin, then open air.
+  don(worn: boolean, kind: MaskKind) {
     const out = this.output();
-    if (out?.context.state === "running") this.breath(out.context.currentTime, 0.35, 260, 0.05);
+    if (out?.context.state !== "running") return;
+    const now = out.context.currentTime, s = maskStyles[kind];
+    if (worn) {
+      for (let i = 0; i < 3; i++) this.noiseBurst(now + i * 0.13 + Math.random() * 0.04, 0.12, kind === "m2" ? 1800 : 2600, 0.7, 0.03, { attack: 0.2 });
+      this.noiseBurst(now + 0.82, 0.05, 1400, 2.2, 0.06, { attack: 0.1 });
+      this.noiseBurst(now + 1.0, 0.55, s.exhale[0] * 1.2, s.exhale[1], s.exhale[2] * 1.9, { flutter: s.flutter, attack: 0.15 });
+    } else {
+      this.noiseBurst(now, 0.28, 600, 1.4, 0.04, { sweep: 1500, attack: 0.3 });
+      this.noiseBurst(now + 0.42, 0.5, 1300, 0.5, 0.035, { attack: 0.25 });
+    }
   }
-  update(masked: boolean) {
+  private heard?: { cycle: number; inhale: boolean; exhale: boolean };
+  // Breaths in time with the mask's breathing clock (src/gas-mask-look.ts),
+  // which also mists the glass on each breath out.
+  update(masked: boolean, clock: BreathClock, kind: MaskKind) {
     const out = this.output();
-    if (!out || out.context.state !== "running") return;
-    const now = out.context.currentTime;
-    if (!masked) { this.nextBreath = 0; return; }
-    if (now < this.nextBreath - 0.2) return;
-    const at = Math.max(now, this.nextBreath);
-    // In through the canister, out through the valve: slow, close and loud.
-    this.breath(at, 1.3, 620, 0.028);
-    this.breath(at + 1.55, 1.1, 380, 0.034);
-    this.nextBreath = at + 3.7;
+    if (!out || out.context.state !== "running" || !masked) { this.heard = undefined; return; }
+    if (!this.heard) {
+      this.heard = { cycle: clock.cycle, inhale: true, exhale: clock.phase >= breathing.exhaleAt };
+      return;
+    }
+    if (clock.cycle !== this.heard.cycle) this.heard = { cycle: clock.cycle, inhale: false, exhale: false };
+    const now = out.context.currentTime, s = maskStyles[kind], loud = 1 + 0.7 * clock.effort;
+    if (!this.heard.inhale) {
+      this.heard.inhale = true;
+      // In: up the hose from the box, through the drum's granules, or
+      // through the soaked pad.
+      this.noiseBurst(now, clock.period * breathing.inhale, s.inhale[0], s.inhale[1], s.inhale[2] * loud, { attack: 0.45 });
+    }
+    if (!this.heard.exhale && clock.phase >= breathing.exhaleAt) {
+      this.heard.exhale = true;
+      const length = clock.period * breathing.exhale;
+      // Out: through the flutter valve, back through the drum, or the pad.
+      this.noiseBurst(now, length, s.exhale[0], s.exhale[1], s.exhale[2] * loud, { flutter: s.flutter, attack: 0.25 });
+      if (kind === "sbr") this.noiseBurst(now + length * 0.92, 0.035, 1900, 3, 0.02 * loud, { attack: 0.2 });
+    }
   }
 }

@@ -410,7 +410,7 @@ describe("capture the flag bots", () => {
   // Full 50v50 Ypres and Verdun matches are in tools/ctf-audit.ts.
   // Seed 1 exercises captures by both teams with the default bot aim and
   // wounded soldiers going down and being bandaged (src/downed.ts); re-picked
-  // when timber fire, slumping trench walls and quicker mantles joined the sim (each moves every seeded match).
+  // when timber fire, slumping trench walls, quicker mantles, gas strikes as wide as a fire mission and reserve-trench spawns joined the sim (each moves every seeded match).
   it("raid, carry and capture for both teams without stalling", () => {
     // On the classic, narrower layout: with Ypres's 90 m no man's land a
     // capture takes most of a match (accepted, Cody 2026-12-07), so the
