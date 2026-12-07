@@ -927,6 +927,7 @@ function joinCoop() {
         : idle !== undefined ? `You seem to be away · A bot takes over your soldier in ${idle} s unless you move`
         : away ? `${away.name} disconnected · Waiting for them to rejoin` : "");
       if (newRound) {
+        coopEarlyHits.clear();
         game = new Game(renderer, true, snapshot.duration, 12345, undefined, { map, humanPlayerIds: [...coopHumans],
           teamSize: snapshot.teamSize, tanks: snapshot.setup.tanks, rain: snapshot.setup.rain, humanTeam: snapshot.setup.side });
         game.localPlayerId = client.seat!;
@@ -958,6 +959,15 @@ function joinCoop() {
       battlefield.step(game);
     },
     rematch: packet => updateCoopRematch(packet, client.seat!),
+    // Your round striking home is marked as soon as the server says so, a
+    // playout delay before the world it lands in is drawn.
+    arrived: events => {
+      for (const e of events) if (e.type === "impact" && e.hit && e.actor === client.seat) {
+        coopEarlyHits.add(e.id);
+        hitUntil = performance.now() + 150;
+        sound(700, 0.035, 0.02);
+      }
+    },
     reconnecting: () => {
       clear();
       accumulator = 0;
@@ -1352,7 +1362,7 @@ function handle(e: Event) {
     if (plate.kind === "ricochet") sound(2300, 0.05, 0.012);
     else { sound(190, 0.12, 0.06); sound(900, 0.06, 0.03); }
   }
-  if (e.type === "impact" && e.hit && e.actor === game.localPlayerId) {
+  if (e.type === "impact" && e.hit && e.actor === game.localPlayerId && !coopEarlyHits.delete(e.id)) {
     hitUntil = performance.now() + 150;
     sound(700, 0.035, 0.02);
   }
@@ -1928,6 +1938,8 @@ window.addEventListener("blur", () => {
   }
 });
 let coopPredictedShots = 0;
+// Co-op hit markers already shown as their snapshot arrived (CoopClient arrived).
+const coopEarlyHits = new Set<number>();
 function stepSimulation() {
   const input =
     autoplay && !reviewManual && game.localPlayer.hp > 0

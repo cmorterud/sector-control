@@ -74,6 +74,10 @@ type Callbacks = {
   waiting(seat: Seat): void;
   state(packet: StatePacket, newRound: boolean): void;
   rematch(packet: Extract<RoomMessage, { type: "rematch" }>): void;
+  // A snapshot's new events as it arrives, before the playout delay shows
+  // it: for feedback that belongs to the moment the server decided (a hit
+  // marker), not to the world the screen is drawing.
+  arrived?(events: StatePacket["events"]): void;
   reconnecting(): void;
   // setup: the room fights on another battlefield or side; open that briefing to join.
   error(message: string, setup?: CoopSetup): void;
@@ -231,6 +235,7 @@ export class CoopClient {
     const events = packet.events.filter(event => event.id > this.lastEventId)
       .map(event => event.type === "destruction" ? { ...event, change: readChange(event.change) } : event);
     for (const event of events) this.lastEventId = Math.max(this.lastEventId, event.id);
+    if (events.length) this.callbacks.arrived?.(events);
     const ready = { ...packet, events, history: packet.history?.map(readChange) };
     // A new round, the final whistle and the first snapshot show at once;
     // play continues through the playout queue.

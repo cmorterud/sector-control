@@ -144,8 +144,19 @@ export function cloudPosition(cloud: GasCloud, tick: number): Vec {
 }
 export const cloudRadius = (density: number) => gasStrikeRules.radius * (0.45 + 0.55 * density);
 export interface GasPatch extends Vec { density: number; radius: number; index: number }
+// A strike's patches for the tick last asked about. Route searches ask once
+// per graph edge, thousands of times a tick, and the answer only changes
+// from tick to tick.
+const patchCache = new WeakMap<GasCloud, { tick: number; width?: number; depth?: number; patches: readonly GasPatch[] }>();
 // Each shell's patch of gas that is live at `tick`, drifting with the wind.
-export function cloudPatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }): GasPatch[] {
+export function cloudPatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }): readonly GasPatch[] {
+  const cached = patchCache.get(cloud);
+  if (cached && cached.tick === tick && cached.width === area?.width && cached.depth === area?.depth) return cached.patches;
+  const patches = livePatches(cloud, tick, area);
+  patchCache.set(cloud, { tick, width: area?.width, depth: area?.depth, patches });
+  return patches;
+}
+function livePatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }): GasPatch[] {
   if (tick < cloud.landAt || tick >= cloud.endsAt) return [];
   const offsets = gasShellOffsets(cloud), seconds = Math.max(0, tick - cloud.landAt) / 30;
   const dx = Math.cos(cloud.heading) * gasStrikeRules.drift * seconds, dz = Math.sin(cloud.heading) * gasStrikeRules.drift * seconds;
