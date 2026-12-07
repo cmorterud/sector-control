@@ -6,6 +6,7 @@ import { crownLevel } from "./vegetation";
 import type { DebrisKind } from "./environment-effects";
 import { emplacementRules, emplacementWeapon, gunAim, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopDestruction, applyCoopSnapshot, CoopClient } from "./coop/client";
+import { predictedFire } from "./coop/fire-prediction";
 import { CoopHud, mates } from "./coop/hud";
 import { isSquadRoom, newSquadRoom, squadLink, type SquadListing } from "./coop/squads";
 import { runSquadBoard, squadBoardHTML } from "./coop/squad-board";
@@ -1548,7 +1549,7 @@ function hud(now: number) {
   root.classList.toggle("scoped", aimingScope);
   root.classList.toggle("periscope", periscopeView);
   staged.ammo =
-    `<small>${p.weaponId ?? weaponProfiles[p.weapon].label}</small><strong>${p.ammo}<em> / ${p.reserve}</em></strong><small>${p.melee ? (p.melee.kind === "charge" ? "BAYONET CHARGE / RECOVERY" : "MELEE / RECOVERY") : p.reloadAt ? "RELOADING · " + ((p.reloadAt - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" && game.tick < p.nextShot ? "CYCLING BOLT · " + ((p.nextShot - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" ? "BOLT ACTION · CLICK TO FIRE" : p.weapon === "machineGun" ? "AUTO · HOLD TO FIRE / BRACE FOR ACCURACY" : "SEMI · CLICK TO FIRE"}</small><small>${keyLabel(settings.bindings.grenade)} · GRENADES ${p.grenades}　 ${keyLabel(settings.bindings.smoke)} · SMOKE ${p.smokes}</small>`;
+    `<small>${p.weaponId ?? weaponProfiles[p.weapon].label}</small><strong>${Math.max(0, p.ammo - (coopClient?.fire.unconfirmed ?? 0))}<em> / ${p.reserve}</em></strong><small>${p.melee ? (p.melee.kind === "charge" ? "BAYONET CHARGE / RECOVERY" : "MELEE / RECOVERY") : p.reloadAt ? "RELOADING · " + ((p.reloadAt - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" && game.tick < p.nextShot ? "CYCLING BOLT · " + ((p.nextShot - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" ? "BOLT ACTION · CLICK TO FIRE" : p.weapon === "machineGun" ? "AUTO · HOLD TO FIRE / BRACE FOR ACCURACY" : "SEMI · CLICK TO FIRE"}</small><small>${keyLabel(settings.bindings.grenade)} · GRENADES ${p.grenades}　 ${keyLabel(settings.bindings.smoke)} · SMOKE ${p.smokes}</small>`;
   const readyIn = Math.max(
     0,
     Math.ceil((game.artillery.readyAt[p.team] - game.tick) / 30),
@@ -1926,6 +1927,7 @@ window.addEventListener("blur", () => {
     pause();
   }
 });
+let coopPredictedShots = 0;
 function stepSimulation() {
   const input =
     autoplay && !reviewManual && game.localPlayer.hp > 0
@@ -1934,8 +1936,13 @@ function stepSimulation() {
   input.firstPerson = preferredFirstPerson;
   input.redeploy = pendingRedeploy; pendingRedeploy = false;
   if (coopMode) {
-    coopClient?.input(input, { salute: pendingSalute, rally: pendingRally });
+    const fired = coopClient?.input(input, { salute: pendingSalute, rally: pendingRally }, game.localPlayer);
     pendingSalute = pendingRally = false;
+    // The shot is seen and heard at the trigger; the server's round follows.
+    if (fired && coopClient) {
+      const drawn = { ...(coopClient.drawn ?? game.localPlayer), yaw, pitch, ...coopClient.fire.recoil };
+      handle(predictedFire(drawn, eyeHeightOf(drawn), -++coopPredictedShots, game.tick));
+    }
     return;
   }
   renderer.remember(game);
