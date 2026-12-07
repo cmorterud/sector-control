@@ -1361,7 +1361,7 @@ function handle(e: Event) {
     // Gas burns every half second; a thud each time would drown everything.
     if (e.kind !== "gas") sound(60, 0.2, 0.12);
   }
-  if (e.type === "gasMask" && e.actor === game.localPlayerId) gasAudio.seal();
+  if (e.type === "gasMask" && e.actor === game.localPlayerId) gasAudio.don(e.worn, gasScreen.kind);
   if (e.type === "gasStrike" && e.phase === "call" && e.actor === game.localPlayerId) {
     audio?.fieldTelephone("confirm", 0.06);
   }
@@ -2070,7 +2070,7 @@ function frame(now: number) {
         audio?.aircraft(drone.level, drone.pitch);
       }
       gasAudio.volume(audioVolume);
-      gasAudio.update(game.localPlayer.hp > 0 && masked(game.localPlayer, game.tick));
+      gasAudio.update(game.localPlayer.hp > 0 && masked(game.localPlayer, game.tick), gasScreen.breath, gasScreen.kind);
       accumulator += dt;
       let steps = 0;
       // All of this frame's ticks share one navigation rebuild budget.
@@ -2529,10 +2529,13 @@ try {
     // Gas shells: skip ahead and stand the player at a point looking at
     // another, masked or not, optionally beside a gas shell cloud.
     // With cloud.shells, the cloud is still a second out and arrives by shell.
-    gas:(tick:number,x:number,z:number,tx:number,tz:number,mask:boolean,firstPerson=true,cloud?:{x:number;z:number;shells?:boolean})=>{
+    gas:(tick:number,x:number,z:number,tx:number,tz:number,mask:boolean,firstPerson=true,cloud?:{x:number;z:number;shells?:boolean},opts:{maskAge?:number;doff?:boolean;faces?:number}={})=>{
       reviewManual=true;game.tick=Math.max(game.tick,Math.round(tick));const p=game.localPlayer;
       game.respawn(p);Object.assign(p,{x,z,y:groundHeight(x,z,game.map),yaw:Math.atan2(tx-x,-(tz-z)),pitch:-.04,protectedUntil:Infinity,vx:0,vz:0});
-      p.gasMask=mask?{worn:true,since:game.tick-60,from:1}:null;
+      p.gasMask=mask?{worn:!opts.doff,since:game.tick-(opts.maskAge??60),from:opts.doff?1:0}:null;
+      // `faces` masked comrades standing in a row facing the camera, for close looks.
+      const mates=game.players.filter(o=>o!==p&&o.team===p.team);
+      mates.slice(0,opts.faces??0).forEach((s,i)=>{const side=(i-(opts.faces!-1)/2)*.75,fx=Math.sin(p.yaw),fz=-Math.cos(p.yaw);const sx=x+fx*2.2+fz*-side,sz=z+fz*2.2-fx*-side;game.respawn(s);Object.assign(s,{x:sx,z:sz,y:groundHeight(sx,sz,game.map),yaw:p.yaw+Math.PI,pitch:0,protectedUntil:Infinity,vx:0,vz:0,gasMask:{worn:true,since:game.tick-60,from:1}});s.command={...idle()};});
       if(cloud)game.gas.clouds.push({id:++game.gas.sequence,team:"red",actor:game.teamSize,x:cloud.x,z:cloud.z,heading:Math.PI/2,...(cloud.shells?{landAt:game.tick+30,endsAt:game.tick+900,launched:0,bursts:[]}:{landAt:game.tick-150,endsAt:game.tick+720})});
       yaw=p.yaw;pitch=p.pitch;preferredFirstPerson=firstPerson;p.command={...idle(),firstPerson};
       renderer.remember(game);renderer.draw(game,1,0,false);hud(performance.now());

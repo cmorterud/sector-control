@@ -35,6 +35,7 @@ const burstLightIntensity = 16;
 import { BillboardBuffer } from "./billboards";
 import { GasView } from "./gas-view";
 import { maskProgress } from "./gas";
+import { maskKindFor } from "./gas-mask-look";
 import { craterPonds, noMansLandDebris, wireBeltGeometry, type WireCache } from "./no-mans-land";
 import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
 import { brokenDuckboard, damagedRevetment, panelSeed, wreckedRevetment } from "./revetment-damage";
@@ -4193,14 +4194,33 @@ export class Renderer implements CollisionWorld {
     if (p.unarmed)
       for (const component of heldGrenade.findComponents("render")) component.entity.removeComponent("render");
     if (this.app.graphicsDevice) this.mergeSoldierKit(upper, p, refined ? look : undefined);
-    // The gas mask: rubberised facepiece, two eyepieces and a filter tin under
-    // the chin. A joint of its own, scaled away while it is not worn, so
-    // masking never rebuilds the soldier's batched kit.
-    const gasMask = this.joint("gas mask", upper);
-    part("mask facepiece", 0, .635, -.07, .25, .275, .2, "#5c624b", gasMask, "head");
-    for (const side of [-1, 1])
-      part("mask eyepiece", side * .056, .69, -.168, .072, .026, .072, "#aab6ae", gasMask, "disc").setLocalEulerAngles(90, 0, 0);
-    part("mask filter tin", 0, .535, -.2, .088, .12, .088, "#474c3c", gasMask, "limb").setLocalEulerAngles(32, 0, 0);
+    // The gas mask, each army's own (src/gas-mask-look.ts): a joint of its
+    // own, scaled away while it is not worn, so masking never rebuilds the
+    // soldier's batched kit.
+    const gasMask = this.joint("gas mask", upper), maskKind = maskKindFor(p.faction, p.team);
+    if (maskKind === "sbr") {
+      // Small box respirator: khaki rubberised facepiece, glass eyepieces, the
+      // corrugated hose down to the box's haversack worn high on the chest.
+      part("mask facepiece", 0, .635, -.07, .25, .275, .2, "#6a6648", gasMask, "head");
+      for (const side of [-1, 1])
+        part("mask eyepiece", side * .057, .69, -.168, .074, .026, .074, "#a9b7ae", gasMask, "disc").setLocalEulerAngles(90, 0, 0);
+      part("mask hose", -.035, .45, -.215, .042, .25, .042, "#34352b", gasMask, "limb").setLocalEulerAngles(-8, 0, -16);
+      part("respirator haversack", 0, .3, -.215, .27, .16, .09, "#7d7656", gasMask, "pouch");
+    } else if (maskKind === "gummimaske") {
+      // Gummimaske / Ledermaske: dark oiled leather, small round eyepieces,
+      // the filter drum screwed straight onto the snout.
+      part("mask facepiece", 0, .635, -.075, .245, .27, .2, "#3d3226", gasMask, "head");
+      for (const side of [-1, 1])
+        part("mask eyepiece", side * .054, .69, -.168, .064, .03, .064, "#b4b298", gasMask, "disc").setLocalEulerAngles(90, 0, 0);
+      part("mask filter drum", 0, .56, -.225, .1, .085, .1, "#5f6350", gasMask, "limb").setLocalEulerAngles(68, 0, 0);
+    } else {
+      // French M2: a soaked gauze pad under a waterproof cover, no canister,
+      // yellowish celluloid eyepieces sewn into the cloth.
+      part("mask facepiece", 0, .63, -.075, .26, .285, .2, "#6f7464", gasMask, "head");
+      part("mask pad", 0, .575, -.165, .18, .12, .08, "#646a5a", gasMask, "soft");
+      for (const side of [-1, 1])
+        part("mask eyepiece", side * .058, .69, -.168, .078, .024, .072, "#cdbd84", gasMask, "disc").setLocalEulerAngles(90, 0, 0);
+    }
     gasMask.setLocalScale(0, 0, 0);
     // Wounds darken the cloth: a patch per mark, moved onto the wound and shown
     // only once there is one. Each stays its own bone in the actor batch.
