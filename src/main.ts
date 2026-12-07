@@ -2094,12 +2094,15 @@ function frame(now: number) {
       ? placementFor(game, game.localPlayer, yaw) : undefined;
     // Ticks still owed are drawn at the latest state rather than extrapolated.
     const alpha = coopClient?.alpha(now) ?? Math.min(1, accumulator * 30);
+    // Co-op draws between snapshots two ticks apart; every clock runs across that gap.
+    renderer.tickSpan = coopClient?.span ?? 1;
+    const drawTick = renderer.drawTick(game, alpha);
     renderer.cameraReaction = battlefield.state(
-      game.tick - 1 + alpha,
+      drawTick,
       cameraReactions && !paused,
     );
     const drawStart = battlePerformance.begin();
-    renderer.deathView=combatFeedback.camera(game,game.tick-1+alpha,weaponAim(game.localPlayer));
+    renderer.deathView=combatFeedback.camera(game,drawTick,weaponAim(game.localPlayer));
     renderer.draw(
       game,
       alpha,
@@ -2117,19 +2120,19 @@ function frame(now: number) {
       const others = mates(player.id, coopHumans, coopConnected, coopPings);
       const playing = !paused && !held("scoreboard") && !tacticalMap.open && player.hp > 0;
       const hearSignal = !paused && game.phase === "playing" && coopConnected[player.id];
-      coopRallyVoices.step(game.tick - 1 + alpha, coopRallyTicks,
+      coopRallyVoices.step(drawTick, coopRallyTicks,
         hearSignal ? seat => battlefield.coopVoice(game, seat, "on-me", coopRallies[seat]?.at) : undefined);
-      coopSaluteVoices.step(game.tick - 1 + alpha, coopSalutes,
+      coopSaluteVoices.step(drawTick, coopSalutes,
         hearSignal ? seat => battlefield.coopVoice(game, seat, "hold-line") : undefined);
       const showMarkers = playing &&
         !(scoped(player) && sighted(player, game.tick, true)) && !periscopeRaised(player);
       coopHud.draw(renderer, player, others.map(mate => {
         const soldier = game.players[mate.seat], crewed = soldier.tank;
         return { mate, soldier, tank: crewed === undefined ? undefined : game.tanks.list.find(t => t.id === crewed) };
-      }), game.tick - 1 + alpha, coopSalutes, showMarkers);
+      }), drawTick, coopSalutes, showMarkers);
       // The newest regroup call among the other players.
       const rally = others.map(m => coopRallies[m.seat]).reduce<RallyPoint | null>((a, r) => r && (!a || r.tick > a.tick) ? r : a, null);
-      coopHud.drawRally(renderer, player, showMarkers && hearSignal ? rally : null, game.tick - 1 + alpha);
+      coopHud.drawRally(renderer, player, showMarkers && hearSignal ? rally : null, drawTick);
       coopHud.salutes(game.tick, player.id, coopSalutes, playing && coopConnected[player.id], others);
       coopHud.connection(coopClient && game.phase === "playing" ? coopClient.connection(now) : undefined, others);
       if (netProfile?.recording) {

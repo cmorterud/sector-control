@@ -13,9 +13,28 @@ import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
 export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSoldierSnapshot) {
   const { emplacements, players, salutes, rallies, setup, teamSize, tanks, artillery, world, weaponDrops, ...state } = snapshot;
+  // Tanks, their shells and falling weapons carry where they were a tick ago
+  // for a solo game's frames between ticks. Co-op frames draw between two
+  // snapshots, two ticks apart, so they start from this page's last copy;
+  // a tick's previous would move them half way and jump the rest.
+  const hulls = new Map(game.tanks.list.map(t => [t.id, t]));
+  const shells = new Map(game.tanks.shells.map(s => [s.id, s]));
+  const drops = new Map(game.weaponDrops.list.map(d => [d.id, d]));
   Object.assign(game, state);
-  game.weaponDrops = { list: weaponDrops.list.map(readDrop), sequence: weaponDrops.sequence };
+  game.weaponDrops = { list: weaponDrops.list.map(wire => {
+    const drop = readDrop(wire), was = drops.get(drop.id);
+    if (was && !drop.resting) drop.previous = was.points.map(q => ({ ...q })) as typeof drop.previous;
+    return drop;
+  }), sequence: weaponDrops.sequence };
   Object.assign(game.tanks, tanks);
+  for (const t of game.tanks.list) {
+    const was = hulls.get(t.id);
+    if (was) t.previous = { x: was.x, y: was.y, z: was.z, yaw: was.yaw, pitch: was.pitch, roll: was.roll };
+  }
+  for (const s of game.tanks.shells) {
+    const was = shells.get(s.id);
+    if (was) s.previous = { x: was.x, y: was.y, z: was.z };
+  }
   Object.assign(game.artillery, artillery);
   game.players = players.map(pose => decodeSoldier(pose, pose.id === game.localPlayerId ? local : undefined));
   game.emplacements = new Map(emplacements);
@@ -368,6 +387,9 @@ export class CoopClient {
     this.viewTick = this.shownFrom + alpha * (this.shownTick - this.shownFrom);
     return alpha;
   }
+
+  /** Ticks between the two snapshots the screen is drawn between (the renderer's tickSpan). */
+  get span() { return Math.max(1, this.shownTick - this.shownFrom); }
 
   connection(now: number): ConnectionStats {
     return {

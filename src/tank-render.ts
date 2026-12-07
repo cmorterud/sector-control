@@ -230,10 +230,12 @@ export class TankView {
     return mesh;
   }
 
-  draw(g: Game, alpha: number) {
+  // timeAlpha: alpha as a clock (Renderer.timeAlpha), which co-op stretches
+  // over the snapshot gap while positions blend by alpha.
+  draw(g: Game, alpha: number, timeAlpha = alpha) {
     this.effects(g, alpha);
     const list = g.tanks?.list ?? [];
-    const now = (g.tick + alpha) / 30;
+    const now = (g.tick + timeAlpha) / 30;
     const dt = this.lastTime < 0 ? 1 / 60 : Math.max(0, Math.min(0.1, now - this.lastTime));
     this.lastTime = now;
     for (const [id, mesh] of this.meshes)
@@ -255,7 +257,7 @@ export class TankView {
       mesh.hull.setLocalEulerAngles(((m.pitch - dip) * 180) / Math.PI, 0, (-m.roll * 180) / Math.PI);
       // Track loops: each side runs by the distance travelled plus its share
       // of turning, so on a pivot turn the two run opposite ways.
-      const travel = t.travel - (t.speed / 30) * (1 - alpha);
+      const travel = t.travel - (t.speed / 30) * (1 - timeAlpha);
       for (const track of mesh.tracks) {
         const run = -(travel + m.turned * track.side * -runningGear[t.model].x);
         const phase = Math.floor((((run % trackPitch) + trackPitch) % trackPitch) / trackPitch * trackPhases) % trackPhases;
