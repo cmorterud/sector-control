@@ -6,6 +6,7 @@ import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundI
   type Seat, type Snapshot } from "./protocol";
 import { ReceivedCopies, readChange, readDrop } from "./protocol";
 import type { MapDefinition } from "../map";
+import { FirePrediction } from "./fire-prediction";
 import { Playout } from "./playout";
 import { walkStep, walkingFreely, type Movement } from "./prediction";
 import type { NetProbe } from "./net-profile";
@@ -13,9 +14,28 @@ import { decodeSoldier, type LocalSoldierSnapshot } from "./soldier-snapshot";
 
 export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSoldierSnapshot) {
   const { emplacements, players, salutes, rallies, setup, teamSize, tanks, artillery, world, weaponDrops, ...state } = snapshot;
+  // Tanks, their shells and falling weapons carry where they were a tick ago
+  // for a solo game's frames between ticks. Co-op frames draw between two
+  // snapshots, two ticks apart, so they start from this page's last copy;
+  // a tick's previous would move them half way and jump the rest.
+  const hulls = new Map(game.tanks.list.map(t => [t.id, t]));
+  const shells = new Map(game.tanks.shells.map(s => [s.id, s]));
+  const drops = new Map(game.weaponDrops.list.map(d => [d.id, d]));
   Object.assign(game, state);
-  game.weaponDrops = { list: weaponDrops.list.map(readDrop), sequence: weaponDrops.sequence };
+  game.weaponDrops = { list: weaponDrops.list.map(wire => {
+    const drop = readDrop(wire), was = drops.get(drop.id);
+    if (was && !drop.resting) drop.previous = was.points.map(q => ({ ...q })) as typeof drop.previous;
+    return drop;
+  }), sequence: weaponDrops.sequence };
   Object.assign(game.tanks, tanks);
+  for (const t of game.tanks.list) {
+    const was = hulls.get(t.id);
+    if (was) t.previous = { x: was.x, y: was.y, z: was.z, yaw: was.yaw, pitch: was.pitch, roll: was.roll };
+  }
+  for (const s of game.tanks.shells) {
+    const was = shells.get(s.id);
+    if (was) s.previous = { x: was.x, y: was.y, z: was.z };
+  }
   Object.assign(game.artillery, artillery);
   game.players = players.map(pose => decodeSoldier(pose, pose.id === game.localPlayerId ? local : undefined));
   game.emplacements = new Map(emplacements);
@@ -109,6 +129,10 @@ export class CoopClient {
   private latencyMs?: number;
   private ended = false;
   private closed = false;
+  /** The player's own shots, shown at the trigger (src/coop/fire-prediction.ts). */
+  readonly fire = new FirePrediction();
+  /** The player's soldier as the last frame drew it, while walking freely. */
+  drawn?: Soldier;
   /** Set while a profile records (src/coop/net-profile.ts); unset, it costs nothing. */
   probe?: NetProbe;
 
@@ -184,6 +208,7 @@ export class CoopClient {
       this.sentAt.clear();
       this.queue.length = 0;
       this.playout.reset();
+      this.fire.reset();
     }
     const wasEnded = this.ended;
     this.ended = packet.state.phase === "ended";
@@ -231,6 +256,10 @@ export class CoopClient {
 
   private show(packet: StatePacket, newRound: boolean) {
     this.pending = this.pending.filter(input => input.sequence > packet.ack);
+    // The player's own shots this page already showed at the trigger aren't shown twice.
+    const own = (e: StatePacket["events"][number]) => e.type === "fire" && e.actor === this.seat && e.emplacement === undefined;
+    let skip = this.fire.confirm(packet.ack, packet.events.filter(own).length, this.viewTick ?? packet.state.tick);
+    if (skip) packet = { ...packet, events: packet.events.filter(e => !(own(e) && skip-- > 0)) };
     this.shownAck = packet.ack;
     this.shownFrom = newRound || this.shownTick < 0 ? packet.state.tick : this.shownTick;
     this.shownTick = packet.state.tick;
@@ -277,6 +306,7 @@ export class CoopClient {
     this.pending.length = 0;
     this.sentAt.clear();
     this.copies.clear();
+    this.fire.reset();
     this.ready = false;
     socket.close();
     this.probe?.mark("connection lost");
@@ -331,11 +361,16 @@ export class CoopClient {
     return true;
   }
 
-  input(command: Command, signals?: { salute: boolean; rally: boolean }) {
-    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.closed || this.ended) return;
+  /**
+   * Sends one tick's input. local: the shown copy of the player's soldier;
+   * with it, returns true when the input fires a shot the page should show
+   * now (src/coop/fire-prediction.ts).
+   */
+  input(command: Command, signals?: { salute: boolean; rally: boolean }, local?: Soldier) {
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.closed || this.ended) return false;
     if (this.socket.bufferedAmount > 8192) {
       this.probe?.input(performance.now(), 0, this.socket.bufferedAmount);
-      return;
+      return false;
     }
     const yaw = Math.atan2(Math.sin(command.yaw), Math.cos(command.yaw));
     const message: RoundInput = { type: "input", round: this.round, sequence: ++this.sequence, command: { ...command, yaw } };
@@ -351,6 +386,10 @@ export class CoopClient {
     if (this.pending.length > maxHistory) this.pending.shift();
     this.sentAt.set(message.sequence, performance.now());
     if (this.sentAt.size > maxHistory * 2) this.sentAt.delete(this.sentAt.keys().next().value!);
+    if (!local || this.shownTick < 0) return false;
+    // The server takes one input a tick, so this one lands about as many
+    // ticks after the shown snapshot as it is inputs after that one's last.
+    return this.fire.input(local, command, message.sequence, this.shownTick + (message.sequence - this.shownAck), this.viewTick ?? this.shownTick);
   }
 
   /**
@@ -368,6 +407,9 @@ export class CoopClient {
     this.viewTick = this.shownFrom + alpha * (this.shownTick - this.shownFrom);
     return alpha;
   }
+
+  /** Ticks between the two snapshots the screen is drawn between (the renderer's tickSpan). */
+  get span() { return Math.max(1, this.shownTick - this.shownFrom); }
 
   connection(now: number): ConnectionStats {
     return {
@@ -388,6 +430,7 @@ export class CoopClient {
    */
   predict(game: Game, yaw: number, pitch: number, firstPerson: boolean, fraction = 1, now = performance.now()): Soldier | undefined {
     const base = game.localPlayer;
+    this.drawn = undefined;
     // Mid-climb the server's path is drawn as it comes, but the eye answers
     // the mouse at once (held within the climb's look limit).
     if (base.hp > 0 && base.mantle && !base.downed) {
@@ -429,10 +472,13 @@ export class CoopClient {
     this.predicted = { soldier: player, sequence: walked.sequence, tick: walked.tick, shownTick: this.shownTick, round: this.round, at: now };
     // Drawn between the last two steps, as a solo game draws between ticks.
     const t = Math.max(0, Math.min(1, fraction));
-    const drawn: Soldier = { ...player, yaw, pitch, command: { ...player.command, firstPerson } };
+    // The weapon kicks and the view climbs from the shots this page showed;
+    // the server's copy of them is a round trip late.
+    const drawn: Soldier = { ...player, yaw, pitch, command: { ...player.command, firstPerson }, ...this.fire.recoil, lastShotAt: this.fire.lastShotAt };
     drawn.x = before.x + (player.x - before.x) * t + correction.x;
     drawn.y = before.y + (player.y - before.y) * t + correction.y;
     drawn.z = before.z + (player.z - before.z) * t + correction.z;
+    this.drawn = drawn;
     return drawn;
   }
 

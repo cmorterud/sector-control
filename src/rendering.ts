@@ -1,4 +1,5 @@
 import { insigniaParts, viewInsignia } from "./career-insignia";
+import { blendLook, type RememberedPose } from "./soldier-look";
 import { emplacementRules, emplacementView, mountedGun, type Placement } from "./emplacements";
 import { mortarAim, mortarSpread, mortarTargetBlocked, tubeElevation } from "./mortar";
 import { isMortarWeapon } from "./mortar-stats";
@@ -490,7 +491,7 @@ export class Renderer implements CollisionWorld {
   private frame?: ResolvedDepthCameraFrame;
   quality: Quality = "medium";
   private blastSequence = 0;
-  previous: V3[] = [];
+  previous: RememberedPose[] = [];
   private casualties: {
     entity: pc.Entity;
     mesh: pc.Mesh;
@@ -2889,7 +2890,7 @@ export class Renderer implements CollisionWorld {
   private drawCampSmoke(g: Game, alpha: number) {
     const c = this.campSmoke;
     if (!c || !trainingCampDressed(this.map)) return;
-    const smoke = this.beginBillboards(c), seconds = (g.tick + alpha) / 30;
+    const smoke = this.beginBillboards(c), seconds = (this.drawTick(g, alpha) + 1) / 30;
     for (const chimney of c.chimneys)
       for (let i = 0; i < campSmokeRules.puffs; i++) {
         const p = campSmokePuff(chimney, i, seconds, this.wind);
@@ -3034,7 +3035,7 @@ export class Renderer implements CollisionWorld {
   private drawAtmosphere(g: Game, alpha: number) {
     const a = this.atmosphere;
     if (!a?.root.enabled) return;
-    const tick = g.tick + alpha, t = tick / 30;
+    const tick = this.drawTick(g, alpha) + 1, t = tick / 30;
     // Field banks drift downwind (src/wind.ts) and wrap within their field;
     // trench banks only sway along the wind, held in by the trench walls.
     // A bank closer than 7 m is left out rather than filling the screen.
@@ -3088,7 +3089,7 @@ export class Renderer implements CollisionWorld {
   // The viewer's own night sight follows the camera, and each burning flare
   // carries a light down with it (src/flares.ts gives its place and strength).
   private drawNight(g: Game, alpha: number) {
-    const eye = this.camera.getPosition(), tick = g.tick + alpha;
+    const eye = this.camera.getPosition(), tick = this.drawTick(g, alpha) + 1;
     this.nightVision?.setPosition(eye.x, eye.y + 1.4, eye.z);
     const burning = g.flares.flares
       .map((flare) => ({ at: starShellPosition(flare, tick), strength: flareBrightness(flare, tick) }))
@@ -3131,7 +3132,7 @@ export class Renderer implements CollisionWorld {
   private drawBackdrop(g: Game, alpha: number) {
     const b = this.backdrop;
     if (!b?.life.enabled) return;
-    const tick = g.tick + alpha, t = tick / 30;
+    const tick = this.drawTick(g, alpha) + 1, t = tick / 30;
     const { balloons, smoke: columns } = backdropLife(this.map);
     b.balloons.forEach((balloon, i) => {
       const spec = balloons[i];
@@ -3495,7 +3496,7 @@ export class Renderer implements CollisionWorld {
   private skyBakedSun?: { elevation: number; azimuth: number };
   private sunColor = new pc.Color();
   private applyMatchLight(g: Game, alpha: number) {
-    const seconds = this.matchLightTime ?? (g.tick + alpha) / 30, look = this.look;
+    const seconds = this.matchLightTime ?? (this.drawTick(g, alpha) + 1) / 30, look = this.look;
     if (!look.sunPath && !this.raining && !look.fogLift) return;
     const dry = lookFor(this.map), light = matchLight(dry, seconds, this.raining ? look : undefined, this.raining ? rainIntensity(seconds) : 1);
     const sun = this.sun.light!;
@@ -6644,11 +6645,23 @@ export class Renderer implements CollisionWorld {
     kinds.forEach((kind, i) => this.spawnDebris({ ...at, x: at.x + (i - (kinds.length - 1) / 2) * 0.9 }, kind, count, 11 + i));
     return { pieces: this.debris.pieces.length };
   }
+  /**
+   * Ticks between the remembered state and the shown one. A solo game draws
+   * between consecutive ticks (1); co-op draws between snapshots, which come
+   * every other tick, so positions blend over that gap and every clock that
+   * animates the scene must run across it too, not at half speed with a jump
+   * at each snapshot.
+   */
+  tickSpan = 1;
+  /** The fractional tick on screen: g.tick - 1 + alpha in a solo game. */
+  drawTick(g: { tick: number }, alpha: number) { return g.tick - this.tickSpan * (1 - alpha); }
+  /** Alpha for code that reads time as g.tick - 1 + alpha (batteries, gas, kit collapse). */
+  timeAlpha(alpha: number) { return 1 - this.tickSpan * (1 - alpha); }
   remember(g: Game) {
     this.previousShells = new Map(
       g.artillery.shells.map((s) => [s.id, { x: s.x, y: s.y, z: s.z }]),
     );
-    this.previous = g.players.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+    this.previous = g.players.map((p) => ({ x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, hp: p.hp }));
     this.previousProjectiles = new Map(
       g.projectiles.map((p) => [p.id, { x: p.x, y: p.y, z: p.z }]),
     );
@@ -6849,7 +6862,7 @@ export class Renderer implements CollisionWorld {
         this.weaponFx?.forget(`gun-${id}`);
       }
     }
-    const tick = g.tick - 1 + alpha;
+    const tick = this.drawTick(g, alpha);
     for (const gun of g.emplacements.values()) {
       let mesh = this.emplacementMeshes.get(gun.owner);
       if (!mesh) {
@@ -7154,8 +7167,8 @@ export class Renderer implements CollisionWorld {
     // One heavy job a frame. The frame a shell lands already carries the
     // crater's simulation, so it does neither; after that, terrain rebuilds and
     // visual work (mesh uploads, casualty setup) take turns.
-    this.setWindUniforms((g.tick + alpha) / 30);
-    this.simSeconds = (g.tick + alpha) / 30;
+    this.setWindUniforms((this.drawTick(g, alpha) + 1) / 30);
+    this.simSeconds = (this.drawTick(g, alpha) + 1) / 30;
     this.drawFreshCraters();
     const impact = this.worldChanged;
     this.worldChanged = false;
@@ -7172,9 +7185,9 @@ export class Renderer implements CollisionWorld {
     this.frameDt = dt;
     this.drawEmplacements(g, alpha);
     const batteryStart = battlePerformance.begin();
-    (this.batteryView ??= new BatteryView(this.app, () => this.fx(), () => this.battle())).draw(g, alpha, dt, this.camera?.getPosition());
+    (this.batteryView ??= new BatteryView(this.app, () => this.fx(), () => this.battle())).draw(g, this.timeAlpha(alpha), dt, this.camera?.getPosition());
     battlePerformance.end("batteries", batteryStart);
-    if (g.tanks?.list.length || this.tankView) this.tanks().draw(g, alpha);
+    if (g.tanks?.list.length || this.tankView) this.tanks().draw(g, alpha, this.timeAlpha(alpha));
     this.drawDroppedWeapons(g, alpha);
     for (const kit of g.flames?.kits ?? []) {
       let marker=this.flamePickups.get(kit.id);
@@ -7192,18 +7205,21 @@ export class Renderer implements CollisionWorld {
     const eye = this.camera.getPosition(), look = this.camera.forward, zoomed = this.camera.camera!.fov < 45;
     const gestureFor = (p: Soldier, tick: number) => coopGesture(p, tick, salutes?.[p.id], rallies?.[p.id]);
     this.distantSoldiers?.begin();
-    this.gaitFlood = g.rain ? floodAt(g.tick + alpha - g.rainSince) : undefined;
+    this.gaitFlood = g.rain ? floodAt(this.drawTick(g, alpha) + 1 - g.rainSince) : undefined;
     for (const soldier of g.players) {
-      const p = soldier.id === g.localPlayerId ? predicted ?? soldier : soldier;
+      let p = soldier.id === g.localPlayerId ? predicted ?? soldier : soldier;
       // A predicted soldier is drawn where it will be; a climbing one is drawn
       // from the server's path, between snapshots like everyone else.
       const blend = p === predicted && !p.mantle ? 1 : alpha;
+      // Co-op snapshots come 15 times a second: other soldiers turn and look
+      // between them too, instead of stepping round in 15 Hz jerks.
+      if (this.tickSpan > 1 && p.id !== g.localPlayerId && p.hp > 0 && blend < 1) p = blendLook(this.previous[p.id], p, blend);
       // Training reserves inactive actors for other stations.
       if (g.map.id === "training" && p.id !== this.localPlayerId && p.hp <= 0 && p.deaths === 0) {
         this.people[p.id].setLocalScale(pc.Vec3.ZERO);
         continue;
       }
-      const visible=visualWeapon(p,g.tick-1+alpha);
+      const visible=visualWeapon(p,this.drawTick(g, alpha));
       const kit = actorKit(visible);
       const previousKit = this.actorKits.get(p.id);
       if (previousKit !== undefined && previousKit !== kit && p.hp > 0 && p.id !== this.localPlayerId
@@ -7234,9 +7250,9 @@ export class Renderer implements CollisionWorld {
         y = teleported ? p.y : previous.y + (p.y - previous.y) * blend,
         z = teleported ? p.z : previous.z + (p.z - previous.z) * blend;
       if (p.id === g.localPlayerId) ({ x, y, z } = this.easeLocalHandover(predicted ? (predicted.mantle ? "path" : "predicted") : "server", { x, y, z }, teleported || p.hp <= 0, dt));
-      const yaw = (-(p.mantle ? mantleBodyYaw(p.mantle, p.yaw, g.tick - 1 + alpha) : p.yaw) * 180) / Math.PI;
+      const yaw = (-(p.mantle ? mantleBodyYaw(p.mantle, p.yaw, this.drawTick(g, alpha)) : p.yaw) * 180) / Math.PI;
       const rig = this.soldiers[p.id],
-        tick = g.tick - 1 + alpha;
+        tick = this.drawTick(g, alpha);
       const gesture = gestureFor(p, tick);
       rig.bounds?.center.set(x, y + 1, z);
       // Far enough away, a living soldier is drawn as a stand-in and its
@@ -7392,7 +7408,7 @@ export class Renderer implements CollisionWorld {
     const visual = this.people[watched?.id ?? g.localPlayerId].getPosition();
     // Down and bleeding (src/downed.ts), the eye is near the ground.
     const lying = (watched ?? p).downed;
-    const flat = proneAmount(watched ?? p, g.tick + alpha);
+    const flat = proneAmount(watched ?? p, this.drawTick(g, alpha) + 1);
     const cameraDrop = lying ? downedDrop : flat > 0 ? crouchRules.drop + (proneRules.drop - crouchRules.drop) * flat
       : crouchRules.drop * (firstPerson ? Number(p.crouched) : this.soldiers[watched?.id ?? g.localPlayerId].crouch);
     // A tank commander looks on from behind and above the hull.
@@ -7431,14 +7447,14 @@ export class Renderer implements CollisionWorld {
     }
     // Climbing out, the eye glances down at the ledge the hands go to, then
     // comes back up as the body goes over (no aim is possible mid-climb).
-    if (firstPerson && p.mantle && p.hp > 0 && !this.reviewCamera) this.camera.rotateLocal(-mantleGlance(p.mantle, g.tick - 1 + alpha), 0, 0);
+    if (firstPerson && p.mantle && p.hp > 0 && !this.reviewCamera) this.camera.rotateLocal(-mantleGlance(p.mantle, this.drawTick(g, alpha)), 0, 0);
     // Recoil is authoritative in weaponAim. Cosmetic blast angles cannot move
     // the first-person sight away from the direction used by the simulation.
     if (!overview && !firstPerson && !deathView) this.camera.rotateLocal(0, 0, this.cameraReaction.roll);
     // Inside a tank: the hull's roll comes through, the main gun kicks the
     // view, and the engine shakes it a little, harder under load.
     if (ride && !this.reviewCamera) {
-      const time = (g.tick + alpha) / 30, shake = battleFxSettings.shake ? 1 : 0.3;
+      const time = (this.drawTick(g, alpha) + 1) / 30, shake = battleFxSettings.shake ? 1 : 0.3;
       this.camera.rotateLocal(-ride.recoil * 1.6 * shake, 0, ride.roll * 25 + Math.sin(time * 41) * ride.shudder * 6 * shake);
       this.camera.translateLocal(Math.sin(time * 53) * ride.shudder * 0.4 * shake, Math.sin(time * 67 + 1) * ride.shudder * 0.6 * shake, ride.recoil * 0.35 * shake);
     }
@@ -7446,7 +7462,7 @@ export class Renderer implements CollisionWorld {
     // centre of the sight stays on the line the round takes.
     if (firstPerson && p.hp > 0) {
       const feel = gun ? recoilFeel.emplaced : feelFor(p) ?? recoilFeel.rifle;
-      const last = gun ? gun.lastShotAt : p.lastShotAt, age = (g.tick - 1 + alpha - last) / 30;
+      const last = gun ? gun.lastShotAt : p.lastShotAt, age = (this.drawTick(g, alpha) - last) / 30;
       const kick = age >= 0 ? Math.exp(-20 * age) : 0;
       if (kick > 0.002) {
         const buzz = feel.buzz ? recoilBuzz(gun ? gun.lastShotAt : p.recoilShots, p.id) : 1;
@@ -7457,14 +7473,14 @@ export class Renderer implements CollisionWorld {
     // A near blast shakes the eye: a jolt of position and roll only, so the
     // centre of a first-person sight stays on the simulation's aim line.
     const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0
-      : Math.max(this.battleFxView?.core.tremor(pos) ?? 0, this.map.fort ? thumpShake(g.tick + alpha, pos) * 0.3 : 0);
+      : Math.max(this.battleFxView?.core.tremor(pos) ?? 0, this.map.fort ? thumpShake(this.drawTick(g, alpha) + 1, pos) * 0.3 : 0);
     if (tremor > 0.01) {
-      const t = (g.tick + alpha) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
+      const t = (this.drawTick(g, alpha) + 1) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
       this.camera.translateLocal(n(1) * tremor * 0.09, n(2) * tremor * 0.12, n(3) * tremor * 0.05);
       this.camera.rotateLocal(0, 0, n(4) * tremor * 1.6);
     }
     this.camera.camera!.projection = pc.PROJECTION_PERSPECTIVE;
-    this.camera.camera!.fov += ((crewed?65+(ride?.recoil??0)*6:p.hp<=0?70-15*(deathView?.zoom??0):70+((!gun && scoped(p)?scopeFov:!gun && periscopeRaised(p)?periscopeRules.fov:50)-70)*(gun ? Number(p.command.aim) : aimBlend(p,g.tick-1+alpha))) - this.camera.camera!.fov) * (1 - Math.exp(-16 * dt));
+    this.camera.camera!.fov += ((crewed?65+(ride?.recoil??0)*6:p.hp<=0?70-15*(deathView?.zoom??0):70+((!gun && scoped(p)?scopeFov:!gun && periscopeRaised(p)?periscopeRules.fov:50)-70)*(gun ? Number(p.command.aim) : aimBlend(p,this.drawTick(g, alpha)))) - this.camera.camera!.fov) * (1 - Math.exp(-16 * dt));
     this.camera.camera!.nearClip = firstPerson ? 0.04 : 0.08;
     if (this.fortRoof) this.fortRoof.enabled = !overview;
     this.applyMatchLight(g, alpha);
@@ -7476,7 +7492,7 @@ export class Renderer implements CollisionWorld {
       this.camera.setEulerAngles(-90, 0, 0);
       this.app.scene.fog.type = "none";
     }
-    this.drawFirstPerson(visualWeapon(p,g.tick-1+alpha), g.tick - 1 + alpha, dt, gestureFor(p, g.tick - 1 + alpha));
+    this.drawFirstPerson(visualWeapon(p,this.drawTick(g, alpha)), this.drawTick(g, alpha), dt, gestureFor(p, this.drawTick(g, alpha)));
     if (this.firstPersonRig && ((scoped(p) && sighted(p,g.tick,true)) || periscopeRaised(p))) this.firstPersonRig.root.enabled = false;
     if (this.firstPersonRig && (overview || gun || crewed)) this.firstPersonRig.root.enabled = false;
     const film = overview ? null : this.filmCamera;
@@ -7497,7 +7513,7 @@ export class Renderer implements CollisionWorld {
     if (this.relightDue.size || this.relightQueue.length) this.relightRooms(g.tick);
     if (this.map.destruction?.failing || this.kitCollapseView) {
       const collapseStart = battlePerformance.begin();
-      this.kitCollapse.update(dt, g.tick, alpha);
+      this.kitCollapse.update(dt, g.tick, this.timeAlpha(alpha));
       battlePerformance.end("kitCollapse", collapseStart);
     }
     this.drawBackdrop(g, alpha);
@@ -7505,23 +7521,23 @@ export class Renderer implements CollisionWorld {
     this.drawSkyLife(g, alpha, dt, overview);
     this.drawAtmosphere(g, alpha);
     if (this.raining && this.rainView && !overview) {
-      const rainStart = battlePerformance.begin(), seconds = (g.tick + alpha) / 30;
-      this.rainView.draw(this.camera.getPosition(), this.camera.right, this.camera.up, seconds, floodAt(g.tick + alpha - g.rainSince), rainIntensity(seconds), dt);
+      const rainStart = battlePerformance.begin(), seconds = (this.drawTick(g, alpha) + 1) / 30;
+      this.rainView.draw(this.camera.getPosition(), this.camera.right, this.camera.up, seconds, floodAt(this.drawTick(g, alpha) + 1 - g.rainSince), rainIntensity(seconds), dt);
       battlePerformance.end("rain", rainStart);
     }
     if (fortSiegeOn(this.map) && !overview && this.app.graphicsDevice) {
       const siegeStart = battlePerformance.begin();
-      this.drawFortSiege(g.tick + alpha);
+      this.drawFortSiege(this.drawTick(g, alpha) + 1);
       battlePerformance.end("siege", siegeStart);
     }
     if (heatAndSeaOn(this.map) && !overview && this.app.graphicsDevice) {
       const heatStart = battlePerformance.begin();
       (this.heatView ??= new HeatSeaView(this.app, this.mapRoot, this.map, this.quality))
-        .draw(this.camera.getPosition(), this.camera.right, this.camera.up, this.camera.forward, (g.tick + alpha) / 30, this.look.sky.glow);
+        .draw(this.camera.getPosition(), this.camera.right, this.camera.up, this.camera.forward, (this.drawTick(g, alpha) + 1) / 30, this.look.sky.glow);
       battlePerformance.end("heat", heatStart);
     }
     this.drawGroundScatter(overview);
-    if (g.gas.clouds.length || this.gasView) (this.gasView ??= this.createGasView()).draw(g, alpha, this.camera.getPosition(), this.quality);
+    if (g.gas.clouds.length || this.gasView) (this.gasView ??= this.createGasView()).draw(g, this.timeAlpha(alpha), this.camera.getPosition(), this.quality);
     if (this.map.night) this.drawNight(g, alpha);
     this.drawWeaponHeat(g, dt);
     for (const fx of this.effects) {
@@ -7656,7 +7672,7 @@ export class Renderer implements CollisionWorld {
         this.smokeVolumes.set(cloud.id, volume);
       }
       const age = (g.tick - cloud.bornAt + alpha) / 30,
-        density = smokeDensity(cloud, g.tick + alpha);
+        density = smokeDensity(cloud, this.drawTick(g, alpha) + 1);
       const radius = smokeRules.radius * (0.3 + 0.7 * density),
         height = smokeRules.height * (0.5 + 0.5 * density);
       volume.root.setPosition(cloud.x, cloud.y, cloud.z);
@@ -8116,7 +8132,7 @@ export class Renderer implements CollisionWorld {
       soldiers.length = 0;
       for (const p of g.players) if (p.hp > 0) soldiers.push(p);
       const eye = this.camera.getPosition();
-      view.draw(dt, this.skyLifeTime ?? (g.tick + alpha) / 30, { x: eye.x, y: eye.y, z: eye.z }, soldiers);
+      view.draw(dt, this.skyLifeTime ?? (this.drawTick(g, alpha) + 1) / 30, { x: eye.x, y: eye.y, z: eye.z }, soldiers);
     }
     battlePerformance.end("skyLife", start);
     battlePerformance.gauge("skyLife", view.stats.boxes);
