@@ -48,6 +48,7 @@ import {gripHandGeometry, type HandPose} from "./hand-geometry";
 import {viewCuffParts} from "./soldier-kit";
 import {ResolvedDepthCameraFrame} from "./camera-frame-depth";
 import { applyPostFinish, postFinishEnabled, postFinishFor } from "./post-finish";
+import { DynamicResolution, dynamicResolutionEnabled, pixelRatioFor } from "./dynamic-resolution";
 import {TerrainBlocks, boxesGeometry} from "./terrain-blocks";
 import {modelSurfaceAtlas,modelAtlasSize,modelUV,modelSurfaceFor,type ModelSurface} from "./model-surfaces";
 import {farmPropParts} from "./farm-props";
@@ -3543,6 +3544,11 @@ export class Renderer implements CollisionWorld {
     light.shadowDistance = profile.shadowDistance;
     light.shadowResolution = profile.shadowResolution;
     light.shadowType = quality === "high" ? pc.SHADOW_PCF5 : pc.SHADOW_PCF3;
+    // High draws the canvas at the screen's pixel ratio, with the scene's
+    // scale stepped by frame times (src/dynamic-resolution.ts).
+    const device = this.app.graphicsDevice, ratio = quality === "high" && dynamicResolutionEnabled() && typeof window !== "undefined" ? pixelRatioFor(window.devicePixelRatio) : 1;
+    if (device.maxPixelRatio !== ratio) { device.maxPixelRatio = ratio; this.app.resizeCanvas(); }
+    this.dynamicResolution = ratio > 1 ? new DynamicResolution(ratio) : undefined;
     if (!profile.postProcessing) {
       this.frame?.destroy();
       this.frame = undefined;
@@ -3552,6 +3558,7 @@ export class Renderer implements CollisionWorld {
     const frame = this.frame ??= new ResolvedDepthCameraFrame(this.app, this.camera.camera!);
     frame.rendering.toneMapping = pc.TONEMAP_NEUTRAL;
     frame.rendering.samples = profile.samples;
+    frame.rendering.renderTargetScale = this.dynamicResolution?.scale ?? 1;
     frame.grading.enabled = true;
     frame.grading.brightness = 1 + look.grade.brightness;
     frame.grading.contrast = look.grade.contrast;
@@ -3573,6 +3580,16 @@ export class Renderer implements CollisionWorld {
     applyPostFinish(this.app, frame, postFinishFor(!!this.map.night, postFinishEnabled()));
     frame.update();
   }
+  // Automatic resolution on High: one frame's interval, and whether the
+  // battle is live (menus, pause and review frames only learn the refresh).
+  private dynamicResolution?: DynamicResolution;
+  resolutionFrame(ms: number, active: boolean) {
+    const scale = this.dynamicResolution?.frame(ms, active);
+    if (scale === undefined || !this.frame) return;
+    this.frame.rendering.renderTargetScale = scale;
+    this.frame.update();
+  }
+  get resolutionScale() { return this.frame?.rendering.renderTargetScale ?? 1; }
   // Smoke and dust are drawn unlit. At night that would make them glow, so
   // unless a cloud is itself a light (`glow`), it is dimmed to the dark.
   private dustMaterial(hex: string, glow = false) {
@@ -3716,7 +3733,7 @@ export class Renderer implements CollisionWorld {
     // Line strands' apparent thickness, from last frame's camera.
     const camera = this.camera?.camera, eye = this.camera?.getPosition();
     if (camera && eye) {
-      const v = this.wireView, height = this.app.graphicsDevice.height;
+      const v = this.wireView, height = this.app.graphicsDevice.height * this.resolutionScale;
       v[0] = eye.x; v[1] = eye.y; v[2] = eye.z; v[3] = wireRules.thickness * pixelsPerMetre(camera.fov, height);
       scope.resolve("wire_view").setValue(v);
     }
