@@ -10,6 +10,21 @@ import {checkArmory,checkBriefing} from './briefing-review.mjs';
 import {expectedCI,awaitPublishedManifest,newerPublication} from './pages-preview.mjs';
 import {CDP} from './cdp.mjs';
 
+const UNSAFE_JS_CHAR_MAP={
+ '<':'\\u003C',
+ '>':'\\u003E',
+ '/':'\\u002F',
+ '\b':'\\b',
+ '\f':'\\f',
+ '\n':'\\n',
+ '\r':'\\r',
+ '\t':'\\t',
+ '\0':'\\0',
+ '\u2028':'\\u2028',
+ '\u2029':'\\u2029'
+};
+function escapeUnsafeChars(str){return str.replace(/[<>\b\f\n\r\t\0\u2028\u2029]/g,ch=>UNSAFE_JS_CHAR_MAP[ch]);}
+
 // `<map>` plays both scenarios in one browser; `<map>:overview` or
 // `<map>:ground` plays one, so CI can run a long map's two halves in parallel
 // jobs (each scenario loads the page afresh either way).
@@ -123,7 +138,7 @@ try {
    // Loading the game to its menu takes 15-20 s on a fast machine with
    // software WebGL and two to three times that on a CI runner, so the
    // usual 45 s wait is too tight here. A failed start still throws at once.
-   await until(()=>client.evaluate(`(()=>{if(location.href!==${JSON.stringify(destination)}||document.readyState!=='complete'||!document.body)return false;if(document.body.innerText.includes('Unable to initialize'))throw Error(document.body.innerText);return document.querySelector('#menu')?.classList.contains('hidden')===false&&document.querySelector('#primary')?.textContent.trim().startsWith('Begin operation');})()`),120000);
+   await until(()=>client.evaluate(`(()=>{if(location.href!==${escapeUnsafeChars(JSON.stringify(destination))}||document.readyState!=='complete'||!document.body)return false;if(document.body.innerText.includes('Unable to initialize'))throw Error(document.body.innerText);return document.querySelector('#menu')?.classList.contains('hidden')===false&&document.querySelector('#primary')?.textContent.trim().startsWith('Begin operation');})()`),120000);
    if(!published)break;
    // The page under test must be the published build, not a cached predecessor.
    // Only the site's own files count: the host may add its own scripts from
