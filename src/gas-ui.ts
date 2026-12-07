@@ -2,7 +2,7 @@
 // minimap and tactical map, the mask's lens, the haze of standing in gas, and
 // the alarm gong and breathing. Plain DOM and Web Audio only.
 import "./gas.css";
-import { cloudDensity, cloudPosition, cloudRadius, cloudExposure, gasAgent, gasRules, maskProgress, masked } from "./gas";
+import { cloudPatches, cloudExposure, gasAgent, gasRules, maskProgress, masked } from "./gas";
 import { playArea } from "./map";
 import type { Game, Soldier } from "./simulation";
 
@@ -29,11 +29,12 @@ export class GasOverlay {
     this.root.setAttribute("aria-hidden", "true");
   }
   update(g: Game, container: HTMLElement) {
-    const live = g.gas.clouds.filter((c) => cloudDensity(c, g.tick) > 0);
+    const { width, depth } = playArea(g.map);
+    // One patch of gas on the map for each shell that has burst.
+    const live = g.gas.clouds.flatMap((c) => cloudPatches(c, g.tick, { width, depth }));
     this.root.hidden = !live.length;
     if (!live.length) return;
     if (this.root.parentElement !== container) container.append(this.root);
-    const { width, depth } = playArea(g.map);
     while (this.clouds.length < live.length) {
       const dot = document.createElement("b");
       dot.className = "gas-cloud";
@@ -41,12 +42,12 @@ export class GasOverlay {
       this.clouds.push(dot);
     }
     this.clouds.forEach((dot, i) => {
-      const cloud = live[i];
-      dot.hidden = !cloud;
-      if (!cloud) return;
-      const at = cloudPosition(cloud, g.tick), r = cloudRadius(cloudDensity(cloud, g.tick));
-      dot.style.left = `${(at.x / width + 0.5) * 100}%`;
-      dot.style.top = `${(at.z / depth + 0.5) * 100}%`;
+      const patch = live[i];
+      dot.hidden = !patch;
+      if (!patch) return;
+      const r = patch.radius;
+      dot.style.left = `${(patch.x / width + 0.5) * 100}%`;
+      dot.style.top = `${(patch.z / depth + 0.5) * 100}%`;
       dot.style.width = `${(2 * r / width) * 100}%`;
       dot.style.height = `${(2 * r / depth) * 100}%`;
     });

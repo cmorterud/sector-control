@@ -6,7 +6,7 @@
 // enemy; a mask cuts it to a slow burn. Everything here is plain state
 // advanced by the fixed-tick simulation.
 import { artillerySector } from "./artillery-sectors";
-import { artilleryRules, artilleryTargetReason, launchShell, teamHasHuman } from "./artillery";
+import { artilleryRules, artilleryTargetReason, barrageOffsets, launchShell, teamHasHuman } from "./artillery";
 import { sightLimit } from "./night";
 import { spawnLineDistance } from "./spawn-front";
 import { teamSpawn } from "./offensive";
@@ -42,14 +42,18 @@ export const gasRules = {
   },
 };
 
-// Gas shells: a cloud that lingers and drifts where the shells land.
+// Gas shells: a cloud that lingers and drifts where the shells land. A gas
+// strike fires the same salvo as a high-explosive fire mission (shell count,
+// scatter and arrival pattern); each shell leaves its own patch of gas.
 export const gasStrikeRules = {
-  // From the call to the shells landing and the cloud starting to spread.
+  // From the call to the first shell landing and its gas starting to spread.
   flightTicks: 3 * 30,
+  // How long each shell's patch of gas lasts from the moment it lands.
   lifetime: 25 * 30,
   grow: 3 * 30,
   fade: 5 * 30,
-  radius: 9,
+  // One shell's patch of gas at full strength.
+  radius: 7,
   height: 2.2,
   // Meters per second along the front, so neither side's cloud drifts home.
   drift: 0.3,
@@ -57,14 +61,16 @@ export const gasStrikeRules = {
   // seconds; masked, mustard still blisters skin at a slow burn.
   damagePerSecond: 12,
   maskedPerSecond: 1.5,
-  // No gas shells onto either team's deployment.
-  deployClearance: 24,
+  // No gas onto either team's deployment: the strike's aim point stays this
+  // far off (shell scatter + a patch), so no shell's patch reaches it.
+  deployClearance: 21 + 7,
   edgeMargin: 6,
-  // Shells per strike, landing over this many ticks from the first, within
-  // this distance of the aim point. The cloud starts with the first.
-  shells: 4,
-  shellSpread: [0, 7, 14, 22],
-  shellScatter: 3.5,
+  // Shells per strike, landing over the same span as a fire mission, within
+  // this distance of the aim point. The cloud starts with the first. Plain
+  // numbers because artillery.ts imports this file; gas-shells.test.ts holds
+  // them equal to artilleryRules.shellCount and scatterRadius.
+  shells: 8,
+  shellScatter: 21,
   // How long a shell's own jet of gas stays visible as it bursts.
   burstTicks: 3 * 30,
   // A bot caller chooses gas over high explosive only for a knot of at least
@@ -103,10 +109,32 @@ export const createGasState = (): GasState => ({ clouds: [], sequence: 0 });
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
+// The strike's shells land in the same jittered pattern as a fire mission's,
+// the same way every time for a given strike so a replay matches.
+const offsetCache = new Map<number, number[]>();
+export function gasShellOffsets(cloud: Pick<GasCloud, "id">): number[] {
+  let offsets = offsetCache.get(cloud.id);
+  if (!offsets) {
+    if (offsetCache.size > 64) offsetCache.clear();
+    offsetCache.set(cloud.id, (offsets = barrageOffsets(Math.imul(cloud.id, 2654435761) ^ 0x9e3779b9)));
+  }
+  return offsets;
+}
+// The whole strike: from the first shell's gas to the last shell's fading.
+export const gasStrikeSpan = () => artilleryRules.barrageDuration + gasStrikeRules.lifetime;
+
+// One shell's patch of gas: its strength 0 to 1, from the moment it lands.
+const patchDensity = (land: number, tick: number) =>
+  tick < land ? 0 : clamp(Math.min((tick - land) / gasStrikeRules.grow, (land + gasStrikeRules.lifetime - tick) / gasStrikeRules.fade), 0, 1);
+
+// The strongest of the strike's patches, 0 to 1.
 export function cloudDensity(cloud: GasCloud, tick: number) {
   if (tick < cloud.landAt || tick >= cloud.endsAt) return 0;
-  return clamp(Math.min((tick - cloud.landAt) / gasStrikeRules.grow, (cloud.endsAt - tick) / gasStrikeRules.fade), 0, 1);
+  let best = 0;
+  for (const offset of gasShellOffsets(cloud)) best = Math.max(best, patchDensity(cloud.landAt + offset, tick));
+  return best;
 }
+// The strike's aim point, drifting with the wind.
 export function cloudPosition(cloud: GasCloud, tick: number): Vec {
   const seconds = Math.max(0, tick - cloud.landAt) / 30;
   return {
@@ -115,17 +143,34 @@ export function cloudPosition(cloud: GasCloud, tick: number): Vec {
   };
 }
 export const cloudRadius = (density: number) => gasStrikeRules.radius * (0.45 + 0.55 * density);
-// The strongest cloud over a point, 0 to 1 (1 at the heart of a full cloud),
-// with the cloud responsible. `pad` widens each cloud for bots keeping clear.
-export function cloudExposure(g: Pick<Game, "gas" | "tick">, v: Vec, pad = 0) {
-  let best: { cloud: GasCloud; strength: number } | null = null;
-  for (const cloud of g.gas.clouds) {
-    const density = cloudDensity(cloud, g.tick);
+export interface GasPatch extends Vec { density: number; radius: number; index: number }
+// Each shell's patch of gas that is live at `tick`, drifting with the wind.
+export function cloudPatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }): GasPatch[] {
+  if (tick < cloud.landAt || tick >= cloud.endsAt) return [];
+  const offsets = gasShellOffsets(cloud), seconds = Math.max(0, tick - cloud.landAt) / 30;
+  const dx = Math.cos(cloud.heading) * gasStrikeRules.drift * seconds, dz = Math.sin(cloud.heading) * gasStrikeRules.drift * seconds;
+  const patches: GasPatch[] = [];
+  for (let i = 0; i < gasStrikeRules.shells; i++) {
+    const density = patchDensity(cloud.landAt + offsets[i], tick);
     if (density <= 0) continue;
-    const r = cloudRadius(density) + pad, d = dist(v, cloudPosition(cloud, g.tick));
-    if (d >= r) continue;
-    const strength = density * Math.min(1, 1.3 * (1 - d / r) + 0.25);
-    if (!best || strength > best.strength) best = { cloud, strength };
+    const at = gasShellTarget(cloud, i, area);
+    patches.push({ x: at.x + dx, z: at.z + dz, density, radius: cloudRadius(density), index: i });
+  }
+  return patches;
+}
+// The strongest gas over a point, 0 to 1 (1 at the heart of a full patch),
+// with the strike and patch responsible. `pad` widens each patch for bots
+// keeping clear.
+export function cloudExposure(g: Pick<Game, "gas" | "tick"> & { map?: MapDefinition }, v: Vec, pad = 0) {
+  let best: { cloud: GasCloud; strength: number; at: Vec } | null = null;
+  const area = g.map && playArea(g.map);
+  for (const cloud of g.gas.clouds) {
+    for (const patch of cloudPatches(cloud, g.tick, area)) {
+      const r = patch.radius + pad, d = dist(v, patch);
+      if (d >= r) continue;
+      const strength = patch.density * Math.min(1, 1.3 * (1 - d / r) + 0.25);
+      if (!best || strength > best.strength) best = { cloud, strength, at: { x: patch.x, z: patch.z } };
+    }
   }
   return best;
 }
@@ -182,7 +227,7 @@ export function requestGasStrike(g: Game, p: Soldier, target: Vec & { area?: boo
     // The wind runs along the front, turning a little from shell to shell.
     heading: (gas.sequence % 2 ? 1 : -1) * Math.PI / 2 + 0.3 * Math.sin(gas.sequence * 1.7),
     landAt: g.tick + gasStrikeRules.flightTicks,
-    endsAt: g.tick + gasStrikeRules.flightTicks + gasStrikeRules.lifetime,
+    endsAt: g.tick + gasStrikeRules.flightTicks + gasStrikeSpan(),
     launched: 0,
     bursts: [],
   };
@@ -193,12 +238,19 @@ export function requestGasStrike(g: Game, p: Soldier, target: Vec & { area?: boo
   g.emit({ type: "gasStrike", phase: "call", cloud: cloud.id, actor: p.id, team: p.team, at: { x: cloud.x, z: cloud.z }, landAt: cloud.landAt, endsAt: cloud.endsAt });
   return true;
 }
-// Where each shell of a strike falls: scattered about the aim point, the
-// same way every time for a given strike so a replay matches.
-export function gasShellTarget(cloud: Pick<GasCloud, "id" | "x" | "z">, index: number): Vec {
-  const a = (cloud.id * 2.39996 + index * 1.9) % (Math.PI * 2);
-  const r = gasStrikeRules.shellScatter * (index ? 0.45 + 0.55 * ((index * 0.618 + cloud.id * 0.37) % 1) : 0.25);
-  return { x: cloud.x + Math.cos(a) * r, z: cloud.z + Math.sin(a) * r };
+// Where each shell of a strike falls: scattered over the same circle as a
+// fire mission's shells, the same way every time for a given strike so a
+// replay matches. The first lands close to the aim point, so the ground
+// marked is always gassed. `area` keeps shells inside the play area, as a
+// fire mission's are.
+const frac = (v: number) => v - Math.floor(v);
+export function gasShellTarget(cloud: Pick<GasCloud, "id" | "x" | "z">, index: number, area?: { width: number; depth: number }): Vec {
+  const a = (cloud.id * 2.39996 + index * 2.39996 * 1.618) % (Math.PI * 2);
+  const u = frac(Math.sin(cloud.id * 12.9898 + index * 78.233) * 43758.5453);
+  const r = gasStrikeRules.shellScatter * (index ? Math.sqrt(0.01 + 0.99 * u) : 0.1 * u);
+  const v = { x: cloud.x + Math.cos(a) * r, z: cloud.z + Math.sin(a) * r };
+  if (!area) return v;
+  return { x: clamp(v.x, -area.width / 2 + 1, area.width / 2 - 1), z: clamp(v.z, -area.depth / 2 + 1, area.depth / 2 - 1) };
 }
 // A bot team's caller picks gas over high explosive only for a tight knot of
 // enemies 30 to 70 m away, clear of its own soldiers; otherwise it leaves the
@@ -210,7 +262,8 @@ export function botGasTarget(g: Game, p: Soldier): Vec | null {
     if (q.hp <= 0 || q.team === p.team || g.tick < q.protectedUntil || dist(p, q) < 30 || dist(p, q) > 70) continue;
     if (dist(p, q) >= sightLimit(g, q)) continue;
     let enemies = 0, friends = 0;
-    for (const o of g.players) if (o.hp > 0 && dist(o, q) < 8) o.team === p.team ? friends++ : enemies++;
+    // The shells scatter as far as a fire mission's: keep the whole circle clear of friends.
+    for (const o of g.players) if (o.hp > 0 && o.team === p.team ? dist(o, q) < gasStrikeRules.shellScatter + gasStrikeRules.radius : dist(o, q) < 8) o.team === p.team ? friends++ : enemies++;
     if (friends || enemies <= most || gasStrikeReason(g, p, q)) continue;
     most = enemies;
     best = { x: q.x, z: q.z };
@@ -230,9 +283,10 @@ export function advanceGas(g: Game, damage: Damage) {
   }
   for (const cloud of gas.clouds) {
     // The battery fires so the first shell lands as the cloud starts.
+    const offsets = gasShellOffsets(cloud);
     while (cloud.launched !== undefined && cloud.launched < gasStrikeRules.shells &&
-      g.tick >= cloud.landAt - artilleryRules.flightTicks + gasStrikeRules.shellSpread[cloud.launched]) {
-      launchShell(g, gasShellTarget(cloud, cloud.launched), -cloud.id, cloud.actor, cloud.team, false, false, cloud.id);
+      g.tick >= cloud.landAt - artilleryRules.flightTicks + offsets[cloud.launched]) {
+      launchShell(g, gasShellTarget(cloud, cloud.launched, playArea(g.map)), -cloud.id, cloud.actor, cloud.team, false, false, cloud.id);
       cloud.launched++;
     }
     if (cloud.bursts?.length) cloud.bursts = cloud.bursts.filter((b) => g.tick - b.tick < gasStrikeRules.burstTicks);
@@ -292,19 +346,24 @@ export function gasCost(g: Game): ((a: Vec, b: Vec) => number) | undefined {
 // ground inside the play area and clear of every cloud, the nearest, with
 // ground toward the enemy counted dear so a bot steps back or along its
 // line rather than over the parapet.
-function safePoint(g: Game, p: Soldier, cloud: GasCloud): Vec {
-  const area = playArea(g.map), m = gasStrikeRules.edgeMargin, r = cloudRadius(1) + 6;
-  const c = cloudPosition(cloud, g.tick), home = Math.sign(g.map.spawn[p.team].x) || -1;
+function safePoint(g: Game, p: Soldier, cloud: GasCloud, patch: Vec): Vec {
+  const area = playArea(g.map), m = gasStrikeRules.edgeMargin, home = Math.sign(g.map.spawn[p.team].x) || -1;
+  const c = cloudPosition(cloud, g.tick);
   let best: Vec | null = null, cost = Infinity;
-  for (let i = 0; i < 12; i++) {
-    const a = (i * Math.PI) / 6, v = { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r };
-    if (Math.abs(v.x) > area.width / 2 - m || Math.abs(v.z) > area.depth / 2 - m) continue;
-    if (blocked(v.x, v.z, 0.6, g.map) || cloudExposure(g, v, 2)) continue;
-    const forward = Math.max(0, (v.x - p.x) * -home);
-    const score = dist(p, v) + forward * 3;
-    if (score < cost) { cost = score; best = v; }
+  // First just past the patch the bot stands in, then clear of the whole strike.
+  for (const [from, r] of [[patch, cloudRadius(1) + 6], [c, gasStrikeRules.shellScatter + cloudRadius(1) + 4]] as const) {
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6, v = { x: from.x + Math.cos(a) * r, z: from.z + Math.sin(a) * r };
+      if (Math.abs(v.x) > area.width / 2 - m || Math.abs(v.z) > area.depth / 2 - m) continue;
+      if (blocked(v.x, v.z, 0.6, g.map) || cloudExposure(g, v, 2)) continue;
+      const forward = Math.max(0, (v.x - p.x) * -home);
+      const score = dist(p, v) + forward * 3;
+      if (score < cost) { cost = score; best = v; }
+    }
+    if (best) return best;
   }
-  return best ?? { x: clamp(c.x + home * r, -area.width / 2 + m, area.width / 2 - m), z: c.z };
+  const r = gasStrikeRules.shellScatter + cloudRadius(1) + 4;
+  return { x: clamp(c.x + home * r, -area.width / 2 + m, area.width / 2 - m), z: c.z };
 }
 // A bot in a cloud, or at its edge, walks out of it first.
 export function escapeGas(g: Game, p: Soldier): Command | null {
@@ -321,7 +380,7 @@ export function escapeGas(g: Game, p: Soldier): Command | null {
   // Replan when the chosen ground turns out to be gassed too, at most once a second.
   const spoiled = !!escape && g.tick - escape.since >= 30 && !!cloudExposure(g, escape.destination, 1);
   if (!escape || g.tick - escape.since > 300 || spoiled) {
-    const destination = safePoint(g, p, threat.cloud);
+    const destination = safePoint(g, p, threat.cloud, threat.at);
     escape = p.gasEscape = { destination, since: g.tick };
     p.path = pathfind(p, destination, g.map, true, gasCost(g));
     if (!p.path.length && walkSegment(p, destination, g.map)) p.path = [destination];

@@ -118,7 +118,7 @@ it("fires gas shells and the strays from the guns too", () => {
   g.step({ ...idle(), gasStrike: { x: 10, z: 0, area: true } });
   const { planned, launches } = follow(g, 2400);
   const gas = launches.filter((e) => e.mission < 0), strays = launches.filter((e) => e.ambient);
-  expect(gas.length).toBe(4);
+  expect(gas.length).toBe(artilleryRules.shellCount);
   expect(strays.length).toBeGreaterThan(2);
   const tickOf = new Map<number, number>();
   // Launch ticks are recorded by re-running the same seeded match.

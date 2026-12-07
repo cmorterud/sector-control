@@ -2533,7 +2533,7 @@ try {
       reviewManual=true;game.tick=Math.max(game.tick,Math.round(tick));const p=game.localPlayer;
       game.respawn(p);Object.assign(p,{x,z,y:groundHeight(x,z,game.map),yaw:Math.atan2(tx-x,-(tz-z)),pitch:-.04,protectedUntil:Infinity,vx:0,vz:0});
       p.gasMask=mask?{worn:true,since:game.tick-60,from:1}:null;
-      if(cloud)game.gas.clouds.push({id:++game.gas.sequence,team:"red",actor:game.teamSize,x:cloud.x,z:cloud.z,heading:Math.PI/2,...(cloud.shells?{landAt:game.tick+30,endsAt:game.tick+780,launched:0,bursts:[]}:{landAt:game.tick-120,endsAt:game.tick+630})});
+      if(cloud)game.gas.clouds.push({id:++game.gas.sequence,team:"red",actor:game.teamSize,x:cloud.x,z:cloud.z,heading:Math.PI/2,...(cloud.shells?{landAt:game.tick+30,endsAt:game.tick+900,launched:0,bursts:[]}:{landAt:game.tick-150,endsAt:game.tick+720})});
       yaw=p.yaw;pitch=p.pitch;preferredFirstPerson=firstPerson;p.command={...idle(),firstPerson};
       renderer.remember(game);renderer.draw(game,1,0,false);hud(performance.now());
       return {tick:game.tick,hp:p.hp,masked:masked(p,game.tick)};
