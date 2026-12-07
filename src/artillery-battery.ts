@@ -14,9 +14,9 @@ import { artilleryRules, nextAmbientShell, shellDrop, shellStart } from "./artil
 import { navalRules } from "./naval-gunfire";
 import { backdropHeight, backdropScenery } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
-import { gasShellTarget, gasStrikeRules } from "./gas";
+import { gasShellOffsets, gasShellTarget, gasStrikeRules } from "./gas";
 import { upcomingBarrageShells } from "./zero-hour";
-import { groundHeight, type MapDefinition, type Vec } from "./map";
+import { groundHeight, playArea, type MapDefinition, type Vec } from "./map";
 import type { Game, Team, V3 } from "./simulation";
 
 export const batteryRules = {
@@ -351,8 +351,9 @@ export class BatteryPlan {
         want(`m${m.id}.${i}`, m.team, gunFor(m.team, i), m.impacts[i], m.firstImpactAt - drop + m.impactOffsets[i], false, m.calledAt + reaction);
     for (const cloud of g.gas.clouds) {
       if (cloud.launched === undefined) continue;
+      const offsets = gasShellOffsets(cloud), area = playArea(g.map);
       for (let i = 0; i < gasStrikeRules.shells; i++)
-        want(`g${cloud.id}.${i}`, cloud.team, gunFor(cloud.team, i + cloud.id), gasShellTarget(cloud, i), cloud.landAt - drop + gasStrikeRules.shellSpread[i], true,
+        want(`g${cloud.id}.${i}`, cloud.team, gunFor(cloud.team, i + cloud.id), gasShellTarget(cloud, i, area), cloud.landAt - drop + offsets[i], true,
           cloud.landAt - gasStrikeRules.flightTicks + reaction);
     }
     // Zero hour's bombardment and barrages: every shell due to launch within

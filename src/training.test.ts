@@ -10,7 +10,7 @@ import {artilleryExplosionProfile} from "./destruction";
 import {trainingCue,trainingHUD,trainingMenu,trainingPrompt} from "./training-ui";
 import {freshControls} from "./controls";
 import {trainingMarkerPosition} from "./training-markers";
-import {cloudPosition,gasStrikeRules,gasRules} from "./gas";
+import {cloudPosition,gasStrikeRules,gasStrikeSpan,gasRules} from "./gas";
 import {crewTank,nearbyTank} from "./tanks";
 import {artillerySector} from "./artillery-sectors";
 import {emplacementRules,placementFor} from "./emplacements";
@@ -589,7 +589,9 @@ describe("training grounds",()=>{
     const {g,session,step}=exercise(6,new TrainingSession());
     const gasStrike={...artillerySector(g.map,session.station.target),area:true as const};
     step({gasStrike,gasMask:true});
-    step({},gasStrikeRules.flightTicks+gasStrikeRules.lifetime);
+    // Step back out of the shells' reach (a fire mission's whole circle) and wait it out.
+    Object.assign(g.players[0],{z:g.players[0].z+20});
+    step({},gasStrikeRules.flightTicks+gasStrikeSpan());
     expect(session.nextGoal).toBe("gasCall");
     step({gasStrike});
     expect(session.nextGoal).toBe("gasMask");

@@ -390,10 +390,10 @@ describe("capture the flag bots", () => {
   // A seeded five-minute Ypres at night at 24 a side: a small real
   // roster, so the battle stays quick enough to run with the other tests.
   // Full 50v50 Ypres and Verdun matches are in tools/ctf-audit.ts.
-  // The seed exercises captures by both teams with the default bot aim and
+  // Seed 6 exercises captures by both teams with the default bot aim and
   // wounded soldiers going down and being bandaged (src/downed.ts); re-picked
-  // when timber fire, slumping trench walls and quicker mantles joined the sim (each moves every seeded match),
-  // and again (seed 6) when rounds gained their full reach.
+  // when timber fire, slumping trench walls, quicker mantles, gas strikes as wide as a fire mission
+  // and rounds' full reach joined the sim (each moves every seeded match).
   it("raid, carry and capture for both teams without stalling", () => {
     const map = ctfMap(nightRaidMap);
     const g = new Game(new TestCollision(map), true, 300 * 30, 6, undefined, { map, teamSize: 24, humanPlayerIds: [] });
