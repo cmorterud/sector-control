@@ -91,7 +91,7 @@ export const burstRadius = (blastRadius: number) => Math.max(14, Math.min(36, bl
 export function wireLanes(map: MapDefinition): (Vec & { team: "blue" | "red"; width: number })[] {
   const lanes: (Vec & { team: "blue" | "red"; width: number })[] = [];
   for (const team of ["blue", "red"] as const) {
-    const belt = (map.wireBelts ?? []).filter((s) => s.team === team).sort((a, b) => a.z - b.z);
+    const belt = (map.wireBelts ?? []).filter((s) => s.team === team && !s.broken).sort((a, b) => a.z - b.z);
     for (let i = 1; i < belt.length; i++) {
       const a = belt[i - 1], b = belt[i], open = b.z - b.d / 2 - (a.z + a.d / 2);
       if (open > 1) lanes.push({ team, x: (a.x + b.x) / 2, z: (a.z + a.d / 2 + b.z - b.d / 2) / 2, width: open });

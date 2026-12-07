@@ -57,7 +57,9 @@ export function rainPonds(map: MapDefinition): RainPond[] {
   for (const c of bowls) {
     // An authored crater is often also drawn as a scar: fill it once.
     if (out.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 1.5)) continue;
-    const high = fillCrater(c, map, weatherRules.pondDepth, 0.1, true);
+    // A broad, gentle bowl (Ypres's field) rarely meets the strict bank test;
+    // it still holds the old pond's level, whose whole outline is buried.
+    const high = fillCrater(c, map, weatherRules.pondDepth, 0.1, true) ?? fillCrater(c, map, 0.16, 0.03);
     if (!high) continue;
     // From a puddle in the bottom of the bowl up to the brim.
     out.push({

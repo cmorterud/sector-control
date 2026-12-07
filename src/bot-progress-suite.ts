@@ -13,10 +13,11 @@ import { supportsTanks } from "./tanks";
 export const botProgressRules = {
   // Simulated seconds per battle. Capture the flag gets longer: at 64 a
   // side on Spring Offensive the first raid reaches the enemy flag only
-  // around the 50 s mark, and Ypres's raids cross 90 m of no man's land
-  // from their reserve trenches (first takes from about 40 s to past 65 s).
+  // around the 50 s mark, and Ypres's raids cross 90 m of cratered,
+  // flooding no man's land from their reserve trenches (first take at
+  // about 107 s with the rain on).
   seconds: 50,
-  ctfSeconds: 90,
+  ctfSeconds: 130,
   // A soldier has left its spawn once it is this far from where it appeared.
   leave: 12,
   // ...and it must do so within this long of appearing, unless it dies first.

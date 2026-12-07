@@ -11,6 +11,7 @@ import * as pc from "playcanvas";
 import { angleDelta } from "./awareness";
 import type { BattleFxCore } from "./battle-fx";
 import type { Game } from "./simulation";
+import type { MapDefinition } from "./map";
 import { hullGeometry, runningGear, tankPalette, trackGeometry, trackPhases, trackPitch, type TankMeshData } from "./tank-geometry";
 import { machineGunMounts, mountAt, tankRules, type Tank, type TankModel } from "./tanks";
 
@@ -295,6 +296,26 @@ export class TankView {
       }
       if (t.state !== "wreck") this.exhaustAndEarth(t, mesh, dt, yaw);
     }
+  }
+
+  // A tank knocked out long before the match (MapDefinition.derelicts):
+  // built once like a live one, burnt out, guns slewed where they stopped and
+  // settled into its shell hole. Nothing moves or sounds; the map's barrier
+  // box is its collider.
+  placeDerelict(d: NonNullable<MapDefinition["derelicts"]>[number], parent: pc.Entity) {
+    const fake = { id: -1 - Math.round(d.x * 10 + d.z), name: "derelict", model: d.model, pitch: d.pitch, roll: d.roll, speed: 0, yaw: d.yaw, hp: 0, travel: 0, cannon: { firedAt: -1 } } as unknown as Tank;
+    const mesh = this.build(fake);
+    mesh.root.reparent(parent);
+    const ground = this.options?.ground?.(d.x, d.z) ?? 0;
+    mesh.root.setPosition(d.x, ground - d.sink, d.z);
+    mesh.root.setEulerAngles(0, (-d.yaw * 180) / Math.PI, 0);
+    mesh.hull.setLocalEulerAngles((d.pitch * 180) / Math.PI, 0, (-d.roll * 180) / Math.PI);
+    mesh.guns.forEach((gun, i) => gun.pivot.setLocalEulerAngles(-4 - i * 3, (-(gun.side ? gun.side * Math.PI / 2 : 0) * 180) / Math.PI + (i ? 25 : -10), 0));
+    this.charred ??= this.charredMaterial();
+    const merged = this.options?.meshMaterial();
+    for (const render of mesh.root.findComponents("render") as pc.RenderComponent[])
+      for (const mi of render.meshInstances) mi.material = merged && mi.material === merged ? this.charred : this.material("#2b2723");
+    return mesh.root;
   }
 
   private charredMaterial() {

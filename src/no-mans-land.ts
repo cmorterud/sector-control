@@ -150,9 +150,9 @@ export function fillCrater(c: Vec & { radius: number }, map: MapDefinition, deep
     });
     if (open) continue;
     // Where bowls overlap the shore is ragged: the outline's straight sides
-    // between vertices must stay under the bank too, or the water shows.
+    // between vertices (and the vertices themselves) must stay under the bank, or the water shows.
     const n = edge.length;
-    const chordsBuried = edge.every((e, i) => [0.25, 0.5, 0.75].every((t) => {
+    const chordsBuried = edge.every((e, i) => [0, 0.25, 0.5, 0.75].every((t) => {
       const a = (i / n) * Math.PI * 2, b = ((i + 1) / n) * Math.PI * 2, f = edge[(i + 1) % n];
       return groundHeight(fx + Math.cos(a) * e * (1 - t) + Math.cos(b) * f * t, fz + Math.sin(a) * e * (1 - t) + Math.sin(b) * f * t, map) >= y;
     }));
