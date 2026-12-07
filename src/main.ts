@@ -3,7 +3,7 @@ import type { DamageKind } from "./combat-history";
 import type { HitZone } from "./weapon-stats";
 import { crownLevel } from "./vegetation";
 import type { DebrisKind } from "./environment-effects";
-import { emplacementRules, emplacementWeapon, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
+import { emplacementRules, emplacementWeapon, gunAim, kitOwns, mountedGun, nearbyGun, placementFor, setsUpKit } from "./emplacements";
 import { applyCoopDestruction, applyCoopSnapshot, CoopClient } from "./coop/client";
 import { CoopHud, mates } from "./coop/hud";
 import { isSquadRoom, newSquadRoom, squadLink, type SquadListing } from "./coop/squads";
@@ -942,10 +942,13 @@ function joinCoop() {
       const changes = events.flatMap(e => e.type === "destruction" ? [e.change] : []);
       if (!applyCoopDestruction(game, history ? [...history, ...changes] : changes) ||
           game.map.destruction!.revision < snapshot.world) client.resync();
-      const p = game.localPlayer;
-      if (p.melee || p.mountedGun !== undefined) yaw = p.yaw;
+      const p = game.localPlayer, gun = mountedGun(game, p);
+      // At a gun the mouse keeps its own look, held within the gun's arc.
+      // Taking the server's (a round trip old) on every snapshot threw away
+      // each move made since and the gun jerked back.
+      if (gun) ({ yaw, pitch } = gunAim(gun, yaw, pitch));
+      else if (p.melee) yaw = p.yaw;
       else if (p.mantle) yaw = mantleLook(p.mantle, yaw);
-      if (p.mountedGun !== undefined) pitch = p.pitch;
       if (p.hp <= 0) placingGun = false;
       game.events = events;
       for (const event of events) handle(event);

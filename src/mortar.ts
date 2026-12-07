@@ -4,7 +4,7 @@
 // time. Each bomb lobs high and lands inside a ring around the aim point that
 // blooms when the tube is moved or fired and settles while it is still.
 import { angleDelta } from "./awareness";
-import { emplacementRules, type Emplacement } from "./emplacements";
+import { emplacementRules, gunAim, type Emplacement } from "./emplacements";
 import { dist, groundHeight, type Vec } from "./map";
 import { mortarExplosionProfile, mortarRules } from "./mortar-stats";
 import type { Command, Game, Soldier, Team, V3 } from "./simulation";
@@ -73,14 +73,13 @@ export function operateMortar(g: Game, p: Soldier, gun: Emplacement, c: Command)
   const wanted = c.mortarRange ?? m.range + throttle * mortarRules.rangeRate;
   const step = mortarRules.rangeRate / 30;
   const range = clampRange(m.range + clamp(wanted - m.range, -step, step));
-  const arc = angleDelta(gun.baseYaw, c.yaw);
-  const yaw = gun.baseYaw + clamp(arc, -emplacementRules.traverse, emplacementRules.traverse);
+  const { yaw, pitch } = gunAim(gun, c.yaw, c.pitch);
   m.bloom = Math.min(mortarRules.bloomMax, m.bloom +
     Math.abs(angleDelta(gun.yaw, yaw)) * mortarRules.bloomPerRadian + Math.abs(range - m.range) * mortarRules.bloomPerMetre);
   m.range = range;
   gun.yaw = yaw;
   // The view looks where the player looks; the tube's elevation follows the range.
-  gun.pitch = clamp(c.pitch, -0.45, 0.5);
+  gun.pitch = pitch;
   Object.assign(c, { x: 0, z: 0, sprint: false, crouch: true });
   Object.assign(p, gun.seat, { yaw: gun.yaw, pitch: gun.pitch, crouched: true, prone: false, vx: 0, vz: 0, triggerPressed: false, triggerHeld: c.fire });
   if (c.fire && gun.ammo > 0 && g.tick >= gun.nextShot && g.tick >= gun.readyAt && g.tick >= p.staggerUntil)

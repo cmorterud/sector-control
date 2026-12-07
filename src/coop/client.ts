@@ -1,5 +1,6 @@
 import { replayDestruction, type DestructionChange } from "../destruction";
 import type { Loadout } from "../loadouts";
+import { gunAim, mountedGun } from "../emplacements";
 import { mantleLook, type Command, type Game, type Soldier } from "../simulation";
 import { coopMapRevision, coopProtocol, reconnectMs, type CoopSetup, type RoundInput, type Presence, type RoomMessage,
   type Seat, type Snapshot } from "./protocol";
@@ -392,6 +393,21 @@ export class CoopClient {
     if (base.hp > 0 && base.mantle && !base.downed) {
       this.predicted = undefined;
       return { ...base, yaw: mantleLook(base.mantle, yaw), pitch, command: { ...base.command, firstPerson } };
+    }
+    // At a machine gun or mortar the gun is laid by the mouse at once; the
+    // server's copy trails it by the round trip. In a tank the eye and the
+    // aim point follow the mouse while the hull goes as the server drives it.
+    const gun = base.hp > 0 && !base.downed ? mountedGun(game, base) : undefined;
+    if (gun) {
+      this.predicted = undefined;
+      const aim = gunAim(gun, yaw, pitch);
+      gun.yaw = aim.yaw;
+      gun.pitch = aim.pitch;
+      return { ...base, ...aim, command: { ...base.command, firstPerson } };
+    }
+    if (base.hp > 0 && base.tank !== undefined && !base.downed) {
+      this.predicted = undefined;
+      return { ...base, yaw, pitch: Math.max(-0.5, Math.min(0.5, pitch)), command: { ...base.command, firstPerson } };
     }
     if (!walkingFreely(base)) { this.predicted = undefined; return; }
     const movement = { tick: game.tick, map: game.map, collision: game.collision, rain: game.rain, rainSince: game.rainSince };
