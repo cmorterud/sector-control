@@ -80,3 +80,23 @@ test("a wall-clock deadline pauses a rebuild in small steps, bookkeeping include
  expect(paced.route.length).toBeGreaterThan(0);
  expect(paced.route).toEqual(unpaced.route);
 });
+
+test("under steady shellfire a rebuild that isn't restarted still publishes; one restarted at every crater never does",()=>{
+ const run=(restart:boolean)=>{
+  const map=structuredClone(source);
+  const g=new Game(new TestCollision(map),false,10000,12345,undefined,{map,ambientArtillery:false});
+  g.navigationRestart=restart;
+  prepareNavigation(g.map);
+  battlePerformance.enabled=true;battlePerformance.reset();
+  try {
+   // A shell lands every few ticks, faster than a small per-tick budget can rebuild.
+   for(let tick=0;tick<600;tick++){
+    if(tick%6===0)g.explode({x:-20+(tick%40),y:.05,z:-20+(tick*7)%40},-1,null,{...artilleryExplosionProfile,damage:0});
+    advanceNavigation(g.map,g.players,8,Infinity,16,restart);
+   }
+   return battlePerformance.summary().counters.navigationPublishes??0;
+  } finally {battlePerformance.enabled=false;battlePerformance.reset();}
+ };
+ expect(run(true)).toBe(0);
+ expect(run(false)).toBeGreaterThan(0);
+});
