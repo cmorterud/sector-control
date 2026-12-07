@@ -265,6 +265,10 @@ export const projectileRange = 420;
 // they stay intelligent but not deadly at range (each map's engagementRange
 // is at most this).
 export const botEngagementCap = 59;
+// Ypres's lines stand ~95 m apart: there (Cody, 2026-12-07) bots open fire
+// out to botLongRange.reach, their long shots loosened by botLongAim.
+export const botReach = (map: Pick<MapDefinition, "layoutWiden">, settings: Pick<BotSettings, "engagementRange">) =>
+  Math.min(map.layoutWiden ? botLongRange.reach : botEngagementCap, settings.engagementRange);
 // Where a bot's sights converge with its barrel when nothing nearer is under
 // them: the old 60 m reach, which its aim was tuned against.
 export const botSightReach = 60;
@@ -686,10 +690,18 @@ export const difficultyProfiles: Record<Difficulty, {
   veteran: { reaction: 0.75, aim: 0.8, grenadeGapTicks: 150, squadMemoryTicks: 240, overwatch: true, hearingRange: 20 },
 };
 export const difficulties = Object.keys(difficultyProfiles) as Difficulty[];
+// Past `from` metres a bot's aim error grows by `per` of itself for every
+// further `step` metres, on top of the angle already widening the miss.
+export const botLongRange = { reach: 110, from: 60, step: 50, per: 1 };
+export const botLongAim = (d: number) =>
+  d > botLongRange.from ? 1 + (botLongRange.per * (d - botLongRange.from)) / botLongRange.step : 1;
 export function botSettingsFor(map: MapDefinition, difficulty: Difficulty = "regular"): BotSettings {
   const base = {
     ...defaultBotSettings,
     ...(map.terrain?.firingPositions ? { engagementRange: 59, aimError: 0.04 } : {}),
+    // Ypres's lines stand ~95 m apart: they trade fire across no man's land,
+    // with the long shots loosened (botLongAim) so the crossing stays survivable.
+    ...(map.layoutWiden ? { engagementRange: botLongRange.reach } : {}),
   };
   const profile = difficultyProfiles[difficulty] ?? difficultyProfiles.regular;
   return {
@@ -3455,7 +3467,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       else p.path = pathfind(p, g.sectors[p.objective], g.map, true, dangerCost(g, p.team));
     }
   }
-  const range = Math.min(botEngagementCap, g.botSettings.engagementRange);
+  const range = botReach(g.map, g.botSettings);
   if (
     p.target >= 0 &&
     p.focusUntil > 0 &&
@@ -3635,6 +3647,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       p,
       g.tick,
       (exposed ? chargeRules.chargerAim : 1) *
+      botLongAim(d) *
       g.botSettings.aimError *
         (p.weapon === "machineGun" ? 1.35 : 1) *
         (1 +

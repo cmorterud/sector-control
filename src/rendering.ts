@@ -691,6 +691,14 @@ export class Renderer implements CollisionWorld {
   }
   // The whole battlefield, as a job that yields between pieces so the page
   // can build it in slices behind the briefing (see buildGradually).
+  private tanks() {
+    return (this.tankView ??= new TankView(this.app, (...a) => this.cube(...a), (c) => this.material(c), {
+      meshMaterial: () => this.modelMaterial("#ffffff", true),
+      fx: () => this.battle().core,
+      ground: (x, z) => groundHeight(x, z, this.map),
+      wet: () => groundMaterial(this.map) === "mud",
+    }));
+  }
   private *buildMapSteps(): Work {
     const map = this.map;
     const trenches = map.id !== "industrial";
@@ -736,6 +744,8 @@ export class Renderer implements CollisionWorld {
         if (b.id?.startsWith("fort-roof-") || b.id?.startsWith("fort-vault-")) obstacle.render!.enabled = false;
         else this.fortStone(obstacle, b.w, b.h, b.d, b.walkable ? "#939081" : "#858073");
       } else if (map.zeppelin) this.zeppelinSurface(obstacle, b);
+      // A derelict tank's collider: the charred hull is drawn in its place.
+      if (b.id?.startsWith("derelict-")) obstacle.render!.enabled = false;
       const modelled = this.map.boxes.some((q) => q.model) && b.kind === "building";
       if (modelled) {
         // The box stays as the collider; the loaded model replaces its look.
@@ -855,6 +865,12 @@ export class Renderer implements CollisionWorld {
       if (map.woodland) { this.buildDeadZoneForest(); yield "forest"; }
       if (map.terrain?.trenchLines?.length) { this.buildTrenchDressing(); yield "trench dressing"; }
       if (trenchGround(map) || map.noMansLand) { this.buildNoMansLand(); yield "no man's land"; }
+      for (const d of map.derelicts ?? []) {
+        // A wreck never moves: its hundred-odd parts join the static map batch.
+        const wreck = this.tanks().placeDerelict(d, this.mapRoot);
+        for (const render of wreck.findComponents("render") as pc.RenderComponent[]) render.batchGroupId = this.mapBatch;
+        yield "no man's land";
+      }
     }
     this.campSmoke = undefined;
     if (trainingCampDressed(map)) { this.buildTrainingCamp(); yield "camp"; }
@@ -7155,13 +7171,7 @@ export class Renderer implements CollisionWorld {
     const batteryStart = battlePerformance.begin();
     (this.batteryView ??= new BatteryView(this.app, () => this.fx(), () => this.battle())).draw(g, alpha, dt, this.camera?.getPosition());
     battlePerformance.end("batteries", batteryStart);
-    if (g.tanks?.list.length || this.tankView)
-      (this.tankView ??= new TankView(this.app, (...a) => this.cube(...a), (c) => this.material(c), {
-        meshMaterial: () => this.modelMaterial("#ffffff", true),
-        fx: () => this.battle().core,
-        ground: (x, z) => groundHeight(x, z, this.map),
-        wet: () => groundMaterial(this.map) === "mud",
-      })).draw(g, alpha);
+    if (g.tanks?.list.length || this.tankView) this.tanks().draw(g, alpha);
     this.drawDroppedWeapons(g, alpha);
     for (const kit of g.flames?.kits ?? []) {
       let marker=this.flamePickups.get(kit.id);

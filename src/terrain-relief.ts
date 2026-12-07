@@ -155,6 +155,9 @@ export function buildTrenchRelief(
   map: MapDefinition,
   depressions: Depression[],
   half = 16,
+  // The deepest a cell may be cut, metres. Ypres's crater field goes deeper
+  // than the shallow hollows elsewhere, deep enough to hide a crouching man.
+  maxCut = 0.85,
 ): TerrainRelief {
   const cuts: Record<string, number> = {},
     patches: Record<string, true> = {};
@@ -208,7 +211,7 @@ export function buildTrenchRelief(
         const amount = depression.depth * (1 - r2) ** 2 * protection;
         if (amount < 0.0001) continue;
         const key = `${ix},${iz}`;
-        cuts[key] = Math.min(0.85, (cuts[key] ?? 0) + amount);
+        cuts[key] = Math.min(maxCut, (cuts[key] ?? 0) + amount);
         for (const dx of [-terrainResolution, terrainResolution])
           for (const dz of [-terrainResolution, terrainResolution])
             patches[

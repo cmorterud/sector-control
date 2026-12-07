@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 import { craterMark, craterMarkPatches, craterMarkReach, CraterMarkIndex, craterMarkRules, craterSoil, freshScorch, paintCraterMarks } from "./crater-marks";
 import { artilleryExplosionProfile, deformExplosion, runtimeMap, type Crater } from "./destruction";
 import { groundHeight } from "./map";
-import { trenchMap } from "./trench-map";
+// The classic 45 m layout: these test crater and route mechanics, not Ypres's field.
+import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { terrainGeometry } from "./terrain-geometry";
 import { fillCrater } from "./no-mans-land";
 import { freshPondLevel, freshPondRules, weatherRules } from "./weather";

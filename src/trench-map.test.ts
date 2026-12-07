@@ -19,6 +19,7 @@ import {
   rifleHeight,
   resolveTeamSize,
   projectileRange,
+  botReach,
   botSettingsFor,
 } from "./simulation";
 
@@ -106,11 +107,14 @@ describe("trench prototype", () => {
     }
     for (let x = -9; x <= 9; x += 2)
       for (let z = -60; z <= 60; z += 5)
-        expect(groundHeight(x, z, trenchMap)).toBeGreaterThanOrEqual(
-          0.6 - 0.001,
-        );
+        // Shell holes pock the open ground; nothing there is dug to trench depth.
+        expect(groundHeight(x, z, trenchMap)).toBeGreaterThanOrEqual(0.4);
+    // The field's stumps, snapped trees and two wrecked tanks are its only
+    // cover, and sparse: under 100 m² of footprint across the whole band.
+    const field = (box: (typeof trenchMap.boxes)[number]) => /^(field-|derelict-)/.test(box.id ?? "");
+    expect(trenchMap.boxes.filter(field).reduce((sum, b) => sum + b.w * b.d, 0)).toBeLessThan(100);
     const centerCover = trenchMap.boxes.filter(
-      (box) => Math.abs(box.x) < 18 && !box.landmark,
+      (box) => Math.abs(box.x) < 18 && !box.landmark && !field(box),
     );
     expect(centerCover.filter((box) => box.kind === "sandbag")).toHaveLength(2);
     expect(
@@ -220,7 +224,8 @@ describe("trench prototype", () => {
       let bands = 0,
         inside = false;
       for (let x = -101; x <= 101; x += 0.5) {
-        const dug = groundHeight(x, z, map) - groundElevation(x, z, map) < 1.5;
+        // Trench floors sit at the ground's own elevation; shell holes stop well above.
+        const dug = groundHeight(x, z, map) - groundElevation(x, z, map) < 0.5;
         if (dug && !inside) bands++;
         inside = dug;
       }
@@ -243,8 +248,8 @@ describe("trench prototype", () => {
         false,
       );
       expect(
-        groundHeight(side * widen(14), station.z, map) -
-          groundElevation(side * widen(14), station.z, map),
+        groundHeight(side * widen(18.5), station.z, map) -
+          groundElevation(side * widen(18.5), station.z, map),
       ).toBeCloseTo(2.4);
       for (const height of [0.6, 1.1, 1.6, 1.98])
         expect(
@@ -288,19 +293,22 @@ describe("trench prototype", () => {
     const collision = new TestCollision(trenchMap);
     for (const height of [0.6, 1.1, 1.6, 1.98])
       expect(
-        collision.ray({ x: 0, y: 3.85, z: -27 }, { x: -21, y: height, z: -27 }),
+        collision.ray({ x: 0, y: 3.85, z: -27 }, { x: widen(-21), y: height, z: -27 }),
       ).toBeLessThan(1);
     const game = createGame();
     const p = game.players[1],
       enemy = game.players.find((q) => q.team === "red")!;
     for (const q of game.players) q.hp = 0;
-    Object.assign(p, { x: -21, y: 0, z: -27, hp: 100, target: -1 });
-    Object.assign(enemy, { x: 0, y: 2.4, z: -27, hp: 100 });
+    // A Blue firing step, and a Red soldier standing in no man's land 14 m out.
+    const step = trenchMap.terrain!.firingPositions!.filter((f) => f.team === "blue")
+      .sort((a, b) => Math.abs(a.z + 40) - Math.abs(b.z + 40))[0];
+    const out = { x: step.x + 14, z: step.z };
+    Object.assign(p, { x: step.x - 2, y: 0, z: step.z, hp: 100, target: -1 });
+    Object.assign(enemy, { ...out, y: groundHeight(out.x, out.z, trenchMap), hp: 100 });
     game.tick = 1;
     botCommand(game, p);
     expect(p.target).toBe(-1);
-    Object.assign(p, { x: -27, y: 0.85, z: -49 });
-    Object.assign(enemy, { x: 0, y: 2.4, z: -49 });
+    Object.assign(p, { x: step.x, y: groundHeight(step.x, step.z, trenchMap), z: step.z });
     expect(
       collision.ray(
         { x: p.x, y: p.y + rifleHeight(trenchMap), z: p.z },
@@ -353,7 +361,7 @@ describe("trench prototype", () => {
     // No man's land is about 90 m across: the lines fight each other from
     // their steps only once bullets carry that far and bots open fire at that
     // range; until then they hold without a shot.
-    if (Math.min(projectileRange, botSettingsFor(trenchMap).engagementRange) > 95) {
+    if (Math.min(projectileRange, botReach(trenchMap, botSettingsFor(trenchMap))) > 95) {
       expect(counts.fire).toBeGreaterThan(100);
       expect(counts.damage).toBeGreaterThan(0);
       expect(counts.death).toBeGreaterThan(0);

@@ -9,7 +9,8 @@ import { verdunMap } from "./verdun-map";
 import { villageMap } from "./village-map";
 
 const game = () => new Game(new TestCollision(trenchMap), false, 3000, 12345, undefined, { map: trenchMap, ambientArtillery: false });
-const belts = trenchMap.wireBelts!;
+// The old, shell-cut wire in the middle of the field no longer belongs to a front.
+const belts = trenchMap.wireBelts!.filter((b) => !b.broken);
 const gaps = { blue: [-43, 45, -1], red: [-37, 41, -1] };
 
 it("lays a belt in front of each front line, with gaps at the defenders' flags and the centre", () => {
@@ -94,7 +95,7 @@ it("scatters flat debris across no-man's land, clear of the wire and water", () 
   expect(debris.length).toBeGreaterThan(40);
   for (const d of debris) {
     expect(d.h).toBeLessThanOrEqual(0.15);
-    expect(Math.abs(d.x)).toBeLessThan(17);
+    expect(Math.abs(d.x)).toBeLessThan(trenchMap.noMansLand!.width! / 2);
     for (const p of ponds) expect(Math.hypot(d.x - p.x, d.z - p.z)).toBeGreaterThan(p.radius);
     for (const b of belts) expect(Math.abs(d.x - b.x) < b.w / 2 && Math.abs(d.z - b.z) < b.d / 2).toBe(false);
   }
@@ -104,7 +105,7 @@ it("rebuilds only the cut and nearby wire segments from its cache", () => {
   const g = game(), cache: WireCache = new Map();
   const fresh = wireBeltGeometry(g.map), first = wireBeltGeometry(g.map, cache);
   expect(first).toEqual(fresh);
-  expect(cache.size).toBe(belts.length);
+  expect(cache.size).toBe(trenchMap.wireBelts!.length);
   const before = new Map(cache);
   const target = belts.find((b) => b.team === "red")!, y = groundHeight(target.x, target.z, g.map);
   g.explode({ x: target.x, y: y + 0.05, z: target.z }, -1, null, grenadeExplosionProfile);

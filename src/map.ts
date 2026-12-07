@@ -266,6 +266,10 @@ export interface MapDefinition {
   // Ypres: how far its trench lines stand out from the coordinates the layout
   // was authored in (src/ypres-layout.ts).
   layoutWiden?: number;
+  // Knocked-out tanks lying where they bogged long before the match (Ypres's
+  // no man's land, src/ypres-field.ts). Drawn as charred hulls; each has a
+  // solid "derelict-<i>" barrier box as its collider.
+  derelicts?: (Vec & { model: "mark-iv" | "a7v" | "saint-chamond"; yaw: number; pitch: number; roll: number; sink: number })[];
   scoring?: "sectors" | "eliminations" | "domination" | "ctf";
   // Attack and defend (src/offensive.ts): the flags fall in order, phase by
   // phase, to an attacker with a limited pool and a clock. Flag capture works
@@ -737,7 +741,9 @@ export function inBoundaryWire(x: number, z: number, map: MapDefinition) {
   const beyond = beyondPlayArea(x, z, map);
   return beyond > 0 && beyond < map.boundary.wireDepth;
 }
-export type WireSegment = { id: string; team: "blue" | "red"; x: number; z: number; w: number; d: number };
+// `broken`: old wire left from earlier fighting, already cut through when the
+// match begins (it starts in destruction.wire; src/destruction.ts runtimeMap).
+export type WireSegment = { id: string; team: "blue" | "red"; x: number; z: number; w: number; d: number; broken?: boolean };
 // Inside the boundary belt, or an intact segment of the enemy's belt.
 export function inWire(x: number, z: number, map: MapDefinition, team?: "blue" | "red") {
   if (inBoundaryWire(x, z, map)) return true;

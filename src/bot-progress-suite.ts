@@ -13,10 +13,12 @@ import { supportsTanks } from "./tanks";
 export const botProgressRules = {
   // Simulated seconds per battle. Capture the flag gets longer: at 64 a
   // side on Spring Offensive the first raid reaches the enemy flag only
-  // around the 50 s mark, and Ypres's raids cross 90 m of no man's land
-  // from their reserve trenches (first takes from about 40 s to past 65 s).
+  // around the 50 s mark. Ypres's raids cross 90 m of cratered, flooding
+  // no man's land from their reserve trenches under fire from 110 m (first
+  // take at about 132 s with the rain on), so its maps get longer still.
   seconds: 50,
   ctfSeconds: 90,
+  ypresCtfSeconds: 160,
   // A soldier has left its spawn once it is this far from where it appeared.
   leave: 12,
   // ...and it must do so within this long of appearing, unless it dies first.
@@ -93,8 +95,9 @@ export function botProgressShard(shard: number, count: number) {
     });
     botProgressCases.forEach((c, i) => {
       if (i % count !== shard) return;
-      it(c.name, { timeout: 120_000 }, () => {
-        const seconds = c.mode === "ctf" ? botProgressRules.ctfSeconds : botProgressRules.seconds;
+      it(c.name, { timeout: 180_000 }, () => {
+        const seconds = c.mode !== "ctf" ? botProgressRules.seconds
+          : c.map.layoutWiden ? botProgressRules.ypresCtfSeconds : botProgressRules.ctfSeconds;
         const { stranded, captures, takes } = battle(c.map, seconds);
         expect(stranded, `${c.name}: soldiers still within ${botProgressRules.leave} m of their spawn after ${botProgressRules.within} s`).toEqual([]);
         if (c.mode === "ctf") expect(takes, `${c.name}: no enemy flag taken in ${seconds} s`).toBeGreaterThan(0);

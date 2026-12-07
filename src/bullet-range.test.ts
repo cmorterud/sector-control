@@ -4,7 +4,7 @@ import { battlefields } from "./battlefields";
 import { FxQuads } from "./fx-quads";
 import { equipLoadout, switchWeapon } from "./loadouts";
 import { industrialMap } from "./map";
-import { Game, TestCollision, botEngagementCap, botSettingsFor, difficulties, idle, projectileRange, spentRound } from "./simulation";
+import { Game, TestCollision, botEngagementCap, botLongRange, botReach, botSettingsFor, difficulties, idle, projectileRange, spentRound } from "./simulation";
 import { weaponStats } from "./weapon-stats";
 
 // Cody (2026-12-07): rounds fly at least as far as the longest shot any
@@ -60,7 +60,9 @@ it("drops a round once it leaves the battlefield or climbs above anything it cou
 it("keeps bots firing only within their own engagement range, not the round's reach", () => {
   expect(botEngagementCap).toBeLessThan(projectileRange / 4);
   for (const map of battlefields)
-    for (const d of difficulties) expect(botSettingsFor(map, d).engagementRange, `${map.id} ${d}`).toBeLessThanOrEqual(botEngagementCap);
+    // Ypres's 90 m no man's land is the one exception (Cody, 2026-12-07):
+    // 110 m, with long shots loosened by botLongAim.
+    for (const d of difficulties) expect(botReach(map, botSettingsFor(map, d)), `${map.id} ${d}`).toBeLessThanOrEqual(map.layoutWiden ? botLongRange.reach : botEngagementCap);
 });
 
 it("draws every ball round at least a couple of pixels wide, even end-on and far away", () => {

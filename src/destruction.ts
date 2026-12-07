@@ -195,6 +195,8 @@ export function runtimeMap(source: MapDefinition): MapDefinition {
       objects: {},
       craters: [],
       patches: {},
+      // Old wire is cut through from the start.
+      ...(source.wireBelts?.some((b) => b.broken) ? { wire: Object.fromEntries(source.wireBelts.filter((b) => b.broken).map((b) => [b.id, true])) } : {}),
     },
   };
   const add = (original: Box, lining = false) => {

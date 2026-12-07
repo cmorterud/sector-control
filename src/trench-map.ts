@@ -15,6 +15,7 @@ import {
 } from "./map";
 import { buildTrenchRelief, buildTrenchElevation } from "./terrain-relief";
 import { stretchOf, widenBy, widenedBy, ypresFront, ypresWiden } from "./ypres-layout";
+import { ypresFieldRules, ypresFieldStanding, ypresFieldTerrain } from "./ypres-field";
 
 // Ypres, built with its lines `gap` metres further out than the coordinates
 // below were authored in (src/ypres-layout.ts).
@@ -495,6 +496,18 @@ export function buildTrenchMap(gap: number): MapDefinition {
   };
 
   trenchMap.terrain!.banks = buildTrenchBanks(trenchMap);
+  // The widened no man's land is filled: crater field, drowned Hanebeek and
+  // the derelicts' shell holes (src/ypres-field.ts). The classic layout keeps
+  // its six craters.
+  const field = gap
+    ? ypresFieldTerrain([
+        ...trenchMap.terrain!.craters.map((c) => ({ x: c.x, z: c.z, r: c.radius })),
+        { x: -13 - (gap * 3) / 4, z: 46, r: 7.5 },
+        { x: 9 + gap, z: -35, r: 6 },
+        ...cover.map((b) => ({ x: b.x, z: b.z, r: Math.max(b.w, b.d) / 2 + 2 })),
+      ])
+    : undefined;
+  if (field) trenchMap.terrain!.craters.push(...field.craters);
   trenchMap.terrain!.shellScars = [
     ...trenchMap.terrain!.craters.map((crater, i) => ({
       ...crater,
@@ -521,13 +534,14 @@ export function buildTrenchMap(gap: number): MapDefinition {
       irregularity: 0.12,
       phase: i * 1.73,
     })),
+    ...(field?.scars ?? []),
   ];
   // Hollows reach to three metres short of the front parapets, which stand
   // `ypresWiden` further out than the layout this was tuned on.
   trenchMap.terrain!.relief = buildTrenchRelief(trenchMap, [
     ...trenchMap.terrain!.shellScars,
     ...trenchMap.terrain!.depressions!,
-  ], 16 + gap);
+  ], 16 + gap, field ? 1.3 : undefined);
   trenchMap.terrain!.elevation = buildTrenchElevation(trenchMap, 30 + gap);
 
   // Timber belongs against solid earth, never across a communication trench or ramp.
@@ -581,6 +595,15 @@ export function buildTrenchMap(gap: number): MapDefinition {
   const farmLayout = buildFarmFront(trenchMap);
   trenchMap.farmland = farmLayout.farm;
   trenchMap.boxes.push(...farmLayout.parts);
+  if (field) {
+    // Ponds in every bowl that holds water, scattered litter across the
+    // whole field, then the stumps, old wire and derelict hulls on top.
+    trenchMap.noMansLand = { width: 2 * ypresFieldRules.halfWidth, scarPonds: true };
+    const standing = ypresFieldStanding(trenchMap);
+    trenchMap.boxes.push(...standing.boxes);
+    trenchMap.wireBelts!.push(...standing.wire);
+    trenchMap.derelicts = field.derelicts;
+  }
   trenchMap.vegetation = vegetationFor(trenchMap);
   return trenchMap;
 }
