@@ -297,6 +297,23 @@ export function firingPosition(g: Game, p: Soldier): Vec | undefined {
   const positions = g.map.terrain?.firingPositions?.filter(
     (position) => position.team === p.team,
   );
+  // Attacking in attack and defend (only Ypres has firing steps), a side
+  // files up to the launch points along its front trench instead, ready to
+  // go over in waves at the whistle (src/assault.ts).
+  if (g.offensive?.attacker === p.team && positions?.length) {
+    // Men already across fight along the enemy trench to the next flag.
+    if ((p.team === "blue" ? p.x : -p.x) > 0) return undefined;
+    const front = g.map.terrain!.trenchLines?.find((l) => l.team === p.team && l.role === "front");
+    if (!front?.sections.length) return undefined;
+    // Eight men to a launch point, the points those facing the flags under
+    // attack, so each wave goes over together where it counts.
+    const open = (g.offensive.phases[g.offensive.phase] ?? []).map((i) => g.sectors[i]);
+    const facing = (q: { z: number; stepZ?: number }) => Math.min(...open.map((f) => Math.abs((q.stepZ ?? q.z) - f.z)), Infinity);
+    const points = Math.max(1, Math.min(front.sections.length, Math.ceil(g.teamSize / 8)));
+    const chosen = [...front.sections].sort((a, b) => facing(a) - facing(b)).slice(0, points);
+    const section = chosen[p.teamIndex % chosen.length], side = p.team === "blue" ? -1 : 1;
+    return { x: section.x - side * 2, z: section.stepZ ?? section.z };
+  }
   const original = positions?.[p.teamIndex % positions.length];
   const flagPost = dominationPost(g, p, original);
   if (flagPost) return flagPost;
@@ -3515,7 +3532,9 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       else p.path = pathfind(p, g.sectors[p.objective], g.map, true, dangerCost(g, p.team));
     }
   }
-  const range = botReach(g.map, g.botSettings);
+  // In attack and defend bots open fire only at the usual reach: trading
+  // shots across Ypres's wide no man's land, the attack never got over it.
+  const range = g.offensive ? Math.min(botEngagementCap, botReach(g.map, g.botSettings)) : botReach(g.map, g.botSettings);
   if (
     p.target >= 0 &&
     p.focusUntil > 0 &&

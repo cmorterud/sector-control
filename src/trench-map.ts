@@ -610,3 +610,30 @@ export function buildTrenchMap(gap: number): MapDefinition {
 
 // Ypres as played: no man's land about 90 m across.
 export const trenchMap = buildTrenchMap(ypresWiden);
+// Ypres as it opens by default: attack and defend (?mode=domination for the
+// four flags, ?mode=ctf for the raids). Frezenberg, 31 July 1917: Britain
+// goes over from its own lines against the German front trench behind a
+// creeping barrage, its own front trench (A and B) held behind the start
+// line: first the southern stretch (C), then the northern (D), the whole
+// attack massing opposite each in turn (simulation.ts firingPosition). Britain forms up in its support trench and may file up to
+// the front trench before the whistle; Germany holds its support trench,
+// only 17 m behind the front one, so both form up in their support trenches and the guns are allowed in closer to it
+// than elsewhere (zeroHour.spawnClearance) or the bombardment would have
+// nowhere to fall.
+export const ypresMap: MapDefinition = {
+  ...trenchMap,
+  offensive: {
+    attacker: "blue",
+    phases: [
+      { flags: ["C"], spawn: { blue: { x: -50, z: -1 }, red: { x: 68, z: -1 } } },
+      { flags: ["D"] },
+    ],
+    held: ["A", "B"],
+    pool: { perSoldier: 3, perPhase: 1 },
+    clock: { start: 360, perPhase: 240 },
+    defenderRespawn: 20,
+    // Third Ypres opened with the heaviest British bombardment of the war and
+    // a creeping barrage the infantry leaned into.
+    zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 6 }, spawnClearance: 14, box: 50 },
+  },
+};

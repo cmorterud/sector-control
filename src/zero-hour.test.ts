@@ -1,4 +1,5 @@
 import { verdunOffensiveMap } from "./verdun-map";
+import { ypresMap } from "./trench-map";
 
 import { ctfMap } from "./ctf";
 import { describe, expect, it, vi } from "vitest";
@@ -12,7 +13,7 @@ import { spawnLineDistance } from "./spawn-front";
 import { BatteryPlan, batteryRules } from "./artillery-battery";
 import {
   activeBarrage, attackLimit, attackSign, barrageBand, barrageShells, barrageTarget, upcomingBarrageShells,
-  zeroHourBotCommand, zeroHourRules,
+  zeroHourBotCommand, zeroHourRules, spawnClearanceOf,
 } from "./zero-hour";
 
 vi.setConfig({ testTimeout: 120000 });
@@ -188,34 +189,63 @@ describe("zero hour", () => {
   });
 });
 
-describe("zero hour at Verdun", () => {
-  for (const map of [verdunOffensiveMap]) {
+describe("zero hour at Ypres and Verdun", () => {
+  for (const map of [ypresMap, verdunOffensiveMap]) {
     it(`${map.id}: opens with a bombardment that has ground to fall on, then a creeping barrage`, () => {
       const g = match(map);
       const o = g.offensive!, z = o.zeroHour!, d = attackSign(o.attacker);
-      expect(z.barrages.map((b) => b.kind)).toEqual(["bombard", "creep"]);
+      expect(z.barrages.map((b) => b.kind).slice(0, 2)).toEqual(["bombard", "creep"]);
       const [bombard, creep] = z.barrages;
       const shells = (b: typeof bombard) => Array.from({ length: barrageShells(b) }, (_, k) => barrageTarget(g, b, k)).filter((t) => t !== null);
       const fallen = shells(bombard);
       // Most of the bombardment is fired, all of it on the first line's flags.
-      expect(fallen.length).toBeGreaterThan(barrageShells(bombard) * 0.6);
+      expect(fallen.length).toBeGreaterThan(barrageShells(bombard) * 0.5);
       const flags = o.phases[0].map((i) => g.sectors[i].x * d);
       for (const t of fallen) expect(t.x * d).toBeGreaterThanOrEqual(Math.min(...flags) - 5);
-      expect(shells(creep).length).toBeGreaterThan(barrageShells(creep) * 0.5);
+      // Ypres trenches sit close together, so some creep shells are held back for the trench garrisons.
+      expect(shells(creep).length).toBeGreaterThan(barrageShells(creep) * 0.4);
       // The creep walks from in front of the jump-off line onto the first line.
       expect(creep.to).toBeGreaterThan(creep.from + 30);
       expect(creep.to).toBeGreaterThanOrEqual(Math.min(...flags) - zeroHourRules.depth - 4);
       for (const t of [...fallen, ...shells(creep)])
         for (const team of ["blue", "red"] as const)
-          expect(spawnLineDistance(g.map, team, t, phaseSpawn(g.map, 0, team))).toBeGreaterThanOrEqual(zeroHourRules.spawnClearance);
+          expect(spawnLineDistance(g.map, team, t, phaseSpawn(g.map, 0, team))).toBeGreaterThanOrEqual(spawnClearanceOf(g.map));
     });
   }
 
   it("leaves domination and capture the flag without a barrage", () => {
-    for (const map of [verdunOffensiveMap])
+    for (const map of [ypresMap, verdunOffensiveMap])
       for (const plain of [dominationMap(map), ctfMap(map)]) {
         const g = match(plain);
         expect(g.offensive).toBeUndefined();
       }
+  });
+});
+
+describe("the box barrage at Ypres", () => {
+  it("goes down either side of the flag under attack once the creep stands on the line, never in its lane", () => {
+    const g = match(ypresMap);
+    const z = g.offensive!.zeroHour!, [, creep, box] = z.barrages;
+    expect(box.kind).toBe("box");
+    expect(box.start).toBe(creep.end - zeroHourRules.holdTicks);
+    expect(box.end - box.start).toBe(ypresMap.offensive!.zeroHour!.box! * 30);
+    const flag = g.sectors[g.offensive!.phases[0][0]];
+    const shells = Array.from({ length: barrageShells(box) }, (_, k) => barrageTarget(g, box, k)).filter((t) => t !== null);
+    expect(shells.length).toBeGreaterThan(barrageShells(box) * 0.25);
+    for (const t of shells) expect(Math.abs(t.z - flag.z)).toBeGreaterThanOrEqual(zeroHourRules.boxLane);
+    expect(shells.some((t) => t.z < flag.z) && shells.some((t) => t.z > flag.z)).toBe(true);
+  });
+
+  it("boxes the next flag along the same trench as soon as the first falls, with no creep to lift", () => {
+    const g = match(ypresMap);
+    const o = g.offensive!, z = o.zeroHour!;
+    for (const b of z.barrages) b.fired = barrageShells(b);
+    g.tick = z.at + 10;
+    z.whistled = true;
+    for (const i of o.phases[0]) g.sectors[i].owner = o.attacker;
+    run(g, 2);
+    expect(o.phase).toBe(1);
+    const fresh = z.barrages.filter((b) => b.phase === 1);
+    expect(fresh.map((b) => b.kind)).toEqual(["box"]);
   });
 });

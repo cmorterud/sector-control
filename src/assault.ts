@@ -33,6 +33,10 @@ export interface AssaultState {
   sequence: number;
   missions: Assault[];
 }
+// The attacker's waves in attack and defend: this many missions out at
+// once, up to this many men past the front trench, this many men a wave,
+// and long enough to cross behind a creeping barrage.
+export const assaultWaves = { missions: 10, attackers: 60, members: 8, seconds: 100 };
 export const createAssaultState = (): AssaultState => ({
   enabled: true,
   readyAt: { blue: 18 * 30, red: 29 * 30 },
@@ -78,6 +82,10 @@ export function advanceAssaults(g: Game) {
     const edge = (line: typeof front, sign: number) =>
       sign * (Math.min(...line.sections.map((p) => sign * p.x)) - 7);
     const active = g.assaults.missions.filter((m) => m.team === team);
+    // Attacking in attack and defend the whole side goes over, wave after
+    // wave from every launch point, once the whistles blow at zero hour.
+    const o = g.offensive, wave = o?.attacker === team;
+    if (wave && o.zeroHour && !o.zeroHour.whistled) continue;
     // Include returning survivors from expired plans, not just current squads.
     const attackers = g.players.filter(
       (p) =>
@@ -90,8 +98,7 @@ export function advanceAssaults(g: Game) {
     );
     if (
       g.tick < g.assaults.readyAt[team] ||
-      active.length >= 2 ||
-      attackers.length > 5
+      (wave ? active.length >= assaultWaves.missions || attackers.length > assaultWaves.attackers : active.length >= 2 || attackers.length > 5)
     )
       continue;
     const centerX = (edge(front, side) + edge(opposing, -side)) / 2;
@@ -180,7 +187,8 @@ export function advanceAssaults(g: Game) {
       .filter(
         (c) =>
           c.members.length >= 3 &&
-          !active.some((m) => dist(m.launch, c.launch) < 12),
+          // A wave's point launches again as soon as its next men are up.
+          !active.some((m) => dist(m.launch, c.launch) < 12 && (!wave || g.tick - m.startedAt < 3 * 30)),
       )
       .sort((a, b) => a.score - b.score);
     for (const {
@@ -191,17 +199,17 @@ export function advanceAssaults(g: Game) {
       target,
       objective,
     } of candidates) {
-      const leader = members.find((p) => botSmokeAvailable(g, p) && !p.reloadAt);
+      const leader = members.find((p) => botSmokeAvailable(g, p) && !p.reloadAt) ?? (wave ? members[0] : undefined);
       if (!leader) continue;
       const m: Assault = {
         id: ++g.assaults.sequence,
         team,
         members: members
-          .slice(0, Math.min(4, 8 - attackers.length))
+          .slice(0, wave ? assaultWaves.members : Math.min(4, 8 - attackers.length))
           .map((p) => p.id),
         leader: leader.id,
         startedAt: g.tick,
-        expiresAt: g.tick + 45 * 30,
+        expiresAt: g.tick + (wave ? assaultWaves.seconds : 45) * 30,
         launch,
         departure: { x: edge(front, side), z: launch.z },
         approach: { x: edge(opposing, -side), z: target.z },
@@ -215,12 +223,12 @@ export function advanceAssaults(g: Game) {
       for (const id of m.members) {
         g.players[id].assaultId = m.id;
         m.progress[id] = 0;
-        m.waitUntil[id] = g.tick + 4 * 30 + (id % 4) * 5;
+        m.waitUntil[id] = g.tick + (wave ? 10 : 4 * 30) + (id % 4) * 5;
         g.players[id].path = [];
       }
       g.assaults.missions.push(m);
       // The next launch can overlap this wave, rather than waiting for its end.
-      g.assaults.readyAt[team] = g.tick + (12 + (m.id % 3) * 3) * 30;
+      g.assaults.readyAt[team] = g.tick + (wave ? 1 : 12 + (m.id % 3) * 3) * 30;
       g.emit({
         type: "assaultStart",
         mission: m.id,
@@ -230,7 +238,8 @@ export function advanceAssaults(g: Game) {
         route: m.route,
         ...(m.objective ? { objective: m.objective } : {}),
       });
-      break;
+      // A wave launches from every ready point at once.
+      if (!wave) break;
     }
   }
 }
@@ -270,7 +279,9 @@ export function assaultCommand(g: Game, p: Soldier, c: Command): Command {
         !q.reloadAt,
     );
   const carrier = carriers.find((q) => q.id === m.leader) ?? carriers[0];
-  if (!screen && carrier?.id === p.id) {
+  // A wave going over at zero hour has the barrage for its screen: no smoke.
+  const wave = g.offensive?.attacker === p.team;
+  if (!wave && !screen && carrier?.id === p.id) {
     const desired =
       stage === 0
         ? m.route[0]
@@ -315,7 +326,7 @@ export function assaultCommand(g: Game, p: Soldier, c: Command): Command {
   // another canister make a short, exposed dash rather than freeze in the field.
   const dashWithoutSmoke =
     stage > 0 && !screen && !carrier && g.tick >= m.waitUntil[p.id] + 3 * 30;
-  if (!screen?.ready && !dashWithoutSmoke) {
+  if (!wave && !screen?.ready && !dashWithoutSmoke) {
     c.x = c.z = 0;
     p.mode = "Waiting for smoke";
     return c;
@@ -331,7 +342,7 @@ export function assaultCommand(g: Game, p: Soldier, c: Command): Command {
     (stage < 2 || p.y - hillHeight(p.x, p.z, g.map) < g.map.terrain!.bankHeight - 0.5)
   ) {
     stage = ++m.progress[p.id];
-    m.waitUntil[p.id] = g.tick + (stage === 1 ? 90 : 45);
+    m.waitUntil[p.id] = g.tick + (wave ? 15 : stage === 1 ? 90 : 45);
     if (stage === 3) p.forwardPost = { x: p.x, z: p.z };
     g.emit({
       type: "assaultProgress",

@@ -6,7 +6,7 @@ import type { CoopMapId } from "./protocol";
 const loaders: Record<CoopMapId, () => Promise<MapDefinition>> = {
   "fort-vaux": async () => (await import("../fort-vaux-map")).fortVauxMap,
   zeppelin: async () => (await import("../zeppelin-map")).zeppelinMap,
-  trenches: async () => (await import("../trench-map")).trenchMap,
+  trenches: async () => (await import("../trench-map")).ypresMap,
   "night-raid": async () => (await import("../night-map")).nightRaidMap,
   village: async () => (await import("../village-map")).villageMap,
   verdun: async () => (await import("../verdun-map")).verdunOffensiveMap,
