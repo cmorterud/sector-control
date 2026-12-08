@@ -11,6 +11,7 @@ import { botCommand, type Event, type Game } from "./simulation";
 import type { Renderer } from "./rendering";
 import type { BattlefieldFeedback } from "./battlefield";
 import { ShowcaseDirector, type ShowcaseScene, type V3 } from "./showcase-director";
+import { foliageEntry } from "./vegetation";
 
 export interface ShowcaseOptions {
   renderer: Renderer;
@@ -65,7 +66,8 @@ export class LandingShowcase {
       soldiers: [],
       blasts: this.blasts,
       ground: (x, z) => map.sky ? Number.NaN : groundHeight(x, z, this.game.map),
-      ray: (from, to) => renderer.ray(from, to),
+      // Walls and trunks from physics, and tree crowns, which have none.
+      ray: (from, to) => Math.min(renderer.ray(from, to), foliageEntry(this.game.map, from, to)),
       spawn: map.spawn,
       extent: { x: area.width / 2, z: area.depth / 2 },
       enclosed: !!map.fort,

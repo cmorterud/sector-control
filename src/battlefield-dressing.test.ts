@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { battlefieldProps } from "./battlefield-dressing";
-import { treeHasCrown, foliageBlocks, vegetationFor } from "./vegetation";
+import { treeHasCrown, foliageBlocks, foliageEntry, vegetationFor } from "./vegetation";
 import { blocked, groundHeight, industrialMap, type Box } from "./map";
 import { runtimeMap } from "./destruction";
 import { TestCollision } from "./simulation";
@@ -55,4 +55,15 @@ it("places a bounded, repeatable selection of low equipment along usable trench 
     expect(blocked(prop.x, prop.z, 0.45, trenchMap)).toBe(false);
   }
   expect(battlefieldProps(industrialMap)).toEqual([]);
+});
+
+it("tells the landing camera where a line first enters a tree crown", () => {
+  const tree: Box = { id: "tree", kind: "tree", x: 0, z: 0, w: 0.8, d: 0.8, h: 6, baseY: 0, treeStyle: "sparse" };
+  const map = runtimeMap({ ...industrialMap, boxes: [], vegetation: [tree] });
+  const through = foliageEntry(map, { x: -10, y: 4.2, z: 0 }, { x: 10, y: 4.2, z: 0 });
+  expect(through).toBeGreaterThan(0.3);
+  expect(through).toBeLessThan(0.5);
+  expect(foliageEntry(map, { x: -10, y: 4.2, z: 6 }, { x: 10, y: 4.2, z: 6 })).toBe(1);
+  // Looking out from under the tree is not blocked by it.
+  expect(foliageEntry(map, { x: 0, y: 4.2, z: 0 }, { x: 10, y: 4.2, z: 0 })).toBe(1);
 });
