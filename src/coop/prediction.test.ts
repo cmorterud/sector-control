@@ -1,3 +1,4 @@
+import { groundHeight } from "../map";
 import { expect, it } from "vitest";
 import { idle, type Command, type Soldier } from "../simulation";
 import { loadCoopMap } from "./maps";
@@ -31,6 +32,9 @@ async function corrections(lag: Lag) {
   const g = room.game, guest = g.players[1];
   // Everyone else far out of the way.
   for (const p of g.players) if (p !== guest) { p.x += 500; p.z += 500; }
+  // Circling on open ground, clear of the village's walls and the trenches.
+  Object.assign(guest, { x: -58, z: 0 });
+  guest.y = groundHeight(guest.x, guest.z, g.map);
   const rand = random(7);
   const tickMs = 1000 / 30;
   const inputs: { at: number; input: Input }[] = [];

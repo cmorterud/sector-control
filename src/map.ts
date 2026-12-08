@@ -200,13 +200,18 @@ export interface OffensivePlan {
     // trench either side of the flags under attack for this many seconds,
     // so the defenders along it can't close in on them.
     box?: number;
+    // Without a creeping barrage: when a phase falls, the guns bombard the
+    // next phase's flags for this many seconds while the attack forms up,
+    // then lift and the whistles blow.
+    phaseBombard?: number;
   };
   // A phase falls once any one of its flags is taken: the attack has broken
   // into the line there and the rest of it is rolled up with it.
   breakIn?: boolean;
-  // Where the attack's flags differ from the battlefield's own: the flags the
-  // same ground is played for in domination (map.sectors holds the attack's).
-  dominationSectors?: MapDefinition["sectors"];
+  // The battlefield's even layout, for domination and capture the flag, where
+  // the attack is fought over different ground (the Spring Offensive's
+  // assault opens from further east). Built on first use.
+  even?: () => MapDefinition;
 }
 
 export interface MapDefinition {

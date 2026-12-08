@@ -42,8 +42,9 @@ const other = (t: Team): Team => (t === "blue" ? "red" : "blue");
 // The same battlefield played as plain domination (?mode=domination).
 export function dominationMap(map: MapDefinition): MapDefinition {
   if (!map.offensive) return map;
-  const { offensive, ...rest } = map;
-  return offensive.dominationSectors ? { ...rest, sectors: offensive.dominationSectors } : rest;
+  if (map.offensive.even) return map.offensive.even();
+  const { offensive: _, ...rest } = map;
+  return rest;
 }
 
 export const offensiveTicks = (plan: OffensivePlan, taken: number) =>

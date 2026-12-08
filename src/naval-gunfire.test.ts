@@ -55,7 +55,7 @@ it("refuses a fire mission into dead ground and fires one onto the ridge from th
   Object.assign(human, { x: 40, z: 0, y: groundHeight(40, 0, map), vx: 0, vz: 0, protectedUntil: 0 });
   g.tick = artilleryRules.initialDelay;
   expect(artilleryTargetReason(g, human, { x: 96, z: 16, area: true })).toBe("Dead ground: the ships' guns can't reach it");
-  const flag = map.sectors.find((s) => s.id === "E")!;
+  const flag = map.sectors.find((s) => s.id === "H")!;
   expect(artilleryTargetReason(g, human, { x: flag.x, z: flag.z, area: true })).toBeNull();
   g.step({ ...idle(), artillery: { x: flag.x, z: flag.z, area: true } });
   expect(g.artillery.missions).toHaveLength(1);
@@ -71,7 +71,7 @@ it("fires the warships flat and fast all the way to where each shell bursts", ()
   const human = g.players[0];
   Object.assign(human, { x: 40, z: 0, y: groundHeight(40, 0, map), vx: 0, vz: 0, protectedUntil: 0 });
   g.tick = artilleryRules.initialDelay;
-  const flag = map.sectors.find((s) => s.id === "E")!;
+  const flag = map.sectors.find((s) => s.id === "H")!;
   g.step({ ...idle(), artillery: { x: flag.x, z: flag.z, area: true } });
   const plan = new BatteryPlan(), seen = new Map<string, BatteryShot>(), bursts = new Map<number, { x: number; y: number; z: number; tick: number }>();
   const born = new Map<number, number>();

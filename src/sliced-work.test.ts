@@ -63,7 +63,8 @@ describe("sliced work", () => {
 // Digests recorded from the bakes before they became jobs: slicing must not
 // change a single texel.
 const recorded = {
-  spring: "ca4df97a314acfa17e975af484451eeaad1274a3ec2848f801dd5610244ec249",
+  // Spring re-recorded for the assault layout (whole and sliced agree).
+  spring: "a6c33346f5f0f20927acf50087564af4679014b205cca303bc6bb180b4cce4c9",
   trench: "407b8cf387ded0257592f165ff8ee2f85e2c2ad4e9b2372672f64bb9cc665bc4",
   // Verdun re-recorded with the drumfire craters (whole and sliced agree).
   verdun: "b65e5ed84be8bae137d9edb05de66ce8b3b40dd03df7c54bcfeae766bc07fde0",

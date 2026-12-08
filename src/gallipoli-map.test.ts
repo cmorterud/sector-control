@@ -31,21 +31,23 @@ it("climbs about 45 m from the beach to Chunuk Bair, with each flag on level gro
   expect(above(map.spawn.blue.x, map.spawn.blue.z)).toBeGreaterThan(0.3);
   const heights = Object.fromEntries(map.sectors.map((s) => [s.id, above(s.x, s.z)]));
   // Pits and trench floors sit below the ground the flag stands in.
-  for (const [id, planned] of [["A", 16], ["B", 14.5], ["C", 28], ["D", 26], ["E", 40], ["F", 45]] as const) {
+  for (const [id, planned] of [["A", 16], ["B", 14.5], ["C", 25.2], ["D", 26], ["E", 28], ["F", 32.5], ["G", 45], ["H", 40]] as const) {
     const s = map.sectors.find((q) => q.id === id)!;
     expect(gallipoliHeight(s.x, s.z), id).toBeCloseTo(planned, 0);
     expect(heights[id], id).toBeLessThanOrEqual(planned + 0.5);
     expect(heights[id], id).toBeGreaterThan(planned - 2.6);
     // A capture ring never spans the slope: the whole ring is within reach of the flag's height.
+    // Baby 700 (F) stands in its trench on the slope instead: only the trench floor can take it.
     const y = groundHeight(s.x, s.z, map);
-    for (let a = 0; a < 16; a++) {
+    if (id === "F") expect(y - hillHeight(s.x, s.z, map)).toBeLessThan(0.3);
+    else for (let a = 0; a < 16; a++) {
       const x = s.x + Math.cos(a * Math.PI / 8) * dominationRules.radius * 0.7, z = s.z + Math.sin(a * Math.PI / 8) * dominationRules.radius * 0.7;
       if (groundHeight(x, z, map) - hillHeight(x, z, map) < 2) continue; // in the pit or trench
       expect(Math.abs(hillHeight(x, z, map) - hillHeight(s.x, s.z, map)), `${id} ring`).toBeLessThan(0.6);
     }
     expect(y).toBeGreaterThan(0);
   }
-  expect(Math.max(...Object.values(heights))).toBe(heights.F);
+  expect(Math.max(...Object.values(heights))).toBe(heights.G);
   // The Ottoman spawn is behind the crest, out of sight of the beach.
   expect(above(map.spawn.red.x, map.spawn.red.z)).toBeGreaterThan(35);
   expect(above(map.spawn.red.x, map.spawn.red.z)).toBeLessThan(above(76, 0));
@@ -78,7 +80,7 @@ it("fields ANZAC against the Ottoman army with no tanks, gas or flame kits, and 
   expect(gasMap(map)).toBe(false);
   expect(mortarMap(map)).toBe(true);
   expect(createFlames(map).kits).toEqual([]);
-  expect(g.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F"]);
+  expect(g.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G", "H"]);
   for (const p of g.players) {
     expect(blocked(p.x, p.z, 0.4, g.map), `soldier ${p.id} at ${p.x},${p.z}`).toBe(false);
     expect(coastDistance(p.x, p.z, map)).toBeGreaterThan(4);
@@ -86,7 +88,7 @@ it("fields ANZAC against the Ottoman army with no tanks, gas or flame kits, and 
     if (p.team === "blue") expect(above(p.x, p.z)).toBeLessThan(3);
     else {
       expect(above(p.x, p.z)).toBeGreaterThan(24);
-      expect(p.x).toBeGreaterThan(map.sectors.find((s) => s.id === "C")!.x + 8);
+      expect(p.x).toBeGreaterThan(map.sectors.find((s) => s.id === "E")!.x + 8);
     }
   }
 });
@@ -161,4 +163,27 @@ it("brings a Lone Pine roof down when a shell takes out its posts", () => {
   expect(g.map.destruction!.objects[post.id!].stage).toBe(2);
   expect(g.map.destruction!.objects[roof.id!].stage).toBe(2);
   expect(g.map.boxes.some((b) => b.id === roof.id)).toBe(false);
+});
+
+it("marks the south and centre flags with landmarks on the open bank, clear of trenches, ramps and routes", () => {
+  const pine = map.vegetation!.find((b) => b.id === "gp-lone-pine")!;
+  const d = map.sectors.find((s) => s.id === "D")!;
+  // The lone pine stands out over Lone Pine: the tallest thing on the field.
+  expect(pine.h).toBeGreaterThanOrEqual(8);
+  expect(Math.hypot(pine.x - d.x, pine.z - d.z)).toBeLessThan(14);
+  expect(map.vegetation!.filter((b) => b.kind === "tree" && b.id !== pine.id).every((b) => b.h < pine.h)).toBe(true);
+  const pieces = [
+    ...map.vegetation!.filter((b) => b.kind === "tree" && b.landmark),
+    ...map.boxes.filter((b) => /^gp-(pine-stump|quinns-tower|shelter)/.test(b.id!)),
+  ];
+  expect(new Set(pieces.map((b) => b.landmark))).toEqual(new Set(["A", "B", "C", "D"]));
+  const local = (x: number, z: number) => groundHeight(x, z, map) - hillHeight(x, z, map);
+  const routes = [...map.terrain!.communicationRoutes!, ...map.terrain!.branchRoutes!].flatMap((r) => r.points);
+  for (const b of pieces) {
+    expect(local(b.x, b.z), b.id).toBeGreaterThan(2.2);
+    expect(map.terrain!.ramps.some((r) => Math.abs(r.x - b.x) < r.w / 2 + 1 && Math.abs(r.z - b.z) < r.d / 2 + 1), b.id).toBe(false);
+    expect(routes.some((p) => Math.hypot(p.x - b.x, p.z - b.z) < 2), b.id).toBe(false);
+    // Outside every capture ring, so no flag is fought over round a post.
+    expect(map.sectors.every((s) => Math.hypot(s.x - b.x, s.z - b.z) > 7), b.id).toBe(true);
+  }
 });

@@ -44,6 +44,9 @@ function atPost(g: Game, p: Game["players"][number], barrages: Set<number>) {
   if (p.mountedGun !== undefined || p.mode === "Laying mortar" || p.mode === "Siting gun" || p.mode === "Setting up gun") return true;
   // Gone to ground under zero hour's barrage, as a defender should.
   if (p.artilleryEvade && barrages.has(p.artilleryEvade.mission)) return true;
+  // A garrison at its post in a village house (src/village-tactics.ts): on the
+  // Spring Offensive the village stands just behind the British forward zone.
+  if (p.villagePlan && dist(p, p.villagePlan.goal) < 1.5) return true;
   // Trench attack and defend (Ypres): attackers file up at their launch point
   // and wait for the next wave over the top; defenders man their firing step.
   const post = g.offensive && g.map.terrain?.firingPositions && firingPosition(g, p);
@@ -87,7 +90,9 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number) 
       // Time spent wounded, or bandaging (src/downed.ts), stops the clock.
       // So does time under zero hour's opening bombardment, sheltering as a
       // defender should: in a forward trench it can last most of the window.
-      if (p.downed || p.tending || p.dressing || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
+      // Time manning a machine gun is time at a post too: a gunner who comes
+      // off the gun a moment before the check is setting out, not stranded.
+      if (p.downed || p.tending || p.dressing || p.mountedGun !== undefined || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
       if (dist(p, life.at) >= botProgressRules.leave) life.left = true;
       else if (g.tick - life.tick === limit && !atPost(g, p, barrages))
         stranded.push(`${p.team} ${p.id} (${p.weapon}, ${p.mode}) spawned at ${life.at.x.toFixed(1)},${life.at.z.toFixed(1)}, now ${p.x.toFixed(1)},${p.z.toFixed(1)}`);

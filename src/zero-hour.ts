@@ -32,6 +32,9 @@ export const zeroHourRules = {
   // nearest flag to this far beyond its furthest.
   bombardAhead: 4,
   bombardBeyond: 25,
+  // A later phase's bombardment falls this far either side of each flag
+  // (across the attack).
+  bombardLane: 18,
   // A creeping barrage starts this far in front of the attacker's spawn line.
   creepStart: 22,
   // It walks on to this far beyond the phase's furthest flag.
@@ -77,6 +80,8 @@ export interface Barrage {
   seed: number;
   // Shells handed to the simulation so far: the index of the next.
   fired: number;
+  // A later phase's opening bombardment blows the whistles when it lifts.
+  whistle?: boolean;
 }
 
 export interface ZeroHourState {
@@ -162,12 +167,34 @@ export function createZeroHour(g: Pick<Game, "map" | "artillery" | "seed">, atta
   return { at, whistled: false, barrages };
 }
 
+// A later phase's opening bombardment, on a map without a creeping barrage
+// (1915 at Gallipoli): the guns shell the newly opened flags for `seconds`
+// while the attack forms up behind them, then lift and the whistles blow.
+function phaseBombardment(g: Pick<Game, "map" | "artillery" | "seed">, phase: number, attacker: Team, start: number, seconds: number): Barrage {
+  const d = attackSign(attacker), defender: Team = attacker === "blue" ? "red" : "blue";
+  const span = flagSpan(g.map, phase, d), spawn = phaseSpawn(g.map, phase, defender).x * d;
+  return {
+    id: ++g.artillery.missionSequence, kind: "bombard", phase, start, end: start + Math.round(seconds * 30),
+    from: span.near - zeroHourRules.bombardAhead,
+    to: Math.max(span.far + 4, Math.min(span.far + zeroHourRules.bombardBeyond, spawn - spawnClearanceOf(g.map))),
+    liftMetres: 0, liftTicks: 1, interval: zeroHourRules.bombardInterval, seed: (g.seed ^ (0x2e40b0 + phase * 104729)) >>> 0, fired: 0, whistle: true,
+  };
+}
+
 // After a phase falls (called from advanceOffensive with the new phase open):
 // on a creeping map the guns lift onto the next line, starting just ahead of
 // the leading attackers, and walk in again.
 export function liftBarrage(g: Game) {
-  const o = g.offensive, z = o?.zeroHour;
-  if (!o || !z || !g.map.offensive?.zeroHour?.creep || o.phase >= o.phases.length) return;
+  const o = g.offensive, z = o?.zeroHour, plan = g.map.offensive?.zeroHour;
+  if (!o || !z || !plan || o.phase >= o.phases.length) return;
+  if (!plan.creep) {
+    if (plan.phaseBombard) {
+      const b = phaseBombardment(g, o.phase, o.attacker, g.tick + zeroHourRules.liftDelay, plan.phaseBombard);
+      z.barrages.push(b);
+      g.emit({ type: "zeroHour", phase: "barrage", barrage: b.id, kind: "bombard", team: o.attacker, start: b.start });
+    }
+    return;
+  }
   const d = attackSign(o.attacker);
   // A barrage still walking onto the line just taken stops where it is.
   for (const b of z.barrages) if (b.kind !== "bombard") b.end = Math.min(b.end, g.tick);
@@ -219,6 +246,13 @@ export function barrageTarget(g: Pick<Game, "map" | "offensive">, b: Barrage, k:
   const band = barrageBand(b, shellLaunchTick(b, k));
   const u = band.near + unit(b.seed, k, 1) * (band.far - band.near);
   let z = (unit(b.seed, k, 2) - 0.5) * (area.depth - 16);
+  if (b.kind === "bombard" && b.phase > 0) {
+    // On the lanes of the flags it opens, not across the whole front, so
+    // attackers holding the line just taken in another lane are spared.
+    const flags = (g.map.offensive!.phases[b.phase]?.flags ?? []).map((id) => g.map.sectors.find((s) => s.id === id)!).filter(Boolean);
+    if (!flags.length) return null;
+    z = flags[k % flags.length].z + (unit(b.seed, k, 3) - 0.5) * 2 * zeroHourRules.bombardLane;
+  }
   if (b.kind === "box") {
     // Either side of one of the phase's flags, clear of its lane.
     const flags = (g.map.offensive!.phases[b.phase]?.flags ?? []).map((id) => g.map.sectors.find((s) => s.id === id)!).filter(Boolean);
@@ -260,6 +294,10 @@ export function advanceZeroHour(g: Game) {
     g.emit({ type: "zeroHour", phase: "whistle", team: o.attacker, at: whistlers(g, o.attacker) });
   }
   for (const b of z.barrages) {
+    if (b.whistle && g.tick >= b.end) {
+      b.whistle = false;
+      g.emit({ type: "zeroHour", phase: "whistle", team: o.attacker, at: whistlers(g, o.attacker) });
+    }
     const count = barrageShells(b);
     while (b.fired < count && shellLaunchTick(b, b.fired) <= g.tick) {
       const target = barrageTarget(g, b, b.fired++);
@@ -291,6 +329,12 @@ export function attackLimit(g: Pick<Game, "map" | "offensive" | "tick">): number
   if (g.tick < z.at) return phaseSpawn(g.map, o.phase, o.attacker).x * d + zeroHourRules.jumpOff;
   let limit: number | null = null;
   for (const b of z.barrages) {
+    // A later phase's bombardment: form up short of it until it lifts.
+    if (b.kind === "bombard" && b.phase > 0 && g.tick < b.end) {
+      const line = b.from - zeroHourRules.followGap;
+      limit = limit === null ? line : Math.min(limit, line);
+      continue;
+    }
     if (b.kind !== "creep" || g.tick >= b.end) continue;
     const line = barrageBand(b, g.tick).near - zeroHourRules.followGap;
     limit = limit === null ? line : Math.min(limit, line);

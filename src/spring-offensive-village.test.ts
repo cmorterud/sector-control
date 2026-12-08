@@ -10,13 +10,14 @@ import type { MapDefinition } from "./map";
 
 const ids = new Set(map.boxes.map((b) => b.id));
 
-it("builds the village from ruined kit houses on level plots", () => {
+it("builds the village from kit houses on level plots, every one but the barn a ruin", () => {
   expect(village.length).toBe(7);
   for (const house of village) {
     const b = house.building;
     expect(b.kit, b.id).toBeDefined();
-    // Roofs and ceilings are gone from every house.
-    expect(house.parts.some((p) => p.architecture?.part === "roof" || p.architecture?.part === "ceiling"), b.id).toBe(false);
+    // Roofs and ceilings are gone from every house but the farm barn, the
+    // one roof left standing.
+    expect(house.parts.some((p) => p.architecture?.part === "roof" || p.architecture?.part === "ceiling"), b.id).toBe(b.id === "so-farm-barn");
     let low = Infinity, high = -Infinity;
     for (let dx = -b.w / 2; dx <= b.w / 2; dx += 0.5) for (let dz = -b.d / 2; dz <= b.d / 2; dz += 0.5) {
       const y = groundHeight(b.x + dx, b.z + dz, { ...map, boxes: [] });
@@ -25,10 +26,11 @@ it("builds the village from ruined kit houses on level plots", () => {
     expect(high - low, b.id + " plot is not level").toBeLessThan(0.06);
     expect(Math.abs(b.baseY - high), b.id).toBeLessThan(0.01);
   }
-  // Exactly one house on the Grande Rue keeps an upper floor, and its stairs.
+  // One house on the Grande Rue (west) and the mairie (east) keep an upper
+  // floor each, and the stairs to it.
   const upper = village.filter((h) => h.building.stories > 1);
-  expect(upper.map((h) => h.building.id)).toEqual(["so-grande-rue-1"]);
-  expect(upper[0].building.kit!.routes[1].some((r) => r.length > 0 && r.every((id) => ids.has(id)))).toBe(true);
+  expect(upper.map((h) => h.building.id)).toEqual(["so-grande-rue-1", "so-mairie"]);
+  for (const h of upper) expect(h.building.kit!.routes[1].some((r) => r.length > 0 && r.every((id) => ids.has(id))), h.building.id).toBe(true);
 });
 
 it("leaves nothing floating: every piece still stands at the start of a match", () => {

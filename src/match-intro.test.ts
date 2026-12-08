@@ -81,11 +81,13 @@ function smoothness(map: MapDefinition, team: string, intro: MatchIntro, home: I
 }
 
 it("flies the objectives from the enemy's end to the player's, then drops into his eyes", () => {
-  for (const [map, team] of [[verdunMap, "blue"], [trenchMap, "blue"], [springOffensiveMap, "blue"], [gallipoliMap, "blue"], [gallipoliMap, "red"], [headlandMap, "blue"], [villageMap, "red"], [zeppelinMap, "blue"], [nightRaidMap, "blue"]] as const) {
+  for (const [map, team] of [[verdunMap, "blue"], [trenchMap, "blue"], [springOffensiveMap, "blue"], [springOffensiveMap, "red"], [gallipoliMap, "blue"], [gallipoliMap, "red"], [headlandMap, "blue"], [villageMap, "red"], [zeppelinMap, "blue"], [nightRaidMap, "blue"]] as const) {
     const { plan, intro, home, scene, g } = setUp(map, team);
     expect(plan.stops.length).toBeGreaterThan(1);
     const objectives = plan.stops.filter((s) => !s.note);
-    expect(objectives.length).toBeLessThanOrEqual(introRules.maxStops - 1);
+    // Thinned to fit a stand-to's flight; behind a zero hour, every flag.
+    if (g.offensive?.zeroHour) expect(objectives.length, map.id).toBe(g.sectors.length);
+    else expect(objectives.length).toBeLessThanOrEqual(introRules.maxStops - 1);
     // Ordered away from the player's own spawn, the furthest first.
     const own = g.localPlayer, away = (s: { x: number; z: number }) => Math.hypot(s.x - own.x, s.z - own.z);
     expect(away(objectives[0])).toBeGreaterThan(away(objectives.at(-1)!));

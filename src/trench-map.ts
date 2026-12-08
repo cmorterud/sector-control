@@ -665,6 +665,7 @@ export const ypresMap: MapDefinition = {
     // a creeping barrage the infantry leaned into.
     zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 6 }, spawnClearance: 14, box: 50 },
     breakIn: true,
-    dominationSectors: trenchMap.sectors,
+    // Domination and capture the flag keep the four flags A to D.
+    even: () => trenchMap,
   },
 };

@@ -1,3 +1,4 @@
+import { groundHeight } from "../map";
 import { afterEach, expect, it, vi } from "vitest";
 import { battlefields } from "../battlefields";
 import { gunAim, type Emplacement } from "../emplacements";
@@ -41,6 +42,9 @@ async function walk() {
   room.game.commandOverride = () => idle();
   const server = room.game, guest = server.players[1];
   for (const p of server.players) if (p !== guest) { p.x += 500; p.z += 500; }
+  // On open ground with room to sprint east, clear of the village's walls.
+  Object.assign(guest, { x: -66, z: 0 });
+  guest.y = groundHeight(guest.x, guest.z, server.map);
   const map = battlefields.find(b => b.id === setup.map)!;
   const game = new Game(new TestCollision(map), true, server.duration, 12345, undefined,
     { map, humanPlayerIds: coopSeats, teamSize: server.teamSize });
