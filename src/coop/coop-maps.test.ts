@@ -21,8 +21,9 @@ function clientGame(room: CoopRoom, seat: 0 | 1) {
 function world(game: Game) {
   const d = game.map.destruction!;
   return {
-    // Dug ground travels to the micrometre (src/coop/protocol.ts wireChange).
-    revision: d.revision, cuts: Object.fromEntries(Object.entries(d.cuts).map(([k, v]) => [k, Math.round(v * 1e6)])), craters: d.craters.map(c => [c.id, c.x, c.z, c.radius]), wire: d.wire ?? {},
+    // Dug ground travels to the micrometre (src/coop/protocol.ts wireChange);
+    // a sliver under half a micrometre deep arrives as 0, not -0.
+    revision: d.revision, cuts: Object.fromEntries(Object.entries(d.cuts).map(([k, v]) => [k, Math.round(v * 1e6) || 0])), craters: d.craters.map(c => [c.id, c.x, c.z, c.radius]), wire: d.wire ?? {},
     objects: Object.values(d.objects).map(o => [o.id, o.hp, o.stage]),
     boxes: game.map.boxes.map(b => [b.id, b.h, b.baseY]),
   };

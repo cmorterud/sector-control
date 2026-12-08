@@ -301,6 +301,7 @@ export function ctfBotCommand(g: Game, p: Soldier, c: Command): Command {
   return c;
 }
 const aroundCompass = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.71, 0.71], [0.71, -0.71], [-0.71, 0.71], [-0.71, -0.71]].map(([x, z]) => ({ x, z }));
+const sidestep = new WeakMap<Soldier, { x: number; z: number; until: number; turn: number }>();
 // Where each party member stood a second ago, to tell a wedged one.
 const headway = new WeakMap<Soldier, { x: number; z: number; tick: number }>();
 function wedged(g: Game, p: Soldier) {
@@ -335,6 +336,10 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     if (enemy && behind(p, enemy, c)) c.aim = c.fire = false;
     if (!c.aim) c.yaw = Math.atan2(c.x, -c.z);
     if (!scanning) p.mode = c.aim ? "Engage" : "Crossing";
+    // Wedged against a wall with no climb out (a farm ruin's corner): side
+    // step along it for a moment, then walk straight on again.
+    const step = sidestep.get(p);
+    if (step && g.tick < step.until) { c.x = step.x; c.z = step.z; }
   }
   if (direct && g.tick >= p.nextMantle && g.tick % 6 === p.id % 6 && !p.crouched) {
     // Straight for the goal first; in a trench corner, where that runs into
@@ -343,13 +348,20 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     // Wedged there (no headway for a second), a climb out sideways that
     // costs a pace or two is still the way on: from up on the bank the party
     // walks straight again.
-    const square = wedged(g, p) ? [c, ...aroundCompass] : [c];
+    const stuck = wedged(g, p);
+    const square = stuck ? [c, ...aroundCompass] : [c];
     for (const way of square) {
       const landing = mantleLanding(p, way, g.map);
       if (!landing || dist(landing, goal) + (way === c ? 0.3 : -2) >= dist(p, goal)) continue;
       c.mantle = true;
       if (way !== c) { c.x = way.x; c.z = way.z; if (!c.aim) c.yaw = Math.atan2(c.x, -c.z); }
       break;
+    }
+    if (stuck && !c.mantle) {
+      // Alternate sides each time, so a corner that turns one way is left the other.
+      const turn = (sidestep.get(p)?.turn ?? (p.id % 2 ? 1 : -1)) * -1;
+      const d = Math.max(0.1, Math.hypot(goal.x - p.x, goal.z - p.z));
+      sidestep.set(p, { x: (-(goal.z - p.z) / d) * turn, z: ((goal.x - p.x) / d) * turn, until: g.tick + 24, turn });
     }
   }
   const front = frontLine(g, p.team);

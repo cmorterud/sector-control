@@ -4,6 +4,7 @@ import { flagPosition } from "./ctf";
 import { dist } from "./map";
 import { Game, TestCollision, botCommand, firingPosition, idle, prepareNavigation } from "./simulation";
 import { supportsTanks } from "./tanks";
+import { attackLimit, attackSign } from "./zero-hour";
 
 // Shared by src/bot-progress-*.test.ts, which vitest runs in parallel.
 // Seeded, headless all-bot battles on every battlefield in every mode it
@@ -92,7 +93,11 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number) 
       // defender should: in a forward trench it can last most of the window.
       // Time manning a machine gun is time at a post too: a gunner who comes
       // off the gun a moment before the check is setting out, not stranded.
-      if (p.downed || p.tending || p.dressing || p.mountedGun !== undefined || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
+      // An attacker held behind a creeping barrage still walking onto the
+      // next line (src/zero-hour.ts attackLimit) is waiting on the guns.
+      const line = g.offensive?.attacker === p.team ? attackLimit(g) : null;
+      const held = line !== null && p.x * attackSign(p.team) >= line - 4;
+      if (held || p.downed || p.tending || p.dressing || p.mountedGun !== undefined || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
       if (dist(p, life.at) >= botProgressRules.leave) life.left = true;
       else if (g.tick - life.tick === limit && !atPost(g, p, barrages))
         stranded.push(`${p.team} ${p.id} (${p.weapon}, ${p.mode}) spawned at ${life.at.x.toFixed(1)},${life.at.z.toFixed(1)}, now ${p.x.toFixed(1)},${p.z.toFixed(1)}`);

@@ -233,7 +233,9 @@ export function buildLandmarks(map: MapDefinition): {
   );
   if (gun) parts.push(gun);
 
-  const bunker = (c: Vec, flag = "D", id = "D") => {
+  // `open`: piers only, no side walls, so men crossing between the trenches
+  // round it instead of fetching up in the pockets between wall and pier.
+  const bunker = (c: Vec, flag = "D", id = "D", open = false) => {
     const boxes: Box[] = [];
     for (const [i, [x, z, w, d, h]] of [
       [-2.7, -2.6, 1.3, 1.2, 2.7],
@@ -244,6 +246,7 @@ export function buildLandmarks(map: MapDefinition): {
       [0, -3.2, 2.8, 0.9, 2.6],
       [0, 3.2, 2.8, 0.9, 1.8],
     ].entries()) {
+      if (open && i >= 5) continue;
       const p = place({
         id: `landmark-${id}-concrete-${i}`,
         landmark: flag,
@@ -260,9 +263,17 @@ export function buildLandmarks(map: MapDefinition): {
   };
   // A concrete pillbox (a German MEBU) built into the ground just behind a
   // front-trench flag, the best of the sites near it, with its slab roof.
-  const pillbox = (flag: string, id: string, sites: Vec[]) => {
+  const pillbox = (flag: string, id: string, sites: Vec[], open = false) => {
+    // An open pillbox keeps 2 m of bank between it and any trench, so a man
+    // climbing out beside it is not walled in.
+    const banked = (c: Vec) => {
+      for (let x = c.x - 5.2; x <= c.x + 5.2; x += 0.5)
+        for (let z = c.z - 4.4; z <= c.z + 4.4; z += 0.5) if (groundHeight(x, z, map) < 1.9) return false;
+      return true;
+    };
     const site = sites
-      .map((c) => ({ c, parts: bunker(c, flag, id) }))
+      .filter((c) => !open || banked(c))
+      .map((c) => ({ c, parts: bunker(c, flag, id, open) }))
       .sort((a, b) => b.parts.length - a.parts.length)[0];
     if (!site) return null;
     parts.push(...site.parts);
@@ -288,7 +299,7 @@ export function buildLandmarks(map: MapDefinition): {
   };
   // C and D: the German front trench's two bays, each marked by its pillbox.
   // Potsdam and Vampir were strongpoints on this stretch of the German line.
-  const potsdam = gap ? pillbox("C", "C", grid(31, 35, -44, -31)) : null;
+  const potsdam = gap ? pillbox("C", "C", grid(31, 37, -46, -24), true) : null;
   landmarks.push(
     potsdam
       ? { id: "C", name: "Potsdam", kind: "bunker", radius: 5, ...potsdam }

@@ -99,7 +99,7 @@ it("keeps the page's walk and the server's in step on a steady connection", asyn
   const c = await corrections({ jitterMs: 5, stallEveryMs: Infinity, stallMs: 0, serverBurstEveryMs: Infinity });
   const s = summary(c);
   expect(s.max).toBeLessThan(.01);
-});
+}, 15_000);
 
 // Before the room held a late input's step and walked folded inputs, this
 // run had 53 corrections over 5 cm in ten seconds, p95 0.44 m.

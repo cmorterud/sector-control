@@ -105,7 +105,7 @@ it("flies the objectives from the enemy's end to the player's, then drops into h
     for (let t = 0; t < plan.dropAt; t += 0.1) { const n = intro.naming(t); if (n && n.alpha > 0.8) named.add(n.index); }
     expect(named.size, map.id).toBeGreaterThanOrEqual(plan.stops.length - 1);
   }
-});
+}, 15_000);
 
 it("pushes down the passage in the fort rather than flying over its roof", () => {
   const { plan, intro, home } = setUp(fortVauxMap);

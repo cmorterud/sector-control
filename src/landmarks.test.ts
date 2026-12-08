@@ -17,10 +17,13 @@ import { PlaytestLog } from "./playtest";
 
 it("gives each flag a named, distinct destructible neighborhood without obstructing any flag or firing post", () => {
   expect(trenchMap.landmarks!.map((l) => l.name)).toEqual([
-    "Hanebeek Farm",
-    "Frezenberg Copse",
+    "Plum Farm",
+    "Stump Wood",
+    "Potsdam",
+    "Vampir",
     "Beck House",
     "Borry Farm",
+    "Frezenberg",
   ]);
   expect(trenchMap.boxes.some((b) => b.kind === "gun")).toBe(true);
   for (const sector of trenchMap.sectors) {
@@ -36,11 +39,13 @@ it("gives each flag a named, distinct destructible neighborhood without obstruct
       trenchMap.boxes.filter((b) => b.landmark === l.id).length,
     ).toBeGreaterThanOrEqual(5);
   // Regenerating authored dressing uses no simulation randomness or source edits.
-  const base = {
+  // Kit houses are built into the map handed in, so each run gets its own.
+  const base = () => ({
     ...trenchMap,
     boxes: trenchMap.boxes.filter((b) => !b.landmark),
-  };
-  expect(buildLandmarks(base)).toEqual(buildLandmarks(base));
+    navigationPoints: [...(trenchMap.navigationPoints ?? [])],
+  });
+  expect(buildLandmarks(base())).toEqual(buildLandmarks(base()));
   expect(industrialMap.landmarks).toBeUndefined();
 });
 const wallMap: MapDefinition = {
@@ -148,8 +153,9 @@ it("keeps concrete tougher than brick and records structural damage alongside or
     undefined,
     { map: trenchMap },
   );
+  // A free-standing farm wall: kit house walls bear on their neighbours.
   const wall = Object.values(g.map.destruction!.objects).find(
-    (o) => o.original.kind === "masonry",
+    (o) => o.original.kind === "masonry" && !o.original.architecture,
   )!;
   const concrete = Object.values(g.map.destruction!.objects).find(
     (o) => o.original.kind === "concrete",
