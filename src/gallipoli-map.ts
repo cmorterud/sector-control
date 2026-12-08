@@ -180,7 +180,9 @@ for (const id of ["A", "G", "H"]) {
 for (const id of ["G", "H"]) {
   const { x, z } = flag(id), line = id === "H" ? summitSouth : summitNorth, a = fit(line, z - 4);
   route([a, { x: x - 7, z: a.z }], "red", 0, true);
-  ramp(x - 8.5, a.z, 3, 2, 0, 1.2, 1);
+  // The ramp runs right up to the pit: the branch is dug a metre past its
+  // end, and a ramp that stopped short left a pocket a bot could not climb out of.
+  ramp(x - 7.5, a.z, 3, 2, 0, 1.2, 1);
 }
 // B: a bombing sap from the head of Owen's Gully up toward Lone Pine.
 {
@@ -415,6 +417,50 @@ for (const [i, [dx, dz]] of spot.shelters.entries()) {
     add(`shelter-${i}-post-${j}`, x + px, z + pz, 0.16, 0.16, 1.7, "wood", { landmark: "A", baseY: on(x + px, z + pz) });
 }
 vegetation.push(...landmarkTrees);
+// E: stepped Ottoman sandbag nests on the Nek's front lip, low in front and
+// rising behind, so a second rank fires over the first.
+for (const [i, [dx, dz]] of spot.nekNests.entries()) {
+  const e = flag("E"), x = e.x + dx, z = e.z + dz;
+  for (const [j, h] of [0.6, 1.0, 1.4].entries())
+    add(`nek-nest-${i}-${j}`, x - 0.9 + j * 0.9, z, 0.9, 2.4, h, "sandbag", { landmark: "E", baseY: on(x - 0.9 + j * 0.9, z) });
+}
+// F: the Baby 700 machine-gun redoubt: log walls round three sides, open to
+// the rear, and a sandbag shelf on the front wall for the gun.
+{
+  const f = flag("F"), x = f.x + spot.redoubt[0], z = f.z + spot.redoubt[1], base = on(x, z);
+  const front = add("redoubt-front", x - 1.75, z, 0.5, 4, 1.3, "log", { landmark: "F", baseY: base });
+  for (const side of [-1, 1]) add(`redoubt-side-${side < 0 ? "n" : "s"}`, x, z + side * 1.75, 3, 0.5, 1.1, "log", { landmark: "F", baseY: base });
+  add("redoubt-shelf", x - 1.75, z, 0.9, 2.4, 0.5, "sandbag", { landmark: "F", baseY: base + 1.3, supports: [front.id!] });
+}
+// G: the summit cairn, two courses of stone; The Farm on the shelf below, a
+// stone-walled field with a gap at each end and a roofless hut in one corner.
+{
+  const g = flag("G"), x = g.x + spot.cairn[0], z = g.z + spot.cairn[1], base = on(x, z);
+  const lower = add("cairn", x, z, 1.7, 1.7, 1.0, "masonry", { landmark: "G", baseY: base });
+  add("cairn-top", x, z, 1.0, 1.0, 0.7, "masonry", { landmark: "G", baseY: base + 1.0, supports: [lower.id!] });
+  const fx = g.x + spot.farm[0], fz = g.z + spot.farm[1], w = 10, d = 8;
+  const wall = (id: string, cx: number, cz: number, ww: number, dd: number, h = 0.9) => add(`farm-${id}`, cx, cz, ww, dd, h, "masonry", { landmark: "G", baseY: on(cx, cz) });
+  for (const side of [-1, 1]) {
+    // North and south walls in two lengths with a shell gap; west and east with a gate.
+    wall(`ns-${side}-a`, fx - w / 4 - 0.6, fz + side * d / 2, w / 2 - 1.2, 0.5, side < 0 ? 0.9 : 0.7);
+    wall(`ns-${side}-b`, fx + w / 4 + 0.6, fz + side * d / 2, w / 2 - 1.2, 0.5);
+    wall(`we-${side}-a`, fx + side * w / 2, fz - d / 4 - 0.6, 0.5, d / 2 - 1.2);
+    wall(`we-${side}-b`, fx + side * w / 2, fz + d / 4 + 0.6, 0.5, d / 2 - 1.2, side < 0 ? 0.6 : 0.9);
+  }
+  const hx = fx - 2.4, hz = fz + 1.6;
+  wall("hut-w", hx - 1.5, hz, 0.4, 3, 1.8);
+  wall("hut-n", hx, hz + 1.3, 3, 0.4, 1.6);
+  wall("hut-e", hx + 1.5, hz + 0.6, 0.4, 1.8, 1.2);
+}
+// H: posts for Kemal's headquarters tent and the observation post's legs.
+{
+  const h = flag("H"), x = h.x + spot.hqTent[0], z = h.z + spot.hqTent[1];
+  for (const [j, [px, pz]] of [[-2.4, -1.7], [2.4, -1.7], [-2.4, 1.7], [2.4, 1.7]].entries())
+    add(`hq-post-${j}`, x + px, z + pz, 0.14, 0.14, 1.6, "wood", { landmark: "H", baseY: on(x + px, z + pz) });
+  const lx = h.x + spot.lookout[0], lz = h.z + spot.lookout[1];
+  for (const [j, [px, pz]] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]].entries())
+    add(`lookout-leg-${j}`, lx + px, lz + pz, 0.2, 0.2, 2.9, "log", { landmark: "H", baseY: on(lx + px, lz + pz) });
+}
 
 // Watson's pier, run out from the beach into the sea on piles.
 {

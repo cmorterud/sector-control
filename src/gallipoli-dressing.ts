@@ -186,6 +186,17 @@ export const landmarkSpots = {
   // D, Lone Pine: the pine and its felled companions.
   lonePine: [-10, 5],
   stumps: [[-6, -6], [-12, -2], [-4, 10], [-14, 8], [8, -14], [6, 18]],
+  // E, The Nek: stepped Ottoman sandbag nests on the front lip, either side of the flag.
+  nekNests: [[-5, -14], [-5, 15]],
+  // F, Baby 700: the machine-gun redoubt north of the trench.
+  redoubt: [5, -17],
+  // G, Chunuk Bair: the summit cairn and signal staff; The Farm on the shelf below.
+  cairn: [10, -8],
+  farm: [10, 17],
+  // H, Scrubby Knoll: Kemal's headquarters tent, the observation post, and
+  // the telephone line running back east toward the reserves.
+  hqTent: [12, -10],
+  lookout: [10, 8],
 } as const;
 type Flag = { id: string; x: number; z: number };
 const at = (sectors: Flag[], id: string, [dx, dz]: readonly [number, number] | readonly number[]) => {
@@ -199,6 +210,9 @@ export function gallipoliLandmarkClearings(sectors: Flag[]) {
     ...s.tents.map((p) => ({ ...at(sectors, "A", p), r: 2.4 })),
     { ...at(sectors, "B", s.spring), r: 3 }, { ...at(sectors, "B", s.snag), r: 2 },
     { ...at(sectors, "C", s.quinnsTower), r: 2.6 }, { ...at(sectors, "D", s.lonePine), r: 2.5 },
+    ...s.nekNests.map((p) => ({ ...at(sectors, "E", p), r: 2.6 })),
+    { ...at(sectors, "F", s.redoubt), r: 3.6 }, { ...at(sectors, "G", s.cairn), r: 2.4 },
+    { ...at(sectors, "G", s.farm), r: 6.5 }, { ...at(sectors, "H", s.hqTent), r: 4 }, { ...at(sectors, "H", s.lookout), r: 2.6 },
   ];
 }
 
@@ -280,7 +294,64 @@ export function landmarkDressing(map: MapDefinition): BackdropBox[] {
     out.push({ x: t.x + 1.1, y: foot + 1.9, z: t.z, w: 0.06, h: 0.5, d: 0.62, color: "#3d3f3c" });
     out.push({ x: t.x + 1.13, y: foot + 2.08, z: t.z, w: 0.02, h: 0.12, d: 0.08, color: "#121210" });
   }
+  northDressing(map, out, y);
   return out;
+}
+
+function northDressing(map: MapDefinition, out: BackdropBox[], y: (x: number, z: number) => number) {
+  const s = landmarkSpots, flags = map.sectors, bag = ["#9a8a66", "#8c7c5a", "#a39370"];
+  // E: the nests' bags laid in courses over each cover step.
+  for (const [n, p] of s.nekNests.entries()) {
+    const { x, z } = at(flags, "E", p);
+    for (const [i, h] of [0.6, 1.0, 1.4].entries())
+      for (let c = 0; c * 0.22 < h; c++)
+        for (let j = 0; j < 5; j++)
+          out.push({ x: x - 0.9 + i * 0.9 - 0.47, y: y(x - 0.9 + i * 0.9, z) + c * 0.22, z: z - 1.0 + j * 0.5 + (c % 2 ? 0.2 : 0), w: 0.1, h: 0.23, d: 0.48, yaw: (hash(n * 31 + i * 7 + c * 3 + j) - 0.5) * 0.1, color: bag[(c + j + i) % 3] });
+  }
+  // F: the redoubt's log banding and the gun on its sandbag shelf.
+  {
+    const { x, z } = at(flags, "F", s.redoubt), foot = y(x, z);
+    for (let c = 0; c < 4; c++) out.push({ x: x - 2.03, y: foot + c * 0.32, z, w: 0.12, h: 0.06, d: 4.0, color: "#3f3428" });
+    out.push({ x: x - 1.6, y: foot + 1.9, z, w: 1.1, h: 0.12, d: 0.12, color: "#22231f" });
+    out.push({ x: x - 0.9, y: foot + 1.75, z, w: 0.5, h: 0.28, d: 0.24, color: "#2c2d28" });
+    for (const dz of [-0.25, 0.25]) out.push({ x: x - 1.05, y: foot + 1.55, z: z + dz, w: 0.05, h: 0.3, d: 0.05, lean: 0.4, color: "#2c2d28" });
+    for (let i = 0; i < 4; i++) out.push({ x: x + 0.4 + (i % 2) * 0.5, y: foot + Math.floor(i / 2) * 0.22, z: z + 1.0, w: 0.46, h: 0.22, d: 0.28, yaw: hash(i + 80) * 0.2, color: "#5b5040" });
+  }
+  // G: the signal staff in its cairn, and The Farm's ruined hut roof timbers.
+  {
+    const { x, z } = at(flags, "G", s.cairn), foot = y(x, z);
+    out.push({ x, y: foot + 1.6, z, w: 0.12, h: 6.5, d: 0.12, color: "#5d4b36" });
+    out.push({ x, y: foot + 7.4, z, w: 0.06, h: 0.06, d: 1.6, color: "#5d4b36" });
+    out.push({ x, y: foot + 6.4, z: z + 0.5, w: 0.02, h: 0.8, d: 0.9, lean: 0.15, color: "#d8d2c0" });
+    const f = at(flags, "G", s.farm);
+    for (let i = 0; i < 3; i++) out.push({ x: f.x - 2 + i * 0.8, y: y(f.x, f.z) + 1.5, z: f.z + 1.5, w: 0.14, h: 0.14, d: 3.2, yaw: (hash(i + 90) - 0.5) * 0.4, lean: (hash(i + 95) - 0.5) * 0.5, color: "#4a3d2e" });
+  }
+  // H: Kemal's headquarters marquee, the lookout's platform, and the
+  // telephone line on poles back to the rear.
+  {
+    const { x, z } = at(flags, "H", s.hqTent), foot = y(x, z), canvas = "#a59b7c";
+    out.push({ x, y: foot - 0.05, z, w: 5.0, h: 1.6, d: 3.6, color: canvas });
+    out.push({ x, y: foot + 1.5, z, w: 5.1, h: 1.1, d: 3.7, shape: "spire", color: "#b0a686" });
+    out.push({ x: x - 2.52, y: foot, z, w: 0.04, h: 1.4, d: 1.1, color: "#2a2620" });
+    out.push({ x: x - 3.4, y: foot, z: z - 1.2, w: 0.9, h: 0.75, d: 0.6, color: "#5b4a36" });
+    const l = at(flags, "H", s.lookout), lf = y(l.x, l.z);
+    out.push({ x: l.x, y: lf + 2.9, z: l.z, w: 2.4, h: 0.14, d: 2.4, color: "#5d4b36" });
+    for (const sgn of [-1, 1]) out.push({ x: l.x + sgn * 1.15, y: lf + 3.04, z: l.z, w: 0.08, h: 0.9, d: 2.3, color: "#6b583f" });
+    out.push({ x: l.x - 1.15, y: lf + 3.6, z: l.z, w: 0.06, h: 0.4, d: 0.3, color: "#2c2d28" });
+    for (let r = 0; r < 9; r++) out.push({ x: l.x + 1.35, y: lf + 0.15 + r * 0.32, z: l.z + 0.6, w: 0.06, h: 0.05, d: 0.5, color: "#5d4b36" });
+    let last: { x: number; z: number; top: number } | undefined;
+    for (let px = x + 8; px < 102; px += 11) {
+      const pz = z - 4 + Math.sin(px * 0.13) * 2, top = y(px, pz) + 4.6;
+      out.push({ x: px, y: top - 4.6, z: pz, w: 0.16, h: 4.6, d: 0.16, lean: (hash(px) - 0.5) * 0.08, color: "#5a4a36" });
+      out.push({ x: px, y: top - 0.35, z: pz, w: 0.08, h: 0.08, d: 1.0, color: "#5a4a36" });
+      if (last) {
+        // A wire from the last crossarm to this one: a thin box laid over on its side.
+        const dx = px - last.x, dz = pz - last.z, len = Math.hypot(dx, dz), rise = top - last.top;
+        out.push({ x: last.x, y: last.top - 0.32, z: last.z, w: 0.015, h: Math.hypot(len, rise), d: 0.015, yaw: Math.atan2(-dz, dx), lean: -Math.atan2(len, rise), color: "#252520" });
+      }
+      last = { x: px, z: pz, top };
+    }
+  }
 }
 
 export function gallipoliDressingBoxes(map: MapDefinition): BackdropBox[] {
