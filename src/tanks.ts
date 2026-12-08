@@ -1121,7 +1121,11 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
     bot.nextPlan = g.tick + 150 + (t.id % 30);
     const ctf = g.scoring === "ctf";
     const sectors = g.sectors.filter(s => ctf ? s.home !== t.team : (s.owner !== t.team || s.contested) && objectiveOpen(g, s));
-    const pick = (sectors.length ? sectors : g.sectors.filter(s => s.home !== t.team)).sort((a, b) => dist(a, t) - dist(b, t))[0] ?? g.sectors[0];
+    // A tank can't take a flag itself, so it goes where the fight is: an
+    // enemy-held or contested flag before a quiet neutral one its infantry
+    // may never come to (the Spring Offensive's rear flags behind the spawn).
+    const fought = ctf ? sectors : sectors.filter(s => (s.owner && s.owner !== t.team) || s.contested);
+    const pick = (fought.length ? fought : sectors.length ? sectors : g.sectors.filter(s => s.home !== t.team)).sort((a, b) => dist(a, t) - dist(b, t))[0] ?? g.sectors[0];
     bot.objective = pick ? { x: pick.x, z: pick.z } : undefined;
   }
   // Targets: the nearest enemy soldier or tank in sight.
