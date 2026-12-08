@@ -191,6 +191,16 @@ for (const id of ["G", "H"]) {
   ramp(x + 6.5, z - 4, 3, 2, 0, bankHeight, -1);
 }
 
+// Lone Pine: the ANZAC tunnels. Two covered saps run out under no man's land
+// from the front line and break surface 7 to 9 m short of the Ottoman trench,
+// so the attack can come up close without crossing the whole plateau in the
+// open. The ramp out is long, because the plateau rises toward the Ottomans.
+const tunnels = [37.5, 44].map((z) => {
+  const a = fit(pineAnzac, z), mouth = 1.5;
+  route([{ x: a.x, z: a.z }, { x: mouth, z: a.z }], "blue", 0, true);
+  ramp(mouth + 2, a.z, 4, 2.4, 0, bankHeight, 1);
+  return { from: a.x + 2, to: mouth, z: a.z };
+});
 // Bake the dug rectangles, then the firing steps on top of them.
 const bake = (r: { x: number; z: number; w: number; d: number }, h: number, raise = false) => {
   const c0 = Math.max(0, Math.ceil(r.x - r.w / 2 + width / 2 - 0.5)), c1 = Math.min(width - 1, Math.floor(r.x + r.w / 2 + width / 2 - 0.5));
@@ -366,6 +376,19 @@ for (const b of boxes) b.baseY = groundHeight(b.x, b.z, map) - 0.03 + (b.baseY ?
     }
   }
 }
+// The tunnels' roofs: pine logs earthed over, flush with the plateau, on a
+// post either side of each length; shell the posts and the length comes down.
+for (const [t, tunnel] of tunnels.entries())
+  // Laid back from the mouth, so the roof ends short of the ramp out and a
+  // man stands clear of it where the floor starts to climb.
+  for (let x = tunnel.to - 1.5; x - 2 >= tunnel.from - 0.01; x -= 2) {
+    // The floor climbs with the plateau, so each length is set by its higher,
+    // eastern end (and a man's reach past it): it never comes down on a head.
+    const cx = x - 1, floor = groundHeight(cx, tunnel.z, map), top = groundHeight(x + 0.6, tunnel.z, map), id = `tunnel-${t}-roof-${Math.round(x * 10)}`;
+    const posts = [-1, 1].map((side) =>
+      add(`${id}-post-${side < 0 ? "n" : "s"}`, cx, tunnel.z + side * 0.92, 0.18, 0.18, top - floor + bankHeight - 0.25, "log", { landmark: "D", baseY: floor - 0.03 }));
+    add(id, cx, tunnel.z, 2, 2.4, 0.25, "log", { landmark: "D", baseY: top + bankHeight - 0.25, supports: posts.map((b) => b.id!) });
+  }
 // The Nek: sandbag parados along the rear lip of both lines, broken where a
 // route or ramp leaves, so the step's view over the front lip stays clear.
 for (const line of [nekAnzac, nekOttoman]) {

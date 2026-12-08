@@ -12,6 +12,9 @@ const hash = (n: number) => {
   return s - Math.floor(s);
 };
 export const gallipoliDressed = (map: MapDefinition) => map.id === "gallipoli";
+// Linear multiplier for the soil on steep cut faces (src/environment-surface.ts):
+// lifts the brown earth toward the pale ochre clay of the Anzac gullies.
+export const gallipoliCutTint: [number, number, number] = [1.32, 1.22, 1.0];
 
 // Kermes (holly) oak: dense, dark, prickly bushes knee to chest high, the
 // scrub that covered the Anzac gullies. Four shapes, picked per bush: a low
@@ -295,7 +298,37 @@ export function landmarkDressing(map: MapDefinition): BackdropBox[] {
     out.push({ x: t.x + 1.13, y: foot + 2.08, z: t.z, w: 0.02, h: 0.12, d: 0.08, color: "#121210" });
   }
   northDressing(map, out, y);
+  sphinx(map, out);
   return out;
+}
+
+// The Sphinx: the eroded sandstone spur over the north end of Anzac Cove,
+// standing up off Plugge's Plateau beyond the edge of the field, a pale
+// layered pinnacle every ANZAC on the beach steered by.
+export const sphinxAt = { x: -62, z: -80 };
+function sphinx(map: MapDefinition, out: BackdropBox[]) {
+  const { x, z } = sphinxAt, yaw = 0.5;
+  // Sunk well into the lowest ground under it, so no edge floats on the slope.
+  let foot = Infinity;
+  for (let dx = -9; dx <= 9; dx += 3) for (let dz = -7; dz <= 7; dz += 3) foot = Math.min(foot, groundHeight(x + dx, z + dz, map));
+  foot -= 2.5;
+  const along = (t: number) => ({ x: x + Math.cos(yaw) * t, z: z - Math.sin(yaw) * t });
+  // Scree fans round the foot.
+  for (const [t, w] of [[-5, 13], [3, 11], [9, 7]]) {
+    const p = along(t);
+    out.push({ x: p.x, y: foot, z: p.z, w, h: 7, d: w * 0.8, yaw, shape: "crown", color: "#a8946c" });
+  }
+  // One massif along the spine, broken into eroded points: a tall one over
+  // the sea and lesser ones leaning off it.
+  const mid = along(0);
+  out.push({ x: mid.x, y: foot + 1, z: mid.z, w: 24, h: 11, d: 10, yaw, shape: "crown", color: "#b8a077" });
+  for (const [t, w, h, d, lean, color] of [
+    [1.5, 13, 20, 8, -0.04, "#cdb98f"], [-5, 11, 15, 7.5, 0.1, "#bfa77d"], [6.5, 8, 12, 6, -0.16, "#c5af85"],
+    [-10, 9, 9, 6.5, 0.18, "#ae966d"],
+  ] as const) {
+    const p = along(t);
+    out.push({ x: p.x, y: foot + 3, z: p.z, w, h, d, yaw: yaw + t * 0.02, lean, shape: "spire", color });
+  }
 }
 
 function northDressing(map: MapDefinition, out: BackdropBox[], y: (x: number, z: number) => number) {
