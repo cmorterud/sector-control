@@ -207,3 +207,57 @@ body.intro-on #ui > :not(#intro, #menu, #scoreboard) { visibility: hidden; }
   .intro-title, .intro-count b { animation: none; }
   .intro-bars::before, .intro-bars::after { transition: none; }
 }
+
+/* A landmark is named in bone, with its own small note. */
+.intro-label.landmark { color: #ece4d0; }
+.intro-label.landmark .intro-tag small { color: #d9a441; }
+
+/* The short intro of a battlefield fought often: the orders sit under the title card. */
+.intro.short[data-stage="title"] .intro-orders { opacity: 1; }
+
+/* Fort Vaux: the plan inks itself in, right of the title card. */
+.intro-plan {
+  position: absolute;
+  right: 4vw;
+  top: calc(10vh + 4vh);
+  width: min(52vw, 820px);
+  height: auto;
+  padding: 18px;
+  background: #0d1312c4;
+  border: 1px solid #ece4d033;
+  box-shadow: 0 10px 40px #0008;
+  transition: opacity .9s ease;
+  overflow: visible;
+}
+.intro[data-stage="drop"] .intro-plan { opacity: 0; }
+.intro-plan rect {
+  fill: #141c1b;
+  stroke: #ece4d0;
+  stroke-width: .45;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: plan-ink 1.6s ease-out forwards;
+  animation-delay: calc(.25s + var(--i) * .07s);
+}
+.intro-plan .plan-passage { stroke: #c9bfa6; stroke-width: .3; fill: #141c1b; }
+.intro-plan .plan-room {
+  font-family: "Cinzel", Georgia, serif;
+  font-size: 1.65px;
+  letter-spacing: .12px;
+  fill: #d9a441;
+  text-anchor: middle;
+  opacity: 0;
+  animation: plan-fade .8s ease-out 2.2s forwards;
+}
+.intro-plan .plan-flag { opacity: 0; animation: plan-fade .6s ease-out 2.8s forwards; }
+.intro-plan .plan-flag circle { fill: #0d1312; stroke: currentColor; stroke-width: .5; }
+.intro-plan .plan-flag text { font: 700 2.6px Inter, system-ui, sans-serif; fill: currentColor; text-anchor: middle; dominant-baseline: middle; }
+.intro-plan .plan-flag.ours { color: #8fd0f0; }
+.intro-plan .plan-flag.theirs { color: #f3a08f; }
+.intro-plan .plan-flag.open { color: #ece4d0; }
+@keyframes plan-ink { to { stroke-dashoffset: 0; } }
+@keyframes plan-fade { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .intro-plan rect { animation: none; stroke-dashoffset: 0; }
+  .intro-plan .plan-room, .intro-plan .plan-flag { animation: none; opacity: 1; }
+}

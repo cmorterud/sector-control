@@ -13,6 +13,10 @@ export const introRules = {
   flyMax: 14,
   // Into the soldier's eyes; the count runs over it.
   drop: 3,
+  // On a battlefield played this often, the intro is the title card, a short
+  // push in on the soldier and the drop: no flight.
+  shortAfter: 3,
+  shortPush: 1.5,
   // Objectives named on the way, the soldier's own line included.
   maxStops: 5,
   // The flight: this far to the side of the line of objectives and above it,
@@ -27,11 +31,14 @@ export const introRules = {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
-// How many objectives a map's flight names (its own line included).
+// Maps whose flight also frames a landmark (src/match-intro.ts introLandmark).
+export const landmarkMaps: ReadonlySet<string> = new Set(["headland", "village", "industrial", "spring-offensive", "gallipoli"]);
+
+// How many points a map's flight passes (its own line included).
 function stopCount(map: MapDefinition) {
   if (map.fort) return 1;
   const objectives = map.scoring === "ctf" ? 2 : map.sectors.length;
-  return Math.min(introRules.maxStops, objectives + 1);
+  return Math.min(introRules.maxStops, objectives + 1) + (landmarkMaps.has(map.id) ? 1 : 0);
 }
 
 /** Seconds of flight for a map: its objectives at a steady pace. */
@@ -43,8 +50,8 @@ export function flightSeconds(map: MapDefinition) {
  * Seconds a match on this map stands to for its intro: none where a zero
  * hour bombardment already holds the start, or on the Training Grounds.
  */
-export function standToSeconds(map: MapDefinition) {
+export function standToSeconds(map: MapDefinition, short = false) {
   if (map.id === "training" || map.offensive?.zeroHour) return 0;
-  return flightSeconds(map) + introRules.drop;
+  return (short ? introRules.title + introRules.shortPush : flightSeconds(map)) + introRules.drop;
 }
 
