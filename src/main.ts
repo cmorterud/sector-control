@@ -877,6 +877,8 @@ function beginIntro() {
     yaw = game.localPlayer.yaw = facingYaw(game, game.localPlayer.team, game.localPlayer);
     pitch = game.localPlayer.pitch = 0;
   }
+  // The whole camera path is worked out now, once, not on the first frame.
+  intro.shot(intro.time(game.tick / 30), introHome());
   const soldier = lives.at(-1), root = el("intro");
   root.innerHTML = `<div class="intro-bars" aria-hidden="true"></div>`
     + `<div class="intro-title" role="status">${introTitleHTML(plan, soldier && { title: soldierTitle(soldier), unit: soldierUnit(soldier) })}</div>`
@@ -932,7 +934,7 @@ function skipIntro() {
   return true;
 }
 // Local development only: the match clock, for scripted captures of the intro.
-if (import.meta.env.DEV) Object.assign(window, { __matchTick: () => started ? game.tick : -1 });
+if (import.meta.env.DEV) Object.assign(window, { __matchTick: () => started ? game.tick : -1, __introShot: () => intro && renderer?.filmCamera ? { ...renderer.filmCamera } : null });
 // The player's own view at the hand-over, where the drop ends.
 function introHome(): IntroHome {
   const p = game.localPlayer;
