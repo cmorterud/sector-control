@@ -358,7 +358,7 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     if ((!step || g.tick >= step.until + 30) && wedged(g, p) && !mantleLanding(p, c, g.map)) {
       // Alternate sides each time, so a corner that turns one way is left the other.
       const turn = (step?.turn ?? (p.id % 2 ? 1 : -1)) * -1;
-      sidestep.set(p, step = { x: -c.z * turn, z: c.x * turn, until: g.tick + 24, turn });
+      sidestep.set(p, step = { x: -c.z * turn, z: c.x * turn, until: g.tick + 45, turn });
     }
     if (step && g.tick < step.until) { c.x = step.x; c.z = step.z; }
   }

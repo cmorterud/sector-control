@@ -675,6 +675,8 @@ trenchMap.wireBelts = trenchMap.wireBelts?.filter(ringClear);
 // the next.
 export const ypresMap: MapDefinition = {
   ...trenchMap,
+  // The attack sets its own owners and raids (src/offensive.ts).
+  homesHeld: false,
   sectors: [...frontFlags.filter((s) => s.home === "red"), flagAt("E", "E", "red"), flagAt("F", "F", "red"), flagAt("G", "G", "red")],
   offensive: {
     attacker: "blue",
