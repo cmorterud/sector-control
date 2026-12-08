@@ -101,7 +101,10 @@ export function introOrders(g: Pick<Game, "map" | "offensive" | "scoring" | "sec
   return g.scoring === "domination" ? `Take and hold ${list(names)}.` : `Capture ${list(names)}.`;
 }
 
-// Objectives from the enemy's end of the field to yours, thinned to fit.
+// Objectives from the enemy's end of the field to yours, thinned to fit. A
+// zero hour's flight runs the bombardment's own length whatever it passes,
+// so there it names every objective (Cody, 2026-12-08: same length, show
+// each objective).
 function objectives(g: Pick<Game, "map" | "offensive" | "sectors" | "ctf">, team: Team): IntroStop[] {
   const home = phaseSpawn(g.map, g.offensive?.phase ?? 0, team), away = phaseSpawn(g.map, g.offensive?.phase ?? 0, other(team));
   const ax = away.x - home.x, az = away.z - home.z, n = Math.hypot(ax, az) || 1;
@@ -117,7 +120,7 @@ function objectives(g: Pick<Game, "map" | "offensive" | "sectors" | "ctf">, team
   }
   stops.sort((a, b) => along(b) - along(a));
   const room = introRules.maxStops - 1;
-  if (stops.length > room) stops = Array.from({ length: room }, (_, i) => stops[Math.round((i * (stops.length - 1)) / (room - 1))]);
+  if (!g.offensive?.zeroHour && stops.length > room) stops = Array.from({ length: room }, (_, i) => stops[Math.round((i * (stops.length - 1)) / (room - 1))]);
   return stops;
 }
 
