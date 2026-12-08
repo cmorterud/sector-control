@@ -119,6 +119,33 @@ describe("the director", () => {
     }
   });
 
+  it("glides in and out when a ruin or a ridge hides the fighting, never jolts", () => {
+    // A ruin that hides the fighting for a couple of seconds at a time, on
+    // rolling, shell-pocked ground.
+    const ruin = (t: number) => () => (Math.floor(t / 2.5) % 2 ? 0.45 : 1);
+    const hill = (x: number, z: number) => 6 * Math.sin(x / 20) * Math.cos(z / 25) + 1.5 * Math.sin(x / 3) * Math.sin(z / 4);
+    const scene = (t: number) => flat({ soldiers: battle(t).map(s => ({ ...s, y: hill(s.x, s.z) })), ground: hill, ray: ruin(t) });
+    const worst = () => {
+      // The camera's worst lurch: its change of speed between frames, cuts aside.
+      let peak = 0, prev: FilmShot | undefined, speed: number | undefined;
+      for (const { camera, kind } of film(scene, 90).map((f, i, all) => ({ ...f, kind: i && all[i - 1].kind !== f.kind ? "cut" : f.kind }))) {
+        const v = prev && kind !== "cut" ? Math.hypot(camera.x - prev.x, camera.y - prev.y, camera.z - prev.z) * 30 : undefined;
+        if (v !== undefined && speed !== undefined) peak = Math.max(peak, Math.abs(v - speed) * 30);
+        prev = camera; speed = v;
+      }
+      return peak;
+    };
+    const rules = { ...showcaseRules };
+    Object.assign(showcaseRules, { pullIn: 1e-6, pullOut: 1e-6, cameraLag: 0.45 });
+    const snapping = worst();
+    Object.assign(showcaseRules, rules);
+    const gliding = worst();
+    // m/s², cuts aside: the old camera lurched at hundreds.
+    expect(snapping).toBeGreaterThan(200);
+    expect(gliding).toBeLessThan(snapping / 15);
+    expect(gliding).toBeLessThan(100);
+  });
+
   it("holds the shot where it was when the soldier it rides with falls", () => {
     const director = new ShowcaseDirector(false, 3);
     let alive = true;
