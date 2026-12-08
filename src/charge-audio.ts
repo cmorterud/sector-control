@@ -98,3 +98,36 @@ export function playChargeYell(audio: BattleAudio, at: V3 | null, voices: number
   }
   cleanup(sources, nodes);
 }
+
+// The wooden stand-to rattle swung along a defending line: a fast run of dry
+// clacks, each a click of noise through a woody band, swelling and fading.
+export function playStandToRattle(audio: BattleAudio, at: V3 | null, volume = 0.09) {
+  if (!audio.live) return;
+  const c = audio.context, now = c.currentTime + 0.01, length = 1.6, rate = 17;
+  const { node, extra } = output(audio, at, 20);
+  const noise = c.createBuffer(1, Math.ceil(c.sampleRate * 0.02), c.sampleRate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (c.sampleRate * 0.004));
+  const band = c.createBiquadFilter(), body = c.createBiquadFilter();
+  band.type = "bandpass";
+  band.frequency.value = 1500;
+  band.Q.value = 2.5;
+  body.type = "peaking";
+  body.frequency.value = 520;
+  body.gain.value = 8;
+  band.connect(body).connect(node);
+  const sources: AudioScheduledSourceNode[] = [];
+  const clacks = Math.round(length * rate);
+  for (let i = 0; i < clacks; i++) {
+    const t = i / clacks, when = now + i / rate + (i % 2) * 0.006;
+    const src = c.createBufferSource(), level = c.createGain();
+    src.buffer = noise;
+    src.playbackRate.value = 0.9 + (i % 3) * 0.08;
+    level.gain.value = volume * Math.sin(Math.PI * Math.min(1, t * 1.3)) ** 0.6 * (0.75 + (i % 2) * 0.25);
+    src.connect(level).connect(band);
+    src.start(when);
+    sources.push(src);
+    extra.push(level);
+  }
+  cleanup(sources, [band, body, ...extra]);
+}

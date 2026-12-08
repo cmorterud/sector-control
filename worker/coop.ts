@@ -3,6 +3,7 @@ import { requestOrigin } from "./origins";
 import { liveRoom, roomAllowed, squadsOpen, type AccessEnv } from "./access";
 import { InputRate } from "../src/coop/input-rate";
 import { CoopRoom } from "../src/coop/room";
+import { standToSeconds } from "../src/stand-to";
 import { RoomStatsWindow, summarizeWindows } from "../src/coop/room-stats";
 import { loadCoopMap } from "../src/coop/maps";
 import type { MapDefinition } from "../src/map";
@@ -509,7 +510,10 @@ export class FortVauxRoom extends DurableObject<Env> {
     this.totals.rounds++;
     const seconds = Number(this.env.COOP_TEST_SECONDS);
     const shortLocalRound = !this.env.COOP_ORIGIN && Number.isInteger(seconds) && seconds >= 10 && seconds <= 480;
-    this.room = new CoopRoom(kits, shortLocalRound ? seconds : undefined, setup, this.maps[setup.map]);
+    // Every player sees the match intro together while the round stands to;
+    // the short rounds of local browser tests start at once.
+    const map = this.maps[setup.map];
+    this.room = new CoopRoom(kits, shortLocalRound ? seconds : undefined, setup, map, shortLocalRound || !map ? 0 : standToSeconds(map) * coopTickRate);
     this.startedAt = Date.now();
     for (const player of this.players()) this.room.markActive(player.claim.seat, this.startedAt);
     this.stats = new RoomStatsWindow(this.startedAt);

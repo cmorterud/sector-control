@@ -413,3 +413,26 @@ it("sends a crater's dug ground as compact runs that replay to the same cuts", (
   const odd = { ...dug, terrain: [{ key: "1.5,2", depth: 1 }] };
   expect(wireChange(odd)).toBe(odd);
 });
+
+it("holds a round for the match intro and tells every player when it ends", () => {
+  const room = new CoopRoom(["rifleman", "marksman"], 480, undefined, undefined, 60);
+  const [first] = room.game.players, start = first.x;
+  room.input(0, { type: "input", sequence: 1, command: { ...idle(), x: -1, yaw: 0.5 } }, 0);
+  room.step(33);
+  expect(first.x).toBe(start);
+  expect(first.yaw).toBeCloseTo(0.5);
+  expect(room.snapshot().standTo).toBe(60);
+  // A client copies the hold from the snapshot and keeps its controls idle until it passes.
+  const client = new Game(new TestCollision(fortVauxMap), true, 480 * 30, 12345, undefined, { map: fortVauxMap, humanPlayerIds: [0, 1] });
+  applyCoopSnapshot(client, room.snapshot(), { seat: 0, sequence: 1 } as never);
+  expect(client.standingTo).toBe(true);
+  let t = 66;
+  for (let sequence = 2; room.game.standingTo; t += 33) {
+    room.input(0, { type: "input", sequence: sequence++, command: { ...idle(), x: -1 } }, t);
+    room.step(t);
+  }
+  expect(first.x).toBe(start);
+  room.input(0, { type: "input", sequence: 999, command: { ...idle(), x: -1 } }, t);
+  room.step(t);
+  expect(first.x).toBeLessThan(start);
+});

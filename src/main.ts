@@ -54,6 +54,7 @@ import { publicAsset } from "./public-assets";
 import { bindPhoneNotice, phoneNoticeHTML, touchVisit } from "./device-gate";
 import { clipReelHTML, startClipReel } from "./landing-clips";
 import { LandingShowcase, showcaseRefusal } from "./showcase";
+import { MatchIntro, facingYaw, introRules, introText, introTitleHTML, planIntro, standToSeconds, type IntroHome } from "./match-intro";
 import { arrangeLandingPage } from "./landing-page";
 import "@fontsource/cinzel/latin-400.css";
 import "@fontsource/cinzel/latin-700.css";
@@ -67,11 +68,13 @@ import { sighted } from "./player-view";
 import { spreadRingRadius } from "./spread-reticle";
 import { deploymentPoints } from "./deployment";
 import { fortVauxMap } from "./fort-vaux-map";
+import { springOffensiveMap } from "./spring-offensive-map";
 import { fortAcoustics } from "./fort-acoustics";
 import { battlefields } from "./battlefields";
 import { weaponProfiles } from "./weapons";
 import "./style.css";
 import "./briefing.css";
+import "./match-intro.css";
 import { ArtilleryMap, mapCallKey } from "./artillery-map";
 import { ArtilleryReadyWatch, artilleryReadiness, readyBanner, strikeBanner, type ArtilleryBanner } from "./artillery-prompt";
 import { Minimap } from "./minimap";
@@ -94,7 +97,7 @@ import {
 } from "./simulation";
 import { calloutText } from "./squads";
 import { chargePromptReady, whistleNotice, whistleReadyIn } from "./charge";
-import { playChargeYell, playWhistle } from "./charge-audio";
+import { playChargeYell, playStandToRattle, playWhistle } from "./charge-audio";
 import { BattleAudio } from "./battle-audio";
 import { aircraftAt, aircraftDrone, type Aircraft } from "./sky-life";
 import { burnable, igniteFromChange } from "./timber-fire";
@@ -106,7 +109,7 @@ import { careHud, dressingHint } from "./downed-hud";
 import { periscopeRaised } from "./periscope";
 import { PlaytestRecorder } from "./playtest";
 import { AutoQuality, parseQuality, qualityStorageKey, type Quality, type QualityChoice } from "./graphics-quality";
-import { mantleLanding, dist, groundHeight, industrialMap, blocked, beyondPlayArea, trenchGround, bodyBlocked, supportHeight } from "./map";
+import { mantleLanding, dist, groundHeight, industrialMap, blocked, beyondPlayArea, playArea, trenchGround, bodyBlocked, supportHeight } from "./map";
 import { boundaryCountdown } from "./boundary";
 import { dugouts, signboards } from "./trench-dressing";
 import { lightAt } from "./night";
@@ -121,7 +124,7 @@ import { dominationMap, flagStatus } from "./offensive";
 import { OffensiveNotices, offensiveBrief, offensiveClock, offensiveEndReason, offensiveFlagNote, offensiveStrip, offensiveSummary, padlock } from "./offensive-hud";
 import { ReinforcementNotices, outOfReinforcements, reinforcementEndReason, reinforcementTally, spectateTarget } from "./reinforcement-hud";
 import { soldierName } from "./soldier-names";
-import { casualtyNote, casualtyReturn, deployNotice, operationOrderHead, orderHeadings, placeOfDeath, soldierIdentity, type SoldierIdentity } from "./soldier-record";
+import { casualtyNote, casualtyReturn, deployNotice, operationOrderHead, orderHeadings, placeOfDeath, soldierIdentity, soldierTitle, soldierUnit, type SoldierIdentity } from "./soldier-record";
 import { rainChoice, rainIntensity, rainStorageKey, supportsRain } from "./weather";
 import { crewTank, supportsTanks, takeCommand, tankRules, toWorld } from "./tanks";
 import { TankHitFeedback } from "./tank-hit-feedback";
@@ -133,7 +136,7 @@ import { tankBrief, tankChoice, tankNotice, tankPanel, tankPrompt, tankStorageKe
 const root = document.querySelector<HTMLDivElement>("#ui")!;
 // The static about article leaves the page before the HUD replaces the loading card.
 takeAboutGame();
-root.innerHTML = `<div id="hud"><header><div class="brand">BM <span>BELLUM MAGNUM</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-banner" hidden></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
+root.innerHTML = `<div id="hud"><header><div class="brand">BM <span>BELLUM MAGNUM</span></div><div class="match"><div><b class="blue" id="blue">0</b><span id="clock">08:00</span><b class="red" id="red">0</b></div><nav id="sectors"></nav></div><div class="hint">TAB · SCOREBOARD<br>ESC · PAUSE</div></header><div id="labels"></div><div id="reticle">＋</div><div id="spread-ring" class="hidden"></div><div id="hit">×</div><div id="tank-hit"></div><div id="capture"></div><div id="artillery-banner" hidden></div><div id="artillery-status"></div><footer><div id="health"></div><div class="controls">WASD MOVE　 SHIFT SPRINT　 RMB AIM　 LMB FIRE　 R RELOAD　 V MELEE</div><div id="ammo"></div></footer><div id="suppression"></div><div id="damage"></div></div><div id="intro" class="intro" hidden></div><div id="menu" class="overlay"></div><div id="scoreboard" class="overlay hidden"></div>`;
 const el = (id: string) => document.getElementById(id)!;
 const tankHits=new TankHitFeedback();let tankHit:{kind:string;text:string;until:number}|undefined;
 const combatFeedback=new CombatFeedback(),combatOverlay=document.createElement("div");
@@ -426,7 +429,9 @@ const requestedMap = params.get("map") ?? (params.has("mode") ? null : lastMap);
 // Co-op fights on any battlefield but training; the room's first player picks it.
 const coopMapFor = (id: unknown) => isCoopMap(id) ? battlefields.find(battlefield => battlefield.id === id) : undefined;
 const defaultCoopMap = fortVauxMap;
-const chosenMap = coopMode ? coopMapFor(requestedMap) ?? defaultCoopMap : [...battlefields, industrialMap].find(battlefield => battlefield.id === requestedMap) ?? fortVauxMap;
+// A first visit lands on the Spring Offensive (Cody, 2026-12-07): the biggest
+// battle, with the zero hour barrage and the match intro over it.
+const chosenMap = coopMode ? coopMapFor(requestedMap) ?? defaultCoopMap : [...battlefields, industrialMap].find(battlefield => battlefield.id === requestedMap) ?? springOffensiveMap;
 // ?mode=ctf plays capture the flag on a map that lays it out, and
 // ?mode=domination plain domination on a map that plans an attack
 // (src/offensive.ts). Otherwise the map's own mode: attack and defend where it
@@ -765,6 +770,7 @@ function start(arrival?: TrainingArrival) {
     12345,
     training ? undefined : { difficulty },
     { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0], humanTeam: playerSide(),ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn, zeroHour: params.get("zerohour") !== "0",
+      standTo: introWanted() ? standToSeconds(map) * 30 : 0,
       // Scripted reviews assert deaths; the wounded/stretcher hooks set downs by hand.
       wounds: renderReview ? false : undefined },
   );
@@ -788,6 +794,7 @@ function countStart() {
 }
 function presentMatch(operationStart: number | undefined, walkingKeys: readonly string[]) {
   lives = training ? [] : [soldierIdentity(map, game.localPlayer.team, recordSeed + matchSerial++, 0, careerRank())];
+  beginIntro();
   woundedThisMatch = false;
   battleStartTick = game.tick; openBattleNoted = -Infinity;
   identityNoticeUntil = game.tick + 150;
@@ -829,6 +836,122 @@ function presentMatch(operationStart: number | undefined, walkingKeys: readonly 
   for (const key of walkingKeys) keys.add(key);
   resume(coopMode);
   sound(500, 0.3);
+}
+// The match intro (src/match-intro.ts): the title card, the flight along the
+// objectives, the drop into your soldier's eyes and the count to the whistle.
+// Scripted runs (reviews, demos, profiles, captures) and Training go without;
+// ?intro=0 turns it off and ?intro=1 forces it on a scripted run.
+let intro: MatchIntro | undefined;
+let introCountShown = -1;
+function introWanted() {
+  if (training) return false;
+  if (params.get("intro") === "0") return false;
+  if (params.get("intro") === "1") return true;
+  return !(renderReview || autoplay || demo || params.has("playtest") || params.has("profile"));
+}
+function beginIntro() {
+  endIntro(false);
+  if (!introWanted()) return;
+  const plan = planIntro(game, game.localPlayer.team);
+  // In co-op the server holds the start only where a zero hour does.
+  if (plan.length <= 0 || (coopMode && !plan.zeroHour && game.standTo <= game.tick)) return;
+  // A player who arrives late finds it over.
+  if (game.tick / 30 >= plan.dropAt) return;
+  const area = playArea(game.map);
+  intro = new MatchIntro(plan, {
+    ground: (x, z) => game.map.sky ? Number.NaN : groundHeight(x, z, game.map),
+    ray: (a, b) => renderer.ray(a, b),
+    extent: { x: area.width / 2, z: area.depth / 2 },
+    enclosed: !!game.map.fort,
+  }, !matchMedia("(prefers-reduced-motion: reduce)").matches);
+  introCountShown = -1;
+  // The drop ends looking out at the objective, not at the trench wall.
+  if (!coopMode || game.standingTo) {
+    yaw = game.localPlayer.yaw = facingYaw(game, game.localPlayer.team, game.localPlayer);
+    pitch = game.localPlayer.pitch = 0;
+  }
+  const soldier = lives.at(-1), root = el("intro");
+  root.innerHTML = `<div class="intro-bars" aria-hidden="true"></div>`
+    + `<div class="intro-title" role="status">${introTitleHTML(plan, soldier && { title: soldierTitle(soldier), unit: soldierUnit(soldier) })}</div>`
+    + `<div class="intro-label" aria-hidden="true"></div>`
+    + `<div class="intro-orders"><small>${plan.attacking === false ? "YOUR ORDERS · DEFEND" : "YOUR ORDERS"}</small><span>${introText(plan.orders)}</span></div>`
+    + `<div class="intro-count" aria-live="polite"></div>`
+    + `<div class="intro-skip">ANY KEY · SKIP</div>`;
+  root.dataset.stage = "title";
+  root.classList.remove("skipped");
+  root.hidden = false;
+  document.body.classList.add("intro-on");
+  // The title card names the soldier; the deploy notice waits for the hand-over.
+  identityNoticeUntil = 0;
+}
+function endIntro(handOver: boolean) {
+  if (!intro) return;
+  const plan = intro.plan;
+  intro = undefined;
+  renderer.filmCamera = null;
+  const root = el("intro");
+  root.hidden = true;
+  root.replaceChildren();
+  document.body.classList.remove("intro-on");
+  if (!handOver) return;
+  identityNoticeUntil = game.tick + 150;
+  // Where no zero hour blows it, the whistle is your own officer's, and
+  // your side goes with a yell (wordless, as every call in the game).
+  if (!plan.zeroHour && audio) {
+    playWhistle(audio, null);
+    window.setTimeout(() => audio && playChargeYell(audio, null, 6, 0.035), 800);
+  }
+}
+// Jumps the intro to the drop; a solo match's stand to ends with it.
+function skipIntro() {
+  if (!intro || paused) return false;
+  const left = intro.skip(game.tick / 30);
+  if (!left) return false;
+  if (!coopMode && game.standingTo) game.shortenStandTo(left * 30);
+  const root = el("intro");
+  root.classList.remove("skipped");
+  void root.offsetWidth;
+  root.classList.add("skipped");
+  return true;
+}
+// Local development only: the match clock, for scripted captures of the intro.
+if (import.meta.env.DEV) Object.assign(window, { __matchTick: () => started ? game.tick : -1 });
+// The player's own view at the hand-over, where the drop ends.
+function introHome(): IntroHome {
+  const p = game.localPlayer;
+  return { eye: { x: p.x, y: p.y + eyeHeightOf(p), z: p.z }, yaw, pitch, firstPerson: preferredFirstPerson };
+}
+// The intro's hold on the controls: idle, with the look free, until the count ends.
+function introHolds() {
+  return (!!intro && !intro.done(intro.time(game.tick / 30))) || game.standingTo;
+}
+function introCamera(drawTick: number) {
+  if (!intro) return;
+  const t = intro.time(drawTick / 30);
+  if (intro.done(t) && !game.standingTo) { endIntro(true); return; }
+  renderer.filmCamera = intro.shot(t, introHome());
+}
+function introOverlay(drawTick: number) {
+  if (!intro) return;
+  const t = intro.time(drawTick / 30), root = el("intro"), plan = intro.plan;
+  root.dataset.stage = t < introRules.title ? "title" : t < plan.dropAt ? "fly" : "drop";
+  const label = root.querySelector<HTMLElement>(".intro-label")!, naming = intro.naming(t);
+  const point = naming && intro.stopPoint(naming.index), at = point && renderer.project(point);
+  if (naming && at && at.z > 0) {
+    if (label.dataset.index !== String(naming.index)) {
+      label.dataset.index = String(naming.index);
+      label.className = `intro-label ${naming.stop.side}`;
+      label.innerHTML = `<div class="intro-tag"><b>${introText(naming.stop.label)}</b><small>${naming.stop.side === "ours" ? "HELD BY YOUR SIDE" : naming.stop.side === "theirs" ? "HELD BY THE ENEMY" : "OPEN GROUND"}</small></div>`;
+    }
+    label.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`;
+    label.style.opacity = naming.alpha.toFixed(2);
+  } else label.style.opacity = "0";
+  const count = Math.max(intro.count(t), game.standingTo && intro.done(t) ? Math.ceil((game.standTo - drawTick) / 30) : 0);
+  if (count !== introCountShown) {
+    introCountShown = count;
+    const call = plan.zeroHour ? (plan.attacking ? "ZERO HOUR" : "STAND TO") : "TO THE WHISTLE";
+    root.querySelector(".intro-count")!.innerHTML = count ? `<b>${count}</b><small>${call}</small>` : "";
+  }
 }
 // An invite opened without the battlefield and side (an older link), or with
 // others, follows the room as soon as the briefing shows, before anyone picks
@@ -1476,6 +1599,8 @@ function handle(e: Event) {
     const heard = e.at.filter((at) => dist(listener, at) < 160).sort((a, b) => dist(listener, a) - dist(listener, b));
     heard.forEach((at, i) => window.setTimeout(() => audio && playWhistle(audio, at, 0.16 * Math.max(0.35, 1 - dist(listener, at) / 160)), 120 + i * 260 + (i % 2) * 90));
     if (listener.team === e.team && heard.length) window.setTimeout(() => audio && playChargeYell(audio, heard[0], 8), 900);
+    // The defenders' line: the stand-to rattle, they're coming.
+    if (listener.team !== e.team) window.setTimeout(() => audio && playStandToRattle(audio, null), 600);
   }
   if (e.type === "whistle" && audio && dist(listener, e.at) < 120) {
     playWhistle(audio, e.actor === game.localPlayerId ? null : e.at);
@@ -1937,6 +2062,10 @@ function deploymentChoice(p: Soldier) {
 }
 window.addEventListener("keydown", (e) => {
   if (controlsPanel.key(e)) return;
+  if (started && intro && !e.repeat && !["Escape", "Tab", "F9", "F11", "F12", "MetaLeft", "MetaRight", "AltLeft", "AltRight", "ControlLeft", "ControlRight"].includes(e.code) && skipIntro()) {
+    e.preventDefault();
+    return;
+  }
   if (e.code === "F9" && coopClient && !e.repeat) {
     e.preventDefault();
     if (netProfile?.recording) saveNetProfile("F9"); else startNetProfile();
@@ -2033,6 +2162,7 @@ window.addEventListener("mousedown", (e) => {
     captureMouse();
     return;
   }
+  if (started && intro && e.target === renderer.canvas && skipIntro()) return;
   if (tacticalMap.open) {
     fire = aim = false;
     if (e.button === 2) tacticalMap.close();
@@ -2100,6 +2230,12 @@ function stepSimulation() {
       ? botCommand(game, game.localPlayer)
       : command();
   input.firstPerson = preferredFirstPerson;
+  if (introHolds()) {
+    // The intro flies the camera; the soldier stands ready, seen from outside
+    // until the drop is nearly in his eyes.
+    const t = intro ? intro.time(game.tick / 30) : Infinity;
+    Object.assign(input, { ...idle(), yaw, pitch, firstPerson: preferredFirstPerson && (!intro || t > intro.plan.length - introRules.drop * 0.35) });
+  }
   input.redeploy = pendingRedeploy; pendingRedeploy = false;
   if (coopMode) {
     const fired = coopClient?.input(input, { salute: pendingSalute, rally: pendingRally }, game.localPlayer);
@@ -2276,18 +2412,20 @@ function frame(now: number) {
     );
     const drawStart = battlePerformance.begin();
     renderer.deathView=combatFeedback.camera(game,drawTick,weaponAim(game.localPlayer));
+    introCamera(drawTick);
     renderer.draw(
       game,
       alpha,
       // A filmed set piece moves only when the review advances it, so its
       // frames don't depend on how long the software GPU took over the last.
-      paused || renderer.filmCamera ? 0 : dt,
+      paused || (renderer.filmCamera && !intro) ? 0 : dt,
       !coopMode && params.has("overview"),
       !paused ? coopClient?.predict(game, yaw, pitch, preferredFirstPerson, accumulator * 30, now) : undefined,
       coopMode ? coopSalutes : undefined,
       coopMode ? coopRallies : undefined,
     );
     updateTrainingMarker();
+    introOverlay(drawTick);
     if (coopHud) {
       const player = game.localPlayer;
       const others = mates(player.id, coopHumans, coopConnected, coopPings);
