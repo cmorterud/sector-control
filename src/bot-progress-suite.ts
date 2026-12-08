@@ -17,6 +17,9 @@ export const botProgressRules = {
   // no man's land from their reserve trenches under fire from 110 m (first
   // take at about 132 s with the rain on), so its maps get longer still.
   seconds: 50,
+  // Attack and defend behind a creeping barrage: the attack follows the guns
+  // across, and Verdun's Thiaumont lies 60 m out from the German line.
+  creepSeconds: 80,
   ctfSeconds: 90,
   ypresCtfSeconds: 160,
   // A soldier has left its spawn once it is this far from where it appeared.
@@ -96,12 +99,12 @@ export function botProgressShard(shard: number, count: number) {
     botProgressCases.forEach((c, i) => {
       if (i % count !== shard) return;
       it(c.name, { timeout: 180_000 }, () => {
-        const seconds = c.mode !== "ctf" ? botProgressRules.seconds
+        const seconds = c.mode !== "ctf" ? (c.map.offensive?.zeroHour?.creep ? botProgressRules.creepSeconds : botProgressRules.seconds)
           : c.map.layoutWiden ? botProgressRules.ypresCtfSeconds : botProgressRules.ctfSeconds;
         const { stranded, captures, takes } = battle(c.map, seconds);
         expect(stranded, `${c.name}: soldiers still within ${botProgressRules.leave} m of their spawn after ${botProgressRules.within} s`).toEqual([]);
         if (c.mode === "ctf") expect(takes, `${c.name}: no enemy flag taken in ${seconds} s`).toBeGreaterThan(0);
-        else expect(captures, `${c.name}: no flag captured or neutralized in ${botProgressRules.seconds} s`).toBeGreaterThan(0);
+        else expect(captures, `${c.name}: no flag captured or neutralized in ${seconds} s`).toBeGreaterThan(0);
       });
     });
   });

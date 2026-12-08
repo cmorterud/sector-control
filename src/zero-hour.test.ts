@@ -1,9 +1,12 @@
+import { verdunOffensiveMap } from "./verdun-map";
+
+import { ctfMap } from "./ctf";
 import { describe, expect, it, vi } from "vitest";
 import { gallipoliMap } from "./gallipoli-map";
 import { springOffensiveMap } from "./spring-offensive-map";
 import { groundHeight } from "./map";
 import { Game, TestCollision, botCommand, idle, type Soldier } from "./simulation";
-import { offensiveTicks, phaseSpawn } from "./offensive";
+import { dominationMap, offensiveTicks, phaseSpawn } from "./offensive";
 import { OffensiveNotices, offensiveBrief } from "./offensive-hud";
 import { spawnLineDistance } from "./spawn-front";
 import { BatteryPlan, batteryRules } from "./artillery-battery";
@@ -182,5 +185,37 @@ describe("zero hour", () => {
     expect(waiting).toBeLessThanOrEqual(phaseSpawn(g.map, 0, o.attacker).x * d + zeroHourRules.jumpOff + 2.5);
     while (g.tick < z.at + 40 * 30) g.step(botCommand(g, g.players[0]));
     expect(front()).toBeGreaterThan(waiting + 25);
+  });
+});
+
+describe("zero hour at Verdun", () => {
+  for (const map of [verdunOffensiveMap]) {
+    it(`${map.id}: opens with a bombardment that has ground to fall on, then a creeping barrage`, () => {
+      const g = match(map);
+      const o = g.offensive!, z = o.zeroHour!, d = attackSign(o.attacker);
+      expect(z.barrages.map((b) => b.kind)).toEqual(["bombard", "creep"]);
+      const [bombard, creep] = z.barrages;
+      const shells = (b: typeof bombard) => Array.from({ length: barrageShells(b) }, (_, k) => barrageTarget(g, b, k)).filter((t) => t !== null);
+      const fallen = shells(bombard);
+      // Most of the bombardment is fired, all of it on the first line's flags.
+      expect(fallen.length).toBeGreaterThan(barrageShells(bombard) * 0.6);
+      const flags = o.phases[0].map((i) => g.sectors[i].x * d);
+      for (const t of fallen) expect(t.x * d).toBeGreaterThanOrEqual(Math.min(...flags) - 5);
+      expect(shells(creep).length).toBeGreaterThan(barrageShells(creep) * 0.5);
+      // The creep walks from in front of the jump-off line onto the first line.
+      expect(creep.to).toBeGreaterThan(creep.from + 30);
+      expect(creep.to).toBeGreaterThanOrEqual(Math.min(...flags) - zeroHourRules.depth - 4);
+      for (const t of [...fallen, ...shells(creep)])
+        for (const team of ["blue", "red"] as const)
+          expect(spawnLineDistance(g.map, team, t, phaseSpawn(g.map, 0, team))).toBeGreaterThanOrEqual(zeroHourRules.spawnClearance);
+    });
+  }
+
+  it("leaves domination and capture the flag without a barrage", () => {
+    for (const map of [verdunOffensiveMap])
+      for (const plain of [dominationMap(map), ctfMap(map)]) {
+        const g = match(plain);
+        expect(g.offensive).toBeUndefined();
+      }
   });
 });
