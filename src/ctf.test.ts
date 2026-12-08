@@ -51,7 +51,7 @@ describe("capture the flag layout", () => {
     expect(supportsCtf(villageMap)).toBe(false);
     expect(ctfMap(villageMap)).toBe(villageMap);
     expect(trenchMap.scoring).toBe("domination");
-    expect(trenchMap.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D"]);
+    expect(trenchMap.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G"]);
     const g = new Game(new TestCollision(trenchMap), true, 3000, 12345, undefined, { map: trenchMap, teamSize: 5 });
     expect(g.scoring).toBe("domination");
     expect(g.scoreLimit).toBe(300);
@@ -115,7 +115,9 @@ describe("capture the flag rules", () => {
   });
 
   it("cannot take a flag from the bank top above it", () => {
-    const g = scene();
+    // On the classic layout, whose pickups stand on the front trench floors
+    // (Ypres's own stand in each side's depth).
+    const g = scene(ctfMap(classicNightRaidMap));
     const e = flag(g, "E");
     // Beside the stand horizontally, but up on the parapet.
     for (const dx of [2, -2, 1.5]) {
