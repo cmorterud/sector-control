@@ -6,6 +6,7 @@
 import { battlefields } from "./battlefields";
 import { mountFrontsMap, type FrontEntry } from "./fronts-map";
 import { warDate, warDayFor } from "./great-war-calendar";
+import { builtDespatches, despatchCards, type Despatch } from "./despatches";
 
 export interface LandingPageOptions {
   /** A returning soldier: the hero offers to carry on where they left off. */
@@ -15,6 +16,8 @@ export interface LandingPageOptions {
   battlefieldName: string;
   /** The monogram picture for the nav bar and footer. */
   monogram: string;
+  /** The latest release stamps; the build's own by default. */
+  despatches?: Despatch[];
 }
 
 const sectionLinks: [string, string][] = [
@@ -22,6 +25,7 @@ const sectionLinks: [string, string][] = [
   ["landing-fields", "Battlefields"],
   ["landing-armies", "Armies"],
   ["landing-front", "The front"],
+  ["landing-despatches", "Despatches"],
   ["landing-about", "About"],
 ];
 
@@ -139,6 +143,10 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
   const record = take(".service-record");
   const service = record ? section("landing-service", "YOUR SERVICE", "Your war so far") : null;
   if (service && record) service.append(record);
+  const latest = options.despatches ?? builtDespatches();
+  const despatches = latest.length ? section("landing-despatches", "DESPATCHES FROM THE FRONT", "Fresh from the front",
+    "Bellum Magnum changes most days. Each release is stamped once it has passed its live check; these are the latest.") : null;
+  if (despatches) despatches.append(despatchCards(latest));
   const aboutFold = take<HTMLDetailsElement>("details.about-game");
   const about = section("landing-about", "ABOUT THE GAME", aboutFold?.querySelector("summary h2")?.textContent?.trim() || "About");
   if (aboutFold) {
@@ -178,6 +186,7 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
   place(front);
   for (const el of leftovers) if (el.isConnected && el.parentElement === panel && el.textContent?.trim()) place(el);
   place(service);
+  place(despatches);
   place(about);
   place(footer);
   for (const el of leftovers) if (el.parentElement === panel && !el.textContent?.trim() && !el.querySelector("img,video,canvas")) el.remove();
@@ -221,5 +230,20 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
     if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close(); }
   });
   nav.querySelector<HTMLButtonElement>(".landing-nav-deploy")!.onclick = (e) => open(e.currentTarget as HTMLElement);
+  revealSections(panel);
   return { open, close, sheet, nav };
+}
+
+/** Sections below the fold rise into place the first time they scroll into view. */
+function revealSections(panel: HTMLElement) {
+  if (typeof IntersectionObserver === "undefined" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const fold = panel.getBoundingClientRect().bottom;
+  const watch = new IntersectionObserver((entries) => {
+    for (const entry of entries) if (entry.isIntersecting) { entry.target.classList.add("seen"); watch.unobserve(entry.target); }
+  }, { root: panel, rootMargin: "0px 0px -12% 0px" });
+  for (const s of Array.from(panel.querySelectorAll<HTMLElement>(":scope > .landing-section"))) {
+    if (s.getBoundingClientRect().top < fold) continue;
+    s.classList.add("reveal");
+    watch.observe(s);
+  }
 }
