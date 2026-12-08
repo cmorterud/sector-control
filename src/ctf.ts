@@ -37,6 +37,8 @@ export interface CtfPoint extends Vec {
 export interface CtfLayout {
   pickups: CtfPoint[];
   drops: Record<Team, Vec & { name: string }>;
+  // Where each side spawns, where that differs from the map's own spawns.
+  spawn?: Record<Team, Vec>;
 }
 // Blue (west) and red (east) lines. Ypres's pickups stand on the front
 // trench floors north of, at and south of the centre, about 33 m apart: closer
@@ -81,14 +83,30 @@ const verdunLayout: CtfLayout = {
     red: { name: "Support trench", x: 75, z: -8 },
   },
 };
-const layouts: Partial<Record<MapDefinition["id"], (map: Pick<MapDefinition, "layoutWiden">) => CtfLayout>> = {
-  trenches: (map) => trenchLayout(map.layoutWiden ?? 0),
-  "night-raid": (map) => trenchLayout(map.layoutWiden ?? 0),
+// Ypres with its rear (MapDefinition.layoutRear): each side's flags stand in
+// its depth, at the support-line strongpoints and in the village behind
+// them, so a raid goes through both trench lines to reach one (Cody,
+// 2026-12-08: use the whole map). The carry ends in the raiders' own front
+// trench, as before.
+const depthLayout = (map: Pick<MapDefinition, "layoutWiden" | "landmarks">): CtfLayout | undefined => {
+  const at = (id: string, as: string, team: Team): CtfPoint | undefined => {
+    const l = map.landmarks?.find((m) => m.id === id);
+    return l && { id: as, team, name: l.name, x: l.x, z: l.z };
+  };
+  const pickups = [at("H", "A", "blue"), at("I", "B", "blue"), at("J", "C", "blue"), at("G", "D", "red"), at("E", "E", "red"), at("F", "F", "red")];
+  if (pickups.some((p) => !p)) return undefined;
+  return { pickups: pickups as CtfPoint[], drops: trenchLayout(map.layoutWiden ?? 0).drops };
+};
+type LayoutSource = Pick<MapDefinition, "layoutWiden" | "layoutRear" | "landmarks">;
+const ypresLayout = (map: LayoutSource) => (map.layoutRear && depthLayout(map)) || trenchLayout(map.layoutWiden ?? 0);
+const layouts: Partial<Record<MapDefinition["id"], (map: LayoutSource) => CtfLayout>> = {
+  trenches: ypresLayout,
+  "night-raid": ypresLayout,
   verdun: () => verdunLayout,
 };
 // A map can also carry its own layout (MapDefinition.ctfLayout).
-export const ctfLayout = (map: Pick<MapDefinition, "id" | "ctfLayout" | "layoutWiden">): CtfLayout | undefined => layouts[map.id]?.(map) ?? map.ctfLayout;
-export const supportsCtf = (map: Pick<MapDefinition, "id" | "ctfLayout" | "layoutWiden">) => !!ctfLayout(map);
+export const ctfLayout = (map: Pick<MapDefinition, "id" | "ctfLayout" | "layoutWiden" | "layoutRear" | "landmarks">): CtfLayout | undefined => layouts[map.id]?.(map) ?? map.ctfLayout;
+export const supportsCtf = (map: Pick<MapDefinition, "id" | "ctfLayout" | "layoutWiden" | "layoutRear" | "landmarks">) => !!ctfLayout(map);
 
 // The same battlefield with the pickup points as its objectives. They are the
 // map's sectors so everything that reads objectives (labels, the minimap,
@@ -102,6 +120,7 @@ export function ctfMap(map: MapDefinition): MapDefinition {
   const { offensive: _, ...rest } = map;
   return {
     ...rest,
+    spawn: layout.spawn ?? rest.spawn,
     scoring: "ctf",
     sectors: layout.pickups.map(({ id, team, name, x, z }) => ({ id, name, x, z, home: team })),
   };
@@ -342,7 +361,7 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     if ((!step || g.tick >= step.until + 30) && wedged(g, p) && !mantleLanding(p, c, g.map)) {
       // Alternate sides each time, so a corner that turns one way is left the other.
       const turn = (step?.turn ?? (p.id % 2 ? 1 : -1)) * -1;
-      sidestep.set(p, step = { x: -c.z * turn, z: c.x * turn, until: g.tick + 24, turn });
+      sidestep.set(p, step = { x: -c.z * turn, z: c.x * turn, until: g.tick + 45, turn });
     }
     if (step && g.tick < step.until) { c.x = step.x; c.z = step.z; }
   }

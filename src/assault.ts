@@ -98,7 +98,11 @@ export function advanceAssaults(g: Game) {
     );
     if (
       g.tick < g.assaults.readyAt[team] ||
-      (wave ? active.length >= assaultWaves.missions || attackers.length > assaultWaves.attackers : active.length >= 2 || attackers.length > 5)
+      (wave ? active.length >= assaultWaves.missions || attackers.length > assaultWaves.attackers
+        // Where each side's flags stand deep in its rear (MapDefinition.homesHeld,
+        // Ypres) a raid of five dies in the other side's support line: bigger
+        // parties go, three at a time.
+        : g.map.homesHeld ? active.length >= 3 || attackers.length > 14 : active.length >= 2 || attackers.length > 5)
     )
       continue;
     const centerX = (edge(front, side) + edge(opposing, -side)) / 2;
@@ -109,7 +113,8 @@ export function advanceAssaults(g: Game) {
       g.scoring === "domination"
         ? g.sectors.filter(
             // Attack and defend: whichever open flag the side does not hold.
-            (s) => (g.offensive ? objectiveOpen(g, s) : s.home === enemy) && (s.owner !== team || s.contested),
+            // Domination: the other side's flags, and any flag nobody's home.
+            (s) => (g.offensive ? objectiveOpen(g, s) : s.home === enemy || !s.home) && (s.owner !== team || s.contested),
           )
         : [];
     if (g.scoring === "domination" && !flags.length) continue;
@@ -205,11 +210,11 @@ export function advanceAssaults(g: Game) {
         id: ++g.assaults.sequence,
         team,
         members: members
-          .slice(0, wave ? assaultWaves.members : Math.min(4, 8 - attackers.length))
+          .slice(0, wave ? assaultWaves.members : g.map.homesHeld ? Math.min(6, 18 - attackers.length) : Math.min(4, 8 - attackers.length))
           .map((p) => p.id),
         leader: leader.id,
         startedAt: g.tick,
-        expiresAt: g.tick + (wave ? assaultWaves.seconds : 45) * 30,
+        expiresAt: g.tick + (wave ? assaultWaves.seconds : g.map.homesHeld ? 80 : 45) * 30,
         launch,
         departure: { x: edge(front, side), z: launch.z },
         approach: { x: edge(opposing, -side), z: target.z },

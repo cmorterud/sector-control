@@ -93,10 +93,12 @@ it("keeps indoor, airborne and small arenas on their own spawns", () => {
 });
 
 it("spreads forward deployment across the flag's sector and never onto a flag", () => {
-  const g = game(dominationMap(springOffensiveMap));
+  // No battlefield has forward points today: try them behind the Spring
+  // Offensive's quarry and sunken lane, for Germany.
+  const g = game({ ...dominationMap(springOffensiveMap), deployments: [{ sector: "G", x: 62, z: -44 }, { sector: "I", x: 62, z: 40 }] });
   for (const s of g.sectors) if (s.home) s.owner = s.home;
   const centre = g.sectors.findIndex((s) => s.id === "D");
-  const bots = g.players.filter((p) => p.team === "blue");
+  const bots = g.players.filter((p) => p.team === "red");
   for (const p of bots) Object.assign(p, { hp: 0, objective: centre });
   for (const p of bots) g.respawn(p);
   const forward = bots.filter((p) => g.map.deployments!.some((d) => dist(p, d) < deploymentRules.width / 2 + 3));

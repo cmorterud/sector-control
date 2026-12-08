@@ -1,17 +1,16 @@
 import { expect, it, vi } from "vitest";
 import { springOffensiveMap, springOffensiveCtf } from "./spring-offensive-map";
 import { dominationMap, flagStatus, objectiveOpen, teamSpawn } from "./offensive";
-import { blocked, groundHeight, walkSegment, dist } from "./map";
+import { blocked, groundHeight, walkSegment } from "./map";
 import { Game, TestCollision, pathfind, botCommand, prepareNavigation, resolveTeamSize } from "./simulation";
-import { deploymentPoints, deploymentRules, forwardDeployment } from "./deployment";
-import { dominationRules } from "./domination";
+import { deploymentPoints } from "./deployment";
 import { trenchMap } from "./trench-map";
 import { verdunMap } from "./verdun-map";
-import { ctfLayout } from "./ctf";
+import { ctfLayout, ctfMap } from "./ctf";
 import { supportsTanks } from "./tanks";
 
-// Most of these play the symmetric seven flags (?mode=domination); attack and
-// defend, the default, has its own tests at the end.
+// Most of these play domination (?mode=domination) on the same ground and
+// flags as attack and defend, the default, which has its own tests at the end.
 const map = dominationMap(springOffensiveMap);
 
 // Building the navigation graph for a field this size takes a few seconds on a busy machine.
@@ -20,7 +19,7 @@ vi.setConfig({ testTimeout: 60000 });
 const scene = (bots = true, teamSize?: number, humanPlayerIds: number[] = [], seed = 2103) =>
   new Game(new TestCollision(map), bots, 3600, seed, undefined, { map, humanPlayerIds, ambientArtillery: false, teamSize });
 
-it("is a larger trench front than Verdun with British and German rosters and seven reachable flags", () => {
+it("is a larger trench front than Verdun with British and German rosters and nine reachable flags", () => {
   const g = scene(true);
   expect(g.map.playArea).toEqual({ width: 288, depth: 176 });
   expect([g.map.width, g.map.depth]).toEqual([320, 208]);
@@ -28,9 +27,14 @@ it("is a larger trench front than Verdun with British and German rosters and sev
   expect(g.players).toHaveLength(128);
   expect(g.players[0].faction).toBe("british");
   expect(g.players[64].faction).toBe("german");
-  expect(g.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G"]);
-  expect(g.sectors.filter((s) => s.home === "blue").map((s) => s.id)).toEqual(["A", "B"]);
-  expect(g.sectors.filter((s) => s.home === "red").map((s) => s.id)).toEqual(["F", "G"]);
+  expect(g.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G", "H", "I"]);
+  expect(g.sectors.filter((s) => s.home === "blue").map((s) => s.id)).toEqual(["A", "B", "C"]);
+  expect(g.sectors.filter((s) => s.home === "red").map((s) => s.id)).toEqual(["G", "H", "I"]);
+  // Domination uses the whole depth: its flags span the field from the British rear zone to the forward redoubts.
+  expect(Math.max(...g.sectors.map((s) => s.x)) - Math.min(...g.sectors.map((s) => s.x))).toBeGreaterThan(120);
+  // The same map as attack and defend, not a different one.
+  expect(g.map.terrain).toBe(springOffensiveMap.terrain);
+  expect(g.map.sectors).toBe(springOffensiveMap.sectors);
   for (const flag of g.sectors) {
     expect(blocked(flag.x, flag.z, 0.4, g.map), flag.id).toBe(false);
     for (const team of ["blue", "red"] as const)
@@ -38,32 +42,33 @@ it("is a larger trench front than Verdun with British and German rosters and sev
   }
 });
 
-it("holds three trench lines a side, closed at the boundary and open across the tank lane", () => {
+it("holds Britain's lines in depth and Germany's two, closed at the boundary and open across the tank lane", () => {
   const lines = map.terrain!.trenchLines!;
-  for (const team of ["blue", "red"] as const) expect(lines.filter((l) => l.team === team)).toHaveLength(3);
+  expect(lines.filter((l) => l.team === "blue")).toHaveLength(4);
+  expect(lines.filter((l) => l.team === "red")).toHaveLength(2);
   for (const line of lines) {
     const s = line.team === "blue" ? -1 : 1, offset = line.floor!.offset;
     // Every line has a dug floor and a crossing at the tank lane.
     const section = line.sections.find((q) => Math.abs(q.z) < 30)!;
     expect(groundHeight(section.x - s * offset + s * 0.8, section.z, map)).toBeLessThan(0.1);
-    for (let x = section.x - 6; x <= section.x + 6; x += 1) expect(groundHeight(x, 62, map)).toBeGreaterThan(2);
+    for (let x = section.x - 3; x <= section.x + 3; x += 1) expect(groundHeight(x, 62, map)).toBeGreaterThan(2);
   }
-  // The British outpost line is posts with open ground between them; the German jump-off trench is near continuous.
-  const dug = (team: "blue" | "red") => lines.find((l) => l.team === team && l.role === "front")!.sections
-    .filter((q) => Math.abs(q.z) < 88).reduce((n, q) => n + q.length, 0);
-  expect(dug("blue")).toBeLessThan(dug("red") - 30);
+  // The British outpost lines are posts with open ground between them; the German jump-off trench is near continuous.
+  const dug = (line: (typeof lines)[number]) => line.sections.filter((q) => Math.abs(q.z) < 88).reduce((n, q) => n + q.length, 0);
+  const red = dug(lines.find((l) => l.team === "red" && l.role === "front")!);
+  for (const line of lines.filter((l) => l.team === "blue" && l.role === "front")) expect(dug(line)).toBeLessThan(red - 30);
   for (const block of map.boxes.filter((b) => b.id!.startsWith("so-trench-block"))) expect(Math.abs(block.z)).toBeCloseTo(87.3);
   expect(map.boxes.filter((b) => b.id!.startsWith("so-trench-block")).length).toBeGreaterThanOrEqual(10);
   // Firing steps stand along the enemy wall of the first two lines.
   const steps = map.terrain!.ramps.filter((r) => r.w === 1 && r.high === 0.85);
   for (const team of [-1, 1]) expect(steps.filter((r) => Math.sign(r.x) === team).length).toBeGreaterThan(12);
-  expect(map.terrain!.shelterBays!.length).toBe(12);
+  expect(map.terrain!.shelterBays!.length).toBe(9);
   expect(map.wireBelts!.length).toBeGreaterThan(40);
 });
 
 it("keeps every communication trench and ramp walkable", () => {
   const routes = [...map.terrain!.communicationRoutes!, ...map.terrain!.branchRoutes!];
-  expect(map.terrain!.communicationRoutes!.length).toBe(16);
+  expect(map.terrain!.communicationRoutes!.length).toBe(12);
   for (const r of routes) {
     for (const p of r.points) expect(blocked(p.x, p.z, 0.6, map), JSON.stringify(p)).toBe(false);
     for (let i = 1; i < r.points.length; i++) expect(walkSegment(r.points[i - 1], r.points[i], map), JSON.stringify(r.points)).toBe(true);
@@ -82,74 +87,55 @@ it("deploys whole rosters on clear ground, including 64 a side", () => {
   expect(resolveTeamSize(trenchMap, 64)).toBe(50);
   const g = scene(true, 64);
   expect(g.players).toHaveLength(128);
+  // Britain forms up between its front line and the battle-zone trench, where
+  // the communication trenches run across its line: a few soldiers start on
+  // their floors, which lead out to both lines.
+  const routes = [...g.map.terrain!.communicationRoutes!, ...g.map.terrain!.branchRoutes!];
+  const onRoute = (x: number, z: number) => routes.some((r) => r.points.slice(1).some((b, i) => {
+    const a = r.points[i];
+    return x >= Math.min(a.x, b.x) - 1.6 && x <= Math.max(a.x, b.x) + 1.6 && z >= Math.min(a.z, b.z) - 1.6 && z <= Math.max(a.z, b.z) + 1.6;
+  }));
+  let inRoutes = 0;
   for (const p of g.players) {
     expect(blocked(p.x, p.z, 0.4, g.map), `soldier ${p.id} at ${p.x},${p.z}`).toBe(false);
-    // On the rolling ground behind the rear line, which dips to about 1.3 m
-    // along the front: never down in a trench (floors are near zero).
-    expect(groundHeight(p.x, p.z, g.map)).toBeGreaterThan(1.2);
+    // Otherwise on the rolling ground, never down in a fire trench (floors are near zero).
+    if (onRoute(p.x, p.z)) inRoutes++;
+    else expect(groundHeight(p.x, p.z, g.map), `soldier ${p.id} at ${p.x},${p.z}`).toBeGreaterThan(1.2);
   }
+  expect(inRoutes).toBeLessThanOrEqual(8);
 });
 
-it("opens a forward deployment point behind each home flag only while that side holds it", () => {
+it("has no forward deployment points: each side spawns behind its own trenches", () => {
   const g = scene(true);
+  for (const s of g.sectors) if (s.home) s.owner = s.home;
   expect(deploymentPoints(g, "blue")).toEqual([]);
-  for (const d of map.deployments!) {
-    const flag = map.sectors.find((s) => s.id === d.sector)!;
-    // Set back behind the flag, toward its own side's rear, outside the capture ring.
-    expect(dist(d, flag)).toBeGreaterThan(dominationRules.radius + 6);
-    expect(Math.abs(d.x)).toBeGreaterThan(Math.abs(flag.x));
-    expect(blocked(d.x, d.z, 0.5, map), d.sector).toBe(false);
-    for (const s of map.sectors) expect(pathfind(d, s, map).length, `${d.sector} to ${s.id}`).toBeGreaterThan(0);
-  }
-  const a = g.sectors.find((s) => s.id === "A")!, f = g.sectors.find((s) => s.id === "F")!;
-  a.owner = "blue"; f.owner = "blue";
-  // Holding an enemy home flag opens nothing; holding your own opens its point.
-  expect(deploymentPoints(g, "blue").map((d) => d.sector)).toEqual(["A"]);
   expect(deploymentPoints(g, "red")).toEqual([]);
-  // A bot heading for the centre deploys forward.
-  const bot = g.players[3];
-  bot.objective = g.sectors.findIndex((s) => s.id === "C");
-  g.respawn(bot);
-  expect(dist(bot, map.deployments![0])).toBeLessThan(deploymentRules.width / 2 + 3);
-  // Lose the flag and the point closes.
-  a.owner = "red";
-  g.respawn(bot);
-  expect(Math.abs(bot.x - map.spawn.blue.x)).toBeLessThan(6);
 });
 
-it("deploys a player at the point they chose, and at the main spawn otherwise", () => {
-  const g = scene(true, undefined, [0]);
-  const p = g.players[0];
-  g.sectors.find((s) => s.id === "B")!.owner = "blue";
-  expect(forwardDeployment(g, p)).toBeNull();
-  p.deployAt = "B";
-  g.respawn(p);
-  // The player takes the middle of the point's line.
-  expect(dist(p, map.deployments!.find((d) => d.sector === "B")!)).toBeLessThan(4);
-  p.deployAt = "A"; // not held
-  g.respawn(p);
-  expect(dist(p, map.spawn.blue)).toBeLessThan(4);
-});
-
-it("lays out capture the flag on each side's first line with the drop in its battle zone", () => {
-  // Capture the flag is played on the even layout (src/ctf.ts).
-  expect(ctfLayout(map)).toEqual(springOffensiveCtf);
-  const g = scene(false);
+it("lays out capture the flag on the same ground: pickups on each side's front trench, drops behind them", () => {
+  const ctf = ctfMap(springOffensiveMap);
+  expect(ctfLayout(springOffensiveMap)).toBe(springOffensiveCtf);
+  expect(ctf.terrain).toBe(springOffensiveMap.terrain);
+  const g = new Game(new TestCollision(ctf), false, 3600, 2103, undefined, { map: ctf, humanPlayerIds: [], ambientArtillery: false });
+  const pickups = (team: "blue" | "red") => springOffensiveCtf.pickups.filter((p) => p.team === team);
   for (const p of springOffensiveCtf.pickups) {
-    expect(groundHeight(p.x, p.z, map), p.name).toBeLessThan(0.9);
-    expect(blocked(p.x, p.z, 0.4, map)).toBe(false);
-    expect(Math.abs(p.x)).toBeGreaterThan(30);
-    expect(Math.abs(p.x)).toBeLessThan(45);
-    expect(pathfind(map.spawn[p.team === "blue" ? "red" : "blue"], p, g.map).length).toBeGreaterThan(0);
+    expect(groundHeight(p.x, p.z, ctf), p.name).toBeLessThan(0.9);
+    expect(blocked(p.x, p.z, 0.4, ctf)).toBe(false);
+    expect(pathfind(ctf.spawn[p.team === "blue" ? "red" : "blue"], p, g.map).length).toBeGreaterThan(0);
   }
+  // The raid runs across the whole depth: about as far for each side.
+  const mean = (team: "blue" | "red") => pickups(team).reduce((t, p) => t + p.x, 0) / 3;
+  expect(mean("red") - mean("blue")).toBeGreaterThan(120);
+  const run = (team: "blue" | "red") => Math.abs(mean(team === "blue" ? "red" : "blue") - ctf.spawn[team].x);
+  expect(Math.abs(run("blue") - run("red"))).toBeLessThan(25);
   for (const [team, d] of Object.entries(springOffensiveCtf.drops)) {
-    expect(groundHeight(d.x, d.z, map)).toBeLessThan(0.1);
-    expect(Math.abs(d.x)).toBeGreaterThan(65);
-    expect(Math.sign(d.x)).toBe(team === "blue" ? -1 : 1);
+    expect(groundHeight(d.x, d.z, ctf)).toBeLessThan(0.1);
+    // Behind the side's own pickups.
+    expect((d.x - mean(team as "blue" | "red")) * (team === "blue" ? -1 : 1)).toBeGreaterThan(20);
   }
 });
 
-it("plays a 100-soldier battle in which both sides fight, capture and deploy forward", () => {
+it("plays a 100-soldier battle in which both sides fight and capture", () => {
   // The bot battle is chaotic, so one seed is a sample, not a guarantee. Seed 2
   // leaves blue holding ground under both the old per-rifle bullet speeds and
   // the shared infantry speed; 2103 tipped to a red sweep after that change.
@@ -194,7 +180,7 @@ it("brings the Mark IV and the A7V up the tank lane, and they drive through the 
 
 it("never routes soldiers up the railway cutting's walls, and the cutting has ways out", () => {
   const g = scene(false);
-  const b = g.sectors.find((s) => s.id === "B")!;
+  const b = g.sectors.find((s) => s.id === "C")!;
   // A long slant from the cutting floor to the bank top passes a 0.25 m
   // height check sample by sample, but the bank stops a soldier moving that
   // way: two British bots ran along the wall at the spawn all battle.
@@ -237,12 +223,11 @@ it("plays attack and defend by default: Germany storms the forward zone, the bat
       const flag = attack.sectors.find((s) => s.id === id)!;
       expect(pathfind(at, flag, attack, true).length, `${team} ${JSON.stringify(at)} to ${id}`).toBeGreaterThan(0);
     }
-  // ?mode=domination plays the even layout: seven symmetric flags and the forward points.
+  // ?mode=domination plays the same nine flags, all neutral at the start.
   const plain = new Game(new TestCollision(map), true, 3600, 2103, undefined, { map, humanPlayerIds: [], ambientArtillery: false, teamSize: 16 });
   expect(plain.offensive).toBeUndefined();
-  expect(plain.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G"]);
+  expect(plain.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G", "H", "I"]);
   expect(plain.sectors.filter((s) => s.owner).map((s) => s.id)).toEqual([]);
-  expect(dominationMap(attack)).toBe(map);
 });
 
 it("opens the assault from new German trenches against a British outpost line facing east", () => {

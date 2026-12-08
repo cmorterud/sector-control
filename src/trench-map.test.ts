@@ -367,8 +367,11 @@ describe("trench prototype", () => {
       expect(counts.damage).toBeGreaterThan(0);
       expect(counts.death).toBeGreaterThan(0);
     } else expect(counts.fire ?? 0).toBe(0);
-    expect(counts.capture).toBe(4);
-    expect(game.sectors.every((s) => s.owner === s.home)).toBe(true);
+    // Each side starts holding its three flags in its own depth
+    // (MapDefinition.homesHeld) and nobody reaches another in the first minute:
+    // the culvert in the middle of no man's land stays nobody's.
+    expect(counts.capture ?? 0).toBe(0);
+    expect(game.sectors.every((s) => s.owner === (s.home ?? null))).toBe(true);
     expect(game.scores).toEqual(income);
     expect(income.blue).toBeGreaterThan(0);
     expect(income.red).toBeGreaterThan(0);

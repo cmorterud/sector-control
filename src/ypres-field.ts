@@ -33,12 +33,16 @@ export const ypresFieldRules = {
 // The three ways across no man's land (Ypres map review, 2026-12-08): the
 // railway embankment in the south (raised by src/trench-map.ts railwayRise),
 // the sunken road through the middle and the Frezenberg road's avenue of
-// trunks in the north. Each gives out about 15 m short of the German wire
-// (x 35.5), so the last rush onto the bays is made in the open.
+// trunks in the north. The field is played both ways (domination and capture
+// the flag use all of it), so the lanes are laid turned about the centre:
+// the railway runs out from the British line and gives out about 15 m short
+// of the German wire (x 35.5), the avenue does the same from the German side,
+// and the sunken road stops well short of both. The last rush onto a trench
+// is always made in the open.
 export const ypresLanes = {
   railway: { from: { x: -40, z: -58 }, to: { x: 20, z: -66 }, height: 1.4, top: 1.5, slope: 2.5 },
-  road: { from: { x: -40, z: 4 }, to: { x: 20, z: -2 }, depth: 1.1, halfWidth: 2.3 },
-  avenue: { from: { x: -38, z: 47 }, to: { x: 20, z: 42 }, spacing: 4, offset: 2.6 },
+  road: { from: { x: -24, z: 2.5 }, to: { x: 24, z: -2.5 }, depth: 1.1, halfWidth: 2.3 },
+  avenue: { from: { x: 40, z: 58 }, to: { x: -20, z: 66 }, spacing: 4, offset: 2.6 },
 };
 // Distance from a point to a lane's centre line, and how far along it (0..1).
 export function laneDistance(lane: { from: Vec; to: Vec }, x: number, z: number) {

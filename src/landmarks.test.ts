@@ -24,12 +24,16 @@ it("gives each flag a named, distinct destructible neighborhood without obstruct
     "Beck House",
     "Borry Farm",
     "Frezenberg",
+    "Cross Roads Farm",
+    "Mill Cottages",
+    "Wieltje",
+    "Hanebeek Culvert",
   ]);
   expect(trenchMap.boxes.some((b) => b.kind === "gun")).toBe(true);
   for (const sector of trenchMap.sectors) {
-    expect(sector.name).toBe(
-      trenchMap.landmarks!.find((l) => l.id === sector.id)!.name,
-    );
+    // Each flag is named for the landmark it stands at (domination letters
+    // run west to east, so they need not match the landmark's own id).
+    expect(trenchMap.landmarks!.map((l) => l.name)).toContain(sector.name);
     expect(blocked(sector.x, sector.z, 0.6, trenchMap)).toBe(false);
   }
   for (const post of trenchMap.terrain!.firingPositions!)

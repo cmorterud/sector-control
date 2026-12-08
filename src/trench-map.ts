@@ -614,21 +614,24 @@ export function buildTrenchMap(gap: number, rear = 0): MapDefinition {
 // ground climbs about 2.4 m between the strongpoints and the village and
 // stays up across the village, falling back before the sector's east edge so
 // it meets the far scenery level.
-// Level plots for the buildings behind the German line (src/landmarks.ts
-// depthLandmarks): Beck House, Borry Farm's yard and Frezenberg.
-const depthPlots = [
+// Level plots for the buildings behind each line (src/landmarks.ts
+// depthLandmarks): Beck House, Borry Farm's yard and Frezenberg, and the
+// same plots turned about the centre for Cross Roads Farm, Mill Cottages
+// and Wieltje.
+const germanPlots = [
   { x: 79, z: -37, w: 18, d: 16 },
   { x: 81, z: 46, w: 24, d: 24 },
   { x: 110, z: -4, w: 30, d: 66 },
 ];
+const depthPlots = [...germanPlots, ...germanPlots.map((p) => ({ ...p, x: -p.x, z: -p.z }))];
 const smoothStep = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-export const frezenbergRise = (x: number, z: number) =>
+// Frezenberg stands on a low rise, and Wieltje on its twin behind the British line.
+const villageRise = (x: number, z: number) =>
   1.5 * smoothStep((x - 86) / 12) * smoothStep((134 - x) / 12) * smoothStep((90 - Math.abs(z)) / 20);
-// The three ways across no man's land (2026-12-08, src/ypres-field.ts): the
-// railway embankment in the south stands proud of the mud, a bank a man can
-// shelter behind from fire down its length. Like the sunken road and the
-// avenue it gives out about 15 m short of the German wire (x 35.5), so the
-// last rush onto the bays is in the open.
+export const frezenbergRise = (x: number, z: number) => villageRise(x, z) + villageRise(-x, -z);
+// The railway embankment across no man's land (src/ypres-field.ts
+// ypresLanes) stands proud of the mud, a bank a man can shelter behind from
+// fire down its length.
 export const railwayRise = (x: number, z: number) => {
   const r = ypresLanes.railway, { distance, t, length } = laneDistance(r, x, z);
   // The embankment rises out of the ground at its ends rather than stopping in a wall.
@@ -640,8 +643,32 @@ export const ypresRise = (x: number, z: number) => frezenbergRise(x, z) + railwa
 // Ypres as played: no man's land about 90 m across, and the German rear
 // reaching back to Frezenberg.
 export const trenchMap = buildTrenchMap(ypresWiden, ypresRear);
+// The front-trench flags the layout is built round (Plum Farm, Stump Wood,
+// Potsdam, Vampir): attack and defend opens on the German pair.
+const frontFlags = trenchMap.sectors.map((s) => ({ ...s }));
+const flagAt = (id: string, as = id, home?: "blue" | "red") => {
+  const l = trenchMap.landmarks!.find((m) => m.id === id)!;
+  return { id: as, name: l.name, x: l.x, z: l.z, ...(home ? { home } : {}) };
+};
+// Domination and capture the flag use the whole field too (Cody,
+// 2026-12-08): seven flags from Wieltje in the British rear to Frezenberg in
+// the German, through each side's support-line strongpoints and the
+// Hanebeek culvert in the middle of no man's land, which nobody holds at the
+// start. The front trenches are the ground fought across between them.
+trenchMap.sectors = [
+  flagAt("H", "A", "blue"), flagAt("I", "B", "blue"), flagAt("J", "C", "blue"), flagAt("K", "D"),
+  flagAt("F", "E", "red"), flagAt("E", "F", "red"), flagAt("G", "G", "red"),
+];
+// Each side starts holding its own three.
+trenchMap.homesHeld = true;
+// The field's stumps and old wire were laid round the front-trench flags:
+// clear them from the new flags' rings.
+const ringClear = (b: { id?: string; x: number; z: number }) =>
+  !/^(field-|old-wire-)/.test(b.id ?? "") || trenchMap.sectors.every((s) => Math.hypot(b.x - s.x, b.z - s.z) >= 10);
+trenchMap.boxes = trenchMap.boxes.filter(ringClear);
+trenchMap.wireBelts = trenchMap.wireBelts?.filter(ringClear);
 // Ypres as it opens by default: attack and defend (?mode=domination for the
-// four flags, ?mode=ctf for the raids). Frezenberg, 31 July 1917: Britain
+// seven flags, ?mode=ctf for the raids). Frezenberg, 31 July 1917: Britain
 // goes over from its own lines behind a creeping barrage and fights its way
 // east in depth (2026-12-08): first the German front trench, at either of its
 // bays (C Potsdam or D Vampir, each marked by its pillbox); then the
@@ -656,13 +683,11 @@ export const trenchMap = buildTrenchMap(ypresWiden, ypresRear);
 // or the bombardment would have nowhere to fall. As each line falls the
 // British come up into the ground just won and the Germans fall back behind
 // the next.
-const flagAt = (id: string) => {
-  const l = trenchMap.landmarks!.find((m) => m.id === id)!;
-  return { id, name: l.name, x: l.x, z: l.z, home: "red" as const };
-};
 export const ypresMap: MapDefinition = {
   ...trenchMap,
-  sectors: [...trenchMap.sectors.filter((s) => s.home === "red").map((s) => ({ ...s })), flagAt("E"), flagAt("F"), flagAt("G")],
+  // The attack sets its own owners and raids (src/offensive.ts).
+  homesHeld: false,
+  sectors: [...frontFlags.filter((s) => s.home === "red"), flagAt("E", "E", "red"), flagAt("F", "F", "red"), flagAt("G", "G", "red")],
   offensive: {
     attacker: "blue",
     phases: [
@@ -677,7 +702,7 @@ export const ypresMap: MapDefinition = {
     // a creeping barrage the infantry leaned into.
     zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 6 }, spawnClearance: 14, box: 50 },
     breakIn: true,
-    // Domination and capture the flag keep the four flags A to D.
+    // Domination and capture the flag play the seven flags across the field.
     even: () => trenchMap,
   },
 };

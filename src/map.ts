@@ -287,6 +287,10 @@ export interface MapDefinition {
   layoutWiden?: number;
   // Ypres: metres of ground added behind each side's lines (src/ypres-layout.ts).
   layoutRear?: number;
+  // Domination starts with each side holding its own (home) flags instead of
+  // all flags neutral: on Ypres the home flags stand deep in each side's
+  // rear, and the match is fought for the middle and the other side's depth.
+  homesHeld?: boolean;
   // Knocked-out tanks lying where they bogged long before the match (Ypres's
   // no man's land, src/ypres-field.ts). Drawn as charred hulls; each has a
   // solid "derelict-<i>" barrier box as its collider.
