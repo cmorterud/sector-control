@@ -348,3 +348,30 @@
 /* Nothing to show yet (the War Office offline, no open squads): no empty section. */
 .landing-page .landing-section:not(:has(> :not(.landing-section-head):not([hidden]))) { display: none; }
 .landing-nav-deploy { margin-left: auto; }
+
+/* "What a battle feels like" (src/landing-clips.ts): clip and words in
+   alternating rows, numbered like the pins on the fronts map. */
+.landing-page .landing-features { padding-top: clamp(48px, 7vw, 96px); }
+.feature-rows { display: grid; gap: clamp(36px, 5vw, 72px); }
+.feature-row { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 64px); align-items: center; }
+.feature-row:nth-child(even) .feature-clip { order: 2; }
+.feature-clip { position: relative; margin: 0; aspect-ratio: 16 / 9; overflow: hidden; background: #0b1212; border: 1px solid #ece4d01f; box-shadow: 0 24px 50px #0009; }
+.feature-clip video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.feature-clip .clip-tag { position: absolute; top: auto; left: 12px; bottom: 12px; padding: 4px 9px; background: #0d1717cc; color: #ece4d0; font-size: 10px; font-weight: 700; letter-spacing: .18em; }
+.feature-clip .clip-play { position: absolute; inset: 0; margin: auto; width: 64px; height: 64px; border-radius: 50%; border: 2px solid #ece4d0cc; background: #0d1717aa; color: #ece4d0; font-size: 22px; cursor: pointer; }
+.feature-text { position: relative; max-width: 480px; }
+.feature-number { font-family: Cinzel, Georgia, serif; font-size: 13px; font-weight: 700; letter-spacing: .1em; color: #c8452f; }
+.feature-text .eyebrow { margin-top: 10px; font-size: 10px; letter-spacing: .32em; color: #d9a441; }
+.feature-text h3 { margin: 10px 0 12px; font-family: Cinzel, Georgia, serif; font-size: clamp(24px, 2.4vw, 34px); font-weight: 700; line-height: 1.15; color: #fbf3e2; }
+.feature-text p { margin: 0; font-size: 15px; line-height: 1.7; color: #c9d0c8; }
+.feature-text::before { content: ""; display: block; width: 40px; height: 2px; margin-bottom: 14px; background: #c8452f; }
+.feature-row .feature-text, .feature-row .feature-clip { transition: opacity .6s ease, transform .6s ease; }
+.feature-row:not(.in-view):not(.seen) .feature-text { opacity: .25; transform: translateY(12px); }
+@media (max-width: 860px) {
+  .feature-row { grid-template-columns: 1fr; gap: 18px; }
+  .feature-row:nth-child(even) .feature-clip { order: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feature-row .feature-text, .feature-row .feature-clip { transition: none; }
+  .feature-row:not(.in-view):not(.seen) .feature-text { opacity: 1; transform: none; }
+}

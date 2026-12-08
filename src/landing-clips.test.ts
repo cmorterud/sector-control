@@ -1,11 +1,11 @@
 import { readFileSync, statSync } from "node:fs";
 import { expect, it } from "vitest";
-import { clipReelHTML, landingClips } from "./landing-clips";
+import { featureRowsHTML, landingClips } from "./landing-clips";
 
 const file = (path: string) => new URL(`../${path}`, import.meta.url);
 
 // The clips are filmed by tools/readme-media.mjs from the README's set pieces.
-it("has a filmed clip, a poster and a set piece for every clip in the reel", () => {
+it("has a filmed clip, a poster and a set piece for every feature row", () => {
   const pieces = readFileSync(file("tools/readme-set-pieces.mjs"), "utf8");
   for (const clip of landingClips) {
     expect(pieces, clip.name).toContain(`name:'${clip.name}'`);
@@ -15,9 +15,11 @@ it("has a filmed clip, a poster and a set piece for every clip in the reel", () 
   }
 });
 
-it("starts muted and inline so phones play it without a tap", () => {
-  const html = clipReelHTML();
-  expect(html).toMatch(/<video muted playsinline/);
+it("shows six rows of muted, inline clips that load only when needed", () => {
+  const html = featureRowsHTML();
+  expect(landingClips).toHaveLength(6);
+  expect(html.match(/<video muted playsinline loop preload="none"/g)).toHaveLength(landingClips.length);
+  expect(html).not.toMatch(/<video[^>]* src=/);
   expect(html).toContain("RECORDED IN GAME");
-  expect(html.match(/data-clip=/g)).toHaveLength(landingClips.length);
+  expect(html).toContain('id="landing-briefing"');
 });

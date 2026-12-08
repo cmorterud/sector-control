@@ -84,7 +84,7 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
   if (bar) card.append(bar);
 
   // The page under the hero, in sections.
-  const clips = take<HTMLElement>(".landing-clips");
+  const clips = take<HTMLElement>(".landing-features");
   if (clips) clips.classList.add("landing-section");
   const front = section("landing-front", "THE FRONT RIGHT NOW", "Every battle, by every player",
     "The War Office keeps the tally of the whole war, played by everyone, everywhere. Join a squad that has room, or raise your own.");
