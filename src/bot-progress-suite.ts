@@ -87,7 +87,9 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number) 
       // Time spent wounded, or bandaging (src/downed.ts), stops the clock.
       // So does time under zero hour's opening bombardment, sheltering as a
       // defender should: in a forward trench it can last most of the window.
-      if (p.downed || p.tending || p.dressing || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
+      // Time manning a machine gun is time at a post too: a gunner who comes
+      // off the gun a moment before the check is setting out, not stranded.
+      if (p.downed || p.tending || p.dressing || p.mountedGun !== undefined || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
       if (dist(p, life.at) >= botProgressRules.leave) life.left = true;
       else if (g.tick - life.tick === limit && !atPost(g, p, barrages))
         stranded.push(`${p.team} ${p.id} (${p.weapon}, ${p.mode}) spawned at ${life.at.x.toFixed(1)},${life.at.z.toFixed(1)}, now ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
