@@ -141,14 +141,16 @@ describe("zero hour", () => {
     const o = g.offensive!, z = o.zeroHour!, d = attackSign(o.attacker);
     run(g, z.at + 5);
     const lead = g.players.filter((p) => p.team === o.attacker && p.hp > 0)[0];
-    place(g, lead, 10 * d);
+    // Just past the forward zone's redoubts, short of the battle zone.
+    const leadAt = -20;
+    place(g, lead, leadAt * d);
     for (const i of o.phases[0]) { g.sectors[i].owner = o.attacker; g.sectors[i].control = d < 0 ? -1 : 1; }
     g.step(idle());
     expect(o.phase).toBe(1);
     const lift = z.barrages.find((b) => b.phase === 1)!;
     expect(lift.kind).toBe("creep");
     expect(lift.start).toBe(g.tick + zeroHourRules.liftDelay);
-    expect(lift.from).toBeGreaterThanOrEqual(10 + zeroHourRules.followGap);
+    expect(lift.from).toBeGreaterThanOrEqual(leadAt + zeroHourRules.followGap);
     // Attackers wait for it to form before going on.
     expect(attackLimit(g)!).toBeLessThanOrEqual(lift.from - zeroHourRules.followGap);
     expect(activeBarrage(g)?.firing).toBe(false);

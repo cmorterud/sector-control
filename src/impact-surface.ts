@@ -33,7 +33,7 @@ export function boxMaterial(box: Box, map: Pick<MapDefinition, "id">): ImpactMat
     case "concrete": case "barrier": case "building": return "concrete";
     case "bunker": return map.id === "zeppelin" ? "metal" : map.id === "fort-vaux" ? "stone" : "concrete";
     case "rubble":
-      if (map.id === "spring-offensive" && box.landmark === "F") return "chalk";
+      if (map.id === "spring-offensive" && box.id?.startsWith("so-quarry")) return "chalk";
       return brickCountry.has(map.id) ? "brick" : "stone";
     case "masonry": return brickCountry.has(map.id) ? "brick" : "stone";
   }

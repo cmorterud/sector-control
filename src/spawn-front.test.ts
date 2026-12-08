@@ -99,7 +99,7 @@ it("spreads forward deployment across the flag's sector and never onto a flag", 
   const bots = g.players.filter((p) => p.team === "blue");
   for (const p of bots) Object.assign(p, { hp: 0, objective: centre });
   for (const p of bots) g.respawn(p);
-  const forward = bots.filter((p) => springOffensiveMap.deployments!.some((d) => dist(p, d) < deploymentRules.width / 2 + 3));
+  const forward = bots.filter((p) => g.map.deployments!.some((d) => dist(p, d) < deploymentRules.width / 2 + 3));
   expect(forward.length).toBeGreaterThan(20);
   const zs = forward.map((p) => p.z);
   expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(deploymentRules.width * 0.8);

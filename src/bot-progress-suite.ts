@@ -44,6 +44,9 @@ function atPost(g: Game, p: Game["players"][number], barrages: Set<number>) {
   if (p.mountedGun !== undefined || p.mode === "Laying mortar" || p.mode === "Siting gun" || p.mode === "Setting up gun") return true;
   // Gone to ground under zero hour's barrage, as a defender should.
   if (p.artilleryEvade && barrages.has(p.artilleryEvade.mission)) return true;
+  // A garrison at its post in a village house (src/village-tactics.ts): on the
+  // Spring Offensive the village stands just behind the British forward zone.
+  if (p.villagePlan && dist(p, p.villagePlan.goal) < 1.5) return true;
   // Trench attack and defend (Ypres): attackers file up at their launch point
   // and wait for the next wave over the top; defenders man their firing step.
   const post = g.offensive && g.map.terrain?.firingPositions && firingPosition(g, p);

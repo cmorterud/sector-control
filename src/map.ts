@@ -205,6 +205,10 @@ export interface OffensivePlan {
     // then lift and the whistles blow.
     phaseBombard?: number;
   };
+  // The battlefield's even layout, for domination and capture the flag, where
+  // the attack is fought over different ground (the Spring Offensive's
+  // assault opens from further east). Built on first use.
+  even?: () => MapDefinition;
 }
 
 export interface MapDefinition {
