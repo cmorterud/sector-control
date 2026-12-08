@@ -11,6 +11,8 @@
 //                  {x, y, z, tx, ty, tz, fov?, follow?}, heights above ground
 //   events         {frameIndex: 'hook(args)'} run before that frame
 //   size, colors   output size and GIF palette; budget in bytes
+//   clipOnly       the landing page's clip and poster only, no README GIF
+//   poster         which filmed frame is the poster (default the first)
 // Keep the camera still where you can: a GIF stores only the pixels that
 // change between frames, so a moving camera costs two to three times the bytes.
 // Circle round a point: angle in radians, 0 looking north (-z).
@@ -61,6 +63,33 @@ export const setPieces=[
   name:'spring',file:'spring.gif',map:'spring-offensive',
   size:[480,270],fps:15,frames:60,ticks:2,warm:600,
   shot:()=>({x:2,y:2.6,z:-4,tx:-14,ty:0.6,tz:0,fov:55,follow:{soldier:70,fixed:true}}),
+ },
+ {
+  // Verdun, June 1916: a French section in masks as phosgene shells burst
+  // behind them. stand() moves the player out of the shot and holds everyone
+  // where gas() put them, facing the camera.
+  name:'gas',file:'gas.gif',clipOnly:true,map:'verdun',
+  size:[480,270],fps:15,frames:66,ticks:2,warm:300,
+  setup:async review=>{await review('gas(320,-60,6,-40,6,true,false,{x:-48,z:5,shells:true},{faces:4})');await review('stand(-72,20,-Math.PI/2,0)');return {};},
+  shot:()=>({x:-61.4,y:1.5,z:6.4,tx:-50,ty:1.2,tz:5.6,fov:52}),
+ },
+ {
+  // Ypres: stretcher bearers carry a wounded man back across the line.
+  name:'wounded',file:'wounded.gif',clipOnly:true,map:'trenches',query:{rain:'0'},
+  size:[480,270],fps:15,frames:66,ticks:2,warm:300,
+  setup:async review=>{
+   await review('stand(-3,-25,-2.297)');
+   await review('stretcher(6)');
+   return {x:await review('local().x'),z:await review('local().z'),h:await review('local().yaw')};
+  },
+  // Low and close behind the player, as the party carries the man away to the right.
+  shot:(t,{x,z,h})=>{const ax=Math.sin(h),az=-Math.cos(h),cx=Math.cos(h),cz=Math.sin(h);return {x:x-cx*0.8,y:1.35,z:z-cz*0.8,tx:x+ax*6+cx*1.6,ty:0.85,tz:z+az*6+cz*1.6,fov:42};},
+ },
+ {
+  // Spring Offensive: the German A7V grinds west up the tank lane.
+  name:'tanks',file:'tanks.gif',clipOnly:true,map:'spring-offensive',
+  size:[480,270],fps:15,frames:75,ticks:2,warm:1050,
+  shot:()=>({x:-10,y:3.4,z:-8.5,tx:0,ty:1.3,tz:0,fov:50,follow:{tank:'red'}}),
  },
  // Stills for the link preview (tools/brand-images.mjs), filmed with
  // `node tools/readme-media.mjs --social` into docs/media/social. Kept in the

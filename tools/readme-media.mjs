@@ -7,6 +7,7 @@
 // Options: --dist <dir> (default dist), --out <dir> (default docs/media),
 // --clips <dir> (default public/clips: the landing page's muted MP4 clip and
 // poster for every moving piece; off in --preview and --keyframes),
+// Pieces marked clipOnly (landing page only) write the clip and poster but no GIF.
 // --social (the link preview's stills into docs/media/social, for
 // tools/brand-images.mjs), --gpu (use the machine's GPU instead of SwiftShader: much faster where
 // there is one), --frames (also keep each piece's PNG frames).
@@ -112,18 +113,20 @@ async function film(piece){
  if(frames>1){
   const fps=(piece.fps??15)/step;
   const filter=`fps=${fps},scale=${w}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${piece.colors??160}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`;
-  execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',filter,'-loop','0',file]);
+  // Landing-only pieces (clipOnly) skip the README GIF and keep just the clip.
+  if(!piece.clipOnly)execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',filter,'-loop','0',file]);
   // The landing page's reel (src/landing-clips.ts): the same frames as a small
   // muted H.264 MP4 that starts playing while it loads, and its first frame.
   if(clips){
    const clip=join(clips,`${piece.name}.mp4`),poster=join(clips,`${piece.name}.jpg`);
    execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',`scale=${w}:-2:flags=lanczos,format=yuv420p`,'-c:v','libx264','-preset','slow','-crf',String(piece.crf??27),'-profile:v','main','-movflags','+faststart','-an',clip]);
-   execFileSync('ffmpeg',['-y','-loglevel','error','-i',join(dir,'f0000.png'),'-vf',`scale=${w}:-2:flags=lanczos`,'-q:v','4',poster]);
+   execFileSync('ffmpeg',['-y','-loglevel','error','-i',join(dir,`f${String(piece.poster??0).padStart(4,'0')}.png`),'-vf',`scale=${w}:-2:flags=lanczos`,'-q:v','4',poster]);
    console.log(JSON.stringify({piece:piece.name,clip,kilobytes:Math.round((await stat(clip)).size/1024)}));
   }
  }else execFileSync('ffmpeg',['-y','-loglevel','error','-i',join(dir,'f0000.png'),'-vf',`scale=${w}:-2:flags=lanczos`,'-q:v','3',file]);
  if(keepFrames)execFileSync('cp',['-r',dir,join(out,`${piece.name}-frames`)]);
  await rm(dir,{recursive:true,force:true});
+ if(piece.clipOnly&&frames>1){console.log(JSON.stringify({piece:piece.name,seconds:Math.round((Date.now()-started)/1000)}));return;}
  const bytes=(await stat(file)).size,budget=piece.budget??(frames>1?3_500_000:200_000);
  console.log(JSON.stringify({piece:piece.name,wrote:file,kilobytes:Math.round(bytes/1024),seconds:Math.round((Date.now()-started)/1000)}));
  if(bytes>budget&&!preview)console.warn(`${piece.file} is ${Math.round(bytes/1024)} KB, over its ${Math.round(budget/1024)} KB budget: shorten it or lower colors`);

@@ -52,7 +52,7 @@ import { LoadoutPicker } from "./loadout-picker";
 import { weaponPicture } from "./kit-render";
 import { publicAsset } from "./public-assets";
 import { bindPhoneNotice, phoneNoticeHTML, touchVisit } from "./device-gate";
-import { clipReelHTML, startClipReel } from "./landing-clips";
+import { featureRowsHTML, startFeatureRows } from "./landing-clips";
 import { LandingShowcase, showcaseRefusal } from "./showcase";
 import { MatchIntro, facingYaw, fortPlanSVG, introRules, introText, introTitleHTML, planIntro, standToSeconds, type IntroHome } from "./match-intro";
 import { arrangeLandingPage } from "./landing-page";
@@ -599,7 +599,7 @@ function menu(
   el("menu").innerHTML =
     `<section class="panel briefing${landing ? " landing-page" : ""}" style="--hero:url('${publicAsset(`previews/${map.id}.jpg`)}')">${landing ? landingHeroHTML(subtitle, facts) : `<div class="briefing-hero"><div class="hero-text"><div class="eyebrow">${coopMode ? "CO-OP SQUAD" : "LOCAL OPERATIONS"} / ${map.name.toUpperCase()}</div><h1>${title}</h1>${facts}<p>${subtitle}</p><div class="hero-links">${heroLinksHTML()}</div></div></div>`}${landing ? landingClipsHTML() : ""}${training ? "" : warOfficeHTML(tallyAdded)}${landing && warOfficeBoard ? squadBoardHTML(raiseSquadHref()) : ""}${extra}${training?trainingMenu(training,started):""}${started ? "" : sideChoiceHTML()}<div id="kit-slot"></div><section class="match-setup"><h2 class="step-head"><span class="step" aria-hidden="true"></span> Set up the match</h2><div class="match-options" id="match-options"></div></section><div class="briefing-settings"><button class="secondary" id="controls-settings">Controls</button><div class="audio-settings"><label>Battlefield volume <input id="volume" type="range" min="0" max="100" value="${Math.round(audioVolume * 100)}"></label><label><input id="camera-reactions" type="checkbox" ${cameraReactions ? "checked" : ""}> Blast camera motion</label><label>Graphics <select id="quality"><option value="auto">Auto · ${qualityLabel(autoQuality.quality)}${autoQuality.done ? "" : ", testing"}</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label></div></div><div class="fine">DESKTOP · HEADPHONES RECOMMENDED · WEBGL 2</div>${landing ? aboutGameHTML() : ""}<div class="deploy-bar"><div class="deploy-summary" id="deploy-summary"></div>${beginButton}</div></section>`;
   el("menu").classList.toggle("landing", landing);
-  if (landing) startClipReel(el("menu"), undefined, battlefieldReady);
+  if (landing) startFeatureRows(el("menu"), battlefieldReady);
   if (!training && warOfficeBoard) runWarOffice(document, warOffice);
   stopSquadBoard?.();
   if (landing && warOfficeBoard && coopEndpoint) stopSquadBoard = runSquadBoard(el("menu"), coopEndpoint, squadNames);
@@ -1407,9 +1407,9 @@ function landingHeroHTML(subtitle: string, facts: string) {
     <a class="hero-scroll" href="#landing-briefing" aria-label="Read the briefing">Briefing</a>
   </div>`;
 }
-// The reel of filmed clips, under the hero on the landing page.
+// "What a battle feels like": filmed clips beside what they show (src/landing-clips.ts).
 function landingClipsHTML() {
-  return `<section class="landing-clips" id="landing-briefing" aria-labelledby="landing-clips-title"><div class="landing-clips-text"><div class="eyebrow">RECORDED IN THE GAME</div><h2 id="landing-clips-title">Every shell, every collapse, every flare</h2><p>No cutscenes and no painted art: these are real matches, filmed in the browser with the same engine you are about to play.</p></div>${clipReelHTML()}</section>`;
+  return featureRowsHTML();
 }
 // The live battle behind the landing hero (src/showcase.ts): the battlefield
 // you are about to deploy to, same side and size, fought by bots.
