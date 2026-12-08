@@ -111,6 +111,13 @@ export class OffensiveNotices {
       return true;
     }
     const b = activeBarrage(g);
+    if (b?.barrage.kind === "bombard" && b.barrage.phase > 0) {
+      const left = clock(Math.max(0, b.barrage.end - g.tick)).replace(/^00:/, "0:");
+      this.notice = attacking
+        ? { text: b.firing ? `THE GUNS ARE ON THE NEXT LINE · FORM UP · GO AT THE WHISTLE IN ${left}` : "THE GUNS ARE LIFTING ONTO THE NEXT LINE · FORM UP", until: now + 200, urgent: false }
+        : { text: `BOMBARDMENT · TAKE COVER · THE GUNS LIFT IN ${left}`, until: now + 200, urgent: true };
+      return true;
+    }
     if (b?.barrage.kind === "creep" && g.tick >= z.at + 90) {
       const me = g.players[0], ahead = me.hp > 0 && me.x * attackSign(o.attacker) > b.near - zeroHourRules.followGap * 0.5;
       this.notice = attacking
