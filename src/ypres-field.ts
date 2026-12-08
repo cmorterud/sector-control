@@ -26,10 +26,26 @@ export const ypresFieldRules = {
   halfDepth: 72,
   craters: 44,
   scars: 80,
-  stumps: 30,
+  stumps: 12,
   tangles: 9,
 };
 
+// The three ways across no man's land (Ypres map review, 2026-12-08): the
+// railway embankment in the south (raised by src/trench-map.ts railwayRise),
+// the sunken road through the middle and the Frezenberg road's avenue of
+// trunks in the north. Each gives out about 15 m short of the German wire
+// (x 35.5), so the last rush onto the bays is made in the open.
+export const ypresLanes = {
+  railway: { from: { x: -40, z: -58 }, to: { x: 20, z: -66 }, height: 1.4, top: 1.5, slope: 2.5 },
+  road: { from: { x: -40, z: 4 }, to: { x: 20, z: -2 }, depth: 1.1, halfWidth: 2.3 },
+  avenue: { from: { x: -38, z: 47 }, to: { x: 20, z: 42 }, spacing: 4, offset: 2.6 },
+};
+// Distance from a point to a lane's centre line, and how far along it (0..1).
+export function laneDistance(lane: { from: Vec; to: Vec }, x: number, z: number) {
+  const dx = lane.to.x - lane.from.x, dz = lane.to.z - lane.from.z, length = Math.hypot(dx, dz);
+  const t = Math.max(0, Math.min(1, ((x - lane.from.x) * dx + (z - lane.from.z) * dz) / (length * length)));
+  return { distance: Math.hypot(x - (lane.from.x + dx * t), z - (lane.from.z + dz * t)), t, length };
+}
 // A crater that lands where it lands: kept off what the layout already put in
 // no man's land (the landmarks, the low remnants) and off the wire belts.
 interface Keep extends Vec { r: number }
@@ -62,6 +78,14 @@ export const ypresDerelicts: Derelict[] = [
 export function ypresFieldTerrain(keep: Keep[]): YpresField {
   const r = ypresFieldRules;
   const craters: YpresField["craters"] = [];
+  // Shells fell on the lanes too, but none landed square on the sunken road's
+  // bed or the embankment's crest: each stays one way across.
+  const along = (lane: { from: Vec; to: Vec }, step: number) => {
+    const length = Math.hypot(lane.to.x - lane.from.x, lane.to.z - lane.from.z), points: Vec[] = [];
+    for (let d = 0; d <= length + 1e-6; d += step) points.push({ x: lane.from.x + ((lane.to.x - lane.from.x) * d) / length, z: lane.from.z + ((lane.to.z - lane.from.z) * d) / length });
+    return points;
+  };
+  keep = [...keep, ...along(ypresLanes.road, 3).map((p) => ({ ...p, r: 1.5 })), ...along(ypresLanes.railway, 3).map((p) => ({ ...p, r: 0.8 }))];
   // Each derelict sits in the crater it bogged in.
   for (const d of ypresDerelicts) craters.push({ x: d.x + 1.5, z: d.z, radius: 5.2, depth: 1 });
   const clear = (x: number, z: number, radius: number) =>
@@ -96,6 +120,14 @@ export function ypresFieldTerrain(keep: Keep[]): YpresField {
     if (keep.some((k) => Math.hypot(x - k.x, z - k.z) < k.r + 1)) continue;
     scars.push({ x, z, radiusX: 1.9 + hash(i * 2.2) * 0.6, radiusZ: 5.2, depth: 0.42, rotation: Math.atan2(ahead - x, 7.5), irregularity: 0.12, phase: 40 + i });
   }
+  // The sunken road: a cart track worn a metre below the fields, its bed a
+  // chain of long hollows (as the Hanebeek is) that shallow out at each end.
+  const road = ypresLanes.road, heading = Math.atan2(road.to.z - road.from.z, road.to.x - road.from.x);
+  const bed = along(road, 3.5);
+  bed.forEach((p, i) => {
+    const ends = Math.min(1, (i + 1) / 3, (bed.length - i) / 3);
+    scars.push({ x: p.x, z: p.z, radiusX: 4.6, radiusZ: road.halfWidth, depth: road.depth * ends, rotation: -heading, irregularity: 0.06, phase: 90 + i });
+  });
   return { craters, scars, derelicts: ypresDerelicts };
 }
 
@@ -128,13 +160,22 @@ export function ypresFieldStanding(map: MapDefinition): { boxes: Box[]; wire: Wi
   // The avenue of the old Frezenberg road crosses no man's land on a slant;
   // every few metres a trunk still stands, snapped off at a man's height or
   // two. Hedge stumps lie scattered across the rest.
-  const avenue = (t: number) => ({ x: -28 + t * 56, z: -64 + t * 118 });
+  const av = ypresLanes.avenue, avLength = Math.hypot(av.to.x - av.from.x, av.to.z - av.from.z);
+  const across = { x: -(av.to.z - av.from.z) / avLength, z: (av.to.x - av.from.x) / avLength };
+  const trunks = Math.floor(avLength / av.spacing) + 1;
   let n = 0;
-  for (let i = 0; n < r.stumps && i < 400; i++) {
-    const onRoad = i % 3 !== 2;
-    const p = onRoad ? avenue(hash(i * 2.9)) : { x: (hash(i * 5.5) * 2 - 1) * r.halfWidth, z: (hash(i * 3.9) * 2 - 1) * r.halfDepth };
-    const x = p.x + (onRoad ? (i % 2 ? 2.2 : -2.2) + (hash(i * 7.3) - 0.5) : 0), z = p.z + (onRoad ? (hash(i * 1.1) - 0.5) * 2 : 0);
-    const tall = hash(i * 4.4) < 0.55, w = tall ? 0.4 + hash(i) * 0.2 : 0.7 + hash(i) * 0.3;
+  for (let i = 0; n < r.stumps + 2 * trunks && i < 600; i++) {
+    // First the avenue, a trunk each side every few metres (one in five gone
+    // altogether); then hedge stumps scattered across the rest.
+    const onRoad = i < 2 * trunks;
+    if (onRoad && hash(i * 2.9) < 0.2) continue;
+    const t = Math.floor(i / 2) / Math.max(1, trunks - 1), side = i % 2 ? 1 : -1;
+    const p = onRoad
+      ? { x: av.from.x + (av.to.x - av.from.x) * t + across.x * side * av.offset, z: av.from.z + (av.to.z - av.from.z) * t + across.z * side * av.offset }
+      : { x: (hash(i * 5.5) * 2 - 1) * r.halfWidth, z: (hash(i * 3.9) * 2 - 1) * r.halfDepth };
+    const x = p.x + (onRoad ? (hash(i * 7.3) - 0.5) * 0.8 : 0), z = p.z + (onRoad ? (hash(i * 1.1) - 0.5) * 0.8 : 0);
+    // The avenue's trunks mostly still stand to a man's height or more.
+    const tall = hash(i * 4.4) < (onRoad ? 0.8 : 0.3), w = tall ? 0.4 + hash(i) * 0.2 : 0.7 + hash(i) * 0.3;
     if (Math.abs(x) > r.halfWidth || Math.abs(z) > r.halfDepth || taken(x, z, w, w) || wet(x, z, 0.8)) continue;
     const { low, high } = footing(x, z, w, w);
     if (high - low > 0.5) continue;
@@ -142,6 +183,25 @@ export function ypresFieldStanding(map: MapDefinition): { boxes: Box[]; wire: Wi
     boxes.push(tall
       ? { id: `field-tree-${i}`, kind: "tree", treeStyle: hash(i * 6.6) < 0.6 ? "snapped" : "bare", x, z, w, d: w, h: 1.6 + hash(i * 8.1) * 3.4 + (high - low), baseY: low - 0.05 }
       : { id: `field-stump-${i}`, kind: "stump", x, z, w, d: w, h: 0.45 + hash(i * 8.1) * 0.4 + (high - low), baseY: low - 0.03 });
+  }
+  // The railway on its embankment: sleepers along the crest, the rails torn
+  // up and twisted away except where a length still lies across them, and
+  // the stumps of the telegraph poles beside the line.
+  const rail = ypresLanes.railway, railLength = Math.hypot(rail.to.x - rail.from.x, rail.to.z - rail.from.z);
+  for (let d = 4, i = 0; d <= railLength - 4; d += 1.6, i++) {
+    const x = rail.from.x + ((rail.to.x - rail.from.x) * d) / railLength, z = rail.from.z + ((rail.to.z - rail.from.z) * d) / railLength;
+    if (wet(x, z, 0.5) || hash(i * 3.7 + 1) < 0.18) continue;
+    const { low, high } = footing(x, z, 0.3, 2.2);
+    if (high - low > 0.3) continue;
+    boxes.push({ id: `field-rail-sleeper-${i}`, kind: "wood", x, z, w: 0.3, d: 2.2, h: 0.12 + (high - low), baseY: low - 0.04 });
+    if (hash(i * 5.1 + 2) < 0.45) for (const side of [-0.72, 0.72])
+      boxes.push({ id: `field-rail-${i}-${side > 0 ? "n" : "s"}`, kind: "barrier", x, z: z + side, w: 1.6, d: 0.08, h: 0.24 + (high - low), baseY: low - 0.04 });
+  }
+  for (let d = 6, i = 0; d <= railLength - 6; d += 11, i++) {
+    const x = rail.from.x + ((rail.to.x - rail.from.x) * d) / railLength, z = rail.from.z + ((rail.to.z - rail.from.z) * d) / railLength - 2.4;
+    if (taken(x, z, 0.3, 0.3) || wet(x, z, 0.5)) continue;
+    const { low, high } = footing(x, z, 0.3, 0.3);
+    boxes.push({ id: `field-rail-pole-${i}`, kind: "wood", x, z, w: 0.26, d: 0.26, h: 1.4 + hash(i * 2.1) * 3 + (high - low), baseY: low - 0.05 });
   }
   // Wire from earlier attacks, long since cut by shellfire: low tangles that
   // catch the eye and the rain but no longer stop anyone.
