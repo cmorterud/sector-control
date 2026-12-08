@@ -56,7 +56,9 @@ async function waitFor(label, check, timeout = 20_000) {
       const result = await check();
       if (result) return result;
     } catch (error) {
-      if (!/context was destroyed|Cannot find context|Cannot find default execution context|Inspected target navigated or closed/.test(String(error))) throw error;
+      // A page part way through loading (a reload, or a new round's
+      // document) has no review hook yet: like a destroyed context, try again.
+      if (!/context was destroyed|Cannot find context|Cannot find default execution context|Inspected target navigated or closed|sectorCoopReview is not a function/.test(String(error))) throw error;
     }
     await delay(100);
   }
