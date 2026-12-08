@@ -10,10 +10,12 @@
 // Knoll. Plugge's Plateau, a steep-sided spur, divides them below the ridge,
 // and Monash Valley cuts north to south behind it so either side can switch.
 
+type Place = { x: number; z: number; height: number; pad?: number; ease?: number };
+type PlaceName = "tableTop" | "owensGully" | "nek" | "lonePine" | "scrubbyKnoll" | "chunukBair" | "quinnsPost" | "baby700";
 export const gallipoliGround = {
   // The waterline sits at the coastal sea level; the beach back is 2 m above it.
   beachWidth: 19,
-  // The six flags, with the height above the sea (m) the ground is levelled
+  // The eight flags, with the height above the sea (m) the ground is levelled
   // to around each, so a capture ring never spans a slope.
   places: {
     tableTop: { x: -46, z: -41, height: 16 },
@@ -22,7 +24,16 @@ export const gallipoliGround = {
     lonePine: { x: 13, z: 42, height: 26 },
     scrubbyKnoll: { x: 62, z: 40, height: 40 },
     chunukBair: { x: 62, z: -42, height: 45 },
-  },
+    // The two flags the four-phase attack added: the Ottoman trench facing
+    // Quinn's Post across the head of Monash Valley, and the Ottoman trench on
+    // Baby 700, the hump behind the Nek where the machine guns sat. Their
+    // levelling eases out sooner (`ease`) so it never fills Monash Valley or
+    // steepens the trench routes past them. Baby 700's flag stands in its
+    // trench on the slope, where only the trench floor counts toward a
+    // capture, so it levels just the ground under the pole (`pad`).
+    quinnsPost: { x: 8, z: 4, height: 25.2, ease: 11 },
+    baby700: { x: 35, z: -42, height: 32.5, pad: 2, ease: 9 },
+  } as Record<PlaceName, Place>,
   // Level ground this far round each flag, easing back to the slope by
   // `padEase`: wide enough that the ease never steepens a slope much.
   padRadius: 5.5,
@@ -172,7 +183,7 @@ export function gallipoliHeight(x: number, z: number): number {
   // Level each flag's ground: a soldier counts toward a capture only within
   // about a metre of the flag's height.
   for (const q of Object.values(p)) {
-    const w = 1 - smooth(gallipoliGround.padRadius, gallipoliGround.padEase, Math.hypot(x - q.x, z - q.z));
+    const w = 1 - smooth(q.pad ?? gallipoliGround.padRadius, q.ease ?? gallipoliGround.padEase, Math.hypot(x - q.x, z - q.z));
     if (w > 0) h += (q.height - h) * w;
   }
   return Math.max(sand, h);

@@ -23,16 +23,16 @@ function underFire(g: Game, p: Soldier, x: number, z: number, from: { x: number;
 
 it("keeps bots from going to ground in a locked flag's ring", () => {
   const g = game();
-  const e = g.sectors.find((s) => s.id === "E")!, red = g.players.find((p) => p.id !== 0 && p.team === "red")!;
+  const e = g.sectors.find((s) => s.id === "G")!, red = g.players.find((p) => p.id !== 0 && p.team === "red")!;
   expect(flagStatus(g, g.sectors.indexOf(e))).toBe("locked");
   expect(inLockedRing(g, e)).toBe(true);
-  // Shot at in E's pit during phase 1: no cover move there; the soldier carries on.
+  // Shot at in G's pit during phase 1: no cover move there; the soldier carries on.
   const c = underFire(g, red, e.x + 1, e.z, { x: e.x - 30, z: e.z });
   expect(red.combatCover ?? null).toBeNull();
   expect(c).toBeNull();
   // In plain domination no flag is locked, and the pit is fair cover.
   const d = game(dominationMap(gallipoliMap));
-  expect(inLockedRing(d, d.sectors.find((s) => s.id === "E")!)).toBe(false);
+  expect(inLockedRing(d, d.sectors.find((s) => s.id === "G")!)).toBe(false);
 });
 
 it("never picks cover inside a locked ring from just outside it", () => {
@@ -48,5 +48,5 @@ it("never picks cover inside a locked ring from just outside it", () => {
       if (red.combatCover) expect(inLockedRing(g, red.combatCover.goal)).toBe(false);
     }
   }
-  expect(tried).toBe(16);
+  expect(tried).toBe(24);
 });

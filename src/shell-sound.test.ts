@@ -100,7 +100,7 @@ it("only hears shells whose path comes within their reach", () => {
 
 it("rips a warship's shell in at the last moment", () => {
   const { g, cues, feedback } = scene(gallipoliMap);
-  const flag = gallipoliMap.sectors.find((s) => s.id === "E")!;
+  const flag = gallipoliMap.sectors.find((s) => s.id === "H")!;
   place(g, flag.x - 12, flag.z);
   g.tick = artilleryRules.initialDelay;
   const { heard, impacts } = run(g, feedback, cues, artilleryRules.warning + artilleryRules.barrageDuration + 40, { ...idle(), artillery: { x: flag.x, z: flag.z, area: true } });

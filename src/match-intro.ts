@@ -119,9 +119,34 @@ function objectives(g: Pick<Game, "map" | "offensive" | "sectors" | "ctf">, team
     });
   }
   stops.sort((a, b) => along(b) - along(a));
+  stops = untangle(stops, along);
   const room = introRules.maxStops - 1;
   if (!g.offensive?.zeroHour && stops.length > room) stops = Array.from({ length: room }, (_, i) => stops[Math.round((i * (stops.length - 1)) / (room - 1))]);
   return stops;
+}
+
+// Stops level with each other along the flight (two flags facing each other
+// across the field, as on Gallipoli's lanes) go in the order that keeps the
+// camera from swinging back and forth: from the one nearest where it comes
+// from to the one nearest where it goes next.
+const tie = 12;
+function untangle(stops: IntroStop[], along: (p: Vec) => number): IntroStop[] {
+  const groups: IntroStop[][] = [];
+  for (const s of stops) {
+    const g = groups.at(-1);
+    if (g && along(g[0]) - along(s) < tie && g.length < 4) g.push(s);
+    else groups.push([s]);
+  }
+  const d = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.z - b.z);
+  const centre = (g: IntroStop[]) => ({ x: g.reduce((t, s) => t + s.x, 0) / g.length, z: g.reduce((t, s) => t + s.z, 0) / g.length });
+  const orders = (g: IntroStop[]): IntroStop[][] => g.length <= 1 ? [g] : g.flatMap((s, i) => orders([...g.slice(0, i), ...g.slice(i + 1)]).map((rest) => [s, ...rest]));
+  const out: IntroStop[] = [];
+  groups.forEach((g, i) => {
+    const prev = out.at(-1), next = groups[i + 1] ? centre(groups[i + 1]) : null;
+    const cost = (o: IntroStop[]) => (prev ? d(prev, o[0]) : 0) + o.slice(1).reduce((t, s, k) => t + d(o[k], s), 0) + (next ? d(o.at(-1)!, next) : 0);
+    out.push(...orders(g).reduce((best, o) => (cost(o) < cost(best) - 1e-6 ? o : best)));
+  });
+  return out;
 }
 
 // The landmark a battlefield's flight frames, with where to frame it from.

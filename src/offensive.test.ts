@@ -49,12 +49,12 @@ describe("attack and defend", () => {
     const g = still();
     expect(g.scoring).toBe("domination");
     expect(g.scoreLimit).toBeNull();
-    expect(g.sectors.map((s) => s.owner)).toEqual(["red", "red", "red", "red", "red", "red"]);
-    expect(g.sectors.map((s) => flagStatus(g, s))).toEqual(["open", "open", "locked", "locked", "locked", "locked"]);
+    expect(g.sectors.map((s) => s.owner)).toEqual(Array(8).fill("red"));
+    expect(g.sectors.map((s) => flagStatus(g, s))).toEqual(["open", "open", "locked", "locked", "locked", "locked", "locked", "locked"]);
     expect(g.duration).toBe(offensiveDuration(plan) + 1);
     expect(offensiveClock(g)).toBe("05:00");
-    // ANZAC gets two respawns a man; the Ottoman army is never counted.
-    expect(g.reinforcements.remaining.blue).toBe(12);
+    // ANZAC gets three respawns a man; the Ottoman army is never counted.
+    expect(g.reinforcements.remaining.blue).toBe(18);
     expect(reinforcementsLeft(g, "red")).toBe(true);
     expect(teamSpawn(g, "blue")).toEqual(gallipoliMap.spawn.blue);
     expect(teamSpawn(g, "red")).toEqual(plan.phases[0].spawn!.red);
@@ -86,7 +86,7 @@ describe("attack and defend", () => {
     expect(taken).toMatchObject({ phase: "taken", taken: 1, next: 1, flags: ["A", "B"], added: { seconds: 240, reinforcements: 6 } });
     expect(g.offensive!.deadline).toBe(before.deadline + 240 * 30);
     expect(g.reinforcements.remaining.blue).toBe(before.pool + 6);
-    expect(g.sectors.map((s) => flagStatus(g, s))).toEqual(["taken", "taken", "open", "open", "locked", "locked"]);
+    expect(g.sectors.map((s) => flagStatus(g, s))).toEqual(["taken", "taken", "open", "open", "locked", "locked", "locked", "locked"]);
     expect(teamSpawn(g, "blue")).toEqual(plan.phases[1].spawn!.blue);
     expect(teamSpawn(g, "red")).toEqual(plan.phases[1].spawn!.red);
     expect(notices.text(0)).toBe("TABLE TOP AND OWEN'S GULLY TAKEN · PHASE 2 OPEN · +04:00 · +6 REINFORCEMENTS");
@@ -103,11 +103,11 @@ describe("attack and defend", () => {
 
   it("is won by the attacker when the last phase falls", () => {
     const g = still();
-    for (let phase = 0; phase < 3 && g.phase === "playing"; phase++) takePhase(g);
+    for (let phase = 0; phase < 4 && g.phase === "playing"; phase++) takePhase(g);
     expect(g.phase).toBe("ended");
     expect(g.winner).toBe("blue");
     expect(g.offensive!.result).toBe("taken");
-    expect(g.scores).toEqual({ blue: 6, red: 0 });
+    expect(g.scores).toEqual({ blue: 8, red: 0 });
     expect(offensiveEndReason(g)).toBe("ANZAC took every phase");
   });
 
@@ -123,11 +123,11 @@ describe("attack and defend", () => {
     const g = still(3);
     // Game.damage is private; a test reaches it to fell a man with no pool left.
     const kill = (p: Soldier) => (g as unknown as { damage: (...a: unknown[]) => void }).damage(p, 200, -1, null, { kind: "redeploy", weapon: "Redeploy" });
-    // The defender comes back as often as it falls, ten seconds later.
+    // The defender comes back as often as it falls, twenty seconds later.
     const r = red(g)[0];
     kill(r);
     expect(r.respawnAt - g.tick).toBe(respawnTicks(g, "red"));
-    expect(respawnTicks(g, "red")).toBe(300);
+    expect(respawnTicks(g, "red")).toBe(600);
     expect(respawnTicks(g, "blue")).toBe(150);
     for (let i = 0; i < 6 && g.phase === "playing"; i++) {
       for (const p of blue(g)) if (p.hp > 0) kill(p);
@@ -145,11 +145,11 @@ describe("attack and defend", () => {
   it("shows the phase, the attacker's pool and padlocks on the locked flags", () => {
     const g = still();
     const strip = offensiveStrip(g);
-    expect(strip).toContain("PHASE 1 / 3");
-    expect(strip).toContain("ANZAC · 12 REINFORCEMENTS");
-    expect(strip.match(/class="padlock"/g)).toHaveLength(4);
+    expect(strip).toContain("PHASE 1 / 4");
+    expect(strip).toContain("ANZAC · 18 REINFORCEMENTS");
+    expect(strip.match(/class="padlock"/g)).toHaveLength(6);
     expect(reinforcementTally(g)).toBe("");
-    expect(offensiveBrief(gallipoliMap)).toContain("1: Table Top and Owen&#39;s Gully (A and B); 2: The Nek and Lone Pine (C and D); 3: Scrubby Knoll and Chunuk Bair (E and F)");
+    expect(offensiveBrief(gallipoliMap)).toContain("1: Table Top and Owen&#39;s Gully (A and B); 2: Quinn&#39;s Post and Lone Pine (C and D); 3: The Nek and Baby 700 (E and F); 4: Chunuk Bair and Scrubby Knoll (G and H)");
   });
 
   it("sends the bots only to the open phase's flags", () => {

@@ -11,10 +11,11 @@ import { gallipoliGround, gallipoliHeight, shoreX } from "./gallipoli-terrain";
 // src/gallipoli-terrain.ts: a 45 m climb through scrub gullies, baked into
 // the terrain's `hill` field so the trenches below follow it.
 //
-// Two lanes climb side by side. North: Table Top (A), the Nek (C), Chunuk
-// Bair (F). South: Owen's Gully (B), Lone Pine (D), Scrubby Knoll (E).
-// Plugge's Plateau divides them below the ridge and Monash Valley joins them
-// behind it. On the ridge the two sides' trenches are 20 to 25 m apart.
+// Two lanes climb side by side. North: Table Top (A), the Nek (E), Baby 700
+// (F), Chunuk Bair (G). South: Owen's Gully (B), Lone Pine (D), Scrubby
+// Knoll (H). Plugge's Plateau divides them below the ridge and Monash Valley
+// joins them behind it, with Quinn's Post (C) on its rim between the lanes.
+// On the ridge the two sides' trenches are 16 to 25 m apart.
 //
 // The fought-over 208 x 144 m area sits inside a 16 m dead zone. Terrain
 // patches are 8 m and start at whole multiples of 8, so both half extents stay
@@ -58,13 +59,16 @@ function route(points: Vec[], team: Team, h = 0, branch = false) {
 // ---------------------------------------------------------------------------
 // The flags, on the places the ground was shaped for.
 const place = gallipoliGround.places;
+// Lettered in the order the attack takes them, two to a phase.
 const sectors: MapDefinition["sectors"] = [
   { id: "A", name: "Table Top", x: place.tableTop.x, z: place.tableTop.z, home: "blue" },
   { id: "B", name: "Owen's Gully", x: place.owensGully.x, z: place.owensGully.z, home: "blue" },
-  { id: "C", name: "The Nek", x: place.nek.x, z: place.nek.z },
+  { id: "C", name: "Quinn's Post", x: place.quinnsPost.x, z: place.quinnsPost.z },
   { id: "D", name: "Lone Pine", x: place.lonePine.x, z: place.lonePine.z },
-  { id: "E", name: "Scrubby Knoll", x: place.scrubbyKnoll.x, z: place.scrubbyKnoll.z, home: "red" },
-  { id: "F", name: "Chunuk Bair", x: place.chunukBair.x, z: place.chunukBair.z, home: "red" },
+  { id: "E", name: "The Nek", x: place.nek.x, z: place.nek.z },
+  { id: "F", name: "Baby 700", x: place.baby700.x, z: place.baby700.z },
+  { id: "G", name: "Chunuk Bair", x: place.chunukBair.x, z: place.chunukBair.z, home: "red" },
+  { id: "H", name: "Scrubby Knoll", x: place.scrubbyKnoll.x, z: place.scrubbyKnoll.z, home: "red" },
 ];
 const flag = (id: string) => sectors.find((s) => s.id === id)!;
 
@@ -91,6 +95,10 @@ const lineSpecs: LineSpec[] = [
   // The summit line, west of Chunuk Bair and Scrubby Knoll.
   { team: "red", x: 52, role: "rear", z0: -62, z1: -22, floor: { offset: 0, half: 1 }, step: false, lengths: [14, 12, 14], jogs: [0, -2, 1] },
   { team: "red", x: 52, role: "rear", z0: 20, z1: 60, floor: { offset: 0, half: 1 }, step: false, lengths: [12, 14, 14], jogs: [0, 2, -1] },
+  // Quinn's Post: the ANZAC line on the lip of Monash Valley and the Ottoman
+  // trench 16 m across from it, at the head of the valley between the lanes.
+  { team: "blue", x: -7, role: "front", z0: -8, z1: 14, floor: { offset: 1, half: 2 }, step: true, lengths: [8, 7, 7], jogs: [0, 1, -1] },
+  { team: "red", x: 9, role: "front", z0: -10, z1: 16, floor: { offset: 1, half: 2 }, step: true, lengths: [9, 8, 9], jogs: [0, -1, 1] },
 ];
 const steps: { team: Team; s: number; x: number; z0: number; z1: number }[] = [];
 for (const spec of lineSpecs) {
@@ -126,43 +134,50 @@ function fit(line: TrenchLine, z: number) {
   throw Error(`Gallipoli: no ${line.team} floor near z ${z}`);
 }
 // In lineSpecs' order.
-const [nekAnzac, nekOttoman, pineAnzac, pineOttoman, pineRear, baby700, summitNorth, summitSouth] = lines;
+const [nekAnzac, nekOttoman, pineAnzac, pineOttoman, pineRear, baby700, summitNorth, summitSouth, quinnsAnzac, quinnsOttoman] = lines;
 
 // Ottoman communication trenches: from each front up through the lines behind
 // it to the summit, and out of the summit lines toward the spawn.
 for (const [near, far, zs] of [
-  [nekOttoman, baby700, [-48, -34]], [baby700, summitNorth, [-52, -32]],
+  [nekOttoman, baby700, [-48, -34]], [baby700, summitNorth, [-52, -27]],
   [pineOttoman, pineRear, [30, 50]], [pineRear, summitSouth, [34, 54]],
 ] as const) for (const z of zs) {
   const a = fit(near, z), b = fit(far, z + 3), mid = Math.round((a.x + b.x) / 2);
   route([b, { x: mid, z: b.z }, { x: mid, z: a.z }, a], "red");
 }
-for (const line of [summitNorth, summitSouth]) for (const target of line === summitNorth ? [-54, -30] : [28, 52]) {
+for (const [line, zs] of [[summitNorth, [-54, -30]], [summitSouth, [28, 52]], [quinnsOttoman, [-2, 8]]] as const) for (const target of zs) {
   const { x, z } = fit(line, target);
   ramp(x + 5.5, z, 9, 3, 0, bankHeight, 1);
 }
 // Ramps out of the rear of each ANZAC line, down toward Monash Valley, and
 // sally ramps forward out of every front line.
-for (const [line, zs] of [[nekAnzac, [-50, -34]], [pineAnzac, [26, 44, 60]]] as const) for (const target of zs) {
+for (const [line, zs] of [[nekAnzac, [-50, -34]], [pineAnzac, [26, 44, 60]], [quinnsAnzac, [-4, 10]]] as const) for (const target of zs) {
   const { x, z } = fit(line, target);
   ramp(x - 5.5, z, 9, 3, 0, bankHeight, -1);
 }
-for (const [line, zs] of [[nekAnzac, [-46, -38]], [nekOttoman, [-50, -34]], [pineAnzac, [34, 54]], [pineOttoman, [26, 58]], [pineRear, [44]], [baby700, [-42]]] as const)
+for (const [line, zs] of [[nekAnzac, [-46, -38]], [nekOttoman, [-50, -34]], [pineAnzac, [34, 54]], [pineOttoman, [26, 58]], [pineRear, [44]], [baby700, [-55, -38]], [quinnsOttoman, [-5, 11]], [summitNorth, [-44, -36]]] as const)
   for (const target of zs) {
     const { x, z } = fit(line, target), s = sideOf(line.team);
     ramp(x - s * (line.floor!.half + 4), z, 9, 3, 0, bankHeight, -s as 1 | -1);
   }
 
-// A, E and F: shallow pits on the spur and knoll tops, with a ramp in from each side.
-for (const id of ["A", "E", "F"]) {
+// A, G and H: shallow pits on the spur and knoll tops, with a ramp in from each side.
+for (const id of ["A", "G", "H"]) {
   const { x, z } = flag(id);
   dig(x, z, 14, 12, 1.2);
   ramp(x - 9, z + 3, 4, 3, 1.2, bankHeight, -1);
   ramp(x + 9, z - 3, 4, 3, 1.2, bankHeight, 1);
 }
-// E and F join the summit line behind them.
-for (const id of ["E", "F"]) {
-  const { x, z } = flag(id), line = id === "E" ? summitSouth : summitNorth, a = fit(line, z - 4);
+// Baby 700's trench (F stands in it, as the Nek's flag does in its own)
+// opens out of its rear onto the slope up to the summit line, so the attack
+// can go on through it.
+{
+  const { x, z } = fit(baby700, -33);
+  ramp(x + 5.5, z, 9, 3, 0, bankHeight, 1);
+}
+// G and H join the summit line behind them.
+for (const id of ["G", "H"]) {
+  const { x, z } = flag(id), line = id === "H" ? summitSouth : summitNorth, a = fit(line, z - 4);
   route([a, { x: x - 7, z: a.z }], "red", 0, true);
   ramp(x - 8.5, a.z, 3, 2, 0, 1.2, 1);
 }
@@ -235,14 +250,18 @@ export const gallipoliMap: MapDefinition = {
   // crest; ANZAC follows up behind each line it takes.
   offensive: {
     attacker: "blue",
+    // August 1915 in order: the foothills, Lone Pine and Quinn's Post as the
+    // diversion, the Nek and Baby 700, then the summit. The fight swings
+    // south and centre, then north, then up.
     phases: [
       { flags: ["A", "B"], spawn: { red: { x: 30, z: 0 } } },
       { flags: ["C", "D"], spawn: { blue: { x: -24, z: 0 }, red: { x: 74, z: 0 } } },
-      { flags: ["E", "F"], spawn: { blue: { x: 25, z: 0 }, red: { x: 96, z: 0 } } },
+      { flags: ["E", "F"], spawn: { blue: { x: -16, z: 0 }, red: { x: 96, z: 0 } } },
+      { flags: ["G", "H"], spawn: { blue: { x: 36, z: 0 }, red: { x: 96, z: 0 } } },
     ],
-    pool: { perSoldier: 2, perPhase: 1 },
+    pool: { perSoldier: 3, perPhase: 1 },
     clock: { start: 300, perPhase: 240 },
-    defenderRespawn: 10,
+    defenderRespawn: 20,
     // August 1915: the ships and the few guns ashore shelled the Ottoman
     // trenches, then lifted at zero hour and the line went over. There was no
     // creeping barrage yet; whoever crossed did it in the open.
@@ -254,10 +273,12 @@ export const gallipoliMap: MapDefinition = {
   landmarks: [
     { id: "A", name: "Table Top", kind: "gunpit", x: flag("A").x, z: flag("A").z, radius: 9 },
     { id: "B", name: "Owen's Gully", kind: "woodland", x: flag("B").x, z: flag("B").z, radius: 9 },
-    { id: "C", name: "The Nek", kind: "bunker", x: flag("C").x, z: flag("C").z, radius: 10 },
+    { id: "C", name: "Quinn's Post", kind: "bunker", x: flag("C").x, z: flag("C").z, radius: 10 },
     { id: "D", name: "Lone Pine", kind: "bunker", x: flag("D").x, z: flag("D").z, radius: 12 },
-    { id: "E", name: "Scrubby Knoll", kind: "relay", x: flag("E").x, z: flag("E").z, radius: 9 },
-    { id: "F", name: "Chunuk Bair", kind: "gunpit", x: flag("F").x, z: flag("F").z, radius: 9 },
+    { id: "E", name: "The Nek", kind: "bunker", x: flag("E").x, z: flag("E").z, radius: 10 },
+    { id: "F", name: "Baby 700", kind: "bunker", x: flag("F").x, z: flag("F").z, radius: 10 },
+    { id: "G", name: "Chunuk Bair", kind: "gunpit", x: flag("G").x, z: flag("G").z, radius: 9 },
+    { id: "H", name: "Scrubby Knoll", kind: "relay", x: flag("H").x, z: flag("H").z, radius: 9 },
   ],
 };
 const map = gallipoliMap;
@@ -286,17 +307,17 @@ for (const [i, [dx, dz]] of [[-6, -13], [-4, 14]].entries()) {
   add(`sniper-${i}-0`, x + dx, z + dz, 2.4, 0.8, 0.8, "sandbag", { landmark: "B" });
   add(`sniper-${i}-1`, x + dx - 1.6, z + dz + (dz < 0 ? 1.1 : -1.1), 0.8, 2, 0.8, "sandbag", { landmark: "B" });
 }
-// E: the command post's dugout walls; F: sandbags round the summit pit.
+// H: the command post's dugout walls; G: sandbags round the summit pit.
 {
-  const { x, z } = flag("E");
-  add("knoll-post-0", x + 3, z - 2.5, 3, 0.6, 1.6, "wood", { landmark: "E" });
-  add("knoll-post-1", x + 4.6, z - 0.6, 0.6, 3.2, 1.6, "wood", { landmark: "E" });
-  add("knoll-bags", x - 3, z + 6.7, 3, 0.8, 0.75, "sandbag", { landmark: "E" });
+  const { x, z } = flag("H");
+  add("knoll-post-0", x + 3, z - 2.5, 3, 0.6, 1.6, "wood", { landmark: "H" });
+  add("knoll-post-1", x + 4.6, z - 0.6, 0.6, 3.2, 1.6, "wood", { landmark: "H" });
+  add("knoll-bags", x - 3, z + 6.7, 3, 0.8, 0.75, "sandbag", { landmark: "H" });
 }
 {
-  const { x, z } = flag("F");
-  add("summit-bags-0", x - 7.6, z, 0.8, 3, 0.75, "sandbag", { landmark: "F" });
-  add("summit-bags-1", x + 1, z - 6.7, 3, 0.8, 0.75, "sandbag", { landmark: "F" });
+  const { x, z } = flag("G");
+  add("summit-bags-0", x - 7.6, z, 0.8, 3, 0.75, "sandbag", { landmark: "G" });
+  add("summit-bags-1", x + 1, z - 6.7, 3, 0.8, 0.75, "sandbag", { landmark: "G" });
 }
 // The beach: stacked stores and a sandbag wall at each end of the ANZAC line,
 // lighters drawn up on the sand, and dugouts terraced into the foot of the slope.
@@ -350,7 +371,7 @@ for (const line of [nekAnzac, nekOttoman]) {
     const x = section.x - s * line.floor!.offset + s * (half + 0.55);
     for (let z = section.z - section.length / 2 + 0.6; z + 1.6 <= section.z + section.length / 2; z += 2.2) {
       if (atJunction(x, z + 0.8, 0.6)) continue;
-      add(`nek-parados-${boxes.length}`, x, z + 0.8, 0.9, 1.6, 0.6, "sandbag", { landmark: "C", baseY: groundHeight(x, z + 0.8, map) - 0.03 });
+      add(`nek-parados-${boxes.length}`, x, z + 0.8, 0.9, 1.6, 0.6, "sandbag", { landmark: "E", baseY: groundHeight(x, z + 0.8, map) - 0.03 });
     }
   }
 }
