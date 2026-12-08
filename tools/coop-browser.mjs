@@ -404,10 +404,11 @@ try {
   });
   for (const [seat, view] of rematch.entries()) {
     assert.equal(view.seat, seat);
-    // Fresh scores. Flags held from the start (Ypres attack and defend holds
-    // two a side) can score once on a slow runner before this read.
+    // Fresh scores. Flags held from the start can score once on a slow
+    // runner before this read: on Ypres attack and defend Germany holds all
+    // five objectives (C to G) at the whistle.
     for (const team of ["blue", "red"])
-      assert.ok(view.scores[team] <= 2 && view.scores[team] < Math.max(3, results[0].scores[team]), `the rematch starts with fresh scores (${JSON.stringify(view.scores)} at tick ${view.tick}, last round ${JSON.stringify(results[0].scores)})`);
+      assert.ok(view.scores[team] <= 5 && view.scores[team] < Math.max(6, results[0].scores[team] + 1), `the rematch starts with fresh scores (${JSON.stringify(view.scores)} at tick ${view.tick}, last round ${JSON.stringify(results[0].scores)})`);
     // The battlefield starts fresh. On a slow runner the first shells of the
     // new round can land before this read, so a crater or two is allowed, and
     // on Ypres attack and defend zero hour's bombardment opens at once, so up
