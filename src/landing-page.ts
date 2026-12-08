@@ -3,6 +3,8 @@
 // everything you choose before a match (side, kit, mode, settings, orders)
 // moves into the deploy sheet that Deploy opens. Elements are moved, never
 // rebuilt, so every control keeps the ids and handlers main.ts gave it.
+import { battlefields } from "./battlefields";
+import { mountFrontsMap, type FrontEntry } from "./fronts-map";
 
 export interface LandingPageOptions {
   /** A returning soldier: the hero offers to carry on where they left off. */
@@ -87,11 +89,25 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
   const front = section("landing-front", "THE FRONT RIGHT NOW", "Every battle, by every player",
     "The War Office keeps the tally of the whole war, played by everyone, everywhere. Join a squad that has room, or raise your own.");
   for (const selector of [".war-office", ".squad-board"]) { const el = take(selector); if (el) front.append(el); }
-  const fields = section("landing-fields", "THE BATTLEFIELDS", "Choose where you fight",
-    "From the Ypres salient to the Dardanelles, each battlefield is a real place on a real date, with the armies that fought there.");
+  const fields = section("landing-fields", "THE FRONTS", "Choose where you fight",
+    "From the Ypres salient to the Dardanelles, each battlefield is a real place on a real date, with the armies that fought there. Pick a pin and the battle at the top of the page becomes that one.");
   const cards = take(".map-choice");
   take("#battlefields")?.remove();
-  if (cards) fields.append(cards);
+  if (cards) {
+    // The map of the fronts picks the battlefield; the cards stay, folded, as the same choice in a list.
+    const entries: FrontEntry[] = [];
+    for (const card of Array.from(cards.querySelectorAll<HTMLElement>("[data-battlefield]"))) {
+      const map = battlefields.find(m => m.id === card.dataset.battlefield);
+      if (map) entries.push({ map, href: card.getAttribute("href") ?? undefined, current: card.getAttribute("aria-current") === "page" });
+    }
+    if (entries.length) fields.append(mountFrontsMap(entries, () => open(null)));
+    const list = document.createElement("details");
+    list.className = "fronts-list";
+    list.innerHTML = `<summary>Every battlefield, as a list</summary>`;
+    list.append(cards);
+    if (matchMedia("(max-width: 700px)").matches) list.open = true;
+    fields.append(list);
+  }
   const record = take(".service-record");
   const service = record ? section("landing-service", "YOUR SERVICE", "Your war so far") : null;
   if (service && record) service.append(record);
