@@ -1329,6 +1329,9 @@ export class Game {
       // Ticks the match holds at the start, everyone in place, while the match
       // intro plays (src/match-intro.ts). A zero hour opening holds anyway.
       standTo?: number;
+      // End at the given duration even in attack and defend, whose own clock
+      // normally sets the match length: the short rounds of local co-op tests.
+      capDuration?: boolean;
     } = {},
   ) {
     this.wounds = options.wounds ?? true;
@@ -1380,7 +1383,7 @@ export class Game {
     }
     // The attack keeps its own clock; the match lasts as long as it could.
     this.duration = this.map.id === "training" ? Number.MAX_SAFE_INTEGER :
-      this.map.offensive ? offensiveDuration(this.map.offensive) + 1 + (this.offensive?.zeroHour?.at ?? 0) : duration;
+      this.map.offensive ? Math.min(offensiveDuration(this.map.offensive) + 1 + (this.offensive?.zeroHour?.at ?? 0), options.capDuration ? duration : Infinity) : duration;
     for (let i = 0; i < (bots ? this.teamSize * 2 : 1); i++) {
       const first: Team = options.humanTeam ?? "blue";
       const team: Team = i < this.teamSize ? first : first === "blue" ? "red" : "blue";
