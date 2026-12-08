@@ -249,3 +249,34 @@ describe("the box barrage at Ypres", () => {
     expect(fresh.map((b) => b.kind)).toEqual(["box"]);
   });
 });
+
+describe("Gallipoli's bombardment at every phase", () => {
+  it("shells each later phase's flags while the attack forms up, then whistles when the guns lift", () => {
+    const g = match(gallipoliMap);
+    const o = g.offensive!, z = o.zeroHour!, d = attackSign(o.attacker);
+    for (const b of z.barrages) b.fired = barrageShells(b);
+    g.tick = z.at + 10;
+    z.whistled = true;
+    for (const i of o.phases[0]) g.sectors[i].owner = o.attacker;
+    run(g, 2);
+    expect(o.phase).toBe(1);
+    const b = z.barrages.find((q) => q.phase === 1)!;
+    expect(b.kind).toBe("bombard");
+    expect(b.end - b.start).toBe(gallipoliMap.offensive!.zeroHour!.phaseBombard! * 30);
+    // Attackers hold short of it until it lifts, and are free after.
+    expect(attackLimit(g)).toBe(b.from - zeroHourRules.followGap);
+    // Every shell falls on the lane of one of the phase's flags.
+    const flags = o.phases[1].map((i) => g.sectors[i]);
+    for (let k = 0; k < barrageShells(b); k++) {
+      const t = barrageTarget(g, b, k);
+      if (!t) continue;
+      expect(t.x * d).toBeGreaterThanOrEqual(b.from);
+      expect(Math.min(...flags.map((f) => Math.abs(f.z - t.z)))).toBeLessThanOrEqual(zeroHourRules.bombardLane + 0.01);
+    }
+    g.events.length = 0;
+    let whistles = 0;
+    for (let t = g.tick; t <= b.end + 1; t++) { g.step(idle()); whistles += g.events.filter((e) => e.type === "zeroHour" && e.phase === "whistle").length; }
+    expect(whistles).toBe(1);
+    expect(attackLimit(g)).toBeNull();
+  });
+});

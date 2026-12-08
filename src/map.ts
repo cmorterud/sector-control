@@ -200,6 +200,10 @@ export interface OffensivePlan {
     // trench either side of the flags under attack for this many seconds,
     // so the defenders along it can't close in on them.
     box?: number;
+    // Without a creeping barrage: when a phase falls, the guns bombard the
+    // next phase's flags for this many seconds while the attack forms up,
+    // then lift and the whistles blow.
+    phaseBombard?: number;
   };
 }
 
