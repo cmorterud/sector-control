@@ -74,9 +74,10 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
-    # SwiftShader takes 5-15 s a frame; a piece is 60-120 frames. zerohour
-    # (120 frames of bombardment, ~15 s each) needs about 32 minutes.
-    timeout-minutes: 50
+    # SwiftShader takes 5-15 s a frame at 480x270; a piece is 60-120 frames.
+    # The landing clips film at 960x540 (clipSize), about twice as slow:
+    # zerohour (120 frames of bombardment) took 36 minutes at 480x270.
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:

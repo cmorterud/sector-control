@@ -81,7 +81,9 @@ const review=call=>slow(`window.sectorRenderReview.${call}`);
 const viewport=(width,height)=>client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
 
 async function film(piece){
- const started=Date.now(),[width,height]=piece.size,scale=preview?0.5:1;
+ // clipSize films the landing page's clip larger than the README GIF, which
+ // is scaled down from the same frames.
+ const started=Date.now(),[width,height]=piece.clipSize&&clips?piece.clipSize:piece.size,scale=preview?0.5:1;
  const frames=piece.frames??1,step=preview&&frames>1?3:1,shots=[];
  if(keyframes)shots.push(...new Set(Array.from({length:keyframes},(_,k)=>Math.round(k*(frames-1)/(keyframes-1)))));
  else for(let i=0;i<frames;i+=step)shots.push(i);
@@ -109,10 +111,10 @@ async function film(piece){
  }
  await review('film(null)');
  if(keyframes){for(const n of shots.keys())execFileSync('cp',[join(dir,`f${String(n).padStart(4,'0')}.png`),join(out,`${piece.name}-key${n}.png`)]);await rm(dir,{recursive:true,force:true});console.log(JSON.stringify({piece:piece.name,keyframes:out,seconds:Math.round((Date.now()-started)/1000)}));return;}
- const file=join(out,piece.file),w=Math.round(width*scale);
+ const file=join(out,piece.file),w=Math.round(width*scale),gifWidth=Math.round(piece.size[0]*scale);
  if(frames>1){
   const fps=(piece.fps??15)/step;
-  const filter=`fps=${fps},scale=${w}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${piece.colors??160}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`;
+  const filter=`fps=${fps},scale=${gifWidth}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${piece.colors??160}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle`;
   // Landing-only pieces (clipOnly) skip the README GIF and keep just the clip.
   if(!piece.clipOnly)execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',filter,'-loop','0',file]);
   // The landing page's reel (src/landing-clips.ts): the same frames as a small

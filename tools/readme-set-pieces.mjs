@@ -14,6 +14,8 @@
 //   clipOnly       the landing page's clip and poster only, no README GIF
 //   poster         which filmed frame is the poster (default the first)
 //   gop            frames between the clip's keyframes, short for clips the page scrubs
+//   clipSize, crf  the landing clip's own size (filmed at it, the GIF scaled
+//                  down to size) and H.264 quality (lower is sharper; default 27)
 // Keep the camera still where you can: a GIF stores only the pixels that
 // change between frames, so a moving camera costs two to three times the bytes.
 // Circle round a point: angle in radians, 0 looking north (-z).
@@ -31,7 +33,7 @@ export const setPieces=[
  {
   // A schoolhouse wing loses its bearing walls and comes down in dust.
   name:'collapse',file:'collapse.gif',map:'village',
-  size:[480,270],fps:15,frames:60,ticks:2,warm:90,
+  size:[480,270],clipSize:[960,540],crf:23,fps:15,frames:60,ticks:2,warm:90,
   setup:review=>review('collapse("start","school")'),
   shot:(t,{at})=>({...orbit(at.x,at.z,16,1.45),y:3.2,tx:at.x,ty:3.5,tz:at.z,fov:55}),
  },
@@ -46,7 +48,7 @@ export const setPieces=[
  {
   // Rain at Ypres: soldiers slog along a flooded trench under a downpour.
   name:'rain',file:'rain.gif',map:'trenches',
-  size:[480,270],fps:15,frames:60,ticks:2,warm:300,
+  size:[480,270],clipSize:[960,540],crf:23,fps:15,frames:60,ticks:2,warm:300,
   setup:async review=>{await review('flood(360)');return {};},
   shot:()=>({x:-4,y:4.5,z:5,tx:2,ty:0.3,tz:-2,fov:55,follow:{soldier:3,fixed:true}}),
  },
@@ -55,7 +57,7 @@ export const setPieces=[
   // whistles along the German line, and the storm troops going over behind
   // the creeping barrage (src/zero-hour.ts). Seen from behind the jump-off line.
   name:'zerohour',file:'zero-hour.gif',map:'spring-offensive',query:{tanks:'0'},
-  size:[480,270],fps:15,frames:120,ticks:2,warm:690,
+  size:[480,270],clipSize:[960,540],crf:23,fps:15,frames:120,ticks:2,warm:690,
   shot:()=>({x:8,y:4.4,z:5,tx:-22,ty:0,tz:-3,fov:58,follow:{soldier:74,fixed:true}}),
  },
  {
@@ -70,14 +72,14 @@ export const setPieces=[
   // behind them. stand() moves the player out of the shot and holds everyone
   // where gas() put them, facing the camera.
   name:'gas',file:'gas.gif',clipOnly:true,map:'verdun',
-  size:[480,270],fps:15,frames:66,ticks:2,warm:300,
+  size:[480,270],clipSize:[960,540],crf:23,fps:15,frames:66,ticks:2,warm:300,
   setup:async review=>{await review('gas(320,-60,6,-40,6,true,false,{x:-48,z:5,shells:true},{faces:4})');await review('stand(-72,20,-Math.PI/2,0)');return {};},
   shot:()=>({x:-61.4,y:1.5,z:6.4,tx:-50,ty:1.2,tz:5.6,fov:52}),
  },
  {
   // Ypres: stretcher bearers carry a wounded man back across the line.
   name:'wounded',file:'wounded.gif',clipOnly:true,map:'trenches',query:{rain:'0'},
-  size:[480,270],fps:15,frames:66,ticks:2,warm:300,
+  size:[480,270],clipSize:[960,540],crf:23,fps:15,frames:66,ticks:2,warm:300,
   setup:async review=>{
    await review('stand(-3,-25,-2.297)');
    await review('stretcher(6)');
@@ -89,7 +91,7 @@ export const setPieces=[
  {
   // Spring Offensive: the German A7V grinds west up the tank lane.
   name:'tanks',file:'tanks.gif',clipOnly:true,map:'spring-offensive',
-  size:[480,270],fps:15,frames:75,ticks:2,warm:1050,
+  size:[480,270],clipSize:[960,540],crf:25,fps:15,frames:75,ticks:2,warm:1050,
   shot:()=>({x:-10,y:3.4,z:-8.5,tx:0,ty:1.3,tz:0,fov:50,follow:{tank:'red'}}),
  },
  // The landing page's armies (src/armies.ts): one rifleman of each army,
