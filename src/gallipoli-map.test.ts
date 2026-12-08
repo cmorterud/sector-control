@@ -31,21 +31,23 @@ it("climbs about 45 m from the beach to Chunuk Bair, with each flag on level gro
   expect(above(map.spawn.blue.x, map.spawn.blue.z)).toBeGreaterThan(0.3);
   const heights = Object.fromEntries(map.sectors.map((s) => [s.id, above(s.x, s.z)]));
   // Pits and trench floors sit below the ground the flag stands in.
-  for (const [id, planned] of [["A", 16], ["B", 14.5], ["C", 28], ["D", 26], ["E", 40], ["F", 45]] as const) {
+  for (const [id, planned] of [["A", 16], ["B", 14.5], ["C", 25.2], ["D", 26], ["E", 28], ["F", 32.5], ["G", 45], ["H", 40]] as const) {
     const s = map.sectors.find((q) => q.id === id)!;
     expect(gallipoliHeight(s.x, s.z), id).toBeCloseTo(planned, 0);
     expect(heights[id], id).toBeLessThanOrEqual(planned + 0.5);
     expect(heights[id], id).toBeGreaterThan(planned - 2.6);
     // A capture ring never spans the slope: the whole ring is within reach of the flag's height.
+    // Baby 700 (F) stands in its trench on the slope instead: only the trench floor can take it.
     const y = groundHeight(s.x, s.z, map);
-    for (let a = 0; a < 16; a++) {
+    if (id === "F") expect(y - hillHeight(s.x, s.z, map)).toBeLessThan(0.3);
+    else for (let a = 0; a < 16; a++) {
       const x = s.x + Math.cos(a * Math.PI / 8) * dominationRules.radius * 0.7, z = s.z + Math.sin(a * Math.PI / 8) * dominationRules.radius * 0.7;
       if (groundHeight(x, z, map) - hillHeight(x, z, map) < 2) continue; // in the pit or trench
       expect(Math.abs(hillHeight(x, z, map) - hillHeight(s.x, s.z, map)), `${id} ring`).toBeLessThan(0.6);
     }
     expect(y).toBeGreaterThan(0);
   }
-  expect(Math.max(...Object.values(heights))).toBe(heights.F);
+  expect(Math.max(...Object.values(heights))).toBe(heights.G);
   // The Ottoman spawn is behind the crest, out of sight of the beach.
   expect(above(map.spawn.red.x, map.spawn.red.z)).toBeGreaterThan(35);
   expect(above(map.spawn.red.x, map.spawn.red.z)).toBeLessThan(above(76, 0));
@@ -78,7 +80,7 @@ it("fields ANZAC against the Ottoman army with no tanks, gas or flame kits, and 
   expect(gasMap(map)).toBe(false);
   expect(mortarMap(map)).toBe(true);
   expect(createFlames(map).kits).toEqual([]);
-  expect(g.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F"]);
+  expect(g.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G", "H"]);
   for (const p of g.players) {
     expect(blocked(p.x, p.z, 0.4, g.map), `soldier ${p.id} at ${p.x},${p.z}`).toBe(false);
     expect(coastDistance(p.x, p.z, map)).toBeGreaterThan(4);
@@ -86,7 +88,7 @@ it("fields ANZAC against the Ottoman army with no tanks, gas or flame kits, and 
     if (p.team === "blue") expect(above(p.x, p.z)).toBeLessThan(3);
     else {
       expect(above(p.x, p.z)).toBeGreaterThan(24);
-      expect(p.x).toBeGreaterThan(map.sectors.find((s) => s.id === "C")!.x + 8);
+      expect(p.x).toBeGreaterThan(map.sectors.find((s) => s.id === "E")!.x + 8);
     }
   }
 });
