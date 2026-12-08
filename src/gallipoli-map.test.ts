@@ -164,3 +164,26 @@ it("brings a Lone Pine roof down when a shell takes out its posts", () => {
   expect(g.map.destruction!.objects[roof.id!].stage).toBe(2);
   expect(g.map.boxes.some((b) => b.id === roof.id)).toBe(false);
 });
+
+it("marks the south and centre flags with landmarks on the open bank, clear of trenches, ramps and routes", () => {
+  const pine = map.vegetation!.find((b) => b.id === "gp-lone-pine")!;
+  const d = map.sectors.find((s) => s.id === "D")!;
+  // The lone pine stands out over Lone Pine: the tallest thing on the field.
+  expect(pine.h).toBeGreaterThanOrEqual(8);
+  expect(Math.hypot(pine.x - d.x, pine.z - d.z)).toBeLessThan(14);
+  expect(map.vegetation!.filter((b) => b.kind === "tree" && b.id !== pine.id).every((b) => b.h < pine.h)).toBe(true);
+  const pieces = [
+    ...map.vegetation!.filter((b) => b.kind === "tree" && b.landmark),
+    ...map.boxes.filter((b) => /^gp-(pine-stump|quinns-tower|shelter)/.test(b.id!)),
+  ];
+  expect(new Set(pieces.map((b) => b.landmark))).toEqual(new Set(["A", "B", "C", "D"]));
+  const local = (x: number, z: number) => groundHeight(x, z, map) - hillHeight(x, z, map);
+  const routes = [...map.terrain!.communicationRoutes!, ...map.terrain!.branchRoutes!].flatMap((r) => r.points);
+  for (const b of pieces) {
+    expect(local(b.x, b.z), b.id).toBeGreaterThan(2.2);
+    expect(map.terrain!.ramps.some((r) => Math.abs(r.x - b.x) < r.w / 2 + 1 && Math.abs(r.z - b.z) < r.d / 2 + 1), b.id).toBe(false);
+    expect(routes.some((p) => Math.hypot(p.x - b.x, p.z - b.z) < 2), b.id).toBe(false);
+    // Outside every capture ring, so no flag is fought over round a post.
+    expect(map.sectors.every((s) => Math.hypot(s.x - b.x, s.z - b.z) > 7), b.id).toBe(true);
+  }
+});
