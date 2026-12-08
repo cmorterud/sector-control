@@ -57,6 +57,7 @@ import { armiesHTML, armyFor, startArmies } from "./armies";
 import { LandingShowcase, showcaseRefusal } from "./showcase";
 import { MatchIntro, facingYaw, fortPlanSVG, introRules, introText, introTitleHTML, planIntro, standToSeconds, type IntroHome } from "./match-intro";
 import { arrangeLandingPage } from "./landing-page";
+import { LandingSoundscape } from "./landing-sound";
 import "@fontsource/cinzel/latin-400.css";
 import "@fontsource/cinzel/latin-700.css";
 import wordmarkURL from "../docs/brand/wordmark-light.svg?url";
@@ -689,6 +690,7 @@ function menu(
   el("volume").oninput = (e) => {
     audioVolume = Number((e.target as HTMLInputElement).value) / 100;
     audio?.volume(audioVolume);
+    landingSound?.volume(audioVolume);
   };
   const quality = el("quality") as HTMLSelectElement;
   quality.value = qualityChoice;
@@ -734,6 +736,7 @@ function captureMouse() {
 }
 function resume(fromEscape = false) {
   if(trainingReset&&started){trainingReset=false;start();return;}
+  landingSound?.leave();
   audio ??= new BattleAudio();
   audio.volume(audioVolume);
   audio.resume();
@@ -1049,6 +1052,7 @@ function joinCoop() {
   kit.disabled = true;
   countEvent("coop/join");
   status.textContent = "Connecting to your squad…";
+  landingSound?.leave();
   audio ??= new BattleAudio();
   void audio.prepareCoopVoices();
   audio.resume();
@@ -1464,6 +1468,9 @@ function startShowcase() {
 // page is scrolled to: it mirrors its label and state and presses it.
 // While the hero is on screen the sticky deploy bar steps aside.
 let showcase: LandingShowcase | undefined;
+// Guns, larks and whistles behind the landing page (src/landing-sound.ts):
+// silent until the soldier asks for it or first clicks; never in scripted runs.
+let landingSound: LandingSoundscape | undefined;
 let heroObserver: IntersectionObserver | undefined;
 let heroVisible = true;
 function wireLandingHero() {
@@ -1501,6 +1508,11 @@ function wireLandingHero() {
   new MutationObserver(mirror).observe(primary, { attributes: true, childList: true, characterData: true, subtree: true });
   loadoutPicker?.element.addEventListener("kitchange", mirror);
   deploy.onclick = () => carryOn ? primary.click() : page?.open(deploy);
+  landingSound ??= new LandingSoundscape(!navigator.webdriver && !demo && !params.has("playtest") && !params.has("renderReview"));
+  landingSound.volume(audioVolume);
+  hero.append(landingSound.button("hero-sound"));
+  page?.nav.querySelector(".landing-nav-deploy")?.before(landingSound.button("nav-sound"));
+  landingSound.listen(panel);
   // The page's own colour starts where the hero ends.
   const measure = () => panel.style.setProperty("--hero-h", `${hero.offsetHeight}px`);
   measure();
@@ -1510,7 +1522,8 @@ function wireLandingHero() {
     heroVisible = entry.isIntersecting;
     panel.classList.toggle("hero-in-view", entry.intersectionRatio > 0.35);
     showcase?.show(heroVisible && !document.hidden);
-  }, { root: panel, threshold: [0, 0.35] });
+    landingSound?.scene(Math.min(1, entry.intersectionRatio / 0.6));
+  }, { root: panel, threshold: [0, 0.2, 0.35, 0.6] });
   heroObserver.observe(hero);
   for (const link of Array.from(panel.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'))) link.addEventListener("click", (e: MouseEvent) => {
     if (link.hasAttribute("data-close")) return;

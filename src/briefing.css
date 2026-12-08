@@ -331,7 +331,7 @@
 .deploy-sheet-body .deploy-orders .brief { margin-top: 0; }
 .deploy-sheet-body .briefing-settings { margin-top: 12px; padding-top: 0; border-top: 0; }
 .deploy-sheet-card .deploy-bar { position: static; margin: 0; padding: 14px 30px; }
-@media (max-width: 900px) { .landing-nav-links { display: none; } }
+@media (max-width: 1080px) { .landing-nav-links { display: none; } }
 @media (max-width: 700px) {
   .landing-nav { gap: 12px; padding: 8px 14px; }
   .landing-nav-mark span { display: none; }
@@ -426,4 +426,42 @@
 @media (max-width: 760px) {
   .communique-body { grid-template-columns: 1fr; }
   .landing-page .communique .war-office { padding: 18px 0 0; margin-top: 18px; border-left: 0; border-top: 1px solid #5a4a3255; }
+}
+
+/* The front's sound (src/landing-sound.ts): a quiet toggle in the hero's
+   corner and on the nav bar. */
+.landing-sound, #menu .landing-sound { display: inline-flex; align-items: center; gap: 8px; width: auto; min-width: 0; margin: 0; padding: 7px 12px; background: #0a1212b3; border: 1px solid #ece4d033; color: #d9cfb8; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; cursor: pointer; backdrop-filter: blur(4px); transition: color .15s, border-color .15s, background .15s; }
+.landing-sound:hover, .landing-sound:focus-visible { color: #fbf3e2; border-color: #ece4d077; }
+.landing-sound[aria-pressed="true"] { color: #fbf3e2; border-color: #d9a44199; }
+.landing-sound[aria-pressed="true"] svg { color: #d9a441; }
+.landing-hero > .hero-sound { grid-column: 1 / -1; grid-row: 1; justify-self: end; align-self: start; }
+.landing-nav .nav-sound, #menu .landing-nav .nav-sound { margin-left: auto; padding: 9px 12px; background: transparent; }
+.landing-nav .nav-sound + .landing-nav-deploy { margin-left: 0; }
+@media (max-width: 700px) {
+  .landing-sound span { display: none; }
+  .landing-hero > .hero-sound { padding: 8px; }
+}
+
+/* Despatches from the front (src/despatches.ts): each release stamp a sheet
+   of field-service paper, set down a little askew. */
+.despatches { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: clamp(16px, 2.5vw, 30px); max-width: 1180px; }
+.despatch { position: relative; display: flex; flex-direction: column; padding: 24px 22px 20px; background: #e9dfc6; color: #241d14; border: 1px solid #5a4a32; box-shadow: 0 18px 40px #0009, inset 0 0 0 4px #e9dfc6, inset 0 0 0 5px #5a4a3244; transform: rotate(var(--tilt, 0deg)); transition: transform .3s ease, box-shadow .3s ease; }
+.despatch:hover { transform: rotate(0deg) translateY(-4px); box-shadow: 0 26px 50px #000b, inset 0 0 0 4px #e9dfc6, inset 0 0 0 5px #5a4a3244; }
+.despatch-stamp { position: absolute; top: 14px; right: 14px; padding: 3px 8px; border: 2px solid #7a5a2a; border-radius: 3px; color: #7a5a2a; font-family: Cinzel, Georgia, serif; font-size: 11px; font-weight: 700; letter-spacing: .08em; opacity: .8; transform: rotate(6deg); mix-blend-mode: multiply; }
+.despatch .eyebrow { padding-right: 110px; font-size: 10px; font-weight: 700; letter-spacing: .26em; color: #6b5a3e; }
+.despatch h3 { margin: 14px 0 10px; font-family: Georgia, "Times New Roman", serif; font-size: 19px; font-weight: 700; line-height: 1.35; color: #1d1a14; }
+.despatch-more { margin: 0 0 14px; padding-left: 18px; font-family: Georgia, "Times New Roman", serif; font-size: 14px; line-height: 1.5; color: #3b3022; }
+.despatch-more li + li { margin-top: 4px; }
+.despatch-go { margin-top: auto; align-self: flex-start; padding-top: 8px; color: #241d14; font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; text-decoration: none; border-bottom: 1px solid #241d1466; }
+.despatch-go:hover, .despatch-go:focus-visible { border-bottom-color: #241d14; }
+
+/* Sections rise into place the first time they scroll into view. */
+.landing-page .landing-section.reveal > * { transition: opacity .8s ease, transform .8s cubic-bezier(.2, .7, .2, 1); }
+.landing-page .landing-section.reveal:not(.seen) > * { opacity: 0; transform: translateY(26px); }
+.landing-page .landing-section.reveal.seen > :nth-child(2) { transition-delay: .12s; }
+.landing-page .landing-section.reveal.seen > :nth-child(n + 3) { transition-delay: .22s; }
+@media (prefers-reduced-motion: reduce) {
+  .landing-page .landing-section.reveal > *, .despatch { transition: none; }
+  .landing-page .landing-section.reveal:not(.seen) > * { opacity: 1; transform: none; }
+  .despatch, .despatch:hover { transform: none; }
 }

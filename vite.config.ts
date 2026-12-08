@@ -2,15 +2,17 @@ import { resolve } from "node:path";
 import { defaultClientConditions, defineConfig } from "vite";
 import { buildVersion } from "./tools/build-version";
 import { seoPlugin } from "./tools/seo-plugin.mjs";
+import { readDespatches } from "./tools/despatches.mjs";
 
 // Two pages: the game and the Armory weapon reference.
 // SECTOR_PROFILE_BUILD=1 (npm run profile) links PlayCanvas's profiler build,
 // which counts draw calls by kind, triangles, shadow/cull/sort time per frame.
 const profileBuild = process.env.SECTOR_PROFILE_BUILD === "1";
-export default defineConfig({
+// The landing page's despatches: the latest release stamps, read once here.
+export default defineConfig(async () => ({
   ...(profileBuild ? { resolve: { conditions: ["profiler", ...defaultClientConditions] } } : {}),
   plugins: [seoPlugin()],
-  define: { __BUILD_VERSION__: JSON.stringify(buildVersion()) },
+  define: { __BUILD_VERSION__: JSON.stringify(buildVersion()), __DESPATCHES__: JSON.stringify(await readDespatches()) },
   build: {
     rollupOptions: {
       input: {
@@ -19,4 +21,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
