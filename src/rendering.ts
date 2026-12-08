@@ -124,7 +124,7 @@ export const impactRules = { puffs: 90, chips: 45 };
 import { blastFaces, boxMaterial, groundMaterial, impactDebris, impactStyles, impactSurface, nearestFace, struckBox } from "./impact-surface";
 import { KitCollapseView } from "./kit-collapse-view";
 import { RainView } from "./rain-view";
-import { gallipoliDressed, gallipoliDressingBoxes, hollyOakMesh, hollyOakParts } from "./gallipoli-dressing";
+import { gallipoliCutTint, gallipoliDressed, gallipoliDressingBoxes, hollyOakMesh, hollyOakParts } from "./gallipoli-dressing";
 import { campChimneys, campFlagPixels, campSmokePuff, campSmokeRules, trainingCamp, trainingCampDressed, type CampMesh } from "./training-camp";
 import { FortDustView } from "./fort-dust-view";
 import { flakBursts } from "./flak";
@@ -3384,6 +3384,7 @@ export class Renderer implements CollisionWorld {
         chalkDiffuse.srgb = true;
         m.setParameter("chalkDiffuse", chalkDiffuse);
         m.setParameter("chalkLine", chalky ? (this.map.terrain?.bankHeight ?? 0) - 0.45 : -1e4);
+        m.setParameter("cutTint", gallipoliDressed(this.map) ? gallipoliCutTint : [1, 1, 1]);
         m.setParameter("freshCraters[0]", this.freshCraterUniform);
         m.getShaderChunks().set("diffusePS", earthDiffusePS);
         m.getShaderChunks().set("glossPS", earthGlossPS);

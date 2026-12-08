@@ -84,6 +84,9 @@ export const earthDiffusePS = `${earthSampling}
 uniform vec3 material_diffuse;
 uniform sampler2D chalkDiffuse;
 uniform float chalkLine;
+// Multiplies exposed soil on steep faces: Gallipoli's gully sides and trench
+// walls are pale yellow clay and sandstone under the scrub. White elsewhere.
+uniform vec3 cutTint;
 uniform vec4 freshCraters[${craterMarkRules.freshSlots}];
 void getAlbedo() {
   vec3 painted = {STD_DIFFUSE_TEXTURE_DECODE}(texture2DBias({STD_DIFFUSE_TEXTURE_NAME}, {STD_DIFFUSE_TEXTURE_UV}, {STD_TEXTURE_BIAS})).rgb;
@@ -101,6 +104,7 @@ void getAlbedo() {
       texture2DBias(chalkDiffuse, p.xy, -0.5).rgb * w.z;
     soil = mix(soil, chalk, chalky);
   }
+  soil *= mix(vec3(1.0), cutTint, smoothstep(0.3, 0.75, 1.0 - abs(dVertexNormalW.y)) * (0.75 + clumps * 0.25));
   vec3 detail = mix(vec3(1.0), soil / vec3(0.50, 0.42, 0.30), 0.38);
   float cover = clamp(vVertexColor.a, 0.0, 1.0);
   // Thrown earth lies in clods at its fringe rather than as a smooth wash.

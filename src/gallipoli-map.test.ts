@@ -187,3 +187,24 @@ it("marks every flag with landmarks on the open bank, clear of trenches, ramps a
     expect(map.sectors.every((s) => Math.hypot(s.x - b.x, s.z - b.z) > 7), b.id).toBe(true);
   }
 });
+
+it("runs two roofed tunnels out from the ANZAC line at Lone Pine that break surface 7 to 10 m short of the Ottoman trench", () => {
+  const roofs = map.boxes.filter((b) => /^gp-tunnel-\d-roof-[-\d]+$/.test(b.id!));
+  const tunnels = [...new Set(roofs.map((b) => b.id!.split("-")[2]))];
+  expect(tunnels.length).toBe(2);
+  const ottoman = map.terrain!.trenchLines!.find((l) => l.team === "red" && l.sections.some((s) => Math.abs(s.z - 42) < 6 && s.x < 20))!;
+  for (const t of tunnels) {
+    const own = roofs.filter((b) => b.id!.startsWith(`gp-tunnel-${t}-`)), z = own[0].z;
+    const ramp = map.terrain!.ramps.find((r) => Math.abs(r.z - z) < 0.1 && r.direction === 1 && r.x > Math.max(...own.map((b) => b.x)))!;
+    const mouth = ramp.x + ramp.w / 2;
+    const section = ottoman.sections.find((s) => Math.abs(s.z - z) <= s.length / 2)!;
+    const lip = section.x - ottoman.floor!.offset - ottoman.floor!.half;
+    expect(lip - mouth, `tunnel ${t}`).toBeGreaterThanOrEqual(7);
+    expect(lip - mouth, `tunnel ${t}`).toBeLessThanOrEqual(10);
+    // Each roof stands clear of a man's head over the floor beneath it, and comes down with its posts.
+    for (const roof of own) {
+      expect(roof.baseY! - groundHeight(roof.x + roof.w / 2, z, map), roof.id).toBeGreaterThan(1.8);
+      expect(roof.supports?.length, roof.id).toBe(2);
+    }
+  }
+});
