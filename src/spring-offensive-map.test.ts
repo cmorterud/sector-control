@@ -132,7 +132,8 @@ it("deploys a player at the point they chose, and at the main spawn otherwise", 
 });
 
 it("lays out capture the flag on each side's first line with the drop in its battle zone", () => {
-  expect(ctfLayout(map)).toBe(springOffensiveCtf);
+  // Capture the flag is played on the even layout (src/ctf.ts).
+  expect(ctfLayout(map)).toEqual(springOffensiveCtf);
   const g = scene(false);
   for (const p of springOffensiveCtf.pickups) {
     expect(groundHeight(p.x, p.z, map), p.name).toBeLessThan(0.9);
@@ -205,34 +206,60 @@ it("never routes soldiers up the railway cutting's walls, and the cutting has wa
     for (const s of g.sectors) expect(pathfind(from, s, g.map).length, `${from.x},${from.z} to ${s.id}`).toBeGreaterThan(0);
 });
 
-it("plays attack and defend by default: Germany attacks the forward zone, then the battle zone", () => {
+it("plays attack and defend by default: Germany storms the forward zone, the battle zone, then the rear zone", () => {
   const attack = springOffensiveMap;
   const g = new Game(new TestCollision(attack), true, 3600, 2103, undefined, { map: attack, humanPlayerIds: [], ambientArtillery: false, teamSize: 16 });
   const o = g.offensive!;
   expect(o.attacker).toBe("red");
-  expect(attack.offensive!.phases.map((p) => p.flags)).toEqual([["C", "D", "E"], ["A", "B"]]);
-  // Britain holds everything but Germany's own Chalk quarry and Sunken road, which stay locked in German hands.
+  expect(attack.offensive!.phases.map((p) => p.flags)).toEqual([["G", "H", "I"], ["D", "E", "F"], ["A", "B", "C"]]);
+  // Britain holds all nine flags; only the forward zone's three are open.
   expect(g.sectors.map((s) => `${s.id}:${s.owner}:${flagStatus(g, s)}`)).toEqual([
-    "A:blue:locked", "B:blue:locked", "C:blue:open", "D:blue:open", "E:blue:open", "F:red:taken", "G:red:taken",
+    "A:blue:locked", "B:blue:locked", "C:blue:locked", "D:blue:locked", "E:blue:locked", "F:blue:locked", "G:blue:open", "H:blue:open", "I:blue:open",
   ]);
-  expect(objectiveOpen(g, g.sectors.findIndex((s) => s.id === "F"))).toBe(false);
+  // Each phase's flags run across the map, and each phase lies west of the last.
+  const xs = attack.offensive!.phases.map((p) => p.flags.map((id) => attack.sectors.find((s) => s.id === id)!));
+  for (const [i, flags] of xs.entries()) {
+    expect(Math.max(...flags.map((f) => f.z)) - Math.min(...flags.map((f) => f.z)), `phase ${i} spread`).toBeGreaterThan(80);
+    if (i) expect(Math.max(...flags.map((f) => f.x))).toBeLessThan(Math.min(...xs[i - 1].map((f) => f.x)));
+  }
   // The spawns move with the front, so forward deployment is off.
-  for (const s of g.sectors) if (s.home) s.owner = s.home;
   expect(deploymentPoints(g, "blue")).toEqual([]);
   expect(deploymentPoints(g, "red")).toEqual([]);
-  expect(teamSpawn(g, "red").x).toBeGreaterThan(0);
-  o.phase = 1;
-  expect(teamSpawn(g, "red").x).toBeLessThan(attack.sectors.find((s) => s.id === "C")!.x);
-  expect(teamSpawn(g, "blue").x).toBeLessThan(attack.sectors.find((s) => s.id === "A")!.x);
-  // Every phase spawn joins the field: the planner reaches both phases' flags from it.
+  for (const [phase, flags] of xs.entries()) {
+    o.phase = phase;
+    expect(teamSpawn(g, "red").x, `phase ${phase}`).toBeGreaterThan(Math.max(...flags.map((f) => f.x)) + 20);
+    expect(teamSpawn(g, "blue").x, `phase ${phase}`).toBeLessThan(Math.min(...flags.map((f) => f.x)) - 20);
+  }
+  // Every phase spawn joins the field: the planner reaches the phase's flags and the last phase's from it.
   prepareNavigation(attack);
   for (const phase of attack.offensive!.phases) for (const [team, at] of Object.entries(phase.spawn!))
     for (const id of [...phase.flags, ...attack.offensive!.phases.at(-1)!.flags]) {
       const flag = attack.sectors.find((s) => s.id === id)!;
       expect(pathfind(at, flag, attack, true).length, `${team} ${JSON.stringify(at)} to ${id}`).toBeGreaterThan(0);
     }
-  // ?mode=domination keeps the seven symmetric flags and the forward points.
+  // ?mode=domination plays the even layout: seven symmetric flags and the forward points.
   const plain = new Game(new TestCollision(map), true, 3600, 2103, undefined, { map, humanPlayerIds: [], ambientArtillery: false, teamSize: 16 });
   expect(plain.offensive).toBeUndefined();
+  expect(plain.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G"]);
   expect(plain.sectors.filter((s) => s.owner).map((s) => s.id)).toEqual([]);
+  expect(dominationMap(attack)).toBe(map);
+});
+
+it("opens the assault from new German trenches against a British outpost line facing east", () => {
+  const lines = springOffensiveMap.terrain!.trenchLines!;
+  const red = lines.filter((l) => l.team === "red").map((l) => Math.round(l.sections[0].x / 10) * 10);
+  expect(red.sort((a, b) => a - b)).toEqual([100, 130]);
+  const outpost = lines.find((l) => l.team === "blue" && l.sections[0].x > 0)!;
+  expect(outpost.role).toBe("front");
+  // Its wire stands east of it, toward the German jump-off trench.
+  const wire = springOffensiveMap.wireBelts!.filter((w) => w.team === "blue" && w.x > 0);
+  expect(wire.length).toBeGreaterThan(6);
+  for (const w of wire) expect(w.x).toBeGreaterThan(40);
+  // The Hill Redoubt stands on a knoll; the brickworks chimney and quarry headframe stand tall.
+  const h = springOffensiveMap.sectors.find((s) => s.id === "H")!;
+  expect(groundHeight(h.x, h.z, springOffensiveMap) - groundHeight(h.x - 24, h.z, springOffensiveMap)).toBeGreaterThan(2.5);
+  const box = (id: string) => springOffensiveMap.boxes.find((b) => b.id === id)!;
+  expect(box("so-brick-chimney").h).toBeGreaterThanOrEqual(18);
+  expect(box("so-headframe-wheel").baseY! - groundHeight(box("so-headframe-wheel").x, box("so-headframe-wheel").z, springOffensiveMap)).toBeGreaterThan(7);
+  expect(springOffensiveMap.boxes.some((b) => b.landmark === "B" && b.id?.includes("so-hq-manor"))).toBe(true);
 });

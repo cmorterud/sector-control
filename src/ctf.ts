@@ -97,6 +97,8 @@ export const supportsCtf = (map: Pick<MapDefinition, "id" | "ctfLayout" | "layou
 export function ctfMap(map: MapDefinition): MapDefinition {
   const layout = ctfLayout(map);
   if (!layout) return map;
+  // Capture the flag is played on the battlefield's even layout, where it has one.
+  if (map.offensive?.even) return ctfMap(map.offensive.even());
   const { offensive: _, ...rest } = map;
   return {
     ...rest,

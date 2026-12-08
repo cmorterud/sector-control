@@ -29,8 +29,9 @@ it("finds the box a strike lands on and names its material", () => {
 it("knows Picardy brick from Verdun stone, and the quarry's chalk", () => {
   const box = { kind: "masonry" as const, x: 0, z: 0, w: 1, d: 1, h: 1 };
   expect(boxMaterial(box, springOffensiveMap)).toBe("brick");
+  expect(boxMaterial({ ...box, kind: "rubble", id: "so-quarry-chalk-0" }, springOffensiveMap)).toBe("chalk");
+  expect(boxMaterial({ ...box, kind: "rubble", id: "so-quarry-spoil-0" }, springOffensiveMap)).toBe("chalk");
   expect(boxMaterial(box, { id: "verdun" })).toBe("stone");
-  expect(boxMaterial({ ...box, kind: "rubble", landmark: "F" }, springOffensiveMap)).toBe("chalk");
   expect(boxMaterial({ ...box, kind: "bunker" }, { id: "zeppelin" })).toBe("metal");
 });
 
