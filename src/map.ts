@@ -192,6 +192,14 @@ export interface OffensivePlan {
   zeroHour?: {
     bombardSeconds: number;
     creep?: { liftMetres: number; liftSeconds: number };
+    // No shell falls this close to a side's spawn line; zeroHourRules'
+    // when unset. Lower where a defender's support trench stands close
+    // behind the line under bombardment.
+    spawnClearance?: number;
+    // A box barrage: once the attack reaches each line, the guns shell the
+    // trench either side of the flags under attack for this many seconds,
+    // so the defenders along it can't close in on them.
+    box?: number;
   };
 }
 

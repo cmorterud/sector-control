@@ -404,11 +404,15 @@ try {
   });
   for (const [seat, view] of rematch.entries()) {
     assert.equal(view.seat, seat);
-    assert.deepEqual(view.scores, { blue: 0, red: 0 });
+    // Fresh scores. Flags held from the start (Ypres attack and defend holds
+    // two a side) can score once on a slow runner before this read.
+    for (const team of ["blue", "red"])
+      assert.ok(view.scores[team] <= 2 && view.scores[team] < Math.max(3, results[0].scores[team]), `the rematch starts with fresh scores (${JSON.stringify(view.scores)} at tick ${view.tick}, last round ${JSON.stringify(results[0].scores)})`);
     // The battlefield starts fresh. On a slow runner the first shells of the
-    // new round can land before this read, so a crater or two is allowed;
-    // the last round's destruction carried over would be far more.
-    assert.ok(view.cover <= Math.min(3, Math.max(0, results[0].cover - 1)), `the rematch starts on a fresh battlefield (cover ${view.cover} at tick ${view.tick}, last round ${results[0].cover})`);
+    // new round can land before this read, so a crater or two is allowed, and
+    // on Ypres attack and defend zero hour's bombardment opens at once, so up
+    // to a third of the last round's; carried-over destruction would be all of it.
+    assert.ok(view.cover <= Math.max(Math.min(3, Math.max(0, results[0].cover - 1)), Math.floor(results[0].cover / 3)), `the rematch starts on a fresh battlefield (cover ${view.cover} at tick ${view.tick}, last round ${results[0].cover})`);
     assert.deepEqual(view.players.slice(0, 2).map(player => player.loadout), ["marksman", "rifleman"]);
   }
   // The third and fourth briefings build (slow on a CI runner) while the two

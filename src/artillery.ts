@@ -94,7 +94,7 @@ export interface ArtilleryShell extends V3 {
   gas?: number;
   boundary?: boolean;
   // A zero-hour bombardment or creeping barrage shell (src/zero-hour.ts).
-  barrage?: "bombard" | "creep";
+  barrage?: "bombard" | "creep" | "box";
   id: number;
   mission: number;
   actor: number;

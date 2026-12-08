@@ -82,13 +82,14 @@ export class CoopRoom {
   // kits: one per seat that starts with a player in it; an empty seat
   // (missing or null) is a bot until someone joins it.
   // standTo: ticks the round holds at the start for the match intro (src/match-intro.ts).
-  constructor(kits: readonly (Loadout | null | undefined)[], seconds = 480,
+  // seconds: a short test round's length; it also cuts attack and defend short.
+  constructor(kits: readonly (Loadout | null | undefined)[], seconds?: number,
     setup: CoopSetup = { map: "fort-vaux", tanks: false, rain: false, side: "blue" }, map: MapDefinition = fortVauxMap, standTo = 0) {
     if (map.id !== setup.map) throw Error(`Room set up for ${setup.map} was given ${map.id}`);
     this.setup = setup;
-    this.game = new Game(new TestCollision(map), true, seconds * coopTickRate, 12345,
+    this.game = new Game(new TestCollision(map), true, (seconds ?? 480) * coopTickRate, 12345,
       { difficulty: "regular" }, { map, humanPlayerIds: coopSeats.filter(seat => kits[seat]), teamSize: coopTeamSize(map),
-        tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side, standTo });
+        tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side, standTo, capDuration: seconds !== undefined });
     for (const seat of coopSeats) {
       const kit = kits[seat];
       if (kit) this.game.selectLoadout(this.game.players[seat], kit);

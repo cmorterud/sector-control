@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { battlefields, battleModes } from "./battlefields";
 import { flagPosition } from "./ctf";
 import { dist } from "./map";
-import { Game, TestCollision, botCommand, idle, prepareNavigation } from "./simulation";
+import { Game, TestCollision, botCommand, firingPosition, idle, prepareNavigation } from "./simulation";
 import { supportsTanks } from "./tanks";
 
 // Shared by src/bot-progress-*.test.ts, which vitest runs in parallel.
@@ -22,6 +22,9 @@ export const botProgressRules = {
   creepSeconds: 80,
   ctfSeconds: 90,
   ypresCtfSeconds: 160,
+  // Ypres attack and defend: the waves cross 90 m of no man's land and fight
+  // into the German trench at Frezenberg, so the first flag falls later.
+  ypresAttackSeconds: 160,
   // A soldier has left its spawn once it is this far from where it appeared.
   leave: 12,
   // ...and it must do so within this long of appearing, unless it dies first.
@@ -41,6 +44,10 @@ function atPost(g: Game, p: Game["players"][number], barrages: Set<number>) {
   if (p.mountedGun !== undefined || p.mode === "Laying mortar" || p.mode === "Siting gun" || p.mode === "Setting up gun") return true;
   // Gone to ground under zero hour's barrage, as a defender should.
   if (p.artilleryEvade && barrages.has(p.artilleryEvade.mission)) return true;
+  // Trench attack and defend (Ypres): attackers file up at their launch point
+  // and wait for the next wave over the top; defenders man their firing step.
+  const post = g.offensive && g.map.terrain?.firingPositions && firingPosition(g, p);
+  if (post && dist(p, post) < 6) return true;
   const role = g.ctf?.roles[p.id];
   const flag = role?.kind === "guard" ? g.ctf!.flags.find((f) => f.id === role.flag) : undefined;
   const at = flag && flagPosition(g, flag);
@@ -99,7 +106,9 @@ export function botProgressShard(shard: number, count: number) {
     botProgressCases.forEach((c, i) => {
       if (i % count !== shard) return;
       it(c.name, { timeout: 180_000 }, () => {
-        const seconds = c.mode !== "ctf" ? (c.map.offensive?.zeroHour?.creep ? botProgressRules.creepSeconds : botProgressRules.seconds)
+        const seconds = c.mode !== "ctf"
+          ? (c.map.offensive && c.map.layoutWiden ? botProgressRules.ypresAttackSeconds
+            : c.map.offensive?.zeroHour?.creep ? botProgressRules.creepSeconds : botProgressRules.seconds)
           : c.map.layoutWiden ? botProgressRules.ypresCtfSeconds : botProgressRules.ctfSeconds;
         const { stranded, captures, takes } = battle(c.map, seconds);
         expect(stranded, `${c.name}: soldiers still within ${botProgressRules.leave} m of their spawn after ${botProgressRules.within} s`).toEqual([]);
