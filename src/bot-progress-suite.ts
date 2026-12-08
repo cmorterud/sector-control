@@ -26,6 +26,10 @@ export const botProgressRules = {
   // Ypres attack and defend: the waves cross 90 m of no man's land and fight
   // into the German trench at Frezenberg, so the first flag falls later.
   ypresAttackSeconds: 160,
+  // Ypres domination: the nearest flag a side doesn't hold is the culvert in
+  // the middle of no man's land, 45 m out, and the rest stand in the other
+  // side's depth beyond its trenches.
+  ypresDominationSeconds: 170,
   // A soldier has left its spawn once it is this far from where it appeared.
   leave: 12,
   // ...and it must do so within this long of appearing, unless it dies first.
@@ -118,6 +122,7 @@ export function botProgressShard(shard: number, count: number) {
       it(c.name, { timeout: 180_000 }, () => {
         const seconds = c.mode !== "ctf"
           ? (c.map.offensive && c.map.layoutWiden ? botProgressRules.ypresAttackSeconds
+            : c.map.homesHeld ? botProgressRules.ypresDominationSeconds
             : c.map.offensive?.zeroHour?.creep ? botProgressRules.creepSeconds : botProgressRules.seconds)
           : c.map.layoutWiden ? botProgressRules.ypresCtfSeconds : botProgressRules.ctfSeconds;
         const { stranded, captures, takes } = battle(c.map, seconds);

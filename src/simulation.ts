@@ -1365,10 +1365,12 @@ export class Game {
     };
     this.teamSize = bots ? resolveTeamSize(this.map, options.teamSize) : 1;
     this.botThinkStride = this.teamSize >= largeBattleTeamSize ? 2 : 1;
+    // MapDefinition.homesHeld: each side starts in possession of its own flags.
+    const held = !!this.map.homesHeld && this.scoring === "domination";
     this.sectors = this.map.sectors.map((s) => ({
       ...s,
-      control: 0,
-      owner: null,
+      control: held && s.home ? (s.home === "blue" ? 1 : -1) : 0,
+      owner: held && s.home ? s.home : null,
       contested: false,
     }));
     this.offensive = createOffensive(this.map, this.sectors);

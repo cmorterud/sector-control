@@ -397,6 +397,8 @@ export function depthLandmarks(map: MapDefinition, parts: Box[], place: Place, p
     const built = buildKitHouse(map, plan, { id, name, x: site.x, z: site.z, baseY: site.baseY, turns, style, flag, variant: seed });
     ruinKitHouse(map, built, { keepLevels: 1, open: 0.2, sill: 0.35, topless: 0.35, rubble: 3, partitions: 0.5, seed, clear: clear.map((c) => ({ ...c, r: 3.2 })) });
     for (const part of built.parts) part.landmark = flag;
+    // The ruin's rubble belongs to the landmark as well.
+    for (const b of map.boxes) if (!b.landmark && b.id?.startsWith(`kit-${id}-`)) b.landmark = flag;
     return site;
   };
 
@@ -468,5 +470,72 @@ export function depthLandmarks(map: MapDefinition, parts: Box[], place: Place, p
     if (prop) parts.push(prop);
   }
   landmarks.push({ id: "G", name: "Frezenberg", kind: "farmhouse", radius: 10, ...square });
+
+  // Behind the British line, the same depth turned about the centre (every
+  // mode uses the whole field, Cody 2026-12-08): a farm and a cluster on the
+  // support line and a village in the rear, each at the distance of its
+  // German counterpart and each a shape of its own.
+  //   I Cross Roads Farm: a brick farmhouse in ruins behind a sandbagged
+  //     breastwork facing east.
+  //   J Mill Cottages: the stump of a brick tower mill beside a cottage.
+  //   H Wieltje: the village round its square, the brewery chimney standing
+  //     15 m over it.
+  const cross = kitHouse("I", "ypres-cross-roads-farm", "Cross Roads Farm", cottage, 3, { x: -80, z: 37 }, "flanders-brick-dark", 43, []);
+  if (cross) {
+    landmarks.push({ id: "I", name: "Cross Roads Farm", kind: "farmhouse", radius: 7, x: cross.x, z: cross.z + cross.d / 2 + 3.5 });
+    // Laid in courses of single bags, as the trenches' own walls are.
+    for (const [i, [dx, dz, w, d]] of [[0, -3, 1.2, 4], [0, 2.5, 1.2, 3.5], [-1.5, 5, 3, 1.2]].entries()) {
+      const long = Math.max(w, d), n = Math.round(long / 1.1);
+      for (let k = 0; k < n; k++) {
+        const off = -long / 2 + (k + 0.5) * (long / n);
+        const bag = place({ id: `landmark-I-breastwork-${i}-${k}`, landmark: "I", kind: "sandbag",
+          x: cross.x + cross.w / 2 + 4.5 + dx + (w > d ? off : 0), z: cross.z + dz + (w > d ? 0 : off), w: w > d ? long / n : 0.7, d: w > d ? 0.7 : long / n, h: 1.3 });
+        if (bag) parts.push(bag);
+      }
+    }
+  }
+  const mill = { x: -84, z: -46 };
+  const millSite = near(mill, 4).find((c) => [[0, 0], [-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]].every(([dx, dz]) =>
+    !!place({ id: "probe", kind: "masonry", x: c.x - 6 + dx, z: c.z - 4 + dz, w: 1.6, d: 1.6, h: 7 })));
+  if (millSite) {
+    // The tower: four thick brick piers in a ring, broken off at different heights.
+    const t = { x: millSite.x - 6, z: millSite.z - 4 };
+    for (const [i, [dx, dz, h]] of [[-1.6, -1.6, 8.5], [1.6, -1.6, 6.2], [-1.6, 1.6, 7.4], [1.6, 1.6, 4.6], [0, -2, 5.4], [-2, 0, 3.8]].entries()) {
+      const pier = place({ id: `landmark-J-mill-${i}`, landmark: "J", kind: "masonry", x: t.x + dx, z: t.z + dz, w: i > 3 ? 1.4 : 1.5, d: i > 3 ? 0.9 : 1.5, h });
+      if (pier) parts.push(pier);
+    }
+    kitHouse("J", "ypres-mill-cottage", "Mill Cottages", cottage, 0, { x: millSite.x + 5, z: millSite.z + 5 }, "flanders-brick", 47, [millSite]);
+    landmarks.push({ id: "J", name: "Mill Cottages", kind: "farmhouse", radius: 7, ...millSite });
+  }
+  const wieltje = { x: -110, z: 0 };
+  const wClear = [wieltje];
+  const chimney = { x: -102, z: 13 };
+  for (const [i, [dx, dz, w, d, h]] of [[0, 0, 1.7, 1.7, 15], [-1.6, 0, 1.4, 3.2, 2.6], [1.6, 0, 1.4, 3.2, 3.4], [0, -2.4, 4.6, 0.6, 3.1], [0, 2.4, 3, 0.6, 2]].entries()) {
+    const part = place({ id: `landmark-H-brewery-${i}`, landmark: "H", kind: "masonry", x: chimney.x + dx, z: chimney.z + dz, w, d, h }, true);
+    if (part) parts.push(part);
+  }
+  kitHouse("H", "ypres-wieltje-cottage", "Wieltje cottage", cottage, 2, { x: -103, z: -13 }, "flanders-brick-dark", 67, wClear);
+  kitHouse("H", "ypres-wieltje-inn", "Wieltje inn", bakery, 0, { x: -116, z: -13 }, "flanders-brick", 71, wClear);
+  kitHouse("H", "ypres-wieltje-south", "Wieltje farm", cottage, 1, { x: -111, z: 29 }, "flanders-brick", 73, wClear);
+  for (const [i, [dx, dz, w, d, h, kind]] of ([
+    [-3, 3, 1.4, 1.4, 0.9, "masonry"], [4, -4, 3, 0.7, 0.75, "sandbag"], [-5, -4, 2.6, 1.4, 1.1, "wood"],
+  ] as const).entries()) {
+    const prop = place({ id: `landmark-H-square-${i}`, landmark: "H", kind, x: wieltje.x + dx, z: wieltje.z + dz, w, d, h }, true);
+    if (prop) parts.push(prop);
+  }
+  landmarks.push({ id: "H", name: "Wieltje", kind: "farmhouse", radius: 10, ...wieltje });
+
+  // K: the middle of no man's land, where the drowned Hanebeek ran under the
+  // old road: the brick abutments of its culvert, both still standing waist
+  // high, and the rubble of the arch between them.
+  const brook = { x: 8.5, z: -4 };
+  for (const [i, [dx, dz, w, d, h, kind]] of ([
+    [-3.2, 0, 1.2, 3.6, 1.2, "masonry"], [3.2, 0.4, 1.2, 3.2, 1.0, "masonry"], [0.4, 2.6, 2, 1.2, 0.5, "rubble"], [-0.6, -2.8, 1.6, 1, 0.45, "rubble"],
+    [-4.4, 2.6, 0.8, 1.4, 0.8, "masonry"], [4.6, -2.2, 0.8, 1.2, 0.6, "masonry"],
+  ] as const).entries()) {
+    const part = place({ id: `landmark-K-culvert-${i}`, landmark: "K", kind, x: brook.x + dx, z: brook.z + dz, w, d, h }, true);
+    if (part) parts.push(part);
+  }
+  landmarks.push({ id: "K", name: "Hanebeek Culvert", kind: "gunpit", radius: 6, ...brook });
   return landmarks;
 }
