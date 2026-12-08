@@ -135,7 +135,7 @@ export interface Tank extends V3 {
   // How hard the engine works, 0 idle to 1 flat out: presentation only
   // (engine note, exhaust).
   effort?: number;
-  bot: { objective?: Vec; nextPlan: number; target: number; nextScan: number; check: Vec & { tick: number }; reverseUntil: number; turn: number; heading?: number; nextSteer: number; strikes?: number; best?: { d: number; tick: number } };
+  bot: { objective?: Vec; nextPlan: number; target: number; nextScan: number; check: Vec & { tick: number; yaw?: number }; reverseUntil: number; turn: number; heading?: number; nextSteer: number; strikes?: number; best?: { d: number; tick: number } };
 }
 export type TankEvent = {
   type: "tank";
@@ -858,7 +858,7 @@ function advanceFreeing(g: Game, t: Tank) {
   if (k >= 1) {
     t.state = "mobile";
     t.freeing = undefined;
-    t.bot.check = { x: t.x, z: t.z, tick: g.tick };
+    t.bot.check = { x: t.x, z: t.z, tick: g.tick, yaw: t.yaw };
     g.tanks.routes?.delete(t.id);
     g.emit({ type: "tank", tank: t.id, team: t.team, phase: "freed", at: { x: t.x, y: t.y, z: t.z } });
   }
@@ -1185,7 +1185,10 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
     const progress = Math.hypot(t.x - bot.check.x, t.z - bot.check.z);
     const holding = (() => { const r = g.tanks.routes?.get(t.id); return !!r && !r.complete && !r.exhausted && !r.points.length; })();
     if (d > tankRules.standoff + 2 && !holding && progress < 0.4 && g.tick >= bot.reverseUntil) {
-      bot.strikes = (bot.strikes ?? 0) + 1;
+      // Neither rolled nor turned at all (a turn on the spot the hull's
+      // corner can't swing through): no use backing and filling first.
+      const frozen = bot.check.yaw !== undefined && Math.abs(angleDelta(bot.check.yaw, t.yaw)) < 0.01;
+      bot.strikes = (bot.strikes ?? 0) + (frozen ? 2 : 1);
       const ahead = toWorld(t, halfL + routeRules.cell / 2, 0), along = g.tanks.routes?.get(t.id)?.points;
       blockRouteNear(g.tanks, ahead, g.tick);
       g.tanks.routes?.delete(t.id);
@@ -1197,7 +1200,7 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
       bot.turn = g.random() < 0.5 ? -1 : 1;
       bot.heading = undefined;
     } else if (progress >= 1.5) bot.strikes = 0;
-    bot.check = { x: t.x, z: t.z, tick: g.tick };
+    bot.check = { x: t.x, z: t.z, tick: g.tick, yaw: t.yaw };
   }
   if (g.tick < bot.reverseUntil) {
     // Back out only where the hull can go; otherwise turn on the spot.

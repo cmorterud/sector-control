@@ -510,6 +510,23 @@ export class BattleFxCore {
       frame: smokeFrames.wisp[seed & 1], roll: hash(seed, 4) * 6.28, spin: 0.15, r: 0.7, g: 0.69, b: 0.66, alpha: 0.32 * strength, fadeIn: 0.03 });
   }
 
+  // An anti-aircraft shrapnel shell bursting in the open sky (src/flak.ts):
+  // a pinprick flash, then a tight ball of black smoke that spreads, hangs and
+  // drifts for a long while, and a spray of balls falling away.
+  flak(at: V3, seed: number) {
+    const r = (salt: number) => hash(seed, salt);
+    this.add("fire", { x: at.x, y: at.y, z: at.z, size: 2.2, grow: 3, life: 0.1, frame: flashFrames.glow, r: 1, g: 0.92, b: 0.75, r2: 1, g2: 0.5, b2: 0.15, fadeIn: 0.001 });
+    for (let i = 0, n = this.count(7); i < n; i++) {
+      const a = r(i) * 6.28, e = (r(20 + i) - 0.5) * 2.2, v = 1.5 + r(40 + i) * 2.5;
+      this.add("smoke", {
+        x: at.x, y: at.y, z: at.z, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v, vz: Math.sin(a) * Math.cos(e) * v,
+        size: 1.4, grow: 4.5 + r(60 + i) * 3, life: 14 + r(80 + i) * 8, drag: 1.6, wind: 1, frame: i % 2 ? smokeFrames.dense : smokeFrames.puff[i % smokeFrames.puff.length],
+        roll: r(100 + i) * 6.28, spin: (r(120 + i) - 0.5) * 0.1, r: 0.07, g: 0.065, b: 0.06, alpha: 0.9, fadeIn: 0.01,
+      });
+    }
+    this.sparks(at, this.count(10), 14, seed, 0.7, -0.6);
+  }
+
   // A field gun firing behind the lines (`scale` up for a warship's big gun):
   // a fireball blown out of the muzzle,
   // a ring of dust ripped off the ground round the gun, and a cloud of smoke

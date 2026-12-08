@@ -16,6 +16,7 @@ import { backdropHeight, backdropScenery } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { gasShellOffsets, gasShellTarget, gasStrikeRules } from "./gas";
 import { upcomingBarrageShells } from "./zero-hour";
+import { upcomingOpeningShells } from "./opening-shelling";
 import { groundHeight, playArea, type MapDefinition, type Vec } from "./map";
 import type { Game, Team, V3 } from "./simulation";
 
@@ -359,6 +360,9 @@ export class BatteryPlan {
     // Zero hour's bombardment and barrages: every shell due to launch within
     // the longest flight, so each gun fires in time for its hand-off.
     for (const shot of upcomingBarrageShells(g, batteryRules.maxFlightTicks + 2))
+      want(shot.key, shot.team, gunFor(shot.team, shot.index), shot.target, shot.launch);
+    // The opening shelling while the intro plays, both sides' guns.
+    for (const shot of upcomingOpeningShells(g, batteryRules.maxFlightTicks + 2))
       want(shot.key, shot.team, gunFor(shot.team, shot.index), shot.target, shot.launch);
     if (g.phase === "playing") {
       const { nextAt, seed } = g.artillery.ambient;

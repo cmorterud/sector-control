@@ -68,11 +68,11 @@ export class FortDustView {
     e.addComponent("render", { meshInstances: [instance], castShadows: false, receiveShadows: false });
     this.root.addChild(e);
   }
-  draw(tick: number, eye: pc.Vec3, right: pc.Vec3, up: pc.Vec3) {
+  draw(tick: number, eye: pc.Vec3, right: pc.Vec3, up: pc.Vec3, standTo = 0) {
     const q = this.quads;
     q.begin([eye.x, eye.y, eye.z], [right.x, right.y, right.z], [up.x, up.y, up.z]);
     const near = this.points.filter((p) => Math.hypot(p.x - eye.x, p.z - eye.z) < dustRules.reach);
-    for (const t of fortThumps(tick - dustRules.life * 30, tick)) {
+    for (const t of fortThumps(tick - dustRules.life * 30, tick, standTo)) {
       const elapsed = (tick - t.tick) / 30;
       for (const p of near) {
         const k = t.tick * 0.13 + p.x * 3.1 + p.z * 1.7;
