@@ -41,7 +41,11 @@ export const showcaseRules = {
   /** How quickly the focus follows the fighting, in seconds. */
   focusLag: 2.4,
   /** How quickly the camera follows its shot, in seconds. */
-  cameraLag: 0.45,
+  cameraLag: 0.7,
+  /** On open ground, how quickly the camera closes in when a ruin hides the
+   * fighting, and how slowly it drifts back out once the view clears. */
+  pullIn: 0.5,
+  pullOut: 2.6,
   /** Soldiers this close to an enemy count as in contact. */
   contact: 40,
   /** How many of a side's leading soldiers make its front. */
@@ -141,6 +145,12 @@ export class ShowcaseDirector {
   private held: FilmShot | null = null;
   private lastTime = 0;
   private count = 0;
+  // How far along the camera-to-subject line the camera stands (1 = where
+  // the shot wants it), eased so a ruin passing in front never jolts it.
+  private pull = { at: 1, rate: 0 };
+  // Height added to clear a ridge in the line of sight, eased the same way.
+  private lift = { at: 0, rate: 0 };
+  private step = { dt: 0, cut: true };
 
   constructor(private enclosed: boolean, seed = 1) {
     this.next = random(seed);
@@ -185,6 +195,7 @@ export class ShowcaseDirector {
       this.focus = { x: this.focus.x + (target.x - this.focus.x) * k, y: this.focus.y + (target.y - this.focus.y) * k, z: this.focus.z + (target.z - this.focus.z) * k };
     }
     if (shot.kind === "shoulder" && shot.subject === undefined) shot.subject = this.chooseSubject(scene, shot.team);
+    this.step = { dt: Math.max(0, dt), cut };
     const desired = this.place(scene, shot, this.focus, clamp((now - shot.start) / shot.length, 0, 1), dt, cut);
     if (cut || !this.camera) this.camera = desired;
     else {
@@ -274,16 +285,43 @@ export class ShowcaseDirector {
     }
   }
 
+  // A critically damped spring towards `goal`: it gathers speed and settles
+  // without a kick at either end. Quicker when the view is blocked (`urgent`).
+  private glide(state: { at: number; rate: number }, goal: number, urgent: boolean) {
+    const { dt, cut } = this.step;
+    if (cut) { state.at = goal; state.rate = 0; return goal; }
+    const w = 2.2 / (urgent ? showcaseRules.pullIn : showcaseRules.pullOut);
+    // Solved exactly, so any frame time is stable.
+    const c1 = state.at - goal, c2 = state.rate + w * c1, e = Math.exp(-w * dt);
+    state.at = goal + (c1 + c2 * dt) * e;
+    state.rate = (c2 - w * (c1 + c2 * dt)) * e;
+    return state.at;
+  }
+
   // Keep the camera out of walls, roofs and hills, and inside the battlefield,
   // with a clear view of what it films.
   private settle(scene: ShowcaseScene, c: FilmShot, anchor: V3): FilmShot {
     const reach = { x: scene.extent.x + 40, z: scene.extent.z + 40 };
     c.x = clamp(c.x, -reach.x, reach.x);
     c.z = clamp(c.z, -reach.z, reach.z);
-    const blocked = scene.ray(anchor, c), span = Math.hypot(c.x - anchor.x, c.y - anchor.y, c.z - anchor.z) || 1;
-    if (blocked < 1) {
-      // Stop short of the wall, not on it.
-      const t = Math.max(0.12, blocked - 0.45 / span);
+    const span = Math.hypot(c.x - anchor.x, c.y - anchor.y, c.z - anchor.z) || 1;
+    // On wide shots, look past the edges of the lens as well as its middle,
+    // so a wall or tree just beside the camera counts too.
+    let blocked = scene.ray(anchor, c);
+    if (!this.enclosed && span > 8) {
+      const fx = (c.x - anchor.x) / span, fz = (c.z - anchor.z) / span, flat = Math.hypot(fx, fz) || 1;
+      const sx = -fz / flat * 0.8, sz = fx / flat * 0.8;
+      for (const [ox, oy, oz] of [[sx, 0, sz], [-sx, 0, -sz], [0, 0.6, 0]])
+        blocked = Math.min(blocked, scene.ray(anchor, { x: c.x + ox, y: c.y + oy, z: c.z + oz }));
+    }
+    // Stop well short of the wall or branches, not on them.
+    let t = blocked < 1 ? Math.max(0.12, blocked - (this.enclosed ? 0.45 : 1.2) / span) : 1;
+    if (!this.enclosed) {
+      // Out in the open, glide in and out rather than snap: a moment's
+      // glimpse of a wall is better than the camera jumping at it.
+      t = this.glide(this.pull, t, t < this.pull.at);
+    }
+    if (t < 1) {
       c.x = anchor.x + (c.x - anchor.x) * t;
       c.y = anchor.y + (c.y - anchor.y) * t;
       c.z = anchor.z + (c.z - anchor.z) * t;
@@ -312,7 +350,7 @@ export class ShowcaseDirector {
       const y = c.y + lift * (1 - s) + (c.ty - c.y - lift) * s, h = scene.ground(x, z);
       if (Number.isFinite(h) && h + 0.8 > y) lift += (h + 0.8 - y) / (1 - s);
     }
-    c.y += Math.min(lift, 25);
+    c.y += this.glide(this.lift, Math.min(lift, 25), lift > this.lift.at);
     return c;
   }
 }

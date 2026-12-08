@@ -190,6 +190,34 @@ export function timberSupport(map: MapDefinition, b: Box): number {
 }
 
 // Foliage can obscure a silhouette but does not stop a projectile or a soldier.
+/** How far along from→to (0..1) the line first enters a tree crown or bush; 1 if it never does. */
+export function foliageEntry(map: MapDefinition, from: V3, to: V3): number {
+  let first = 1;
+  for (const b of map.vegetation ?? []) {
+    const object = map.destruction?.objects[b.id!];
+    const stage = object?.stage ?? 0;
+    const crown = b.kind === "tree" ? crownLevel(b, object) : 2;
+    if (stage === 2 || crown === 0 || b.h < 0.6) continue;
+    const sparse = b.treeStyle === "sparse" || b.treeStyle === "pine" || crown === 1;
+    // The crown as drawn, a little wider than the part that hides a soldier.
+    const radius = (b.kind === "tree" ? b.h * (sparse ? 0.23 : 0.3) : b.w * 0.55) * 1.25;
+    if (Math.max(from.x, to.x) < b.x - radius || Math.min(from.x, to.x) > b.x + radius ||
+      Math.max(from.z, to.z) < b.z - radius || Math.min(from.z, to.z) > b.z + radius) continue;
+    const h = b.h * (stage === 1 ? 0.6 : 1);
+    const cy = (b.baseY ?? 0) + (b.kind === "tree" ? h * (sparse ? 0.7 : 0.65) : h * 0.55);
+    const ry = (b.kind === "tree" ? h * (sparse ? 0.25 : 0.4) : h * 0.6) * 1.25;
+    const x = (from.x - b.x) / radius, y = (from.y - cy) / ry, z = (from.z - b.z) / radius;
+    const dx = (to.x - from.x) / radius, dy = (to.y - from.y) / ry, dz = (to.z - from.z) / radius;
+    const a = dx * dx + dy * dy + dz * dz, bb = 2 * (x * dx + y * dy + z * dz), c = x * x + y * y + z * z - 1;
+    const disc = bb * bb - 4 * a * c;
+    if (disc <= 0 || a < 1e-9) continue;
+    const entry = (-bb - Math.sqrt(disc)) / (2 * a);
+    // Starting inside a crown (the subject under a tree) doesn't count.
+    if (entry > 0 && entry < first && c > 0) first = entry;
+  }
+  return first;
+}
+
 export function foliageBlocks(map: MapDefinition, from: V3, to: V3): boolean {
   const length = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
   if (length < 0.01) return false;
