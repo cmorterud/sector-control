@@ -5,6 +5,7 @@
 // rebuilt, so every control keeps the ids and handlers main.ts gave it.
 import { battlefields } from "./battlefields";
 import { mountFrontsMap, type FrontEntry } from "./fronts-map";
+import { warDate, warDayFor } from "./great-war-calendar";
 
 export interface LandingPageOptions {
   /** A returning soldier: the hero offers to carry on where they left off. */
@@ -18,8 +19,9 @@ export interface LandingPageOptions {
 
 const sectionLinks: [string, string][] = [
   ["landing-briefing", "In the game"],
-  ["landing-front", "The front"],
   ["landing-fields", "Battlefields"],
+  ["landing-armies", "Armies"],
+  ["landing-front", "The front"],
   ["landing-about", "About"],
 ];
 
@@ -86,9 +88,26 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
   // The page under the hero, in sections.
   const clips = take<HTMLElement>(".landing-features");
   if (clips) clips.classList.add("landing-section");
+  const armies = take<HTMLElement>(".landing-armies");
+  if (armies) armies.classList.add("landing-section");
   const front = section("landing-front", "THE FRONT RIGHT NOW", "Every battle, by every player",
-    "The War Office keeps the tally of the whole war, played by everyone, everywhere. Join a squad that has room, or raise your own.");
-  for (const selector of [".war-office", ".squad-board"]) { const el = take(selector); if (el) front.append(el); }
+    "The War Office keeps the tally of the whole war, played by everyone, everywhere, and its communiqué marks the day in the Great War. Join a squad that has room, or raise your own.");
+  // The War Office's communiqué: the day in the Great War, and the tally of this war.
+  const communique = document.createElement("article");
+  communique.className = "communique";
+  communique.setAttribute("aria-label", "War Office communiqué");
+  const { day, when } = warDayFor(new Date());
+  communique.innerHTML = `<div class="communique-head"><div class="communique-crest">WAR OFFICE</div><div class="communique-title">COMMUNIQUÉ</div><div class="communique-date"></div></div>
+    <div class="communique-body"><div class="communique-day"><div class="eyebrow"></div><h3></h3><p></p><a class="communique-go" hidden></a></div></div>`;
+  communique.querySelector(".communique-date")!.textContent = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  communique.querySelector(".communique-day .eyebrow")!.textContent = when === "today" ? "ON THIS DAY IN THE GREAT WAR" : when === "season" ? "THIS SEASON IN THE GREAT WAR" : "FROM THE CALENDAR OF THE GREAT WAR";
+  communique.querySelector(".communique-day h3")!.textContent = warDate(day);
+  communique.querySelector(".communique-day p")!.textContent = day.text;
+  const tally = take(".war-office");
+  if (tally) communique.querySelector(".communique-body")!.append(tally);
+  front.append(communique);
+  const squads = take(".squad-board");
+  if (squads) front.append(squads);
   const fields = section("landing-fields", "THE FRONTS", "Choose where you fight",
     "From the Ypres salient to the Dardanelles, each battlefield is a real place on a real date, with the armies that fought there. Pick a pin and the battle at the top of the page becomes that one.");
   const cards = take(".map-choice");
@@ -107,6 +126,15 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
     list.append(cards);
     if (matchMedia("(max-width: 700px)").matches) list.open = true;
     fields.append(list);
+    // The communiqué's day suggests its battlefield: the same link as its card.
+    const card = cards.querySelector<HTMLElement>(`[data-battlefield="${day.map}"]`), go = communique.querySelector<HTMLAnchorElement>(".communique-go")!;
+    const name = battlefields.find(m => m.id === day.map)?.name;
+    if (card && name) {
+      go.hidden = false;
+      const href = card.getAttribute("href");
+      if (href) { go.setAttribute("href", href); go.textContent = `Fight at ${name} →`; }
+      else { go.setAttribute("href", "#deploy-sheet"); go.textContent = `Deploy to ${name} →`; go.onclick = (e) => { e.preventDefault(); open(go); }; }
+    }
   }
   const record = take(".service-record");
   const service = record ? section("landing-service", "YOUR SERVICE", "Your war so far") : null;
@@ -145,8 +173,9 @@ export function arrangeLandingPage(panel: HTMLElement, options: LandingPageOptio
   const place = (el: Element | null) => { if (el) { after.after(el); after = el; } };
   place(panel.querySelector(".phone-notice"));
   place(clips);
-  place(front.children.length > 1 ? front : null);
   place(fields);
+  place(armies);
+  place(front);
   for (const el of leftovers) if (el.isConnected && el.parentElement === panel && el.textContent?.trim()) place(el);
   place(service);
   place(about);

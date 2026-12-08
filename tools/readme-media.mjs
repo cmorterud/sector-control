@@ -119,7 +119,7 @@ async function film(piece){
   // muted H.264 MP4 that starts playing while it loads, and its first frame.
   if(clips){
    const clip=join(clips,`${piece.name}.mp4`),poster=join(clips,`${piece.name}.jpg`);
-   execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',`scale=${w}:-2:flags=lanczos,format=yuv420p`,'-c:v','libx264','-preset','slow','-crf',String(piece.crf??27),'-profile:v','main','-movflags','+faststart','-an',clip]);
+   execFileSync('ffmpeg',['-y','-loglevel','error','-framerate',String(fps),'-i',join(dir,'f%04d.png'),'-vf',`scale=${w}:-2:flags=lanczos,format=yuv420p`,'-c:v','libx264','-preset','slow','-crf',String(piece.crf??27),...(piece.gop?['-g',String(piece.gop)]:[]),'-profile:v','main','-movflags','+faststart','-an',clip]);
    execFileSync('ffmpeg',['-y','-loglevel','error','-i',join(dir,`f${String(piece.poster??0).padStart(4,'0')}.png`),'-vf',`scale=${w}:-2:flags=lanczos`,'-q:v','4',poster]);
    console.log(JSON.stringify({piece:piece.name,clip,kilobytes:Math.round((await stat(clip)).size/1024)}));
   }
