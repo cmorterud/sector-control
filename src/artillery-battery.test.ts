@@ -35,7 +35,10 @@ it("parks each side's battery behind its spawn, on the far ground, clear of its 
     for (const gun of guns) {
       const behind = gun.team === "blue" ? map.spawn.blue.x - gun.x : gun.x - map.spawn.red.x;
       expect(behind).toBeGreaterThan(45);
-      expect(behind).toBeLessThan(90);
+      // On the far ground just past the map's own edge (the Spring Offensive
+      // spawns stand mid-field, between the trench lines).
+      expect(Math.abs(gun.x) - map.width / 2).toBeGreaterThan(0);
+      expect(Math.abs(gun.x) - map.width / 2).toBeLessThanOrEqual(batteryRules.rear + 8);
       expect(gun.hidden).toBe(false);
       expect(Number.isFinite(gun.y)).toBe(true);
     }
