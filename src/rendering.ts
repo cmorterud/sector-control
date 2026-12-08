@@ -7579,11 +7579,12 @@ export class Renderer implements CollisionWorld {
       view?.destroy();
       view = this.groundScatter = new GroundScatterView(this.app, this.app.root, this.map, this.quality, this.scatterMaterial());
     }
-    view.root.enabled = !overview;
-    if (!overview) {
-      const eye = this.camera.getPosition();
-      view.update(eye.x, eye.y, eye.z, this.scatterBudget);
-    }
+    const eye = this.camera.getPosition();
+    // A filmed camera high over the field (the match intro's flight) sees
+    // none of it: building chunks under a fast camera only costs frames.
+    const aloft = !!this.filmCamera && !this.map.sky && eye.y - groundHeight(eye.x, eye.z, this.map) > 7;
+    view.root.enabled = !overview && !aloft;
+    if (!overview && !aloft) view.update(eye.x, eye.y, eye.z, this.scatterBudget);
     battlePerformance.end("groundScatter", start);
     battlePerformance.gauge("groundScatter", view.drawn());
   }

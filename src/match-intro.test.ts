@@ -54,6 +54,32 @@ it("names the place, the armies and the job", () => {
   expect(introOrders(setUp(verdunMap).g, "blue")).toMatch(/^Take and hold /);
 });
 
+// Scripted, so it should be smooth at any frame rate: sampled at 120 Hz, the
+// camera's speed and turn never step, only ramp (no cut, no jolt at an
+// objective, the title card or the drop).
+function smoothness(map: MapDefinition, team: string, intro: MatchIntro, home: IntroHome, length: number) {
+  const hz = 120, look = (c: { x: number; y: number; z: number; tx: number; ty: number; tz: number }) => {
+    const dx = c.tx - c.x, dy = c.ty - c.y, dz = c.tz - c.z, l = Math.hypot(dx, dy, dz);
+    return [dx / l, dy / l, dz / l];
+  };
+  let prev = intro.shot(0, home)!, velocity = [0, 0, 0], turn = 0, worstAcceleration = 0, worstTurn = 0, fastest = 0;
+  for (let i = 1; i < length * hz - 1; i++) {
+    const c = intro.shot(i / hz, home)!;
+    const v = [(c.x - prev.x) * hz, (c.y - prev.y) * hz, (c.z - prev.z) * hz];
+    const a = look(prev), b = look(c), w = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) * 180 / Math.PI * hz;
+    if (i > 2) {
+      worstAcceleration = Math.max(worstAcceleration, Math.hypot(v[0] - velocity[0], v[1] - velocity[1], v[2] - velocity[2]) * hz);
+      worstTurn = Math.max(worstTurn, Math.abs(w - turn) * hz);
+    }
+    fastest = Math.max(fastest, Math.hypot(...v));
+    prev = c; velocity = v; turn = w;
+  }
+  expect(worstAcceleration, `${map.id} ${team}: m/s²`).toBeLessThan(90);
+  expect(worstTurn, `${map.id} ${team}: degrees/s²`).toBeLessThan(400);
+  expect(fastest, `${map.id} ${team}: m/s`).toBeLessThan(55);
+  return { last: prev };
+}
+
 it("flies the objectives from the enemy's end to the player's, then drops into his eyes", () => {
   for (const [map, team] of [[verdunMap, "blue"], [trenchMap, "blue"], [springOffensiveMap, "blue"], [gallipoliMap, "blue"], [gallipoliMap, "red"], [headlandMap, "blue"], [villageMap, "red"], [zeppelinMap, "blue"], [nightRaidMap, "blue"]] as const) {
     const { plan, intro, home, scene, g } = setUp(map, team);
@@ -63,17 +89,11 @@ it("flies the objectives from the enemy's end to the player's, then drops into h
     // Ordered away from the player's own spawn, the furthest first.
     const own = g.localPlayer, away = (s: { x: number; z: number }) => Math.hypot(s.x - own.x, s.z - own.z);
     expect(away(objectives[0])).toBeGreaterThan(away(objectives.at(-1)!));
-    let last = intro.shot(0, home)!, worst = 0;
-    for (let t = 1 / 30; t < plan.length; t += 1 / 30) {
-      const c = intro.shot(t, home)!;
-      const step = Math.hypot(c.x - last.x, c.y - last.y, c.z - last.z);
-      worst = Math.max(worst, step);
-      const ground = scene.ground(c.x, c.z);
+    const { last } = smoothness(map, team, intro, home, plan.length);
+    for (let t = 0; t < plan.length; t += 1 / 30) {
+      const c = intro.shot(t, home)!, ground = scene.ground(c.x, c.z);
       if (Number.isFinite(ground)) expect(c.y, `${map.id} at ${t.toFixed(2)} s`).toBeGreaterThan(ground + 0.5);
-      last = c;
     }
-    // Smooth: never a cut, however fast the flight.
-    expect(worst, `${map.id} ${team}`).toBeLessThan(2.5);
     // It ends on the player's own view, ready to hand over.
     const end = homeShot(home);
     expect(Math.hypot(last.x - end.x, last.y - end.y, last.z - end.z)).toBeLessThan(0.3);
@@ -88,6 +108,7 @@ it("flies the objectives from the enemy's end to the player's, then drops into h
 it("pushes down the passage in the fort rather than flying over its roof", () => {
   const { plan, intro, home } = setUp(fortVauxMap);
   expect(plan.stops).toEqual([]);
+  smoothness(fortVauxMap, "blue", intro, home, plan.length);
   const start = intro.shot(0, home)!;
   expect(start.y).toBeLessThan(home.eye.y + 1.5);
   expect(Math.hypot(start.x - home.eye.x, start.z - home.eye.z)).toBeLessThan(7);
@@ -133,6 +154,7 @@ it("gives a battlefield fought often a short intro: title card, push in, drop", 
   const start = intro.shot(0, home)!;
   expect(start.y).toBeGreaterThan(home.eye.y + 2);
   expect(Math.hypot(start.x - home.eye.x, start.z - home.eye.z)).toBeLessThan(10);
+  smoothness(trenchMap, "short", intro, home, plan.length);
   // A zero hour keeps its whole bombardment, and the flight with it.
   expect(setUp(springOffensiveMap, "blue", true).plan.short).toBe(false);
 });

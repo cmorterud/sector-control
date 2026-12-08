@@ -247,11 +247,22 @@ export function clearShot(scene: IntroScene, c: FilmShot, anchor: V3, walls = tr
   return c;
 }
 
+// The camera is sampled this many times a second when the intro is built,
+// smoothed, and read back through a Catmull-Rom curve: whatever the frame
+// rate, it moves with no step in speed or turn.
+const trackRate = 60;
+// Seconds of the smoothing kernel's spread at its widest.
+const trackSmoothing = 0.4;
+const channels = 7;
+
 export class MatchIntro {
   /** Seconds the player skipped ahead. */
   private skipped = 0;
-  // The flight's camera and look points, built on the first frame.
-  private path?: { eyes: V3[]; looks: V3[]; ends: number[] };
+  // The flight's camera and look points, built on the first frame, and the
+  // time each point of the path is reached (u along the spline, by second).
+  private path?: { eyes: V3[]; looks: V3[]; us: Float64Array; ts: Float64Array };
+  // The whole intro, sampled and smoothed: x, y, z, tx, ty, tz, fov per sample.
+  private track?: { data: Float64Array; count: number; home: FilmShot };
 
   constructor(readonly plan: IntroPlan, private scene: IntroScene, readonly motion = true) {}
 
@@ -266,6 +277,8 @@ export class MatchIntro {
     this.skipped += this.plan.dropAt - t;
     return this.plan.length - this.plan.dropAt;
   }
+
+  private get flies() { return !this.scene.enclosed && this.plan.stops.length > 0; }
 
   private build(home: IntroHome) {
     const base = (x: number, z: number) => {
@@ -306,64 +319,141 @@ export class MatchIntro {
       const lifted = clearShot(this.scene, { ...eyes[k], tx: looks[k].x, ty: looks[k].y, tz: looks[k].z, fov: introRules.fov }, looks[k], false, true);
       eyes[k] = { x: lifted.x, y: lifted.y, z: lifted.z };
     }
-    // Each leg of the flight takes time by its length, so a long crossing of
-    // no man's land doesn't race and a short hop doesn't crawl.
-    const legs = eyes.slice(2).map((e, i) => Math.hypot(e.x - eyes[i + 1].x, e.z - eyes[i + 1].z));
-    const mean = legs.reduce((a, b) => a + b, 0) / Math.max(1, legs.length) || 1;
-    const ends: number[] = [];
-    let sum = 0;
-    for (const leg of legs) ends.push(sum += 0.35 + 0.65 * leg / mean);
-    this.path = { eyes, looks, ends: ends.map((e) => e / sum) };
+    // Timing by distance flown, so the speed never steps at an objective:
+    // the camera slows smoothly into each one (and into the soldier at the
+    // end) and gathers pace between. The drift-in under the title card takes
+    // the title's seconds; the flight takes the rest.
+    const per = 48, U = eyes.length - 1, total = U * per;
+    const us = new Float64Array(total + 1), arc = new Float64Array(total + 1);
+    let prev = spline(eyes, 0);
+    for (let j = 1; j <= total; j++) {
+      const u = j / per, at = spline(eyes, u);
+      us[j] = u;
+      arc[j] = arc[j - 1] + Math.hypot(at.x - prev.x, at.y - prev.y, at.z - prev.z);
+      prev = at;
+    }
+    const marks = Array.from({ length: U }, (_, k) => arc[(k + 1) * per]);
+    const flown = arc[total] - marks[0], spread = Math.max(8, 0.2 * flown / Math.max(1, U - 1));
+    // It also eases away from the start, under the title.
+    const density = (s: number) => 1 + 1.1 * [0, ...marks].reduce((sum, m) => sum + Math.exp(-0.5 * ((s - m) / spread) ** 2), 0);
+    const cumulative = new Float64Array(total + 1);
+    for (let j = 1; j <= total; j++) cumulative[j] = cumulative[j - 1] + (arc[j] - arc[j - 1]) * density((arc[j] + arc[j - 1]) / 2);
+    const title = Math.min(introRules.title, this.plan.dropAt / 3), joint = per, end = cumulative[total];
+    const ts = new Float64Array(total + 1);
+    for (let j = 0; j <= total; j++) ts[j] = j <= joint
+      ? title * cumulative[j] / (cumulative[joint] || 1)
+      : title + (this.plan.dropAt - title) * (cumulative[j] - cumulative[joint]) / (end - cumulative[joint] || 1);
+    this.path = { eyes, looks, us, ts };
   }
 
   // Along the flight: 0 to 1 drifting in under the title card, then 1 at the
-  // furthest objective to (stops + 1) at the soldier, steady with a breath
-  // at each objective.
+  // furthest objective to (stops + 1) at the soldier.
   private along(t: number) {
-    const title = Math.min(introRules.title, this.plan.dropAt / 3);
-    if (t < title) { const s = clamp(t / title, 0, 1); return s * (2 - s) * 0.8 + s * 0.2; }
-    const ends = this.path!.ends, s = clamp((t - title) / (this.plan.dropAt - title), 0, 1);
-    let i = 0;
-    while (i < ends.length - 1 && s > ends[i]) i++;
-    const from = i ? ends[i - 1] : 0, f = clamp((s - from) / (ends[i] - from || 1), 0, 1);
-    return 1 + i + f * 0.5 + smooth(f) * 0.5;
+    const { us, ts } = this.path!;
+    if (t <= 0) return 0;
+    if (t >= ts[ts.length - 1]) return us[us.length - 1];
+    let lo = 0, hi = ts.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ts[m] <= t) lo = m; else hi = m; }
+    return lerp(us[lo], us[hi], (t - ts[lo]) / (ts[hi] - ts[lo] || 1));
   }
 
-  private flight(t: number, home: IntroHome): FilmShot {
-    if (this.scene.enclosed || !this.plan.stops.length) {
+  // The camera as scripted, before smoothing.
+  private raw(t: number, home: IntroHome): FilmShot {
+    if (t >= this.plan.dropAt) {
+      const from = this.raw(this.plan.dropAt - 1e-6, home), to = homeShot(home);
+      const s = (t - this.plan.dropAt) / (this.plan.length - this.plan.dropAt), k = smooth(s);
+      // Over the soldier first, then down into him: the height comes off late,
+      // so the camera drops in from above rather than skimming through cover.
+      const ky = smooth((s - 0.2) / 0.8);
+      const c: FilmShot = {
+        x: lerp(from.x, to.x, k), y: lerp(from.y, to.y, ky), z: lerp(from.z, to.z, k),
+        tx: lerp(from.tx, to.tx, k), ty: lerp(from.ty, to.ty, k), tz: lerp(from.tz, to.tz, k),
+        fov: lerp(from.fov, to.fov, k),
+      };
+      return this.scene.enclosed ? clearShot(this.scene, c, to) : c;
+    }
+    if (!this.flies) {
       // Down the passage towards the soldier, from behind him; in the open
       // (the short intro) from higher over his shoulder.
       const h = homeShot({ ...home, firstPerson: true }), k = smooth(t / this.plan.dropAt), open = !this.scene.enclosed;
       const dx = Math.sin(home.yaw), dz = -Math.cos(home.yaw), back = lerp(open ? 9 : 6, 2.2, k), up = lerp(open ? 3.5 : 0.5, 0.5, k);
-      return clearShot(this.scene, { x: h.x - dx * back - dz * 0.5, y: h.y + up, z: h.z - dz * back + dx * 0.5, tx: h.tx, ty: h.ty, tz: h.tz, fov: introRules.fov }, home.eye);
+      const c = { x: h.x - dx * back - dz * 0.5, y: h.y + up, z: h.z - dz * back + dx * 0.5, tx: h.tx, ty: h.ty, tz: h.tz, fov: introRules.fov };
+      return open ? c : clearShot(this.scene, c, home.eye);
     }
-    if (!this.path) this.build(home);
     const u = this.along(t), eye = spline(this.path!.eyes, u), look = spline(this.path!.looks, u);
-    // High over the field: only the ground can get in the way, and a tree
-    // trunk crossing the view is better than a jump to the near side of it.
-    const c = clearShot(this.scene, { ...eye, tx: look.x, ty: look.y, tz: look.z, fov: introRules.fov }, look, false, false);
-    const g = this.scene.ground(c.x, c.z);
-    if (Number.isFinite(g)) c.y = Math.max(c.y, g + 5);
-    return c;
+    const reach = { x: this.scene.extent.x + 40, z: this.scene.extent.z + 40 };
+    return { x: clamp(eye.x, -reach.x, reach.x), y: eye.y, z: clamp(eye.z, -reach.z, reach.z), tx: look.x, ty: look.y, tz: look.z, fov: introRules.fov };
+  }
+
+  // Samples the whole intro, smooths it, and keeps it clear of the ground.
+  private sample(home: IntroHome) {
+    if (this.flies && !this.path) this.build(home);
+    const length = this.plan.length, count = Math.ceil(length * trackRate) + 1;
+    const raw = new Float64Array(count * channels);
+    for (let i = 0; i < count; i++) {
+      const c = this.raw(Math.min(length, i / trackRate), home);
+      raw.set([c.x, c.y, c.z, c.tx, c.ty, c.tz, c.fov], i * channels);
+    }
+    // A Gaussian over time, narrowing to nothing at both ends so the intro
+    // starts where it was scripted to and hands over exactly at the eye.
+    const data = new Float64Array(raw.length);
+    for (let i = 0; i < count; i++) {
+      const t = i / trackRate, sigma = trackSmoothing * smooth(Math.min(t / 0.8, (length - t) / 1.2)) * trackRate;
+      if (sigma < 0.5) { for (let c = 0; c < channels; c++) data[i * channels + c] = raw[i * channels + c]; continue; }
+      const reach = Math.ceil(sigma * 3);
+      let weights = 0;
+      for (let j = Math.max(0, i - reach); j <= Math.min(count - 1, i + reach); j++) {
+        const w = Math.exp(-0.5 * ((j - i) / sigma) ** 2);
+        weights += w;
+        for (let c = 0; c < channels; c++) data[i * channels + c] += raw[j * channels + c] * w;
+      }
+      for (let c = 0; c < channels; c++) data[i * channels + c] /= weights;
+    }
+    // Clear of the ground: how far each sample sits too low, spread out and
+    // smoothed, so the camera rises ahead of a ridge rather than bumping over it.
+    if (!this.scene.enclosed) {
+      const short = new Float64Array(count);
+      for (let i = 0; i < count; i++) {
+        const t = i / trackRate, x = data[i * channels], z = data[i * channels + 2], g = this.scene.ground(x, z);
+        if (!Number.isFinite(g)) continue;
+        const margin = t < this.plan.dropAt ? (this.flies ? 5 : 1.4) : lerp(this.flies ? 5 : 1.4, 0.5, smooth((t - this.plan.dropAt) / (length - this.plan.dropAt) / 0.3));
+        short[i] = Math.max(0, g + margin - data[i * channels + 1]);
+      }
+      // Spread over the smoothing's whole reach, so the smoothed lift still meets each peak.
+      const sigma = 0.25 * trackRate, spread = Math.ceil(sigma * 3), reach = spread, wide = new Float64Array(count);
+      for (let i = 0; i < count; i++) for (let j = Math.max(0, i - reach); j <= Math.min(count - 1, i + reach); j++) wide[i] = Math.max(wide[i], short[j]);
+      for (let i = 0; i < count; i++) {
+        let sum = 0, weights = 0;
+        for (let j = Math.max(0, i - spread); j <= Math.min(count - 1, i + spread); j++) { const w = Math.exp(-0.5 * ((j - i) / sigma) ** 2); sum += wide[j] * w; weights += w; }
+        // The last moments are the soldier's own eye, wherever it is.
+        const t = i / trackRate, keep = clamp((length - t) / 0.5, 0, 1);
+        data[i * channels + 1] += sum / weights * keep;
+      }
+    }
+    this.track = { data, count, home: homeShot(home) };
   }
 
   /** The camera at t seconds, or null once the player's own view takes over. */
   shot(t: number, home: IntroHome): FilmShot | null {
     if (this.done(t) || !this.motion) return null;
-    if (t < this.plan.dropAt) return this.flight(t, home);
-    const from = this.flight(this.plan.dropAt, home), to = homeShot(home);
-    const s = (t - this.plan.dropAt) / (this.plan.length - this.plan.dropAt), k = smooth(s);
-    // Over the soldier first, then down into him: the height comes off late,
-    // so the camera drops in from above rather than skimming through cover.
-    const ky = smooth((s - 0.2) / 0.8);
-    const c: FilmShot = {
-      x: lerp(from.x, to.x, k), y: lerp(from.y, to.y, ky), z: lerp(from.z, to.z, k),
-      tx: lerp(from.tx, to.tx, k), ty: lerp(from.ty, to.ty, k), tz: lerp(from.tz, to.tz, k),
-      fov: lerp(from.fov, to.fov, k),
-    };
-    // Out of the ground only: pulling in at walls or lifting over parapets
-    // here would jump the camera as cover passes under it.
-    return this.scene.enclosed ? clearShot(this.scene, c, to) : clearShot(this.scene, c, to, false, false);
+    if (!this.track) this.sample(home);
+    const { data, count } = this.track!, f = clamp(t * trackRate, 0, count - 1), i = Math.min(count - 2, Math.floor(f)), u = f - i;
+    // Past either end the curve runs straight on, so it starts and ends without a kink.
+    const at = (k: number, c: number) => k < 0 ? 2 * data[c] - data[channels + c] : k >= count ? 2 * data[(count - 1) * channels + c] - data[(count - 2) * channels + c] : data[k * channels + c];
+    const v: number[] = [];
+    for (let c = 0; c < channels; c++) {
+      const p0 = at(i - 1, c), p1 = at(i, c), p2 = at(i + 1, c), p3 = at(i + 2, c);
+      v.push(0.5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u));
+    }
+    const shot: FilmShot = { x: v[0], y: v[1], z: v[2], tx: v[3], ty: v[4], tz: v[5], fov: v[6] };
+    // The player may look about while the intro runs: the drop comes down
+    // into the view they have now, not the one they had when it began.
+    if (t > this.plan.dropAt) {
+      const now = homeShot(home), then = this.track!.home, k = smooth((t - this.plan.dropAt) / (this.plan.length - this.plan.dropAt));
+      shot.x += (now.x - then.x) * k; shot.y += (now.y - then.y) * k; shot.z += (now.z - then.z) * k;
+      shot.tx += (now.tx - then.tx) * k; shot.ty += (now.ty - then.ty) * k; shot.tz += (now.tz - then.tz) * k;
+    }
+    return shot;
   }
 
   /** The objective being named at t, and how far it has faded in (0 to 1). */
@@ -377,7 +467,7 @@ export class MatchIntro {
 
   /** Seconds into the intro when the camera reaches stop `index`, or null. */
   reaches(index: number, home: IntroHome) {
-    if (!this.motion || !this.plan.stops.length || this.scene.enclosed) return null;
+    if (!this.motion || !this.flies) return null;
     if (!this.path) this.build(home);
     for (let t = 0; t < this.plan.dropAt; t += 0.05) if (this.along(t) >= index + 1) return t;
     return null;
