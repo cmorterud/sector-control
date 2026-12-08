@@ -3,6 +3,7 @@ import { buildTrenchBanks } from "./trench-banks";
 import { coastalRules } from "./coastal-scenery";
 import { gallipoliTurrets } from "./backdrop";
 import { gallipoliGround, gallipoliHeight, shoreX } from "./gallipoli-terrain";
+import { gallipoliLandmarkClearings, landmarkSpots as spot } from "./gallipoli-dressing";
 
 // Gallipoli: Anzac, 6 to 8 August 1915, authored for play rather than
 // reconstructed. ANZAC (blue) lands on the beach on the west and climbs; the
@@ -375,6 +376,46 @@ for (const line of [nekAnzac, nekOttoman]) {
     }
   }
 }
+// Landmarks for the south and centre flags, so each reads from a distance:
+// what stands on the bank is cover; the finer work (tents, netting, the
+// spring, loophole plates) is drawn by gallipoli-dressing and never collides.
+const on = (x: number, z: number) => groundHeight(x, z, map) - 0.03;
+const landmarkTrees: Box[] = [];
+// Ground kept free of scrub round the landmarks and the dressing beside them.
+const clearings = gallipoliLandmarkClearings(sectors);
+// D: the lone pine itself, left standing on the plateau when the Ottomans
+// felled the rest for their trench roofs: a tall trunk, splintered at the top,
+// and the stumps of the others across the open ground.
+{
+  const d = flag("D"), x = d.x + spot.lonePine[0], z = d.z + spot.lonePine[1];
+  landmarkTrees.push({ id: "gp-lone-pine", landmark: "D", kind: "tree", treeStyle: "pine", x, z, w: 0.7, d: 0.7, h: 9.5, baseY: groundHeight(x, z, map), maxHp: 260 });
+  for (const [i, [dx, dz]] of spot.stumps.entries())
+    add(`pine-stump-${i}`, d.x + dx, d.z + dz, 0.55, 0.55, 0.45 + (i % 3) * 0.15, "stump", { landmark: "D", baseY: on(d.x + dx, d.z + dz) });
+}
+// C: Quinn's Post, clinging to the lip of Monash Valley: a sandbag tower
+// behind the ANZAC line for the snipers and periscopes.
+{
+  const c = flag("C"), x = c.x + spot.quinnsTower[0], z = c.z + spot.quinnsTower[1];
+  add("quinns-tower", x, z, 2, 2, 2.6, "sandbag", { landmark: "C", baseY: on(x, z) });
+}
+// B: brush screens in front of the Ottoman sniper hides, and a dead tree
+// over the spring in the gully floor.
+for (const [i, [dx, dz]] of spot.snipers.entries()) {
+  const b = flag("B"), x = b.x + dx - 2.6, z = b.z + dz;
+  vegetation.push({ id: `gp-sniper-screen-${i}`, landmark: "B", kind: "brush", x, z, w: 1.2, d: 2.6, h: 1.15, baseY: groundHeight(x, z, map) - 0.025 });
+}
+{
+  const b = flag("B"), x = b.x + spot.snag[0], z = b.z + spot.snag[1];
+  landmarkTrees.push({ id: "gp-gully-snag", landmark: "B", kind: "tree", treeStyle: "bare", x, z, w: 0.55, d: 0.55, h: 6.5, baseY: groundHeight(x, z, map) });
+}
+// A: brush-roofed shelters on the outpost's reverse side, on log posts.
+for (const [i, [dx, dz]] of spot.shelters.entries()) {
+  const a = flag("A"), x = a.x + dx, z = a.z + dz;
+  for (const [j, [px, pz]] of [[-1.3, -1.1], [1.3, -1.1], [-1.3, 1.1], [1.3, 1.1]].entries())
+    add(`shelter-${i}-post-${j}`, x + px, z + pz, 0.16, 0.16, 1.7, "wood", { landmark: "A", baseY: on(x + px, z + pz) });
+}
+vegetation.push(...landmarkTrees);
+
 // Watson's pier, run out from the beach into the sea on piles.
 {
   const z = 2, x0 = shoreX(z) + 3, length = 30, deck = coastalRules.seaLevel + 0.7;
@@ -403,6 +444,7 @@ const plantClear = (x: number, z: number) => {
   if (x < shoreX(z) + gallipoliGround.beachWidth + 2) return false;
   if (sectors.some((f) => Math.hypot(f.x - x, f.z - z) < 8)) return false;
   if (boxes.some((b) => Math.abs(x - b.x) < b.w / 2 + 1 && Math.abs(z - b.z) < b.d / 2 + 1.4)) return false;
+  if (clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r)) return false;
   for (let dx = -1.5; dx <= 1.5; dx += 1.5) for (let dz = -1.5; dz <= 1.5; dz += 1.5)
     if (local(x + dx, z + dz) < bankHeight - 0.3) return false;
   return true;

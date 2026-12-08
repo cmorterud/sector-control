@@ -171,9 +171,121 @@ export function dumpParts(map: MapDefinition, d: Dump): BackdropBox[] {
   return out;
 }
 
+// Where the landmark pieces stand, as offsets from their flags. The map puts
+// the cover (posts, tower, trees) here; the dressing below adds the rest.
+export const landmarkSpots = {
+  // A, Table Top: brush-roofed shelters and a line of bell tents behind the outpost.
+  shelters: [[11, -10], [11, 10], [-2, -12]],
+  tents: [[-7, -17], [-2.5, -17.5], [2, -17], [6.5, -16.5]],
+  // B, Owen's Gully: the sniper hides on the spurs, the spring and its dead tree.
+  snipers: [[-6, -13], [-4, 14]],
+  spring: [-9, 2],
+  snag: [-12, 6],
+  // C, Quinn's Post: the sandbag tower behind the ANZAC line.
+  quinnsTower: [-19, 1],
+  // D, Lone Pine: the pine and its felled companions.
+  lonePine: [-10, 5],
+  stumps: [[-6, -6], [-12, -2], [-4, 10], [-14, 8], [8, -14], [6, 18]],
+} as const;
+type Flag = { id: string; x: number; z: number };
+const at = (sectors: Flag[], id: string, [dx, dz]: readonly [number, number] | readonly number[]) => {
+  const f = sectors.find((s) => s.id === id)!;
+  return { x: f.x + dx, z: f.z + dz };
+};
+export function gallipoliLandmarkClearings(sectors: Flag[]) {
+  const s = landmarkSpots;
+  return [
+    ...s.shelters.map((p) => ({ ...at(sectors, "A", p), r: 2.6 })),
+    ...s.tents.map((p) => ({ ...at(sectors, "A", p), r: 2.4 })),
+    { ...at(sectors, "B", s.spring), r: 3 }, { ...at(sectors, "B", s.snag), r: 2 },
+    { ...at(sectors, "C", s.quinnsTower), r: 2.6 }, { ...at(sectors, "D", s.lonePine), r: 2.5 },
+  ];
+}
+
+export function landmarkDressing(map: MapDefinition): BackdropBox[] {
+  const out: BackdropBox[] = [], s = landmarkSpots, flags = map.sectors;
+  const y = (x: number, z: number) => groundHeight(x, z, map) - 0.03;
+  // A: the shelters' roofs of cut holly-oak over a pole frame, and the tents,
+  // weathered canvas on a pole, guy pegs and a door flap.
+  for (const [i, p] of s.shelters.entries()) {
+    const { x, z } = at(flags, "A", p), top = y(x, z) + 1.7, k = i * 7 + 3;
+    for (const dz of [-1.1, 1.1]) out.push({ x, y: top - 0.02, z: z + dz, w: 2.9, h: 0.1, d: 0.1, color: "#5a4a36" });
+    for (let j = 0; j < 5; j++)
+      out.push({ x: x + (j - 2) * 0.62, y: top + 0.04, z: z + (hash(k + j) - 0.5) * 0.3, w: 0.95, h: 0.32, d: 3.0, yaw: (hash(k + j * 3) - 0.5) * 0.3, shape: "crown", color: j % 2 ? hollyOakTints.dry : hollyOakTints.mid });
+    // A ration box and a blanket roll in the shade.
+    out.push({ x: x - 0.5, y: y(x - 0.5, z), z: z + 0.3, w: 0.5, h: 0.3, d: 0.32, yaw: 0.2, color: "#6a6448" });
+    out.push({ x: x + 0.6, y: y(x + 0.6, z), z: z - 0.4, w: 0.9, h: 0.22, d: 0.25, yaw: -0.3, color: "#6b5e4a" });
+  }
+  for (const [i, p] of s.tents.entries()) {
+    const { x, z } = at(flags, "A", p), foot = y(x, z), k = i * 11 + 5;
+    out.push({ x, y: foot - 0.05, z, w: 3.3, h: 0.5, d: 3.3, yaw: hash(k) * 0.4, color: i % 2 ? "#9a8f72" : "#a49a7b" });
+    out.push({ x, y: foot + 0.4, z, w: 3.4, h: 2.4, d: 3.4, yaw: hash(k) * 0.4 + Math.PI / 4, shape: "spire", color: i % 2 ? "#a69c7e" : "#b0a686" });
+    out.push({ x, y: foot + 2.6, z, w: 0.06, h: 0.35, d: 0.06, color: "#5a4a36" });
+    out.push({ x: x - 1.45, y: foot + 0.02, z: z + 0.1, w: 0.04, h: 1.0, d: 0.75, lean: 0.35, color: "#a39778" });
+  }
+  // B: steel loophole plates on the sniper hides, and the spring: a pool in
+  // a ring of stones, kerosene-tin water cans set out to fill.
+  for (const p of s.snipers) {
+    const { x, z } = at(flags, "B", p), north = p[1] < 0 ? 1 : -1;
+    for (const dz of [-0.6, 0.6]) {
+      const px = x - 1.25, pz = z + dz;
+      out.push({ x: px, y: y(px, pz) + 0.72, z: pz, w: 0.06, h: 0.5, d: 0.62, color: "#3d3f3c" });
+      out.push({ x: px - 0.035, y: y(px, pz) + 0.88, z: pz, w: 0.02, h: 0.12, d: 0.08, color: "#121210" });
+    }
+    out.push({ x: x - 1.6, y: y(x - 1.6, z + north * 1.1) + 0.8, z: z + north * 1.1, w: 0.04, h: 0.55, d: 0.04, lean: 0.3, color: "#4a4a44" });
+  }
+  {
+    const { x, z } = at(flags, "B", s.spring), foot = y(x, z);
+    out.push({ x, y: foot + 0.01, z, w: 2.2, h: 0.04, d: 1.6, yaw: 0.3, color: "#3e4a4c" });
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2, sx = x + Math.cos(a) * 1.3, sz = z + Math.sin(a) * 1.0;
+      out.push({ x: sx, y: y(sx, sz) - 0.05, z: sz, w: 0.36, h: 0.22 + hash(i + 40) * 0.12, d: 0.3, yaw: a, color: i % 3 ? "#8d8573" : "#a29a86" });
+    }
+    for (let i = 0; i < 6; i++) {
+      const cx = x + 1.9 + (i % 3) * 0.3, cz = z - 0.5 + Math.floor(i / 3) * 0.32;
+      out.push({ x: cx, y: y(cx, cz), z: cz, w: 0.24, h: 0.35, d: 0.24, yaw: hash(i + 60) * 0.3, color: i % 2 ? "#7f8076" : "#8c8b7c" });
+    }
+  }
+  // C: wire-netting bomb screens on poles along the front lip of Quinn's
+  // ANZAC trench, leaning out to catch the bombs, and a loophole plate in the tower.
+  {
+    const c = at(flags, "C", [0, 0]);
+    const line = map.terrain?.trenchLines?.find((l) => l.team === "blue" && l.sections.some((q) => Math.abs(q.z - c.z) < 12 && q.x > c.x - 20 && q.x < c.x - 10));
+    if (line) {
+      const half = line.floor?.half ?? 1, offset = line.floor?.offset ?? 0;
+      for (const q of line.sections)
+        for (let z = q.z - q.length / 2 + 1.2; z <= q.z + q.length / 2 - 1.2; z += 2.4) {
+          const lip = q.x + offset + half + 0.25, base = groundHeight(lip + 0.5, z, map) - 0.1;
+          for (const dz of [-1.1, 1.1]) out.push({ x: lip, y: base, z: z + dz, w: 0.08, h: 2.1, d: 0.08, lean: -0.35, color: "#5d4b36" });
+          for (let r = 0; r < 6; r++) {
+            const t = 0.35 + r * 0.33;
+            out.push({ x: lip + Math.sin(0.35) * t, y: base + Math.cos(0.35) * t, z, w: 0.015, h: 0.015, d: 2.2, color: "#2f302c" });
+          }
+          for (let r = 0; r < 8; r++)
+            out.push({ x: lip + Math.sin(0.35) * 0.35, y: base + 0.33, z: z - 0.95 + r * 0.27, w: 0.015, h: 1.7, d: 0.015, lean: -0.35, color: "#2f302c" });
+        }
+    }
+    // The tower's bags, course on course and staggered, over the cover box.
+    const t = at(flags, "C", s.quinnsTower), foot = y(t.x, t.z), bag = ["#9a8a66", "#8c7c5a", "#a39370"];
+    for (let c = 0; c < 10; c++)
+      for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+        for (let j = 0; j < 4; j++) {
+          const along = -0.75 + j * 0.5 + (c % 2 ? 0.25 : 0);
+          if (along > 0.8) continue;
+          out.push({
+            x: t.x + nx * 1.03 + nz * along, y: foot + c * 0.26, z: t.z + nz * 1.03 + nx * along,
+            w: nx ? 0.14 : 0.5, h: 0.27, d: nx ? 0.5 : 0.14, yaw: (hash(c * 17 + j + nx * 3 + nz * 5) - 0.5) * 0.08, color: bag[(c + j) % 3],
+          });
+        }
+    out.push({ x: t.x + 1.1, y: foot + 1.9, z: t.z, w: 0.06, h: 0.5, d: 0.62, color: "#3d3f3c" });
+    out.push({ x: t.x + 1.13, y: foot + 2.08, z: t.z, w: 0.02, h: 0.12, d: 0.08, color: "#121210" });
+  }
+  return out;
+}
+
 export function gallipoliDressingBoxes(map: MapDefinition): BackdropBox[] {
   if (!gallipoliDressed(map)) return [];
-  return [...gallipoliDugouts(map).flatMap(dugoutParts), ...gallipoliDumps.flatMap((d) => dumpParts(map, d))];
+  return [...gallipoliDugouts(map).flatMap(dugoutParts), ...gallipoliDumps.flatMap((d) => dumpParts(map, d)), ...landmarkDressing(map)];
 }
 
 // One bush as one mesh (one draw, merged further by the cover batch): its
