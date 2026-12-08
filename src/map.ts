@@ -205,6 +205,9 @@ export interface OffensivePlan {
     // then lift and the whistles blow.
     phaseBombard?: number;
   };
+  // A phase falls once any one of its flags is taken: the attack has broken
+  // into the line there and the rest of it is rolled up with it.
+  breakIn?: boolean;
   // The battlefield's even layout, for domination and capture the flag, where
   // the attack is fought over different ground (the Spring Offensive's
   // assault opens from further east). Built on first use.
@@ -282,6 +285,8 @@ export interface MapDefinition {
   // Ypres: how far its trench lines stand out from the coordinates the layout
   // was authored in (src/ypres-layout.ts).
   layoutWiden?: number;
+  // Ypres: metres of ground added behind each side's lines (src/ypres-layout.ts).
+  layoutRear?: number;
   // Knocked-out tanks lying where they bogged long before the match (Ypres's
   // no man's land, src/ypres-field.ts). Drawn as charred hulls; each has a
   // solid "derelict-<i>" barrier box as its collider.

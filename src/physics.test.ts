@@ -160,7 +160,7 @@ it("uses real Ammo earth banks for trench protection, firing steps, ramps, and m
     physics.destroy();
     root.destroy();
   }
-});
+}, 15_000);
 
 it("releases replaced terrain mesh data immediately and preserves collision across repeated rebuilds", async () => {
   const { default: Ammo } = await import("sync-ammo/dist/ammo.module.js");

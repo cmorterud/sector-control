@@ -55,7 +55,11 @@ export function scarRubble(scar: Depression) {
 // the entire battlefield to crater resolution. No gameplay RNG or runtime noise.
 // `crestFrom`: how far out from the centre line the larger rear-ground rises
 // begin (just inside the front lines; Ypres's are further out).
-export function buildTrenchElevation(map: MapDefinition, crestFrom = 30): TerrainElevation {
+// `rise` lifts whole stretches of ground (Ypres's Frezenberg rise behind the
+// German line): metres at x, z, kept clear of the trenches' own walls.
+// `level` lists plots kept flat (no rolling ground) for buildings placed
+// after the ground is made.
+export function buildTrenchElevation(map: MapDefinition, crestFrom = 30, rise?: (x: number, z: number) => number, level: { x: number; z: number; w: number; d: number }[] = []): TerrainElevation {
   const terrain = map.terrain!,
     spacing = 2,
     originX = -map.width / 2,
@@ -116,6 +120,8 @@ export function buildTrenchElevation(map: MapDefinition, crestFrom = 30): Terrai
           protection,
           smooth((distanceToRect(x, z, box) - 2) / 3),
         );
+      for (const plot of level)
+        protection = Math.min(protection, smooth((distanceToRect(x, z, plot) - 1) / 4));
       for (const spawn of Object.values(map.spawn))
         protection = Math.min(
           protection,
@@ -141,7 +147,8 @@ export function buildTrenchElevation(map: MapDefinition, crestFrom = 30): Terrai
       values[row * columns + col] =
         (rolling > 0
           ? crest * Math.tanh(rolling / crest)
-          : Math.max(-0.95, rolling)) * protection;
+          : Math.max(-0.95, rolling)) * protection +
+        (rise ? rise(x, z) * smooth((clearance - 3) / 4) : 0);
     }
   return { originX, originZ, spacing, columns, rows, values };
 }

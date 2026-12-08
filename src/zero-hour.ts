@@ -199,9 +199,9 @@ export function liftBarrage(g: Game) {
   // A barrage still walking onto the line just taken stops where it is.
   for (const b of z.barrages) if (b.kind !== "bombard") b.end = Math.min(b.end, g.tick);
   const seed = (g.seed ^ (0x51ed27 + o.phase * 7919)) >>> 0;
-  // The next line along the same trench (Ypres takes the German front line
-  // flag by flag): nothing beyond the line just taken to walk onto, so the
-  // guns box the next flag straight away.
+  // The next flag along the same trench (a front line taken flag by flag):
+  // nothing beyond the line just taken to walk onto, so the guns box the
+  // next flag straight away.
   if (flagSpan(g.map, o.phase, d).far <= flagSpan(g.map, o.phase - 1, d).far + 6) {
     const box = boxBarrage(g.map, ++g.artillery.missionSequence, o.phase, o.attacker, g.tick + zeroHourRules.liftDelay, seed ^ 0x3b0c5);
     if (box) z.barrages.push(box);

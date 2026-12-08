@@ -20,7 +20,7 @@ export function tankProgressTest(c: (typeof tankProgressCases)[number], seed = 1
       map: c.map, humanPlayerIds: [], tanks: true, teamSize: tankProgressRules.teamSize,
     });
     prepareNavigation(g.map);
-    const watch = new Map<number, { x: number; z: number; tick: number; trying: number; travelled: number; lastX: number; lastZ: number }>();
+    const watch = new Map<number, { x: number; z: number; tick: number; trying: number; travelled: number; lastX: number; lastZ: number; lastYaw: number }>();
     const stuck: string[] = [];
     let ditched = 0;
     const limit = tankProgressRules.window * 30;
@@ -32,11 +32,16 @@ export function tankProgressTest(c: (typeof tankProgressCases)[number], seed = 1
         // Kept alive: this test is about driving, not surviving.
         t.hp = tankRules.hp;
         let w = watch.get(t.id);
-        if (!w) watch.set(t.id, w = { x: t.x, z: t.z, tick: g.tick, trying: 0, travelled: 0, lastX: t.x, lastZ: t.z });
+        if (!w) watch.set(t.id, w = { x: t.x, z: t.z, tick: g.tick, trying: 0, travelled: 0, lastX: t.x, lastZ: t.z, lastYaw: t.yaw });
         w.travelled += Math.hypot(t.x - w.lastX, t.z - w.lastZ);
         w.lastX = t.x; w.lastZ = t.z;
         const drive = t.driver === undefined ? undefined : g.players[t.driver].command.drive;
-        if (t.state === "mobile" && drive && (Math.abs(drive.throttle) > 0.1 || Math.abs(drive.turn) > 0.1)) w.trying++;
+        // A Mark IV pivoting on the spot turns at 0.14 rad/s, so a half turn
+        // to back out of a crater takes 20 s without going anywhere: turning
+        // that swings the hull counts as getting somewhere.
+        const swung = Math.abs(t.yaw - w.lastYaw) > 1e-4;
+        w.lastYaw = t.yaw;
+        if (t.state === "mobile" && drive && (Math.abs(drive.throttle) > 0.1 || (Math.abs(drive.turn) > 0.1 && !swung))) w.trying++;
         if (g.tick - w.tick < limit) continue;
         const moved = Math.hypot(t.x - w.x, t.z - w.z);
         // Trying most of the window and still in the same place.

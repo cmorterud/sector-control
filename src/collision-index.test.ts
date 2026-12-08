@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { Game, TestCollision } from "./simulation";
 import { trenchMap } from "./trench-map";
+import { classicTrenchMap } from "./classic-trench-map";
 import { artilleryExplosionProfile } from "./destruction";
 import { blocked, groundHeight, type MapDefinition } from "./map";
 
@@ -13,7 +14,9 @@ function fullBlocked(map: MapDefinition, x: number, z: number, radius: number) {
 }
 
 it("matches full-scan movement clearance at cover and cell edges, including blast-created gaps and debris", () => {
-  const game = new Game(new TestCollision(trenchMap), false, 1000, 12345, undefined, { map: trenchMap });
+  // The plan-view index serves maps without kit buildings; Ypres's village
+  // (src/landmarks.ts depthLandmarks) moves the whole map onto body checks.
+  const game = new Game(new TestCollision(classicTrenchMap), false, 1000, 12345, undefined, { map: classicTrenchMap });
   let seed = 6789;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const check = () => {
