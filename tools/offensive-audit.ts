@@ -6,7 +6,8 @@ import { Game, TestCollision, botCommand, idle, prepareNavigation } from "../src
 import { springOffensiveMap } from "../src/spring-offensive-map";
 import { gallipoliMap } from "../src/gallipoli-map";
 import { supportsTanks } from "../src/tanks";
-const maps = { "spring-offensive": springOffensiveMap, gallipoli: gallipoliMap };
+import { verdunOffensiveMap } from "../src/verdun-map";
+const maps = { "spring-offensive": springOffensiveMap, gallipoli: gallipoliMap, verdun: verdunOffensiveMap };
 const [id = "spring-offensive", seedText = "12345", sizeText] = process.argv.slice(2);
 const map = maps[id as keyof typeof maps];
 if (!map) throw Error(`Unknown map ${id}; one of ${Object.keys(maps).join(", ")}`);

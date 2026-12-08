@@ -298,3 +298,28 @@ for(const flag of verdunMap.sectors) for(let x=-8;x<=8;x+=2) for(let z=-8;z<=8;z
 for(const r of terrain.branchRoutes!) for(const point of r.points) verdunMap.navigationPoints!.push({...point});
 for(const r of terrain.ramps.filter(r=>r.low===1.5))
  for(const x of [r.x-r.w/2,r.x,r.x+r.w/2]) verdunMap.navigationPoints!.push({x,z:r.z});
+
+// Verdun as it opens by default: attack and defend (?mode=domination for the
+// five flags, ?mode=ctf for the raids). Fleury, 23 June 1916: Germany comes
+// out of its trenches after a drumfire of phosgene and high explosive, takes
+// the Thiaumont work in the middle and then pushes on into Fleury and
+// Chapitre Wood, its own Dame Ravine and Hardaumont Work held behind the
+// start line. Germany forms up in its support trench and may file up to the
+// front trench before the whistle; after Thiaumont falls it comes up behind
+// it on open ground.
+export const verdunOffensiveMap: MapDefinition = {
+  ...verdunMap,
+  offensive: {
+    attacker: "red",
+    phases: [
+      { flags: ["C"], spawn: { red: { x: 63, z: 0 } } },
+      { flags: ["A", "B"], spawn: { red: { x: 14, z: 0 } } },
+    ],
+    held: ["D", "E"],
+    pool: { perSoldier: 2, perPhase: 1 },
+    clock: { start: 240, perPhase: 180 },
+    defenderRespawn: 10,
+    // The barrage walks quicker here: Thiaumont lies 60 m out.
+    zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 } },
+  },
+};

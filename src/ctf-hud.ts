@@ -19,7 +19,7 @@ const other = (team: Team): Team => (team === "blue" ? "red" : "blue");
 export type GameMode = "offensive" | "domination" | "ctf";
 export function modeChoice(map: MapDefinition, mode: GameMode, query: URLSearchParams) {
   const modes: [GameMode, string, string][] = [];
-  if (map.offensive) modes.push(["offensive", "Attack and defend", `${map.offensive.phases.length} phases in order · against the clock`]);
+  if (map.offensive) modes.push(["offensive", "Attack and defend", map.offensive.phases.length > 1 ? `${map.offensive.phases.length} phases in order · against the clock` : "One line to take · against the clock"]);
   if (map.offensive || supportsCtf(map)) modes.push(["domination", "Domination", "Hold flags to score"]);
   if (supportsCtf(map)) modes.push(["ctf", "Capture the flag", `Three flags a side · first to ${ctfRules.captureLimit}`]);
   if (modes.length < 2) return "";
