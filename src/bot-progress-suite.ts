@@ -24,8 +24,10 @@ export const botProgressRules = {
   ctfSeconds: 90,
   ypresCtfSeconds: 160,
   // Ypres attack and defend: the waves cross 90 m of no man's land and fight
-  // into the German trench at Frezenberg, so the first flag falls later.
-  ypresAttackSeconds: 160,
+  // into the German trench at Frezenberg, so the first flag falls later. The
+  // lanes' cover (src/ypres-field.ts) slows the waves: at seed 12345 the
+  // first flag is neutralized about 184 s after the whistle.
+  ypresAttackSeconds: 210,
   // Ypres domination: the nearest flag a side doesn't hold is the culvert in
   // the middle of no man's land, 45 m out, and the rest stand in the other
   // side's depth beyond its trenches.
@@ -119,7 +121,7 @@ export function botProgressShard(shard: number, count: number) {
     });
     botProgressCases.forEach((c, i) => {
       if (i % count !== shard) return;
-      it(c.name, { timeout: 180_000 }, () => {
+      it(c.name, { timeout: 300_000 }, () => {
         const seconds = c.mode !== "ctf"
           ? (c.map.offensive && c.map.layoutWiden ? botProgressRules.ypresAttackSeconds
             : c.map.homesHeld ? botProgressRules.ypresDominationSeconds

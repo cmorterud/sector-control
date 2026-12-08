@@ -27,6 +27,9 @@ export const botEmplacementRules = {
   // Bursts: fire for the first part of each cycle.
   burstCycle: 42,
   burstOn: 24,
+  // A gunner this far above or below his gun's seat can't sit at it
+  // (src/emplacements.ts nearbyGun allows 0.32 m).
+  seatLevel: 0.32,
 };
 
 type Memory = { nextTry: number; tries: number; idleSince: number; spot?: Vec; walkTo?: Vec };
@@ -85,6 +88,10 @@ export function emplacementBotCommand(g: Game, p: Soldier, c: Command): Command 
     }
     const idle = g.tick - m.idleSince > botEmplacementRules.idleTicks;
     const moveOn = idle && objective && dist(own.at, objective) > botEmplacementRules.reach;
+    // A gun down in the trench is no seat for a gunner up on the bank above
+    // it (or the other way about): standing over it pressing Interact goes
+    // nowhere, so carry on with orders until a route brings him back level.
+    if (Math.abs(own.seat.y - p.y) > botEmplacementRules.seatLevel) return c;
     if (d < 1.6 && g.tick >= own.readyAt && own.operator === undefined) {
       Object.assign(c, { x: 0, z: 0, sprint: false });
       if (moveOn) c.packGun = true;
