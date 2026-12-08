@@ -41,7 +41,7 @@ export const ypresFieldRules = {
 // is always made in the open.
 export const ypresLanes = {
   railway: { from: { x: -40, z: -58 }, to: { x: 20, z: -66 }, height: 1.4, top: 1.5, slope: 2.5 },
-  road: { from: { x: -24, z: 2.5 }, to: { x: 24, z: -2.5 }, depth: 1.1, halfWidth: 2.3 },
+  road: { from: { x: -24, z: 13 }, to: { x: 24, z: 8 }, depth: 1.1, halfWidth: 2.3 },
   avenue: { from: { x: 40, z: 58 }, to: { x: -20, z: 66 }, spacing: 4, offset: 2.6 },
 };
 // Distance from a point to a lane's centre line, and how far along it (0..1).
