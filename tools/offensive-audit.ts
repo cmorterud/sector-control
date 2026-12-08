@@ -20,12 +20,13 @@ prepareNavigation(g.map);
 const started = Date.now();
 const deaths = { blue: 0, red: 0 }, phases: number[] = [];
 let captures = 0, most = 0;
+const log: string[] = [];
 while (g.phase === "playing") {
   g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
   for (const e of g.events) {
     if (e.type === "death") deaths[g.players[e.actor].team]++;
     if (e.type === "offensive" && e.phase === "taken") phases.push(Math.round(g.tick / 30));
-    if (e.type === "capture") captures++;
+    if (e.type === "capture") { captures++; log.push(`${Math.round(g.tick / 30)}s ${e.sector}:${e.team}`); }
   }
   const open = g.offensive!.phases[g.offensive!.phase] ?? [];
   most = Math.max(most, open.filter((i) => g.sectors[i].owner === g.offensive!.attacker).length);
@@ -33,4 +34,4 @@ while (g.phase === "playing") {
 const o = g.offensive!;
 console.log(JSON.stringify({ map: id, seed, teamSize: g.teamSize, seconds: Math.round(g.tick / 30), wall: (Date.now() - started) / 1000,
   winner: g.winner, attacker: o.attacker, result: o.result, taken: o.phase, phases, captures, most, deaths,
-  remaining: g.reinforcements.remaining, owners: g.sectors.map((s) => s.id + ":" + (s.owner ?? "-")).join(" ") }));
+  remaining: g.reinforcements.remaining, owners: g.sectors.map((s) => s.id + ":" + (s.owner ?? "-")).join(" "), log: log.join(", ") }));

@@ -22,6 +22,10 @@ export const architecturePalette = (id:string) => ({
   // limewashed chalk and cob, under pantiles. Dressings are white chalk stone.
   "picardy-brick":{wall:"#a58e84",trim:"#d3cdbb",wood:"#4f4335",roof:"#8d5f4a",roofSurface:"tiles",wallSurface:"brick"},
   "picardy-brick-dark":{wall:"#8f7a72",trim:"#c9c2ae",wood:"#4a3f33",roof:"#7e5747",roofSurface:"tiles",wallSurface:"brick"},
+  // Flanders (Frezenberg, Beck House): dark red brick under red pantiles,
+  // darker and redder than the Vermandois villages.
+  "flanders-brick":{wall:"#8e5e4e",trim:"#b8ad96",wood:"#47382c",roof:"#7b4a3a",roofSurface:"tiles",wallSurface:"brick"},
+  "flanders-brick-dark":{wall:"#7a5244",trim:"#ab9f88",wood:"#3f3228",roof:"#6e4335",roofSurface:"tiles",wallSurface:"brick"},
   "picardy-chalk":{wall:"#d8d2c1",trim:"#c4bba5",wood:"#5a4e3d",roof:"#8a6550",roofSurface:"tiles"},
 } as Record<string,{wall:string;trim:string;wood:string;roof:string;roofSurface:"slate"|"tiles";wallSurface?:"brick"}>)[id] ??
   {wall:"#cdc4ae",trim:"#aa9b83",wood:"#625b45",roof:"#807363",roofSurface:"tiles" as const};

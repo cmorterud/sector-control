@@ -42,8 +42,8 @@ const other = (t: Team): Team => (t === "blue" ? "red" : "blue");
 // The same battlefield played as plain domination (?mode=domination).
 export function dominationMap(map: MapDefinition): MapDefinition {
   if (!map.offensive) return map;
-  const { offensive: _, ...rest } = map;
-  return rest;
+  const { offensive, ...rest } = map;
+  return offensive.dominationSectors ? { ...rest, sectors: offensive.dominationSectors } : rest;
 }
 
 export const offensiveTicks = (plan: OffensivePlan, taken: number) =>
@@ -139,9 +139,12 @@ export function advanceOffensive(g: Game): Team | undefined {
   const o = g.offensive, plan = g.map.offensive;
   if (!o || !plan || g.phase !== "playing") return undefined;
   const open = o.phases[o.phase] ?? [];
-  if (open.length && open.every((i) => g.sectors[i].owner === o.attacker)) {
+  const won = (i: number) => g.sectors[i].owner === o.attacker;
+  if (open.length && (plan.breakIn ? open.some(won) : open.every(won))) {
     for (const i of open) {
       const s = g.sectors[i];
+      // OffensivePlan.breakIn: the rest of a line broken into is rolled up.
+      s.owner = o.attacker;
       s.control = o.attacker === "blue" ? 1 : -1;
       s.contested = false;
     }

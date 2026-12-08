@@ -14,12 +14,13 @@ import {
   type WireSegment,
 } from "./map";
 import { buildTrenchRelief, buildTrenchElevation } from "./terrain-relief";
-import { stretchOf, widenBy, widenedBy, ypresFront, ypresWiden } from "./ypres-layout";
+import { stretchOf, widenBy, widenedBy, ypresFront, ypresRear, ypresWiden } from "./ypres-layout";
 import { ypresFieldRules, ypresFieldStanding, ypresFieldTerrain } from "./ypres-field";
 
 // Ypres, built with its lines `gap` metres further out than the coordinates
-// below were authored in (src/ypres-layout.ts).
-export function buildTrenchMap(gap: number): MapDefinition {
+// below were authored in, and `rear` metres more ground behind each side's
+// lines (src/ypres-layout.ts).
+export function buildTrenchMap(gap: number, rear = 0): MapDefinition {
   const widen = widenBy(gap),
     widened = widenedBy(gap);
   const bankHeight = 2.4;
@@ -31,7 +32,7 @@ export function buildTrenchMap(gap: number): MapDefinition {
   // extents must be multiples of 8 or the outer patches overhang the edge.
   // The sector is as long along the line as it is deep: each half of the line
   // sits 10 m out from the centre crossing, and the end stretches run on 8 m.
-  const playWidth = 160 + gap * 2,
+  const playWidth = 160 + gap * 2 + rear * 2,
     playDepth = 160,
     deadZone = 16;
   const width = playWidth + deadZone * 2,
@@ -446,6 +447,7 @@ export function buildTrenchMap(gap: number): MapDefinition {
     boundary: { warningTicks: 5 * 30, wireDepth: 3 },
     backdrop: true,
     ...(gap ? { layoutWiden: gap } : {}),
+    ...(rear ? { layoutRear: rear } : {}),
     wireBelts,
     navSpacing: 4,
     scoring: "domination",
@@ -542,7 +544,7 @@ export function buildTrenchMap(gap: number): MapDefinition {
     ...trenchMap.terrain!.shellScars,
     ...trenchMap.terrain!.depressions!,
   ], 16 + gap, field ? 1.3 : undefined);
-  trenchMap.terrain!.elevation = buildTrenchElevation(trenchMap, 30 + gap);
+  trenchMap.terrain!.elevation = buildTrenchElevation(trenchMap, 30 + gap, rear ? frezenbergRise : undefined, rear ? depthPlots : []);
 
   // Timber belongs against solid earth, never across a communication trench or ramp.
   // Clip each decorative panel to the actual terrain boundary so its visible shape
@@ -608,32 +610,61 @@ export function buildTrenchMap(gap: number): MapDefinition {
   return trenchMap;
 }
 
-// Ypres as played: no man's land about 90 m across.
-export const trenchMap = buildTrenchMap(ypresWiden);
+// Frezenberg stands on a low rise behind the German support trench: the
+// ground climbs about 2.4 m between the strongpoints and the village and
+// stays up across the village, falling back before the sector's east edge so
+// it meets the far scenery level.
+// Level plots for the buildings behind the German line (src/landmarks.ts
+// depthLandmarks): Beck House, Borry Farm's yard and Frezenberg.
+const depthPlots = [
+  { x: 79, z: -37, w: 18, d: 16 },
+  { x: 81, z: 46, w: 24, d: 24 },
+  { x: 110, z: -4, w: 30, d: 66 },
+];
+const smoothStep = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+export const frezenbergRise = (x: number, z: number) =>
+  1.5 * smoothStep((x - 86) / 12) * smoothStep((134 - x) / 12) * smoothStep((90 - Math.abs(z)) / 20);
+
+// Ypres as played: no man's land about 90 m across, and the German rear
+// reaching back to Frezenberg.
+export const trenchMap = buildTrenchMap(ypresWiden, ypresRear);
 // Ypres as it opens by default: attack and defend (?mode=domination for the
 // four flags, ?mode=ctf for the raids). Frezenberg, 31 July 1917: Britain
-// goes over from its own lines against the German front trench behind a
-// creeping barrage, its own front trench (A and B) held behind the start
-// line: first the southern stretch (C), then the northern (D), the whole
-// attack massing opposite each in turn (simulation.ts firingPosition). Britain forms up in its support trench and may file up to
-// the front trench before the whistle; Germany holds its support trench,
-// only 17 m behind the front one, so both form up in their support trenches and the guns are allowed in closer to it
-// than elsewhere (zeroHour.spawnClearance) or the bombardment would have
-// nowhere to fall.
+// goes over from its own lines behind a creeping barrage and fights its way
+// east in depth (2026-12-08): first the German front trench, at either of its
+// bays (C Potsdam or D Vampir, each marked by its pillbox); then the
+// strongpoints on the support line, Beck House (E) or Borry Farm (F); then
+// Frezenberg itself (G) on its rise. Breaking in at one flag of a line rolls
+// the rest of that line up with it (breakIn): taken bay by bay, the second
+// bay drew every German reserve along the trench and never fell in audits. Britain's own flags A and B are not in
+// play: the attack is fought only for ground it can take. Britain forms up in
+// its support trench and may file up to the front trench before the whistle;
+// Germany holds its support trench, only 17 m behind the front one, so the
+// guns are allowed in closer to it than elsewhere (zeroHour.spawnClearance)
+// or the bombardment would have nowhere to fall. As each line falls the
+// British come up into the ground just won and the Germans fall back behind
+// the next.
+const flagAt = (id: string) => {
+  const l = trenchMap.landmarks!.find((m) => m.id === id)!;
+  return { id, name: l.name, x: l.x, z: l.z, home: "red" as const };
+};
 export const ypresMap: MapDefinition = {
   ...trenchMap,
+  sectors: [...trenchMap.sectors.filter((s) => s.home === "red").map((s) => ({ ...s })), flagAt("E"), flagAt("F"), flagAt("G")],
   offensive: {
     attacker: "blue",
     phases: [
-      { flags: ["C"], spawn: { blue: { x: -50, z: -1 }, red: { x: 68, z: -1 } } },
-      { flags: ["D"] },
+      { flags: ["C", "D"], spawn: { blue: { x: -50, z: -1 }, red: { x: 68, z: -1 } } },
+      { flags: ["E", "F"], spawn: { blue: { x: 57, z: -1 }, red: { x: 118, z: -1 } } },
+      { flags: ["G"], spawn: { blue: { x: 84, z: -1 }, red: { x: 124, z: -1 } } },
     ],
-    held: ["A", "B"],
-    pool: { perSoldier: 3, perPhase: 1 },
-    clock: { start: 360, perPhase: 240 },
-    defenderRespawn: 20,
+    pool: { perSoldier: 4, perPhase: 1.5 },
+    clock: { start: 420, perPhase: 270 },
+    defenderRespawn: 25,
     // Third Ypres opened with the heaviest British bombardment of the war and
     // a creeping barrage the infantry leaned into.
     zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 6 }, spawnClearance: 14, box: 50 },
+    breakIn: true,
+    dominationSectors: trenchMap.sectors,
   },
 };

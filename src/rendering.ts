@@ -1684,7 +1684,7 @@ export class Renderer implements CollisionWorld {
             ? "#82766a"
             : b.kind === "gun"
               ? "#424b43"
-              : ypresDressed(this.map) && b.landmark === "D"
+              : ypresDressed(this.map) && b.landmark
                 ? pillboxConcrete(object.stage)
                 : "#8b8c80";
       const solid = this.cube(
@@ -1817,7 +1817,7 @@ export class Renderer implements CollisionWorld {
         );
       }
       // Pillbox scars (polish E4) as one vertex-coloured mesh per piece.
-      if (b.kind === "concrete" && b.landmark === "D" && ypresDressed(this.map)) {
+      if (b.kind === "concrete" && b.landmark && ypresDressed(this.map)) {
         const scars = backdropBoxMesh(pillboxScars(b, h, object.stage).map((part) => ({
           x: b.x + part.at[0], y: base + part.at[1] - part.size[1] / 2, z: b.z + part.at[2], w: part.size[0], h: part.size[1], d: part.size[2],
           yaw: ((part.rotation?.[1] ?? 0) * Math.PI) / 180, lean: ((part.rotation?.[2] ?? 0) * Math.PI) / 180, color: part.tint,

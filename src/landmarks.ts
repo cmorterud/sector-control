@@ -1,6 +1,9 @@
 import { groundHeight, type Box, type MapDefinition, type Vec } from "./map";
 import { layoutOf } from "./ypres-layout";
 import type { Destructible } from "./destruction";
+import { buildKitHouse, kitBay, type KitPlan } from "./house-kit";
+import { bakery, cottage } from "./house-kit-plans";
+import { ruinKitHouse } from "./kit-ruin";
 
 export interface Landmark extends Vec {
   id: string;
@@ -105,7 +108,9 @@ export function buildLandmarks(map: MapDefinition): {
     .sort((a, b) => b.parts.length - a.parts.length)[0];
   landmarks.push({
     id: "A",
-    name: "Hanebeek Farm",
+    // A British name for a ruin behind the British line (the Hanebeek itself
+    // runs behind the German one, past Frezenberg).
+    name: "Plum Farm",
     kind: "farmhouse",
     radius: 6,
     ...selected.c,
@@ -131,14 +136,8 @@ export function buildLandmarks(map: MapDefinition): {
   // Copse and gun pit stand just out past each side's wire, in front of the
 // flag they name: shifted with the lines rather than stretched into the
 // middle of no man's land (src/ypres-layout.ts).
+  // The old copse out past the British wire stays as cover in no man's land.
   const wood = { x: -13 - (gap * 3) / 4, z: 46 };
-  landmarks.push({
-    id: "B",
-    name: "Frezenberg Copse",
-    kind: "woodland",
-    radius: 6,
-    ...wood,
-  });
   for (const [i, [dx, dz]] of [
     [-3, -3],
     [0, -4],
@@ -175,14 +174,29 @@ export function buildLandmarks(map: MapDefinition): {
     if (log) parts.push(log);
   }
 
+  // Stump Wood: what is left of a spinney just behind the British front
+  // trench at flag B, snapped trunks round the flag (2026-12-08: the flag's
+  // name used to belong to the copse out in no man's land).
+  const flagB = map.sectors.find((s) => s.id === "B");
+  if (flagB) {
+    const stumps = [[-9, 4], [-11, -2], [-8, 9], [-13, 6], [-7, -6], [-12, 11], [-15, 1], [-10, -9], [-6, 12], [-14, -5], [-16, 8], [-5, 7], [-17, -2], [-7, 15]] as const;
+    let planted = 0;
+    for (const [i, [dx, dz]] of stumps.entries()) {
+      const tree = place({
+        id: `tree-landmark-B-wood-${i}`, landmark: "B", kind: "tree",
+        x: flagB.x + dx, z: flagB.z + dz, w: 0.8, d: 0.8, h: 4.2 + (i % 3) * 1.9,
+        treeStyle: i % 3 === 1 ? "bare" : "snapped",
+      });
+      if (tree) { parts.push(tree); planted++; }
+    }
+    landmarks.push({ id: "B", name: "Stump Wood", kind: "woodland", radius: 7, x: flagB.x - 10, z: flagB.z + 2 });
+    void planted;
+  }
+
+  // The sandbagged field gun out in no man's land, the wreck of an old
+  // emplacement (once called Beck House; Beck House now stands where it
+  // stood, behind the German line).
   const pit = { x: 9 + gap, z: -35 };
-  landmarks.push({
-    id: "C",
-    name: "Beck House",
-    kind: "gunpit",
-    radius: 5,
-    ...pit,
-  });
   for (const [i, [x, z, w, d]] of [
     [-3, 0, 0.7, 2.4],
     [-2, -2.6, 2, 0.7],
@@ -193,7 +207,7 @@ export function buildLandmarks(map: MapDefinition): {
     const p = place(
       {
         id: `landmark-C-bags-${i}`,
-        landmark: "C",
+        landmark: "pit",
         kind: "sandbag",
         x: pit.x + x,
         z: pit.z + z,
@@ -208,7 +222,7 @@ export function buildLandmarks(map: MapDefinition): {
   const gun = place(
     {
       id: "landmark-C-gun",
-      landmark: "C",
+      landmark: "pit",
       kind: "gun",
       ...pit,
       w: 3.3,
@@ -219,7 +233,7 @@ export function buildLandmarks(map: MapDefinition): {
   );
   if (gun) parts.push(gun);
 
-  const bunker = (c: Vec) => {
+  const bunker = (c: Vec, flag = "D", id = "D") => {
     const boxes: Box[] = [];
     for (const [i, [x, z, w, d, h]] of [
       [-2.7, -2.6, 1.3, 1.2, 2.7],
@@ -231,8 +245,8 @@ export function buildLandmarks(map: MapDefinition): {
       [0, 3.2, 2.8, 0.9, 1.8],
     ].entries()) {
       const p = place({
-        id: `landmark-D-concrete-${i}`,
-        landmark: "D",
+        id: `landmark-${id}-concrete-${i}`,
+        landmark: flag,
         kind: "concrete",
         x: c.x + x,
         z: c.z + z,
@@ -244,34 +258,45 @@ export function buildLandmarks(map: MapDefinition): {
     }
     return boxes;
   };
-  const bunkerSites: Vec[] = [];
-  for (let x = 31; x <= 35; x++)
-    for (let z = 35; z <= 48; z++) bunkerSites.push({ x: widen(x), z });
-  const site = bunkerSites
-    .map((c) => ({ c, parts: bunker(c) }))
-    .sort((a, b) => b.parts.length - a.parts.length)[0];
-  landmarks.push({
-    id: "D",
-    name: "Borry Farm",
-    kind: "bunker",
-    radius: 5,
-    ...site.c,
-  });
-  parts.push(...site.parts);
-  const bunkerSupports = site.parts.filter((b) => b.h > 2.2);
-  if (bunkerSupports.length >= 2)
-    parts.push({
-      id: "landmark-D-roof",
-      landmark: "D",
-      kind: "concrete",
-      ...site.c,
-      w: 6.4,
-      d: 4.8,
-      h: 0.42,
-      baseY:
-        Math.min(...bunkerSupports.map((b) => (b.baseY ?? 0) + b.h)) - 0.05,
-      supports: bunkerSupports.map((b) => b.id!),
-    });
+  // A concrete pillbox (a German MEBU) built into the ground just behind a
+  // front-trench flag, the best of the sites near it, with its slab roof.
+  const pillbox = (flag: string, id: string, sites: Vec[]) => {
+    const site = sites
+      .map((c) => ({ c, parts: bunker(c, flag, id) }))
+      .sort((a, b) => b.parts.length - a.parts.length)[0];
+    if (!site) return null;
+    parts.push(...site.parts);
+    const supports = site.parts.filter((b) => b.h > 2.2);
+    if (supports.length >= 2)
+      parts.push({
+        id: `landmark-${id}-roof`,
+        landmark: flag,
+        kind: "concrete",
+        ...site.c,
+        w: 6.4,
+        d: 4.8,
+        h: 0.42,
+        baseY: Math.min(...supports.map((b) => (b.baseY ?? 0) + b.h)) - 0.05,
+        supports: supports.map((b) => b.id!),
+      });
+    return site.c;
+  };
+  const grid = (x0: number, x1: number, z0: number, z1: number) => {
+    const out: Vec[] = [];
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) out.push({ x: widen(x), z });
+    return out;
+  };
+  // C and D: the German front trench's two bays, each marked by its pillbox.
+  // Potsdam and Vampir were strongpoints on this stretch of the German line.
+  const potsdam = gap ? pillbox("C", "C", grid(31, 35, -44, -31)) : null;
+  landmarks.push(
+    potsdam
+      ? { id: "C", name: "Potsdam", kind: "bunker", radius: 5, ...potsdam }
+      : { id: "C", name: "Potsdam", kind: "gunpit", radius: 5, ...pit },
+  );
+  const vampir = pillbox("D", "D", grid(31, 35, 35, 48));
+  landmarks.push({ id: "D", name: "Vampir", kind: "bunker", radius: 5, ...(vampir ?? { x: widen(33), z: 41 }) });
+  if (map.layoutRear) landmarks.push(...depthLandmarks(map, parts, place, pillbox));
   return { landmarks, parts };
 }
 export const isStructure = (b: Box) =>
@@ -312,4 +337,125 @@ export function collapsedStructureParts(
     });
   }
   return result;
+}
+
+type Place = (b: Box, low?: boolean) => Box | undefined;
+type Pillbox = (flag: string, id: string, sites: Vec[]) => Vec | null;
+
+// Where a kit house fits on firm, level ground clear of everything already
+// placed: the first candidate whose whole footprint (and a pace round it)
+// stands on the bank within 0.6 m of level.
+export function kitSite(map: MapDefinition, plan: KitPlan, turns: 0 | 1 | 2 | 3, candidates: Vec[], others: Box[]) {
+  const odd = turns % 2 === 1;
+  const w = (odd ? plan.bays.z : plan.bays.x) * kitBay, d = (odd ? plan.bays.x : plan.bays.z) * kitBay;
+  for (const c of candidates) {
+    const ys: number[] = [];
+    for (let x = c.x - w / 2 - 1; x <= c.x + w / 2 + 1.001; x += 0.5)
+      for (let z = c.z - d / 2 - 1; z <= c.z + d / 2 + 1.001; z += 0.5) ys.push(groundHeight(x, z, map));
+    if (Math.min(...ys) < (map.terrain?.bankHeight ?? 0) - 0.3 || Math.max(...ys) - Math.min(...ys) > 0.6) continue;
+    if ([...map.boxes, ...others].some((q) => Math.abs(q.x - c.x) < (q.w + w) / 2 + 0.6 && Math.abs(q.z - c.z) < (q.d + d) / 2 + 0.6)) continue;
+    return { ...c, w, d, baseY: Math.max(...ys) };
+  }
+  return null;
+}
+
+const near = (c: Vec, reach: number, step = 1) => {
+  const out: Vec[] = [{ ...c }];
+  for (let r = step; r <= reach; r += step)
+    for (let dx = -r; dx <= r; dx += step) for (let dz = -r; dz <= r; dz += step)
+      if (Math.max(Math.abs(dx), Math.abs(dz)) === r) out.push({ x: c.x + dx, z: c.z + dz });
+  return out;
+};
+
+// Behind the German line on the deeper Ypres (MapDefinition.layoutRear): the
+// attack's later objectives, each a building nothing else on the field looks
+// like, so a man can steer by it from the British jump-off trench.
+//   E Beck House: a red-brick Flemish farmhouse in ruins, its chimney still
+//     standing, with a pillbox poured in front of it facing the British.
+//   F Borry Farm: three low grey pillboxes in what was the farmyard, inside
+//     the stumps of its brick walls.
+//   G Frezenberg: the village on its rise, the broken tower of its church
+//     standing 12 m, the tallest thing on the battlefield.
+// Beck House and Borry Farm were German strongpoints east of Frezenberg in
+// the summer of 1917; the map puts them on the German support line.
+export function depthLandmarks(map: MapDefinition, parts: Box[], place: Place, pillbox: Pillbox): Landmark[] {
+  const landmarks: Landmark[] = [];
+  const kitHouse = (flag: string, id: string, name: string, plan: KitPlan, turns: 0 | 1 | 2 | 3, at: Vec, style: string, seed: number, clear: Vec[]) => {
+    const site = kitSite(map, plan, turns, near(at, 6), parts);
+    if (!site) return null;
+    const built = buildKitHouse(map, plan, { id, name, x: site.x, z: site.z, baseY: site.baseY, turns, style, flag, variant: seed });
+    ruinKitHouse(map, built, { keepLevels: 1, open: 0.2, sill: 0.35, topless: 0.35, rubble: 3, partitions: 0.5, seed, clear: clear.map((c) => ({ ...c, r: 3.2 })) });
+    for (const part of built.parts) part.landmark = flag;
+    return site;
+  };
+
+  // E: Beck House.
+  const beck = kitHouse("E", "ypres-beck-house", "Beck House", cottage, 1, { x: 80, z: -37 }, "flanders-brick", 41, []);
+  if (beck) {
+    // The flag stands in the farmyard on the house's south side: its ring
+    // takes in the ruin's south rooms and the yard, open to the sky.
+    landmarks.push({ id: "E", name: "Beck House", kind: "farmhouse", radius: 7, x: beck.x, z: beck.z - beck.d / 2 - 3.5 });
+    pillbox("E", "E", near({ x: beck.x - beck.w / 2 - 4.5, z: beck.z }, 3));
+  }
+
+  // F: Borry Farm. The cluster's centre is the flag; each pillbox takes the
+  // best site near its own spot.
+  const borry = { x: 81, z: 46 };
+  const offsets = [[-4.5, -4.5], [4.5, -2.5], [-0.5, 5.5]] as const;
+  let bestCentre: Vec | null = null, bestCount = -1;
+  for (const c of near(borry, 4)) {
+    const count = offsets.reduce((n, [dx, dz]) => {
+      const probe = { x: c.x + dx, z: c.z + dz };
+      const ok = place({ id: "probe", kind: "concrete", ...probe, w: 6.4, d: 4.8, h: 2.7 });
+      return n + (ok ? 1 : 0);
+    }, 0);
+    if (count > bestCount) { bestCount = count; bestCentre = c; }
+    if (count === offsets.length) break;
+  }
+  if (bestCentre) {
+    const c = bestCentre;
+    offsets.forEach(([dx, dz], i) => pillbox("F", `F${i}`, near({ x: c.x + dx, z: c.z + dz }, 1)));
+    // The farmyard's brick walls, broken to stumps with wide gaps.
+    for (const [i, [dx, dz, w, d, h]] of [
+      [-9, -2, 0.45, 5, 1.1], [-9, 6, 0.45, 3, 0.7], [-3, -10, 4, 0.45, 1.3], [5, -9.5, 3, 0.45, 0.8],
+      [9.5, 2, 0.45, 4, 1.2], [3, 10, 5, 0.45, 0.9],
+    ].entries()) {
+      const wall = place({ id: `landmark-F-wall-${i}`, landmark: "F", kind: "masonry", x: c.x + dx, z: c.z + dz, w, d, h });
+      if (wall) parts.push(wall);
+    }
+    landmarks.push({ id: "F", name: "Borry Farm", kind: "bunker", radius: 7, ...c });
+  }
+
+  // G: Frezenberg, round its square.
+  const square = { x: 110, z: 0 };
+  const clear = [square];
+  // The church west of the square's south side: the tower stump facing the
+  // British line, the roofless nave running east behind it.
+  const tower = { x: 102, z: -13 };
+  for (const [i, [dx, dz, w, d, h]] of [
+    [-1.3, -1.3, 1.3, 1.3, 12], [1.3, -1.3, 1.3, 1.3, 9.6], [-1.3, 1.3, 1.3, 1.3, 10.8], [1.3, 1.3, 1.3, 1.3, 6.8],
+    [0, -1.6, 1.3, 0.6, 7.6], [-1.6, 0, 0.6, 1.3, 8.4],
+  ].entries()) {
+    const pier = place({ id: `landmark-G-tower-${i}`, landmark: "G", kind: "masonry", x: tower.x + dx, z: tower.z + dz, w, d, h }, true);
+    if (pier) parts.push(pier);
+  }
+  for (const [i, [dx, dz, w, d, h]] of [
+    [6, -4, 6, 0.6, 3.6], [12.5, -4, 4, 0.6, 2.2], [6, 4, 5, 0.6, 2.6], [12, 4, 3, 0.6, 3.9],
+    [15.5, 0, 0.6, 7, 4.4], [9, 0, 1.6, 1.4, 0.7],
+  ].entries()) {
+    const wall = place({ id: `landmark-G-nave-${i}`, landmark: "G", kind: i === 5 ? "rubble" : "masonry", x: tower.x + dx, z: tower.z + dz, w, d, h }, true);
+    if (wall) parts.push(wall);
+  }
+  kitHouse("G", "ypres-frezenberg-cottage", "Frezenberg cottage", cottage, 0, { x: 103, z: 13 }, "flanders-brick", 53, clear);
+  kitHouse("G", "ypres-frezenberg-bakery", "Frezenberg bakery", bakery, 2, { x: 116, z: 13 }, "flanders-brick-dark", 59, clear);
+  kitHouse("G", "ypres-frezenberg-north", "Frezenberg farm", cottage, 3, { x: 111, z: -29 }, "flanders-brick-dark", 61, clear);
+  // Square cover: the well, a cart and a sandbagged post.
+  for (const [i, [dx, dz, w, d, h, kind]] of ([
+    [3, -3, 1.4, 1.4, 0.9, "masonry"], [-4, 4, 3, 0.7, 0.75, "sandbag"], [5, 4, 2.6, 1.4, 1.1, "wood"],
+  ] as const).entries()) {
+    const prop = place({ id: `landmark-G-square-${i}`, landmark: "G", kind, x: square.x + dx, z: square.z + dz, w, d, h }, true);
+    if (prop) parts.push(prop);
+  }
+  landmarks.push({ id: "G", name: "Frezenberg", kind: "farmhouse", radius: 10, ...square });
+  return landmarks;
 }

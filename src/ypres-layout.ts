@@ -14,6 +14,12 @@ import type { MapDefinition } from "./map";
 // it as their trench fixture.
 export const ypresFront = 21;
 export const ypresWiden = 24;
+// Behind each side's lines the sector runs on this much further than it was
+// authored (2026-12-08), so the British attack in attack and defend has
+// ground to win beyond the German support trench: the strongpoints at Beck
+// House and Borry Farm, then Frezenberg on its rise. Authored coordinates
+// behind the lines are not moved; the play area simply reaches further back.
+export const ypresRear = 24;
 export const widenBy = (gap: number) => (x: number) =>
   Math.abs(x) <= ypresFront ? (x * (ypresFront + gap)) / ypresFront : x + Math.sign(x) * gap;
 export const widenedBy = (gap: number) => {

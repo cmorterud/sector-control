@@ -301,8 +301,10 @@ export function firingPosition(g: Game, p: Soldier): Vec | undefined {
   // files up to the launch points along its front trench instead, ready to
   // go over in waves at the whistle (src/assault.ts).
   if (g.offensive?.attacker === p.team && positions?.length) {
-    // Men already across fight along the enemy trench to the next flag.
+    // Men already across fight along the enemy trench to the next flag, and
+    // once the side deploys across (a later phase) nobody waits to go over.
     if ((p.team === "blue" ? p.x : -p.x) > 0) return undefined;
+    if ((p.team === "blue" ? 1 : -1) * teamSpawn(g, p.team).x > 0) return undefined;
     const front = g.map.terrain!.trenchLines?.find((l) => l.team === p.team && l.role === "front");
     if (!front?.sections.length) return undefined;
     // Eight men to a launch point, the points those facing the flags under

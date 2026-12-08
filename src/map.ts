@@ -201,6 +201,12 @@ export interface OffensivePlan {
     // so the defenders along it can't close in on them.
     box?: number;
   };
+  // A phase falls once any one of its flags is taken: the attack has broken
+  // into the line there and the rest of it is rolled up with it.
+  breakIn?: boolean;
+  // Where the attack's flags differ from the battlefield's own: the flags the
+  // same ground is played for in domination (map.sectors holds the attack's).
+  dominationSectors?: MapDefinition["sectors"];
 }
 
 export interface MapDefinition {
@@ -274,6 +280,8 @@ export interface MapDefinition {
   // Ypres: how far its trench lines stand out from the coordinates the layout
   // was authored in (src/ypres-layout.ts).
   layoutWiden?: number;
+  // Ypres: metres of ground added behind each side's lines (src/ypres-layout.ts).
+  layoutRear?: number;
   // Knocked-out tanks lying where they bogged long before the match (Ypres's
   // no man's land, src/ypres-field.ts). Drawn as charred hulls; each has a
   // solid "derelict-<i>" barrier box as its collider.
