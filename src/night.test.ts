@@ -50,8 +50,9 @@ it("burns lamps at the braziers, lanterns and flags, and nowhere by day", () => 
   expect(kinds("flag").map((l) => [l.x, l.z])).toEqual(nightRaidMap.sectors.map((s) => [s.x, s.z]));
   expect(kinds("brazier").length).toBeGreaterThanOrEqual(8);
   expect(kinds("lantern").length).toBeGreaterThanOrEqual(8);
-  // A budget the renderer can light without shadows on a modest machine.
-  expect(lamps.length).toBeLessThanOrEqual(40);
+  // A budget the renderer can light without shadows on a modest machine
+  // (seven flags since Ypres uses its whole depth, 2026-12-08).
+  expect(lamps.length).toBeLessThanOrEqual(44);
   for (const lamp of lamps) {
     expect(lamp.radius).toBe(nightRules.radius[lamp.kind]);
     // Only an open fire gives away whoever stands in its light.

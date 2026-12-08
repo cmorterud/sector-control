@@ -70,6 +70,8 @@ describe("final-phase reinforcements", () => {
   it("opens early on the score tick a side reaches 80% of the limit", () => {
     const g = scene();
     expect(Math.ceil(g.scoreLimit! * reinforcementRules.scoreShare)).toBe(240);
+    // One flag held (Ypres starts each side on its own three).
+    for (const s of g.sectors) Object.assign(s, { owner: null, control: 0 });
     Object.assign(g.sectors[0], { owner: "red", control: -1 });
     g.scores.red = 239;
     run(g, 89);
