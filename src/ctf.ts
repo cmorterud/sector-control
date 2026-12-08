@@ -37,6 +37,8 @@ export interface CtfPoint extends Vec {
 export interface CtfLayout {
   pickups: CtfPoint[];
   drops: Record<Team, Vec & { name: string }>;
+  // Where each side spawns, where that differs from the map's own spawns.
+  spawn?: Record<Team, Vec>;
 }
 // Blue (west) and red (east) lines. Ypres's pickups stand on the front
 // trench floors north of, at and south of the centre, about 33 m apart: closer
@@ -102,6 +104,7 @@ export function ctfMap(map: MapDefinition): MapDefinition {
   const { offensive: _, ...rest } = map;
   return {
     ...rest,
+    spawn: layout.spawn ?? rest.spawn,
     scoring: "ctf",
     sectors: layout.pickups.map(({ id, team, name, x, z }) => ({ id, name, x, z, home: team })),
   };
