@@ -404,7 +404,10 @@ try {
   });
   for (const [seat, view] of rematch.entries()) {
     assert.equal(view.seat, seat);
-    assert.deepEqual(view.scores, { blue: 0, red: 0 });
+    // Fresh scores. Flags held from the start (Ypres attack and defend holds
+    // two a side) can score once on a slow runner before this read.
+    for (const team of ["blue", "red"])
+      assert.ok(view.scores[team] <= 2 && view.scores[team] < Math.max(3, results[0].scores[team]), `the rematch starts with fresh scores (${JSON.stringify(view.scores)} at tick ${view.tick}, last round ${JSON.stringify(results[0].scores)})`);
     // The battlefield starts fresh. On a slow runner the first shells of the
     // new round can land before this read, so a crater or two is allowed;
     // the last round's destruction carried over would be far more.
