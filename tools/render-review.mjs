@@ -108,7 +108,8 @@ try {
  await client.send('Emulation.setDeviceMetricsOverride',{width:1280,height:720,deviceScaleFactor:0.75,mobile:false});
  for(const mode of modes) {
   const query=new URLSearchParams({map,view:'first',autoplay:'',playtest:'',renderReview:'',video:'0',clip:'600',duration:'120',quality:process.env.REVIEW_QUALITY??'high'});if(mode==='overview')query.set('overview','');
-  if(map==='fort-vaux'&&mode==='overview'&&!visualOnly&&!process.env.REVIEW_BASE_URL)query.delete('map');
+  // The first-visit default (src/main.ts chosenMap) loads with no map named.
+  if(map==='spring-offensive'&&mode==='overview'&&!visualOnly&&!process.env.REVIEW_BASE_URL)query.delete('map');
   // Pages caches a page for up to ten minutes. Like the manifest request, ask
   // for a URL unique to this revision so an earlier deployment's HTML cannot answer.
   if(published){query.set('revision',published.head);query.set('run',published.run);}

@@ -81,13 +81,14 @@ export class CoopRoom {
   // map: the battlefield setup.map names (src/coop/maps.ts loads it).
   // kits: one per seat that starts with a player in it; an empty seat
   // (missing or null) is a bot until someone joins it.
+  // standTo: ticks the round holds at the start for the match intro (src/match-intro.ts).
   constructor(kits: readonly (Loadout | null | undefined)[], seconds = 480,
-    setup: CoopSetup = { map: "fort-vaux", tanks: false, rain: false, side: "blue" }, map: MapDefinition = fortVauxMap) {
+    setup: CoopSetup = { map: "fort-vaux", tanks: false, rain: false, side: "blue" }, map: MapDefinition = fortVauxMap, standTo = 0) {
     if (map.id !== setup.map) throw Error(`Room set up for ${setup.map} was given ${map.id}`);
     this.setup = setup;
     this.game = new Game(new TestCollision(map), true, seconds * coopTickRate, 12345,
       { difficulty: "regular" }, { map, humanPlayerIds: coopSeats.filter(seat => kits[seat]), teamSize: coopTeamSize(map),
-        tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side });
+        tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side, standTo });
     for (const seat of coopSeats) {
       const kit = kits[seat];
       if (kit) this.game.selectLoadout(this.game.players[seat], kit);
@@ -276,7 +277,7 @@ export class CoopRoom {
       smokeClouds: g.smokeClouds, charges: g.charges, flames: g.flames, gas: g.gas,
       weaponDrops: { list: g.weaponDrops.list.map(wireDrop), sequence: g.weaponDrops.sequence },
       mortars: g.mortars, reinforcements: g.reinforcements, stretchers: g.stretchers, emplacements: [...g.emplacements],
-      flares: g.flares, fires: g.fires, offensive: g.offensive, rainSince: g.rainSince,
+      flares: g.flares, fires: g.fires, offensive: g.offensive, rainSince: g.rainSince, standTo: g.standTo,
       tanks: { list: g.tanks.list, shells: g.tanks.shells },
       artillery: { readyAt, missions, shells, reports, boundary },
       world: g.map.destruction!.revision,

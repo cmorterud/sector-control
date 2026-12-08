@@ -1308,6 +1308,9 @@ export class Game {
       zeroHour?: boolean;
       // The side the first players (the human seats) fight for; blue by default.
       humanTeam?: Team;
+      // Ticks the match holds at the start, everyone in place, while the match
+      // intro plays (src/match-intro.ts). A zero hour opening holds anyway.
+      standTo?: number;
     } = {},
   ) {
     this.wounds = options.wounds ?? true;
@@ -1450,7 +1453,32 @@ export class Game {
     }
     this.tactics = createTactics(this);
     this.reinforcements = createReinforcements(this);
+    if (options.standTo && options.standTo > 0 && !this.offensive?.zeroHour) {
+      this.standTo = Math.round(options.standTo);
+      this.shiftClocks(this.standTo);
+    }
   }
+  // Stand to: until this tick nobody moves and no clock runs; the match
+  // starts when it passes. Every clock set from the first tick moves with it.
+  standTo = 0;
+  private shiftClocks(ticks: number) {
+    if (this.duration !== Number.MAX_SAFE_INTEGER) this.duration += ticks;
+    if (this.offensive) this.offensive.deadline += ticks;
+    for (const team of ["blue", "red"] as const) {
+      this.artillery.readyAt[team] += ticks;
+      this.assaults.readyAt[team] += ticks;
+    }
+    this.artillery.ambient.nextAt += ticks;
+    for (const p of this.players) p.protectedUntil += ticks;
+  }
+  /** Ends the stand to early: the match starts `left` ticks from now. */
+  shortenStandTo(left: number) {
+    const cut = this.standTo - Math.max(this.tick, 0) - Math.max(0, Math.round(left));
+    if (cut <= 0) return;
+    this.standTo -= cut;
+    this.shiftClocks(-cut);
+  }
+  get standingTo() { return this.tick < this.standTo; }
   random() {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
     return this.seed / 4294967296;
@@ -1686,6 +1714,17 @@ export class Game {
     this.events = [];
     if (this.phase !== "playing") return;
     this.tick++;
+    if (this.tick <= this.standTo) {
+      // Standing to: the players may look about; nothing else moves.
+      for (const id of playerIds) {
+        const c = commandFor(id), p = this.players[id];
+        if (!c || !p || p.hp <= 0) continue;
+        p.yaw = c.yaw;
+        p.pitch = c.pitch;
+        p.command = { ...idle(), yaw: c.yaw, pitch: c.pitch, firstPerson: c.firstPerson };
+      }
+      return;
+    }
     for (const id of playerIds) {
       if (commandFor(id)?.redeploy) this.redeploy(id);
     }

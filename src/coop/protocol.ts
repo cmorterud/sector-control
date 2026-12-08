@@ -8,7 +8,7 @@ import { supportsRain } from "../weather";
 import { dropShape, type DroppedWeapon } from "../weapon-drops";
 import type { LocalSoldierSnapshot, SoldierSnapshot } from "./soldier-snapshot";
 
-export const coopProtocol = 18;
+export const coopProtocol = 19;
 export const coopTickRate = 30;
 export const snapshotTicks = 2;
 export const reconnectMs = 30_000;
@@ -87,7 +87,7 @@ export const maxReportedPing = 9999;
 export type Snapshot = Pick<Game,
   "tick" | "duration" | "phase" | "winner" | "sectors" | "scores" |
   "projectiles" | "grenades" | "smokeClouds" | "charges" | "flames" | "gas" |
-  "mortars" | "reinforcements" | "stretchers" | "flares" | "fires" | "offensive" | "rainSince"> & {
+  "mortars" | "reinforcements" | "stretchers" | "flares" | "fires" | "offensive" | "rainSince" | "standTo"> & {
   setup: CoopSetup;
   teamSize: number;
   // Fallen weapons without their physics; a resting one without last tick's pose.
