@@ -8,7 +8,7 @@ import {
   moveOnMap,
   walkSegment,
 } from "./map";
-import { trenchMap } from "./trench-map";
+import { railwayRise, trenchMap } from "./trench-map";
 import {
   Game,
   pathfind,
@@ -259,8 +259,9 @@ describe("trench prototype", () => {
           ),
         ).toBeLessThan(1);
       // A standing enemy's chest out on the level of the field (hollows out
-      // there are meant to hide him). Only a shattered tree or a landmark's
-      // ruin standing in no man's land may be in the way, never the parapet.
+      // there are meant to hide him). Only a shattered tree, a landmark's
+      // ruin or the railway embankment (src/ypres-field.ts ypresLanes) in no
+      // man's land may be in the way, never the parapet.
       const out = side * widen(14),
         seen = game.collision.ray(
           { ...station, y: 2.5 },
@@ -268,7 +269,7 @@ describe("trench prototype", () => {
         ),
         hit = station.x + (out - station.x) * seen;
       if (seen < 1)
-        expect(map.boxes.some((b) => (b.kind === "tree" || !!b.landmark) && Math.abs(b.x - hit) < b.w / 2 + 0.6 && Math.abs(b.z - station.z) < b.d / 2 + 0.6)).toBe(true);
+        expect(railwayRise(hit, station.z) > 0.2 || map.boxes.some((b) => (b.kind === "tree" || !!b.landmark) && Math.abs(b.x - hit) < b.w / 2 + 0.6 && Math.abs(b.z - station.z) < b.d / 2 + 0.6)).toBe(true);
     }
     expect(
       map

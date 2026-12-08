@@ -15,7 +15,7 @@ import {
 } from "./map";
 import { buildTrenchRelief, buildTrenchElevation } from "./terrain-relief";
 import { stretchOf, widenBy, widenedBy, ypresFront, ypresRear, ypresWiden } from "./ypres-layout";
-import { ypresFieldRules, ypresFieldStanding, ypresFieldTerrain } from "./ypres-field";
+import { laneDistance, ypresFieldRules, ypresFieldStanding, ypresFieldTerrain, ypresLanes } from "./ypres-field";
 
 // Ypres, built with its lines `gap` metres further out than the coordinates
 // below were authored in, and `rear` metres more ground behind each side's
@@ -544,7 +544,7 @@ export function buildTrenchMap(gap: number, rear = 0): MapDefinition {
     ...trenchMap.terrain!.shellScars,
     ...trenchMap.terrain!.depressions!,
   ], 16 + gap, field ? 1.3 : undefined);
-  trenchMap.terrain!.elevation = buildTrenchElevation(trenchMap, 30 + gap, rear ? frezenbergRise : undefined, rear ? depthPlots : []);
+  trenchMap.terrain!.elevation = buildTrenchElevation(trenchMap, 30 + gap, rear ? ypresRise : undefined, rear ? depthPlots : []);
 
   // Timber belongs against solid earth, never across a communication trench or ramp.
   // Clip each decorative panel to the actual terrain boundary so its visible shape
@@ -629,6 +629,16 @@ const smoothStep = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
 const villageRise = (x: number, z: number) =>
   1.5 * smoothStep((x - 86) / 12) * smoothStep((134 - x) / 12) * smoothStep((90 - Math.abs(z)) / 20);
 export const frezenbergRise = (x: number, z: number) => villageRise(x, z) + villageRise(-x, -z);
+// The railway embankment across no man's land (src/ypres-field.ts
+// ypresLanes) stands proud of the mud, a bank a man can shelter behind from
+// fire down its length.
+export const railwayRise = (x: number, z: number) => {
+  const r = ypresLanes.railway, { distance, t, length } = laneDistance(r, x, z);
+  // The embankment rises out of the ground at its ends rather than stopping in a wall.
+  const ends = smoothStep((t * length) / 6) * smoothStep(((1 - t) * length) / 6);
+  return r.height * smoothStep((r.top + r.slope - distance) / r.slope) * ends;
+};
+export const ypresRise = (x: number, z: number) => frezenbergRise(x, z) + railwayRise(x, z);
 
 // Ypres as played: no man's land about 90 m across, and the German rear
 // reaching back to Frezenberg.
