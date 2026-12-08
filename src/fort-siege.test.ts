@@ -45,3 +45,16 @@ describe("Fort Vaux under siege (polish E6)", () => {
     for (const b of marks) expect([...fort.rooms, ...fort.passages, fort.yard].some((r) => inFortRect({ x: b.x, z: b.z }, { x0: r.x0 - 0.05, x1: r.x1 + 0.05, z0: r.z0 - 0.05, z1: r.z1 + 0.05 }))).toBe(true);
   });
 });
+
+describe("the drumfire on the roof while the match stands to", () => {
+  it("thumps every second or two through the intro, then the siege goes on", () => {
+    const standTo = 300;
+    const drum = fortThumps(0, standTo, standTo);
+    expect(drum.length).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...drum.map((t) => t.tick))).toBeLessThanOrEqual(standTo - 30);
+    for (let i = 1; i < drum.length; i++) expect(drum[i].tick - drum[i - 1].tick).toBeLessThanOrEqual(76);
+    // After the hold, the usual timetable, moved on by the hold.
+    expect(fortThumps(standTo, standTo + 6000, standTo).map((t) => t.tick - standTo)).toEqual(fortThumps(0, 6000).map((t) => t.tick));
+    expect(fortThumps(0, 150)).toEqual([]);
+  });
+});

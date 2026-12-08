@@ -93,6 +93,7 @@ import {
   type ArtilleryEvade,
 } from "./artillery";
 import { advanceZeroHour, createZeroHour, zeroHourBotCommand } from "./zero-hour";
+import { advanceOpeningShelling, createOpeningShelling } from "./opening-shelling";
 import { insideCrushZone, kitCrushZone, kitFall } from "./kit-fall";
 import { hillHeight,
   blocked,
@@ -1457,6 +1458,8 @@ export class Game {
       this.standTo = Math.round(options.standTo);
       this.shiftClocks(this.standTo);
     }
+    // Both lines under fire while the intro plays.
+    this.artillery.opening = createOpeningShelling(this);
   }
   // Stand to: until this tick nobody moves and no clock runs; the match
   // starts when it passes. Every clock set from the first tick moves with it.
@@ -1722,6 +1725,11 @@ export class Game {
         p.yaw = c.yaw;
         p.pitch = c.pitch;
         p.command = { ...idle(), yaw: c.yaw, pitch: c.pitch, firstPerson: c.firstPerson };
+      }
+      // Only the guns work: the opening shelling falls on both lines.
+      if (this.artillery.opening || this.artillery.shells.length) {
+        advanceOpeningShelling(this);
+        advanceArtillery(this);
       }
       return;
     }
@@ -2008,6 +2016,7 @@ export class Game {
     advanceBoundary(this);
     advanceGas(this, (p, n, source, team, weapon) => this.damage(p, n, source, team, { kind: "gas", weapon }));
     advanceZeroHour(this);
+    advanceOpeningShelling(this);
     advanceArtillery(this);
     advanceFlares(this);
     advanceCtf(this);

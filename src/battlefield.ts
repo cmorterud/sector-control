@@ -1,6 +1,7 @@
 import { BatteryPlan, batteryGuns, type BatteryShot } from "./artillery-battery";
 import { distantFlashes } from "./backdrop";
 import { fortThumps } from "./fort-siege";
+import { flakBursts } from "./flak";
 import { inCraterPond } from "./no-mans-land";
 import { floodAt, waterDepth } from "./weather";
 import { groundField, villageRoad } from "./ground-surface";
@@ -474,8 +475,12 @@ export class BattlefieldFeedback {
     if (g.map.id === "training" && g.phase === "playing" && listener.hp > 0) this.campAmbience(g);
     // Fort Vaux: heavy shells on the roof, heard as muffled thumps (polish E6).
     if (g.map.fort && g.phase === "playing" && listener.hp > 0)
-      for (const t of fortThumps(g.tick, g.tick))
+      for (const t of fortThumps(g.tick, g.tick, g.standTo))
         this.cue(g, "distantBattle", { x: listener.x + (t.x - listener.x) * 0.2, y: 7, z: listener.z + (t.z - listener.z) * 0.2 }, 0.35 + t.strength * 0.4, false, false, g.tick);
+    // The Zeppelin raid's opening: Archie cracking round the airship (src/flak.ts).
+    if (g.map.sky && g.phase === "playing" && g.standTo > g.tick)
+      for (const b of flakBursts(g.tick, g.tick, g.standTo))
+        this.cue(g, "distantGun", { x: b.x, y: b.y, z: b.z }, 0.75, false, false, b.seed);
     // Pushing through wire snags and rattles it.
     if (g.phase === "playing" && listener.hp > 0 && g.tick >= this.nextSnag && Math.hypot(listener.vx, listener.vz) > 0.4 &&
         inWire(listener.x, listener.z, g.map, listener.team)) {

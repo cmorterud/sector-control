@@ -25,6 +25,7 @@ import {
 import { artillerySector } from "./artillery-sectors";
 import { sightLimit } from "./night";
 import { cloudExposure } from "./gas";
+import type { OpeningShelling } from "./opening-shelling";
 
 export const ambientArtilleryRules = {
   minInterval: 8 * 30,
@@ -114,6 +115,8 @@ export interface ArtilleryState {
   reports: { mission: number; at: Vec; tick: number; barrage?: boolean }[];
   // Boundary salvo shells waiting for their launch tick.
   boundary?: { mission: number; launchAt: number; target: Vec }[];
+  // The shelling of both lines while the match intro plays (src/opening-shelling.ts).
+  opening?: OpeningShelling;
 }
 export interface ArtilleryEvade {
   mission: number;

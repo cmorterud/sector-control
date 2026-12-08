@@ -127,6 +127,7 @@ import { RainView } from "./rain-view";
 import { gallipoliDressed, gallipoliDressingBoxes, hollyOakMesh, hollyOakParts } from "./gallipoli-dressing";
 import { campChimneys, campFlagPixels, campSmokePuff, campSmokeRules, trainingCamp, trainingCampDressed, type CampMesh } from "./training-camp";
 import { FortDustView } from "./fort-dust-view";
+import { flakBursts } from "./flak";
 import { fortSiegeOn, siegeMarks, thumpShake } from "./fort-siege";
 import { HeatSeaView } from "./heat-sea-view";
 import { heatAndSeaOn } from "./heat-and-sea";
@@ -381,6 +382,8 @@ export class Renderer implements CollisionWorld {
   // Muzzle blast, smoke, heat and brass (src/weapon-fx.ts), rebuilt with the map's look.
   private weaponFx?: WeaponFx;
   private battleFxView?: BattleFx;
+  // The last draw tick whose flak bursts were drawn (src/flak.ts).
+  private flakSeen = -1;
   private battleFxKey = "";
   // Aircraft, crows and rats (src/sky-life.ts); ?skyLife=0 turns them off.
   private skyLifeView?: SkyLifeView;
@@ -2029,16 +2032,16 @@ export class Renderer implements CollisionWorld {
   }
   // Fort Vaux under siege (polish E6): lamps swing and flicker and dust falls
   // from the vaults after each thump on the roof (src/fort-siege.ts).
-  private drawFortSiege(tick: number) {
+  private drawFortSiege(tick: number, standTo = 0) {
     const eye = this.camera.getPosition(), seconds = tick / 30;
     for (const lamp of this.fortLamps) {
-      const at = lamp.pivot.getPosition(), shake = thumpShake(tick, { x: at.x, z: at.z });
+      const at = lamp.pivot.getPosition(), shake = thumpShake(tick, { x: at.x, z: at.z }, standTo);
       // A pendulum kicked by the shake, with a slow idle drift.
       const swing = shake * 14 + 0.6, phase = seconds * 2.6 + lamp.seed * 1.7;
       lamp.pivot.setLocalEulerAngles(Math.sin(phase) * swing, 0, Math.cos(phase * 0.83) * swing * 0.7);
       lamp.light.intensity = lamp.intensity * (1 - Math.min(0.6, shake * 0.9 * (0.5 + 0.5 * Math.sin(seconds * 41 + lamp.seed))));
     }
-    (this.fortDust ??= new FortDustView(this.app, this.mapRoot, this.map)).draw(tick, eye, this.camera.right, this.camera.up);
+    (this.fortDust ??= new FortDustView(this.app, this.mapRoot, this.map)).draw(tick, eye, this.camera.right, this.camera.up, standTo);
   }
   // A new crater's spray reaches past the ground it cut: repaint those
   // patches from their kept geometry (no collider work), and start its scorch.
@@ -7480,7 +7483,7 @@ export class Renderer implements CollisionWorld {
     // A near blast shakes the eye: a jolt of position and roll only, so the
     // centre of a first-person sight stays on the simulation's aim line.
     const tremor = overview || this.reviewCamera || !battleFxSettings.shake ? 0
-      : Math.max(this.battleFxView?.core.tremor(pos) ?? 0, this.map.fort ? thumpShake(this.drawTick(g, alpha) + 1, pos) * 0.3 : 0);
+      : Math.max(this.battleFxView?.core.tremor(pos) ?? 0, this.map.fort ? thumpShake(this.drawTick(g, alpha) + 1, pos, g.standTo) * 0.3 : 0);
     if (tremor > 0.01) {
       const t = (this.drawTick(g, alpha) + 1) / 30, n = (k: number) => Math.sin(t * 61 + k) * 0.6 + Math.sin(t * 37.3 + k * 2.1) * 0.4;
       this.camera.translateLocal(n(1) * tremor * 0.09, n(2) * tremor * 0.12, n(3) * tremor * 0.05);
@@ -7534,7 +7537,7 @@ export class Renderer implements CollisionWorld {
     }
     if (fortSiegeOn(this.map) && !overview && this.app.graphicsDevice) {
       const siegeStart = battlePerformance.begin();
-      this.drawFortSiege(this.drawTick(g, alpha) + 1);
+      this.drawFortSiege(this.drawTick(g, alpha) + 1, g.standTo);
       battlePerformance.end("siege", siegeStart);
     }
     if (heatAndSeaOn(this.map) && !overview && this.app.graphicsDevice) {
@@ -7564,6 +7567,14 @@ export class Renderer implements CollisionWorld {
       sites.length = 0;
       for (const f of g.fires.list) sites.push({ id: f.id, x: f.x, y: f.y, z: f.z, ...fireLook(f, g.tick) });
       this.battle().core.timber(sites, dt, { x: wind.dir.x * pace, z: wind.dir.z * pace });
+    }
+    // The Zeppelin raid's opening: Archie bursting round the airship while
+    // the match stands to (src/flak.ts).
+    if (this.map.sky && g.standTo > 0) {
+      const tick = this.drawTick(g, alpha) + 1;
+      if (tick < this.flakSeen) this.flakSeen = -1;
+      for (const b of flakBursts(this.flakSeen + 1e-6, tick, g.standTo)) this.battle().core.flak(b, b.seed);
+      this.flakSeen = tick;
     }
     if (this.battleFxView) {
       const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength);

@@ -37,6 +37,8 @@ export function applyCoopSnapshot(game: Game, snapshot: Snapshot, local: LocalSo
     if (was) s.previous = { x: was.x, y: was.y, z: was.z };
   }
   Object.assign(game.artillery, artillery);
+  // The opening shelling is the server's: its shells arrive like any others.
+  delete game.artillery.opening;
   game.players = players.map(pose => decodeSoldier(pose, pose.id === game.localPlayerId ? local : undefined));
   game.emplacements = new Map(emplacements);
 }
