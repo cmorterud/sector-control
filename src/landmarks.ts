@@ -483,9 +483,15 @@ export function depthLandmarks(map: MapDefinition, parts: Box[], place: Place, p
   const cross = kitHouse("I", "ypres-cross-roads-farm", "Cross Roads Farm", cottage, 3, { x: -80, z: 37 }, "flanders-brick-dark", 43, []);
   if (cross) {
     landmarks.push({ id: "I", name: "Cross Roads Farm", kind: "farmhouse", radius: 7, x: cross.x, z: cross.z + cross.d / 2 + 3.5 });
+    // Laid in courses of single bags, as the trenches' own walls are.
     for (const [i, [dx, dz, w, d]] of [[0, -3, 1.2, 4], [0, 2.5, 1.2, 3.5], [-1.5, 5, 3, 1.2]].entries()) {
-      const bag = place({ id: `landmark-I-breastwork-${i}`, landmark: "I", kind: "sandbag", x: cross.x + cross.w / 2 + 4.5 + dx, z: cross.z + dz, w, d, h: 1.3 });
-      if (bag) parts.push(bag);
+      const long = Math.max(w, d), n = Math.round(long / 1.1);
+      for (let k = 0; k < n; k++) {
+        const off = -long / 2 + (k + 0.5) * (long / n);
+        const bag = place({ id: `landmark-I-breastwork-${i}-${k}`, landmark: "I", kind: "sandbag",
+          x: cross.x + cross.w / 2 + 4.5 + dx + (w > d ? off : 0), z: cross.z + dz + (w > d ? 0 : off), w: w > d ? long / n : 0.7, d: w > d ? 0.7 : long / n, h: 1.3 });
+        if (bag) parts.push(bag);
+      }
     }
   }
   const mill = { x: -84, z: -46 };
