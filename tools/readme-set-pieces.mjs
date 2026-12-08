@@ -13,6 +13,7 @@
 //   size, colors   output size and GIF palette; budget in bytes
 //   clipOnly       the landing page's clip and poster only, no README GIF
 //   poster         which filmed frame is the poster (default the first)
+//   gop            frames between the clip's keyframes, short for clips the page scrubs
 // Keep the camera still where you can: a GIF stores only the pixels that
 // change between frames, so a moving camera costs two to three times the bytes.
 // Circle round a point: angle in radians, 0 looking north (-z).
@@ -91,6 +92,22 @@ export const setPieces=[
   size:[480,270],fps:15,frames:75,ticks:2,warm:1050,
   shot:()=>({x:-10,y:3.4,z:-8.5,tx:0,ty:1.3,tz:0,fov:50,follow:{tank:'red'}}),
  },
+ // The landing page's armies (src/armies.ts): one rifleman of each army,
+ // filmed all the way round on open ground at Ypres as a looping turntable.
+ // stand() puts the player in the open, lineup() stands the soldier in front
+ // and holds everyone still, and a second stand() takes the player away.
+ ...[['british','blue','british,german'],['french','blue','french,german'],['german','red','british,german'],['anzac','blue','anzac,ottoman'],['ottoman','red','anzac,ottoman']].map(([army,team,factions])=>({
+  name:`army-${army}`,file:`army-${army}.gif`,clipOnly:true,map:'trenches',query:{rain:'0',factions},
+  size:[360,450],fps:12,frames:48,ticks:0,warm:150,crf:26,gop:4,poster:16,
+  setup:async review=>{
+   await review('stand(-3,-25,-2.297,0)');
+   const [soldier]=await review(`lineup('${team}',1,6,['rifleman'])`);
+   await review('stand(-3,-60,0,0)');
+   return {id:soldier.id};
+  },
+  // Round the soldier once in 48 frames, a little above eye level.
+  shot:(t,{id})=>{const a=t*Math.PI*2*47/48+0.35;return {x:-Math.sin(a)*3.1,y:1.5,z:Math.cos(a)*3.1,tx:0,ty:1.0,tz:0,fov:36,follow:{soldier:id}};},
+ })),
  // Stills for the link preview (tools/brand-images.mjs), filmed with
  // `node tools/readme-media.mjs --social` into docs/media/social. Kept in the
  // repository so the preview can be re-composited with a new name in seconds.
