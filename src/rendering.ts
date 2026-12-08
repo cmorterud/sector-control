@@ -1677,7 +1677,10 @@ export class Renderer implements CollisionWorld {
     if (["masonry", "concrete", "rubble", "gun"].includes(b.kind)) {
       const tint =
         b.kind === "masonry"
-          ? object.stage
+          // Gallipoli's walls and cairn are dry limestone, not brick.
+          ? gallipoliDressed(this.map)
+            ? object.stage ? "#7d7566" : "#a39a86"
+            : object.stage
             ? "#75584a"
             : "#94705a"
           : b.kind === "rubble"

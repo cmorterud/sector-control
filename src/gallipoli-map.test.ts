@@ -165,7 +165,7 @@ it("brings a Lone Pine roof down when a shell takes out its posts", () => {
   expect(g.map.boxes.some((b) => b.id === roof.id)).toBe(false);
 });
 
-it("marks the south and centre flags with landmarks on the open bank, clear of trenches, ramps and routes", () => {
+it("marks every flag with landmarks on the open bank, clear of trenches, ramps and routes", () => {
   const pine = map.vegetation!.find((b) => b.id === "gp-lone-pine")!;
   const d = map.sectors.find((s) => s.id === "D")!;
   // The lone pine stands out over Lone Pine: the tallest thing on the field.
@@ -174,9 +174,9 @@ it("marks the south and centre flags with landmarks on the open bank, clear of t
   expect(map.vegetation!.filter((b) => b.kind === "tree" && b.id !== pine.id).every((b) => b.h < pine.h)).toBe(true);
   const pieces = [
     ...map.vegetation!.filter((b) => b.kind === "tree" && b.landmark),
-    ...map.boxes.filter((b) => /^gp-(pine-stump|quinns-tower|shelter)/.test(b.id!)),
+    ...map.boxes.filter((b) => /^gp-(pine-stump|quinns-tower|shelter|nek-nest|redoubt|cairn|farm|hq-post|lookout)/.test(b.id!)),
   ];
-  expect(new Set(pieces.map((b) => b.landmark))).toEqual(new Set(["A", "B", "C", "D"]));
+  expect(new Set(pieces.map((b) => b.landmark))).toEqual(new Set(["A", "B", "C", "D", "E", "F", "G", "H"]));
   const local = (x: number, z: number) => groundHeight(x, z, map) - hillHeight(x, z, map);
   const routes = [...map.terrain!.communicationRoutes!, ...map.terrain!.branchRoutes!].flatMap((r) => r.points);
   for (const b of pieces) {
