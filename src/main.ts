@@ -54,7 +54,7 @@ import { publicAsset } from "./public-assets";
 import { bindPhoneNotice, phoneNoticeHTML, touchVisit } from "./device-gate";
 import { clipReelHTML, startClipReel } from "./landing-clips";
 import { LandingShowcase, showcaseRefusal } from "./showcase";
-import { MatchIntro, facingYaw, introRules, introText, introTitleHTML, planIntro, standToSeconds, type IntroHome } from "./match-intro";
+import { MatchIntro, facingYaw, fortPlanSVG, introRules, introText, introTitleHTML, planIntro, standToSeconds, type IntroHome } from "./match-intro";
 import { arrangeLandingPage } from "./landing-page";
 import "@fontsource/cinzel/latin-400.css";
 import "@fontsource/cinzel/latin-700.css";
@@ -770,7 +770,7 @@ function start(arrival?: TrainingArrival) {
     12345,
     training ? undefined : { difficulty },
     { map, teamSize:training?4:teamSize, humanPlayerIds: autoplay&&!training ? [] : [0], humanTeam: playerSide(),ambientArtillery:training?false:undefined, tanks: training ? training.id==="tank" : tanksOn, rain: !training && rainOn, zeroHour: params.get("zerohour") !== "0",
-      standTo: introWanted() ? standToSeconds(map) * 30 : 0,
+      standTo: introWanted() ? standToSeconds(map, introShort()) * 30 : 0,
       // Scripted reviews assert deaths; the wounded/stretcher hooks set downs by hand.
       wounds: renderReview ? false : undefined },
   );
@@ -849,10 +849,17 @@ function introWanted() {
   if (params.get("intro") === "1") return true;
   return !(renderReview || autoplay || demo || params.has("playtest") || params.has("profile"));
 }
+// A battlefield fought often gets the short intro: title card, push in, drop.
+// Co-op keeps the whole flight, which every player in the squad sees together.
+function introShort() {
+  if (coopMode || params.get("intro") === "full") return false;
+  return career.log.filter((entry) => entry.map === map.id).length >= introRules.shortAfter;
+}
+let introFlare: { t: number; x: number; z: number } | null = null;
 function beginIntro() {
   endIntro(false);
   if (!introWanted()) return;
-  const plan = planIntro(game, game.localPlayer.team);
+  const plan = planIntro(game, game.localPlayer.team, { short: introShort() });
   // In co-op the server holds the start only where a zero hour does.
   if (plan.length <= 0 || (coopMode && !plan.zeroHour && game.standTo <= game.tick)) return;
   // A player who arrives late finds it over.
@@ -877,7 +884,13 @@ function beginIntro() {
     + `<div class="intro-orders"><small>${plan.attacking === false ? "YOUR ORDERS · DEFEND" : "YOUR ORDERS"}</small><span>${introText(plan.orders)}</span></div>`
     + `<div class="intro-count" aria-live="polite"></div>`
     + `<div class="intro-skip">ANY KEY · SKIP</div>`;
+  // Fort Vaux: the plan inks itself in.
+  if (plan.signature.plan) root.insertAdjacentHTML("beforeend", fortPlanSVG(game.map, game.sectors, game.localPlayer.team));
+  // Night: a star shell over no man's land as the camera crosses it. It is
+  // the simulation's own flare, so only where this page runs the battle.
+  introFlare = !coopMode ? intro.flare(introHome()) : null;
   root.dataset.stage = "title";
+  root.classList.toggle("short", plan.short);
   root.classList.remove("skipped");
   root.hidden = false;
   document.body.classList.add("intro-on");
@@ -907,7 +920,11 @@ function skipIntro() {
   if (!intro || paused) return false;
   const left = intro.skip(game.tick / 30);
   if (!left) return false;
-  if (!coopMode && game.standingTo) game.shortenStandTo(left * 30);
+  if (!coopMode && game.standingTo) {
+    game.shortenStandTo(left * 30);
+    // The intro's star shell goes out with the stand to.
+    for (const f of game.flares.flares) f.endsAt = Math.min(f.endsAt, game.standTo);
+  }
   const root = el("intro");
   root.classList.remove("skipped");
   void root.offsetWidth;
@@ -934,6 +951,12 @@ function introCamera(drawTick: number) {
 function introOverlay(drawTick: number) {
   if (!intro) return;
   const t = intro.time(drawTick / 30), root = el("intro"), plan = intro.plan;
+  if (introFlare && t >= introFlare.t && t < plan.dropAt) {
+    const burst = game.tick + 20, lit = Math.min(flareRules.burnTicks, game.standTo - burst - 15);
+    if (!game.standingTo || lit > 90)
+      game.flares.flares.push({ id: ++game.flares.sequence, team: game.localPlayer.team, actor: game.localPlayerId, x: introFlare.x, z: introFlare.z, heading: Math.PI / 2, burstAt: burst, endsAt: burst + (game.standingTo ? lit : flareRules.burnTicks) });
+    introFlare = null;
+  }
   root.dataset.stage = t < introRules.title ? "title" : t < plan.dropAt ? "fly" : "drop";
   const label = root.querySelector<HTMLElement>(".intro-label")!, naming = intro.naming(t);
   const point = naming && intro.stopPoint(naming.index), at = point && renderer.project(point);
@@ -941,7 +964,9 @@ function introOverlay(drawTick: number) {
     if (label.dataset.index !== String(naming.index)) {
       label.dataset.index = String(naming.index);
       label.className = `intro-label ${naming.stop.side}`;
-      label.innerHTML = `<div class="intro-tag"><b>${introText(naming.stop.label)}</b><small>${naming.stop.side === "ours" ? "HELD BY YOUR SIDE" : naming.stop.side === "theirs" ? "HELD BY THE ENEMY" : "OPEN GROUND"}</small></div>`;
+      const note = naming.stop.note ?? (naming.stop.side === "ours" ? "HELD BY YOUR SIDE" : naming.stop.side === "theirs" ? "HELD BY THE ENEMY" : "OPEN GROUND");
+      label.innerHTML = `<div class="intro-tag"><b>${introText(naming.stop.label)}</b><small>${introText(note)}</small></div>`;
+      label.classList.toggle("landmark", !!naming.stop.note);
     }
     label.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px)`;
     label.style.opacity = naming.alpha.toFixed(2);

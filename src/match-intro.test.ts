@@ -6,11 +6,15 @@ import { trenchMap } from "./trench-map";
 import { fortVauxMap } from "./fort-vaux-map";
 import { springOffensiveMap } from "./spring-offensive-map";
 import { gallipoliMap } from "./gallipoli-map";
-import { MatchIntro, facingYaw, homeShot, introOrders, introRules, planIntro, standToSeconds, type IntroHome } from "./match-intro";
+import { MatchIntro, facingYaw, fortPlanSVG, homeShot, introOrders, introRules, planIntro, standToSeconds, type IntroHome } from "./match-intro";
+import { headlandMap } from "./headland-map";
+import { villageMap } from "./village-map";
+import { zeppelinMap } from "./zeppelin-map";
+import { nightRaidMap } from "./night-map";
 
-function setUp(map: MapDefinition, humanTeam: "blue" | "red" = "blue") {
+function setUp(map: MapDefinition, humanTeam: "blue" | "red" = "blue", short = false) {
   const collision = new TestCollision(map);
-  const g = new Game(collision, true, 480 * 30, 7, undefined, { map, humanPlayerIds: [0], ambientArtillery: false, humanTeam, teamSize: 6, standTo: standToSeconds(map) * 30 });
+  const g = new Game(collision, true, 480 * 30, 7, undefined, { map, humanPlayerIds: [0], ambientArtillery: false, humanTeam, teamSize: 6, standTo: standToSeconds(map, short) * 30 });
   const area = playArea(g.map);
   const scene = {
     ground: (x: number, z: number) => g.map.sky ? Number.NaN : groundHeight(x, z, g.map),
@@ -20,7 +24,7 @@ function setUp(map: MapDefinition, humanTeam: "blue" | "red" = "blue") {
   };
   const p = g.localPlayer;
   const home: IntroHome = { eye: { x: p.x, y: p.y + 1.65, z: p.z }, yaw: p.yaw, pitch: 0, firstPerson: true };
-  const plan = planIntro(g, p.team);
+  const plan = planIntro(g, p.team, { short });
   return { g, plan, intro: new MatchIntro(plan, scene), home, scene };
 }
 
@@ -51,13 +55,14 @@ it("names the place, the armies and the job", () => {
 });
 
 it("flies the objectives from the enemy's end to the player's, then drops into his eyes", () => {
-  for (const map of [verdunMap, trenchMap, springOffensiveMap, gallipoliMap]) {
-    const { plan, intro, home, scene, g } = setUp(map);
+  for (const [map, team] of [[verdunMap, "blue"], [trenchMap, "blue"], [springOffensiveMap, "blue"], [gallipoliMap, "blue"], [gallipoliMap, "red"], [headlandMap, "blue"], [villageMap, "red"], [zeppelinMap, "blue"], [nightRaidMap, "blue"]] as const) {
+    const { plan, intro, home, scene, g } = setUp(map, team);
     expect(plan.stops.length).toBeGreaterThan(1);
-    expect(plan.stops.length).toBeLessThanOrEqual(introRules.maxStops - 1);
+    const objectives = plan.stops.filter((s) => !s.note);
+    expect(objectives.length).toBeLessThanOrEqual(introRules.maxStops - 1);
     // Ordered away from the player's own spawn, the furthest first.
     const own = g.localPlayer, away = (s: { x: number; z: number }) => Math.hypot(s.x - own.x, s.z - own.z);
-    expect(away(plan.stops[0])).toBeGreaterThan(away(plan.stops.at(-1)!));
+    expect(away(objectives[0])).toBeGreaterThan(away(objectives.at(-1)!));
     let last = intro.shot(0, home)!, worst = 0;
     for (let t = 1 / 30; t < plan.length; t += 1 / 30) {
       const c = intro.shot(t, home)!;
@@ -68,7 +73,7 @@ it("flies the objectives from the enemy's end to the player's, then drops into h
       last = c;
     }
     // Smooth: never a cut, however fast the flight.
-    expect(worst, map.id).toBeLessThan(2.5);
+    expect(worst, `${map.id} ${team}`).toBeLessThan(2.5);
     // It ends on the player's own view, ready to hand over.
     const end = homeShot(home);
     expect(Math.hypot(last.x - end.x, last.y - end.y, last.z - end.z)).toBeLessThan(0.3);
@@ -105,4 +110,47 @@ it("hands over facing the nearest objective the player's side doesn't hold", () 
   const ahead = { x: p.x + Math.sin(yaw) * 10, z: p.z - Math.cos(yaw) * 10 };
   const enemy = g.map.spawn[p.team === "blue" ? "red" : "blue"];
   expect(Math.hypot(ahead.x - enemy.x, ahead.z - enemy.z)).toBeLessThan(Math.hypot(p.x - enemy.x, p.z - enemy.z));
+});
+
+it("frames each battlefield's landmark on the way, the fleet from the shore", () => {
+  const lighthouse = setUp(headlandMap).plan.stops.find((s) => s.note);
+  expect(lighthouse?.label).toBe("THE LIGHTHOUSE");
+  expect(setUp(villageMap).plan.stops.some((s) => s.label === "THE MANOR")).toBe(true);
+  const fleet = setUp(gallipoliMap, "red").plan.stops.find((s) => s.note)!;
+  expect(fleet.label).toBe("THE FLEET");
+  expect(fleet.from).toBeDefined();
+  // Seen from the Ottoman side the fleet is at the enemy's end: it opens the flight.
+  expect(setUp(gallipoliMap, "red").plan.stops[0].label).toBe("THE FLEET");
+  expect(setUp(verdunMap).plan.stops.some((s) => s.note)).toBe(false);
+});
+
+it("gives a battlefield fought often a short intro: title card, push in, drop", () => {
+  const { plan, intro, home, g } = setUp(trenchMap, "blue", true);
+  expect(plan.short).toBe(true);
+  expect(plan.stops).toEqual([]);
+  expect(plan.length).toBeCloseTo(introRules.title + introRules.shortPush + introRules.drop);
+  expect(g.standTo).toBe(Math.round(plan.length * 30));
+  const start = intro.shot(0, home)!;
+  expect(start.y).toBeGreaterThan(home.eye.y + 2);
+  expect(Math.hypot(start.x - home.eye.x, start.z - home.eye.z)).toBeLessThan(10);
+  // A zero hour keeps its whole bombardment, and the flight with it.
+  expect(setUp(springOffensiveMap, "blue", true).plan.short).toBe(false);
+});
+
+it("sends a star shell up over no man's land on the night raid as the camera crosses it", () => {
+  const { intro, home, plan } = setUp(nightRaidMap);
+  const flare = intro.flare(home)!;
+  expect(flare).not.toBeNull();
+  expect(flare.t).toBeGreaterThanOrEqual(introRules.title);
+  expect(flare.t).toBeLessThan(plan.dropAt);
+  expect(setUp(trenchMap).intro.flare(setUp(trenchMap).home)).toBeNull();
+});
+
+it("inks Fort Vaux's plan with its rooms and flags in your side's colours", () => {
+  const { g, plan } = setUp(fortVauxMap);
+  expect(plan.signature.plan).toBe(true);
+  const svg = fortPlanSVG(g.map, g.sectors, g.localPlayer.team);
+  expect((svg.match(/<rect /g) ?? []).length).toBe(g.map.fort!.rooms.length + g.map.fort!.passages.length + 1);
+  expect(svg).toContain("CISTERN");
+  expect((svg.match(/plan-flag/g) ?? []).length).toBe(g.sectors.length);
 });

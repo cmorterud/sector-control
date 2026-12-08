@@ -15,12 +15,27 @@ import { setting } from "./soldier-record";
 import type { MapDefinition, Vec } from "./map";
 import type { Game, Team } from "./simulation";
 import type { FilmShot, V3 } from "./showcase-director";
-import { introRules, standToSeconds } from "./stand-to";
+import { introRules, landmarkMaps, standToSeconds } from "./stand-to";
 
 export { introRules, standToSeconds, flightSeconds } from "./stand-to";
 
 export type IntroSide = "ours" | "theirs" | "open";
-export interface IntroStop extends Vec { y?: number; label: string; side: IntroSide }
+export interface IntroStop extends Vec {
+  y?: number; label: string; side: IntroSide;
+  /** A landmark rather than an objective: named with this under it. */
+  note?: string;
+  /** Where the camera stands to frame it, when not beside it (a fleet at sea). */
+  from?: Vec;
+}
+/** Each battlefield's own moment in its intro. */
+export interface IntroSignature {
+  /** A star shell over no man's land as the camera crosses it (night). */
+  flare?: boolean;
+  /** The fort's plan inks itself in over the title card. */
+  plan?: boolean;
+  /** The title card opens far out on the airship before closing in. */
+  wide?: boolean;
+}
 export interface IntroTitle { place: string; date?: string; ours: string; theirs: string; mode: string }
 export interface IntroPlan {
   /** Seconds from the start of the match until the player has control. */
@@ -34,6 +49,9 @@ export interface IntroPlan {
   zeroHour: boolean;
   /** On an attack and defend map: whether the player's side attacks. */
   attacking: boolean | null;
+  signature: IntroSignature;
+  /** The short intro of a battlefield played often: no flight. */
+  short: boolean;
 }
 
 /** Where the camera ends: the player's own view at the hand-over. */
@@ -103,14 +121,58 @@ function objectives(g: Pick<Game, "map" | "offensive" | "sectors" | "ctf">, team
   return stops;
 }
 
-export function planIntro(g: Pick<Game, "map" | "offensive" | "sectors" | "ctf" | "scoring">, team: Team): IntroPlan {
+// The landmark a battlefield's flight frames, with where to frame it from.
+export function introLandmark(map: MapDefinition): IntroStop | null {
+  if (!landmarkMaps.has(map.id)) return null;
+  const tallest = (pick: (id: string) => boolean) => {
+    const boxes = map.boxes.filter((b) => pick(b.id ?? ""));
+    if (!boxes.length) return null;
+    const top = boxes.reduce((a, b) => ((b.y ?? 0) + b.h > (a.y ?? 0) + a.h ? b : a));
+    return { x: top.x, y: (top.y ?? 0) + top.h * 0.7, z: top.z };
+  };
+  const at = (point: { x: number; y: number; z: number } | null, label: string) =>
+    point ? { ...point, y: point.y - 1.5, label, side: "open" as const, note: "LANDMARK" } : null;
+  if (map.id === "headland") return at(tallest((id) => id === "headland-lighthouse"), "THE LIGHTHOUSE");
+  if (map.id === "village") return at(tallest((id) => id.startsWith("kit-manor")), "THE MANOR");
+  if (map.id === "spring-offensive") return at(tallest((id) => id.startsWith("so-church-tower")), "THE CHURCH");
+  if (map.id === "industrial") return at(tallest(() => true), "THE WORKS");
+  if (map.id === "gallipoli" && map.navalGunfire?.guns.length) {
+    // The fleet lies far out in the bay: the camera frames it from the shore.
+    const guns = map.navalGunfire.guns, n = guns.length;
+    const fleet = guns.reduce((a, g) => ({ x: a.x + g.x / n, y: a.y + g.y / n, z: a.z + g.z / n }), { x: 0, y: 0, z: 0 });
+    const shore = { x: -map.width / 2 + 6, z: fleet.z * 0.25 };
+    return { x: fleet.x, y: fleet.y + 6, z: fleet.z, label: "THE FLEET", side: "open", note: "WARSHIPS IN THE BAY", from: shore };
+  }
+  return null;
+}
+
+/** The battlefield's own moment in its intro. */
+export function introSignature(map: MapDefinition): IntroSignature {
+  return map.id === "night-raid" ? { flare: true } : map.fort ? { plan: true } : map.sky ? { wide: true } : {};
+}
+
+export function planIntro(g: Pick<Game, "map" | "offensive" | "sectors" | "ctf" | "scoring">, team: Team, options: { short?: boolean } = {}): IntroPlan {
   const where = setting(g.map);
   const zeroHour = !!g.offensive?.zeroHour;
-  const length = zeroHour ? g.offensive!.zeroHour!.at / 30 : standToSeconds(g.map);
+  // A zero hour's bombardment runs its own length, so it keeps the flight.
+  const short = !!options.short && !zeroHour;
+  const length = zeroHour ? g.offensive!.zeroHour!.at / 30 : standToSeconds(g.map, short);
+  let stops = g.map.fort || short ? [] : objectives(g, team);
+  const landmark = stops.length ? introLandmark(g.map) : null;
+  if (landmark) {
+    // In its place along the way from the enemy's end to the player's.
+    const home = phaseSpawn(g.map, g.offensive?.phase ?? 0, team), away = phaseSpawn(g.map, g.offensive?.phase ?? 0, other(team));
+    const ax = away.x - home.x, az = away.z - home.z;
+    const along = (p: Vec) => (p.x - home.x) * ax + (p.z - home.z) * az;
+    const u = along(landmark.from ?? landmark), at = stops.findIndex((s) => along(s) < u);
+    stops = at < 0 ? [...stops, landmark] : [...stops.slice(0, at), landmark, ...stops.slice(at)];
+  }
   return {
     length,
     dropAt: length - introRules.drop,
-    stops: g.map.fort ? [] : objectives(g, team),
+    short,
+    signature: short ? {} : introSignature(g.map),
+    stops,
     title: {
       place: where.place,
       date: where.date,
@@ -212,23 +274,31 @@ export class MatchIntro {
     };
     const stops = this.plan.stops;
     const last = { x: home.eye.x, z: home.eye.z };
-    const first = stops[0] ?? last;
+    const first = stops[0] ? stops[0].from ?? stops[0] : last;
     // Travel runs from the enemy's end to the player; the camera keeps to
     // one side of that line, the side nearer the middle of the field.
     let tx = last.x - first.x, tz = last.z - first.z;
     const n = Math.hypot(tx, tz) || 1;
     tx /= n; tz /= n;
     let sx = -tz, sz = tx;
-    const mid = stops.reduce((m, s) => ({ x: m.x + s.x / stops.length, z: m.z + s.z / stops.length }), { x: 0, z: 0 });
+    const mid = stops.map((s) => s.from ?? s).reduce((m, s) => ({ x: m.x + s.x / stops.length, z: m.z + s.z / stops.length }), { x: 0, z: 0 });
     if (stops.length && sx * -mid.x + sz * -mid.z < 0) { sx = -sx; sz = -sz; }
     const points: { x: number; y?: number; z: number }[] = [...stops, last];
     const looks = points.map((p) => ({ x: p.x, y: (p.y ?? base(p.x, p.z)) + 1.5, z: p.z }));
     // The last look is the soldier himself.
     looks[looks.length - 1] = { x: home.eye.x, y: home.eye.y - 0.4, z: home.eye.z };
-    const eyes = looks.map((l) => ({ x: l.x + sx * introRules.side - tx * introRules.lead, y: l.y + introRules.height, z: l.z + sz * introRules.side - tz * introRules.lead }));
+    const eyes = looks.map((l, k) => {
+      const from = points[k] && "from" in points[k] ? (points[k] as IntroStop).from : undefined;
+      // A landmark framed from afar: from the shore, low, looking out.
+      if (from) return { x: from.x, y: base(from.x, from.z) + 9, z: from.z };
+      return { x: l.x + sx * introRules.side - tx * introRules.lead, y: l.y + introRules.height, z: l.z + sz * introRules.side - tz * introRules.lead };
+    });
     // Under the title card the camera drifts in on the furthest objective
-    // from further back and higher.
-    eyes.unshift({ x: eyes[0].x - tx * 16, y: eyes[0].y + 7, z: eyes[0].z - tz * 16 });
+    // from further back and higher; over the airship it opens far out in
+    // the clouds, level with the ship, and closes in.
+    eyes.unshift(this.plan.signature.wide
+      ? { x: eyes[0].x + sx * 70 - tx * 30, y: eyes[0].y - 8, z: eyes[0].z + sz * 70 - tz * 30 }
+      : { x: eyes[0].x - tx * 16, y: eyes[0].y + 7, z: eyes[0].z - tz * 16 });
     looks.unshift({ ...looks[0] });
     // Lift each point of the flight clear of the ground and of any ridge
     // between it and what it frames, once, here: lifting frame by frame jumps.
@@ -256,15 +326,16 @@ export class MatchIntro {
     let i = 0;
     while (i < ends.length - 1 && s > ends[i]) i++;
     const from = i ? ends[i - 1] : 0, f = clamp((s - from) / (ends[i] - from || 1), 0, 1);
-    return 1 + i + f * 0.35 + smooth(f) * 0.65;
+    return 1 + i + f * 0.5 + smooth(f) * 0.5;
   }
 
   private flight(t: number, home: IntroHome): FilmShot {
     if (this.scene.enclosed || !this.plan.stops.length) {
-      // Down the passage towards the soldier, from behind him.
-      const h = homeShot({ ...home, firstPerson: true });
-      const dx = Math.sin(home.yaw), dz = -Math.cos(home.yaw), back = lerp(6, 2.2, smooth(t / this.plan.dropAt));
-      return clearShot(this.scene, { x: h.x - dx * back - dz * 0.5, y: h.y + 0.5, z: h.z - dz * back + dx * 0.5, tx: h.tx, ty: h.ty, tz: h.tz, fov: introRules.fov }, home.eye);
+      // Down the passage towards the soldier, from behind him; in the open
+      // (the short intro) from higher over his shoulder.
+      const h = homeShot({ ...home, firstPerson: true }), k = smooth(t / this.plan.dropAt), open = !this.scene.enclosed;
+      const dx = Math.sin(home.yaw), dz = -Math.cos(home.yaw), back = lerp(open ? 9 : 6, 2.2, k), up = lerp(open ? 3.5 : 0.5, 0.5, k);
+      return clearShot(this.scene, { x: h.x - dx * back - dz * 0.5, y: h.y + up, z: h.z - dz * back + dx * 0.5, tx: h.tx, ty: h.ty, tz: h.tz, fov: introRules.fov }, home.eye);
     }
     if (!this.path) this.build(home);
     const u = this.along(t), eye = spline(this.path!.eyes, u), look = spline(this.path!.looks, u);
@@ -304,6 +375,28 @@ export class MatchIntro {
     return { stop, index, alpha: clamp(1 - Math.abs(u - 1 - index) / 0.42, 0, 1) };
   }
 
+  /** Seconds into the intro when the camera reaches stop `index`, or null. */
+  reaches(index: number, home: IntroHome) {
+    if (!this.motion || !this.plan.stops.length || this.scene.enclosed) return null;
+    if (!this.path) this.build(home);
+    for (let t = 0; t < this.plan.dropAt; t += 0.05) if (this.along(t) >= index + 1) return t;
+    return null;
+  }
+
+  /**
+   * Night: where and when a star shell bursts over no man's land, as the
+   * camera crosses between the enemy's objectives and the player's.
+   */
+  flare(home: IntroHome): { t: number; x: number; z: number } | null {
+    const stops = this.plan.stops.filter((s) => !s.note);
+    if (!this.plan.signature.flare || stops.length < 2) return null;
+    const near = stops.findIndex((s) => s.side === "ours"), k = near > 0 ? near - 1 : Math.floor((stops.length - 1) / 2);
+    const a = stops[k], b = stops[k + 1] ?? home.eye;
+    const t = this.reaches(this.plan.stops.indexOf(a), home);
+    // Up as the camera reaches the last enemy objective: it bursts as it crosses.
+    return t === null ? null : { t: Math.max(introRules.title, t - 1.5), x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+  }
+
   /** The point in the world a named objective's label sits on. */
   stopPoint(index: number): V3 | null {
     const l = this.path?.looks[index + 1];
@@ -314,6 +407,28 @@ export class MatchIntro {
   count(t: number) {
     return t >= this.plan.dropAt && t < this.plan.length ? Math.ceil(this.plan.length - t) : 0;
   }
+}
+
+/**
+ * Fort Vaux's plan, inked in over the title card: the rooms and passages as
+ * a trench map would draw them, and the flags in your side's colours.
+ */
+export function fortPlanSVG(map: MapDefinition, sectors: readonly { id: string; name?: string; x: number; z: number; owner: Team | null; home?: Team }[], team: Team) {
+  const fort = map.fort;
+  if (!fort) return "";
+  const rects = [...fort.passages, fort.yard, ...fort.rooms];
+  const x0 = Math.min(...rects.map((r) => r.x0)) - 4, x1 = Math.max(...rects.map((r) => r.x1)) + 4;
+  const z0 = Math.min(...rects.map((r) => r.z0)) - 4, z1 = Math.max(...rects.map((r) => r.z1)) + 6;
+  const rect = (r: { x0: number; x1: number; z0: number; z1: number }, cls: string, i: number) =>
+    `<rect class="${cls}" style="--i:${i}" x="${r.x0}" y="${r.z0}" width="${r.x1 - r.x0}" height="${r.z1 - r.z0}" pathLength="100"/>`;
+  const names = fort.rooms.map((r) => `<text class="plan-room" x="${(r.x0 + r.x1) / 2}" y="${r.z1 + 2.6}">${escape(r.name.toUpperCase())}</text>`).join("");
+  const flags = sectors.map((s) => {
+    const holder = s.owner ?? s.home ?? null, side = holder === null ? "open" : holder === team ? "ours" : "theirs";
+    return `<g class="plan-flag ${side}" transform="translate(${s.x} ${s.z})"><circle r="2.6"/><text y="1">${escape(s.id)}</text></g>`;
+  }).join("");
+  return `<svg class="intro-plan" viewBox="${x0} ${z0} ${x1 - x0} ${z1 - z0}" aria-hidden="true">`
+    + rects.map((r, i) => rect(r, i < fort.passages.length ? "plan-passage" : "plan-room-wall", i)).join("")
+    + names + flags + `</svg>`;
 }
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
