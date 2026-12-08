@@ -423,7 +423,13 @@ export const springOffensiveMap: MapDefinition = {
 const map = springOffensiveMap;
 terrain.banks = buildTrenchBanks(map);
 // The houses stand on level plots: the rolling ground is flattened under them.
-terrain.elevation = buildTrenchElevation({ ...map, boxes: villageFootprints.map((f) => ({ ...f, w: f.w + 3, d: f.d + 3, h: 1, kind: "building" as const })) });
+// So do the tall landmarks, so each stage of a tower sits square on the one below.
+const landmarkPads = [
+  { x: 0, z: -21.4, w: 4.4, d: 4.4 }, // church tower
+  { x: -5, z: 48, w: 4.8, d: 4.8 }, // tower mill
+  { x: -97, z: 40, w: 3.8, d: 3.8 }, // railhead water tower
+];
+terrain.elevation = buildTrenchElevation({ ...map, boxes: [...villageFootprints, ...landmarkPads].map((f) => ({ ...f, w: f.w + 3, d: f.d + 3, h: 1, kind: "building" as const })) });
 
 // ---------------------------------------------------------------------------
 // Structures and cover. `add` places a box on the finished ground.
@@ -455,16 +461,36 @@ function ruinedHouse(id: string, cx: number, cz: number, flip: 1 | -1, landmark:
   for (const [k, [dx, dz]] of [[5.8, 1], [-1, 5.4]].entries()) add(`${id}-rubble-${k}`, cx + dx * flip, cz + dz, 1.8, 1.2, 0.55, "rubble", { landmark });
 }
 
-// A: concrete machine-gun post in the keep's west corner, sandbags on its east lip.
+// A: a British concrete pillbox in the keep's west corner, the last phase's
+// hard point: loopholes on its three fighting faces, its door in the rear
+// wall behind a sandbag blast wall, sandbags on the keep's east lip.
 {
   const { x, z } = flag("A");
-  for (const [i, [dx, dz, w, d, h]] of [[-6, -5, 1.2, 1.2, 2.2], [-6, -1.6, 1.2, 1, 2.2], [-3.4, -5, 1, 1.2, 2.2], [-4.6, -2.2, 0.6, 0.6, 1.0]].entries())
-    add(`keep-post-${i}`, x + dx, z + dz, w, d, h, "concrete", { landmark: "A" });
-  add("keep-post-roof", x - 5, z - 3.6, 3.4, 3.4, 0.4, "concrete", { landmark: "A", baseY: 2.15, supports: ["so-keep-post-0", "so-keep-post-1", "so-keep-post-2"] });
-  add("keep-bags-0", x + 7.6, z + 1, 0.8, 2.6, 0.75, "sandbag", { landmark: "A" });
-  for (const [i, dx] of [-1, 3.5].entries()) add(`keep-bags-${i + 1}`, x + dx, z + 6.7, 2.6, 0.8, 0.75, "sandbag", { landmark: "A" });
-  add("keep-ammo", x + 3, z + 4.2, 0.9, 0.7, 0.55, "wood", { landmark: "A", farmProp: "crate" });
-  add("keep-crates", x - 1.5, z + 4.6, 1.4, 0.8, 0.6, "wood", { landmark: "A", farmProp: "barrels" });
+  const cx = x - 4.3, cz = z - 3.3, half = 2.2, t = 0.9, slit = { low: 1.35, high: 1.85, top: 2.5 };
+  const lm = { landmark: "A" };
+  // Rear (west) wall in two pieces either side of the door.
+  for (const [i, [z0, z1]] of ([[cz - half, cz - 0.5], [cz + 0.5, cz + half]] as const).entries())
+    add(`keep-pillbox-rear-${i}`, cx - half + t / 2, (z0 + z1) / 2, t, z1 - z0, slit.top, "concrete", lm);
+  const rear = ["so-keep-pillbox-rear-0", "so-keep-pillbox-rear-1"];
+  // East, north and south faces: a loophole slit between a low wall and a
+  // lintel course resting on the corners.
+  const faces: [string, number, number, number, number][] = [
+    ["east", cx + half - t / 2, cz, t, half * 2],
+    ["north", cx, cz - half + t / 2, half * 2 - t * 2, t],
+    ["south", cx, cz + half - t / 2, half * 2 - t * 2, t],
+  ];
+  for (const [name, fx, fz, w, d] of faces) {
+    add(`keep-pillbox-${name}`, fx, fz, w, d, slit.low, "concrete", lm);
+    add(`keep-pillbox-${name}-lintel`, fx, fz, w, d, slit.top - slit.high, "concrete", { ...lm, baseY: slit.high, supports: rear });
+  }
+  add("keep-pillbox-roof", cx, cz, half * 2 + 0.6, half * 2 + 0.6, 0.6, "concrete",
+    { ...lm, baseY: slit.top, supports: [...rear, ...faces.map(([name]) => `so-keep-pillbox-${name}-lintel`)] });
+  // A sandbag traverse off the door, clear of the trench that comes in from the west.
+  add("keep-blast-wall", cx - half - 1.2, cz - 2.1, 0.8, 1.6, 1.2, "sandbag", lm);
+  add("keep-bags-0", x + 7.6, z + 1, 0.8, 2.6, 0.75, "sandbag", lm);
+  for (const [i, dx] of [-1, 3.5].entries()) add(`keep-bags-${i + 1}`, x + dx, z + 6.7, 2.6, 0.8, 0.75, "sandbag", lm);
+  add("keep-ammo", x + 3, z + 4.2, 0.9, 0.7, 0.55, "wood", { ...lm, farmProp: "crate" });
+  add("keep-crates", x - 1.5, z + 4.6, 1.4, 0.8, 0.6, "wood", { ...lm, farmProp: "barrels" });
 }
 // B: railhead stores and a derailed wagon in the cutting.
 {
@@ -479,6 +505,18 @@ function ruinedHouse(id: string, cx: number, cz: number, flip: 1 | -1, landmark:
   add("rail-bags", x + 2, z - 2.4, 2.6, 0.7, 0.7, "sandbag", { landmark: "B" });
   // A signal box on the bank above the cutting.
   ruinedHouse("signal-box", x + 2, z - 9, 1, "B");
+  // The railhead itself: the running rails along the cutting floor to a
+  // buffer stop, and the brick water tower that fed the engines, its iron
+  // tank holed but standing: the shape that says "railhead" from the far
+  // side of the field.
+  const lm = { landmark: "B" };
+  for (const side of [-1, 1]) add(`rail-${side < 0 ? "north" : "south"}`, -109, z + side * 0.72, 50, 0.12, 0.14, "concrete", { ...lm, walkable: true });
+  add("rail-buffer", -134.6, z, 0.6, 2.2, 1.1, "wood", { ...lm, farmProp: "timber" });
+  const tx = x - 9, tz = z - 8;
+  add("water-tower-west", tx - 0.8, tz, 1.4, 3, 5, "masonry", lm);
+  add("water-tower-east", tx + 0.8, tz, 1.4, 3, 5, "masonry", lm);
+  add("water-tower-tank", tx, tz, 3.8, 3.8, 2.4, "concrete", { ...lm, baseY: 5, supports: ["so-water-tower-west", "so-water-tower-east"] });
+  add("water-tower-spout", tx + 1.4, tz + 2.6, 0.3, 1.6, 0.3, "wood", { ...lm, baseY: 5.6, supports: ["so-water-tower-tank", "so-water-tower-east"] });
 }
 // C: Hill Redoubt's ruined blockhouse and a wire apron round the ring.
 {
@@ -500,8 +538,29 @@ function ruinedHouse(id: string, cx: number, cz: number, flip: 1 | -1, landmark:
     [-4, -4, 0.6, 5, 3.4], [-4, 3, 0.6, 3, 2.2], [4, -3, 0.6, 6, 2.8], [4, 4, 0.6, 2, 1.4],
     [-2.6, -7, 3, 0.6, 3.8], [2.6, -7, 3, 0.6, 2.6],
   ].entries()) add(`church-wall-${i}`, cx + dx, cz + dz, w, d, h, "masonry", { landmark: "D" });
-  for (const [i, [dx, dz, w, d, h]] of [[-1.4, -9.2, 1.2, 1.2, 6.5], [1.4, -9.2, 1.2, 1.2, 4.2], [-1.4, -11.6, 1.2, 1.2, 5.4]].entries())
-    add(`church-tower-${i}`, cx + dx, cz + dz, w, d, h, "masonry", { landmark: "D" });
+  // The tower north of the nave: the tallest thing on the field, seen from
+  // both start lines over the fog. Walls to the belfry with the door toward
+  // the nave, four belfry piers, a shell-torn cornice, and the stump of the
+  // spire on it.
+  {
+    const tx = cx, tz = cz - 10.4, half = 2.2, t = 0.8, belfry = 8.6, cornice = 12;
+    const lm = { landmark: "D" };
+    add("church-tower-west", tx - half + t / 2, tz, t, half * 2, 9.5, "masonry", lm);
+    add("church-tower-east", tx + half - t / 2, tz, t, half * 2, 8.8, "masonry", lm);
+    add("church-tower-north", tx, tz - half + t / 2, half * 2 - t * 2, t, 10.2, "masonry", lm);
+    for (const side of [-1, 1]) add(`church-tower-south-${side < 0 ? "w" : "e"}`, tx + side * 1.0, tz + half - t / 2, 0.8, t, 9.2, "masonry", lm);
+    add("church-tower-lintel", tx, tz + half - t / 2, 1.2, t, 6.6, "masonry", { ...lm, baseY: 2.6, supports: ["so-church-tower-south-w", "so-church-tower-south-e"] });
+    const piers: string[] = [];
+    for (const [i, [px, pz]] of ([[-1, -1], [1, -1], [-1, 1], [1, 1]] as const).entries()) {
+      piers.push(`so-church-tower-pier-${i}`);
+      add(`church-tower-pier-${i}`, tx + px * (half - 0.45), tz + pz * (half - 0.45), 0.9, 0.9, cornice - belfry, "masonry",
+        { ...lm, baseY: belfry, supports: [px < 0 ? "so-church-tower-west" : "so-church-tower-east", pz < 0 ? "so-church-tower-north" : `so-church-tower-south-${px < 0 ? "w" : "e"}`] });
+    }
+    // The cornice in two halves, the east one torn short by a shell.
+    add("church-tower-cornice-w", tx - 1.15, tz, 2.3, half * 2 + 0.4, 0.4, "masonry", { ...lm, baseY: cornice, supports: piers });
+    add("church-tower-cornice-e", tx + 1.0, tz - 0.4, 2.0, half * 2 - 0.4, 0.4, "masonry", { ...lm, baseY: cornice, supports: piers });
+    add("church-tower-spire", tx - 0.2, tz - 0.2, 1.6, 1.6, 3.4, "masonry", { ...lm, baseY: cornice + 0.4, supports: ["so-church-tower-cornice-w", "so-church-tower-cornice-e"] });
+  }
   for (const [i, [dx, dz]] of [[-1.5, 0], [2, -3], [1, 2.5]].entries()) add(`church-rubble-${i}`, cx + dx, cz + dz, 1.8, 1.4, 0.6, "rubble", { landmark: "D" });
   // Square cover: a dry well, a cart and a sandbag post.
   add("square-well", 5, 4, 1.4, 1.4, 0.9, "masonry", { landmark: "D" });
@@ -530,17 +589,40 @@ for (const [i, [x, z, fallen]] of ([[-24, 22, 1], [-20, 25, 0], [-16, 22.5, 1], 
   add(`orchard-stump-${i}`, x, z, 0.45, 0.45, 0.85, "stump", { landmark: "D" });
   if (fallen) add(`orchard-trunk-${i}`, x + 2.4, z + (i % 2 ? 0.6 : -0.6), 3.6, 0.42, 0.42, "log", { landmark: "D" });
 }
-// E: the windmill's broken tower, its fallen sails and a crossroads shrine.
+// E: the crossroads tower mill, brick to the cap, one pair of sails still on
+// the windshaft facing the German lines and the other pair fallen in the
+// field: a silhouette nobody mistakes, the south's own skyline.
 {
   const { x, z } = flag("E");
-  const mx = x - 9, mz = z - 4;
-  for (const [i, [dx, dz, w, d, h]] of [
-    [-2.2, -1, 0.7, 2.4, 4.4], [2.2, 0.8, 0.7, 2.4, 2.2], [0.6, -2.2, 2.4, 0.7, 3.4], [-1.5, 2.2, 1.4, 0.7, 1.6],
-    [-1.8, -2, 0.8, 0.8, 4.8], [1.8, -1.8, 0.8, 0.8, 2.6],
-  ].entries()) add(`mill-${i}`, mx + dx, mz + dz, w, d, h, "masonry", { landmark: "E" });
-  add("mill-sail-0", mx + 4.5, mz + 4, 0.45, 7, 0.4, "wood", { landmark: "E" });
-  add("mill-sail-1", mx - 3, mz + 6, 6, 0.45, 0.4, "wood", { landmark: "E" });
-  add("mill-shaft", mx + 1, mz + 3.4, 2.8, 0.7, 0.7, "log", { landmark: "E" });
+  const mx = x - 9, mz = z - 4, lm = { landmark: "E" };
+  const ring = (stage: string, half: number, t: number, h: number, baseY: number | undefined, supports: (side: string) => string[] | undefined, door: boolean) => {
+    const walls: [string, number, number, number, number][] = [
+      ["n", mx, mz - half + t / 2, half * 2, t], ["s", mx, mz + half - t / 2, half * 2, t],
+      ["w", mx - half + t / 2, mz, t, half * 2 - t * 2], ["e", mx + half - t / 2, mz, t, half * 2 - t * 2],
+    ];
+    for (const [side, wx, wz, w, d] of walls) {
+      const extra = { ...lm, ...(baseY === undefined ? {} : { baseY, supports: supports(side) }) };
+      if (door && side === "s") {
+        // The door onto the crossroads, a lintel over it.
+        for (const k of [-1, 1]) add(`mill-${stage}-s-${k < 0 ? "w" : "e"}`, mx + k * (half + 0.6) / 2, wz, half - 0.6, d, h, "masonry", extra);
+        add(`mill-${stage}-s-lintel`, mx, wz, 1.4, d, h - 2.3, "masonry", { ...lm, baseY: 2.3, supports: [`so-mill-${stage}-s-w`, `so-mill-${stage}-s-e`] });
+      } else add(`mill-${stage}-${side}`, wx, wz, w, d, h, "masonry", extra);
+    }
+  };
+  ring("base", 2.4, 0.7, 6.5, undefined, () => undefined, true);
+  // The upper stage steps in: each wall rests on the two below beside it.
+  const below: Record<string, string[]> = { n: ["so-mill-base-n", "so-mill-base-w"], s: ["so-mill-base-s-w", "so-mill-base-s-e"], w: ["so-mill-base-w", "so-mill-base-n"], e: ["so-mill-base-e", "so-mill-base-n"] };
+  ring("upper", 1.9, 0.6, 3, 6.5, (side) => below[side], false);
+  const upper = ["so-mill-upper-n", "so-mill-upper-s", "so-mill-upper-w", "so-mill-upper-e"];
+  add("mill-cap", mx, mz, 3.2, 4.2, 1.4, "wood", { ...lm, baseY: 9.5, supports: upper });
+  // The windshaft out of the cap's east face and the cross of sails on it.
+  add("mill-shaft", mx + 2.4, mz, 2.2, 0.6, 0.6, "log", { ...lm, baseY: 9.5, supports: ["so-mill-cap", "so-mill-upper-e"] });
+  const hub = { x: mx + 3.3, y: 9.8 };
+  add("mill-sail-up", hub.x, mz, 0.3, 1.1, 9, "wood", { ...lm, baseY: hub.y - 4.5, supports: ["so-mill-shaft", "so-mill-cap"] });
+  add("mill-sail-across", hub.x, mz, 0.3, 9, 1.1, "wood", { ...lm, baseY: hub.y - 0.55, supports: ["so-mill-shaft", "so-mill-cap"] });
+  // The other pair, torn off and lying in the field.
+  add("mill-sail-0", mx + 4.5, mz + 6, 0.45, 7, 0.4, "wood", lm);
+  add("mill-sail-1", mx - 5, mz + 6, 6, 0.45, 0.4, "wood", lm);
   add("crossroads-shrine", x + 4.5, z - 5, 1, 1, 2, "masonry", { landmark: "E" });
   for (const [i, [dx, dz, w, d]] of [[5, 4, 2.6, 0.7], [-3, 6, 0.7, 2.4]].entries())
     add(`crossroads-bags-${i}`, x + dx, z + dz, w, d, 0.7, "sandbag", { landmark: "E" });
