@@ -411,7 +411,7 @@ export function depthLandmarks(map: MapDefinition, parts: Box[], place: Place, p
 
   // F: Borry Farm. The cluster's centre is the flag; each pillbox takes the
   // best site near its own spot.
-  const borry = { x: 81, z: 46 };
+  const borry = { x: 84, z: 46 };
   const offsets = [[-4.5, -4.5], [4.5, -2.5], [-0.5, 5.5]] as const;
   let bestCentre: Vec | null = null, bestCount = -1;
   for (const c of near(borry, 4)) {

@@ -338,7 +338,12 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     if (!scanning) p.mode = c.aim ? "Engage" : "Crossing";
     // Wedged against a wall with no climb out (a farm ruin's corner): side
     // step along it for a moment, then walk straight on again.
-    const step = sidestep.get(p);
+    let step = sidestep.get(p);
+    if ((!step || g.tick >= step.until + 30) && wedged(g, p) && !mantleLanding(p, c, g.map)) {
+      // Alternate sides each time, so a corner that turns one way is left the other.
+      const turn = (step?.turn ?? (p.id % 2 ? 1 : -1)) * -1;
+      sidestep.set(p, step = { x: -c.z * turn, z: c.x * turn, until: g.tick + 24, turn });
+    }
     if (step && g.tick < step.until) { c.x = step.x; c.z = step.z; }
   }
   if (direct && g.tick >= p.nextMantle && g.tick % 6 === p.id % 6 && !p.crouched) {
@@ -348,20 +353,13 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     // Wedged there (no headway for a second), a climb out sideways that
     // costs a pace or two is still the way on: from up on the bank the party
     // walks straight again.
-    const stuck = wedged(g, p);
-    const square = stuck ? [c, ...aroundCompass] : [c];
+    const square = wedged(g, p) ? [c, ...aroundCompass] : [c];
     for (const way of square) {
       const landing = mantleLanding(p, way, g.map);
       if (!landing || dist(landing, goal) + (way === c ? 0.3 : -2) >= dist(p, goal)) continue;
       c.mantle = true;
       if (way !== c) { c.x = way.x; c.z = way.z; if (!c.aim) c.yaw = Math.atan2(c.x, -c.z); }
       break;
-    }
-    if (stuck && !c.mantle) {
-      // Alternate sides each time, so a corner that turns one way is left the other.
-      const turn = (sidestep.get(p)?.turn ?? (p.id % 2 ? 1 : -1)) * -1;
-      const d = Math.max(0.1, Math.hypot(goal.x - p.x, goal.z - p.z));
-      sidestep.set(p, { x: (-(goal.z - p.z) / d) * turn, z: ((goal.x - p.x) / d) * turn, until: g.tick + 24, turn });
     }
   }
   const front = frontLine(g, p.team);
