@@ -2,7 +2,7 @@ import { groundHeight, type Box, type MapDefinition, type TrenchLine, type Vec, 
 import { buildTrenchBanks } from "./trench-banks";
 import { buildTrenchElevation, buildTrenchRelief } from "./terrain-relief";
 import { buildKitHouse, buildKitTerrace, kitBay, type KitBuilt, type KitPlan } from "./house-kit";
-import { bakery, barn, cottage, narrowTownhouse } from "./house-kit-plans";
+import { bakery, barn, cottage, narrowTownhouse, tenement } from "./house-kit-plans";
 import { ruinKitHouse, type KitRuinOptions } from "./kit-ruin";
 
 // Spring Offensive: the St. Quentin front on the morning of 21 March 1918,
@@ -339,7 +339,8 @@ for (const p of platforms) bake(p, p.h, true);
 // keeps an upper floor. Fronts face the street; North is the plan's street side.
 type VillagePlot = {
   id: string; name: string; plan: KitPlan; x: number; z: number; turns?: 0 | 1 | 2 | 3; style: string;
-  terrace?: number; ruin: Omit<KitRuinOptions, "seed" | "clear">;
+  // No ruin: the building stands whole, roof and all.
+  terrace?: number; ruin?: Omit<KitRuinOptions, "seed" | "clear">;
 };
 const villagePlots: VillagePlot[] = [
   { id: "so-grande-rue", name: "Grande Rue", plan: narrowTownhouse, x: -14, z: 10.75, style: "picardy-brick", terrace: 2,
@@ -349,12 +350,18 @@ const villagePlots: VillagePlot[] = [
   { id: "so-presbytery", name: "Presbytery", plan: cottage, x: -14, z: -22.5, turns: 1, style: "picardy-brick-dark",
     ruin: { keepLevels: 1, open: 0.1, sill: 0.35, topless: 0.3 } },
   // The farm: a barn on the street, its courtyard walled in behind it.
-  { id: "so-farm-barn", name: "Farm barn", plan: barn, x: 17, z: -12, turns: 2, style: "stable",
-    ruin: { keepLevels: 1, open: 0.2, sill: 0.3, topless: 0.25, partitions: 1 } },
-  { id: "so-east-cottage", name: "Cottage on the St Quentin road", plan: cottage, x: 13.5, z: 10, style: "picardy-brick",
-    ruin: { keepLevels: 1, open: 0.12, sill: 0.35, topless: 0.3 } },
-  { id: "so-forge", name: "Forge", plan: bakery, x: 10, z: 22, turns: 3, style: "picardy-brick-dark",
-    ruin: { keepLevels: 1, open: 0.15, sill: 0.3, topless: 0.3 } },
+  // The barn still has its roof: the one roof left in the village, a dark
+  // ridge you can pick out from either line.
+  { id: "so-farm-barn", name: "Farm barn", plan: barn, x: 17, z: -12, turns: 2, style: "stable" },
+  // The mairie on the St Quentin road: three stories of chalk-rendered
+  // brick, the two lower ones still floored, the top a jagged shell. The
+  // village's tall house, on the German side to balance the Grande Rue.
+  { id: "so-mairie", name: "Mairie", plan: tenement, x: 13.5, z: 11.25, style: "picardy-chalk",
+    ruin: { keepLevels: 2, open: 0.1, sill: 0.25, topless: 0.55, rubble: 3 } },
+  // The forge took a heavy shell: knocked down to its sills, a rubble field
+  // with the chimney breast standing.
+  { id: "so-forge", name: "Forge", plan: bakery, x: 10, z: 24, turns: 3, style: "picardy-brick-dark",
+    ruin: { keepLevels: 1, open: 0.4, sill: 0.5, topless: 0.1, rubble: 5 } },
 ];
 const plotSize = (p: VillagePlot) => {
   const w = p.plan.bays.x * kitBay * (p.terrace ?? 1), d = p.plan.bays.z * kitBay;
@@ -706,7 +713,7 @@ for (const [i, plot] of villagePlots.entries()) {
     : [buildKitHouse(map, plot.plan, { ...at, turns: plot.turns })];
   // Only the first house of a terrace keeps the options' upper story.
   built.forEach((house, k) => {
-    ruinKitHouse(map, house, { ...plot.ruin, keepLevels: k ? 1 : plot.ruin.keepLevels, seed: 31 + i * 7 + k, clear: villageClear });
+    if (plot.ruin) ruinKitHouse(map, house, { ...plot.ruin, keepLevels: k ? 1 : plot.ruin.keepLevels, seed: 31 + i * 7 + k, clear: villageClear });
     for (const part of house.parts) part.landmark = "D";
   });
   springOffensiveVillage.push(...built);
