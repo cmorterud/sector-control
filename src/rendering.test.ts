@@ -453,9 +453,11 @@ it("kicks the barrel and shoulder back while keeping the support wrist on the gr
   );
   const p = game.players[0];
   game.tick = 100;
+  // Shouldered on the aim (an idle soldier lets the muzzle rest low).
+  p.command = { ...idle(), aim: true };
   const r = rigFor(p),
     rig = r.soldiers[0];
-  r.animateSoldier(p, p.x, p.z, 1 / 60, 99);
+  for (let i = 0; i < 30; i++) r.animateSoldier(p, p.x, p.z, 1 / 60, 99);
   const rest = rig.rifle.getLocalPosition().clone();
   const restDirection = rig.rifle.forward.clone();
   r.animateSoldier(p, p.x, p.z, 1 / 60, 159);
@@ -478,7 +480,7 @@ it("kicks the barrel and shoulder back while keeping the support wrist on the gr
       expect(rig.rifle.forward.y).toBeGreaterThan(restDirection.y + 0.04);
     }
   }
-  for (let i = 0; i < 60; i++) game.step(idle());
+  for (let i = 0; i < 60; i++) game.step({ ...idle(), aim: true });
   r.animateSoldier(p, p.x, p.z, 1 / 60, game.tick - 1);
   expect(rig.rifle.getLocalPosition().z).toBeCloseTo(rest.z, 4);
   expect(rig.rifle.forward.y).toBeCloseTo(futureIdle.y, 4);
