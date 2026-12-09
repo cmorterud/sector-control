@@ -7,6 +7,7 @@ import { hillHeight,
   updateTerrainCutGrid,
   canalDepthInto,
   baseGroundHeight,
+  vertexBaseHeight,
   groundHeight,
   terrainResolution,
   terrainPatchSize,
@@ -385,7 +386,9 @@ export function deformExplosion(
     const key = cellKey(x, z);
     let base = bases.get(key);
     if (base === undefined) {
-      base = baseGroundHeight(x * terrainResolution, z * terrainResolution, map);
+      // baseGroundHeight, with the authored part remembered per vertex.
+      base = map.sky ? baseGroundHeight(x * terrainResolution, z * terrainResolution, map)
+        : vertexBaseHeight(x, z, map) + hillHeight(x * terrainResolution, z * terrainResolution, map);
       bases.set(key, base);
     }
     return base;
