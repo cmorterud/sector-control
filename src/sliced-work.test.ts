@@ -54,7 +54,9 @@ describe("sliced work", () => {
     vi.useRealTimers();
     let timerRan = false;
     setTimeout(() => { timerRan = true; });
-    function* long(): Work { const end = performance.now() + 40; while (performance.now() < end) yield; }
+    // Long enough for a busy CI runner, which can hold a 0 ms timer back for
+    // tens of milliseconds, to reach its timer phase between slices.
+    function* long(): Work { const end = performance.now() + 250; while (performance.now() < end && !timerRan) yield; }
     await runSliced(long(), { budgetMs: 4 });
     expect(timerRan).toBe(true);
   });
