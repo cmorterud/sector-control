@@ -1,10 +1,12 @@
 import type { Box, MapDefinition, Vec } from "./map";
 
-// Zeppelin: a 6v6 Domination map aboard a German naval airship drifting above
+// Zeppelin: an 8v8 Domination map aboard a German naval airship drifting above
 // the clouds at dusk. Three lanes run its length one above another: the keel
 // corridor, a gallery through the gas cells and the walk along the top of the
-// hull. The flags are where the lanes meet: an engine station near each spawn
-// and the bomb bay amidships.
+// hull. Five flags span its length and its levels: an engine station near
+// each spawn and the bomb bay amidships down in the keel, and between them a
+// gun platform out on the top walk on either side of the bay, open to the
+// sky and the French scouts.
 //
 // x runs along the hull from the stern (Blue, -x) to the bow (Red, +x); y is
 // up. The stern half is built here and the bow half is the same geometry
@@ -141,7 +143,8 @@ const bombBay: Rect = { x0: -10, x1: 0, z0: -5, z1: 5 };
 // wide enough for it. The keel is reached by a stair along the bay's far wall.
 const bayTower: ZeppelinTower = { interior: { x0: -10, x1: -10 + towerLength, z0: -2.0 - towerWidth, z1: -2.0 }, nearX: -10, dir: 1,
   laneA: [-2.0 - laneWidth, -2.0], laneB: [-2.0 - towerWidth, -2.2 - laneWidth], base: 2 * flightRise, flights: 3 };
-const bayStair = { foot: -9, dir: 1 as const, z: [5 - laneWidth, 5] as [number, number], landing: { x0: -1.5, x1: 1.5, z0: 1.5, z1: 5 } };
+// Its foot stands 1.5 m off the bay's end wall, room for a soldier to turn onto it.
+const bayStair = { foot: -8.5, dir: 1 as const, z: [5 - laneWidth, 5] as [number, number], landing: { x0: -1.0, x1: 1.5, z0: 1.5, z1: 5 } };
 // Each engine car hangs outboard of the station, reached by a short gangway.
 const gangways: Rect[] = [{ x0: -26.5, x1: -24.5, z0: 4.5, z1: 7.6 }, { x0: -35.5, x1: -33.5, z0: -7.6, z1: -4.5 }];
 const engineCars: Rect[] = [{ x0: -27.5, x1: -23.5, z0: 7.6, z1: 10.6 }, { x0: -36.5, x1: -32.5, z0: -10.6, z1: -7.6 }];
@@ -150,6 +153,10 @@ const engineCars: Rect[] = [{ x0: -27.5, x1: -23.5, z0: 7.6, z1: 10.6 }, { x0: -
 const bombDoors: Rect[] = [{ x0: -1.4, x1: 0, z0: 1.7, z1: 3.4 }, { x0: -1.4, x1: 0, z0: -3.4, z1: -1.7 }];
 const deck: Rect = { x0: -59, x1: 0, z0: -2.25, z1: 2.25 };
 const platform: Rect = { x0: -11, x1: 0, z0: -6, z1: 6 };
+// The gun platform: the top walk widened over the hull's crown like the bomb
+// bay's, with its own tower up from the gallery, the bay tower's twin.
+export const gunPlatform: Rect = { x0: -24.5, x1: -12.5, z0: -6, z1: 6 };
+const gunTower: ZeppelinTower = { ...bayTower, interior: { ...bayTower.interior, x0: -23, x1: -23 + towerLength }, nearX: -23 };
 // Openings in the top walk over each tower's last flight.
 // A tower's lanes may lie either way round across z: lane B is beyond lane A
 // from the centre line, which is +z for one tower and -z for another.
@@ -166,7 +173,7 @@ const towerHatch = (t: ZeppelinTower): Rect => {
   const start = t.nearX + t.dir * (landingDepth - 1), end = t.nearX + t.dir * landingDepth + t.dir * flightRun;
   return { x0: Math.min(start, end), x1: Math.max(start, end), z0: t.laneA[0], z1: t.laneA[1] };
 };
-const hatches = [towerHatch(spawnTower), towerHatch(bayTower)];
+const hatches = [towerHatch(spawnTower), towerHatch(bayTower), towerHatch(gunTower)];
 
 // In the station, a stair rises along each side wall to the gallery bridge,
 // turned 180 degrees from each other about the flag.
@@ -193,7 +200,8 @@ function sternHalf(): Box[] {
   parts.push(floor("bay-bridge", { ...galleryWalk, x0: bombBay.x0, x1: 0 }, gallery));
   // The bridge reaches the bay tower's door.
   parts.push(floor("bay-connector", { x0: -10, x1: -10 + landingDepth, z0: bayTower.interior.z1, z1: -1.5 }, gallery));
-  const deckPieces = subtractAll([volume(deck, deckUnderside, top), volume(platform, deckUnderside, top)], hatches.map((r) => volume(r, deckUnderside - 1, top + 1)));
+  parts.push(floor("gun-connector", { x0: -23, x1: -23 + landingDepth, z0: gunTower.interior.z1, z1: -1.5 }, gallery));
+  const deckPieces = subtractAll([volume(deck, deckUnderside, top), volume(platform, deckUnderside, top), volume(gunPlatform, deckUnderside, top)], hatches.map((r) => volume(r, deckUnderside - 1, top + 1)));
   deckPieces.forEach((v, i) => parts.push(box(`deck-${i}`, v, v.y0, v.y1, structure, { walkable: true })));
 
   // Stairs.
@@ -204,6 +212,9 @@ function sternHalf(): Box[] {
   parts.push(...stairTower("bay-tower", bayTower, [
     volume({ x0: -10, x1: -10 + landingDepth, z0: -2.0, z1: -1.8 }, gallery, gallery + 2.3),
   ], { ...outerOf(bayTower), z1: platform.z0 }));
+  parts.push(...stairTower("gun-tower", gunTower, [
+    volume({ x0: -23, x1: -23 + landingDepth, z0: -2.0, z1: -1.8 }, gallery, gallery + 2.3),
+  ], { ...outerOf(gunTower), z1: gunPlatform.z0 }));
   parts.push(...flight("bay-stair", bayStair.foot, bayStair.dir, bayStair.z, keel, 2 * zeppelinStep.flight, true));
   parts.push(floor("bay-landing", bayStair.landing, gallery));
   stationStairs.forEach((s, i) => {
@@ -213,15 +224,27 @@ function sternHalf(): Box[] {
 
   // Rails at every drop to open sky, and along the bridges.
   const r = 0.05;
-  parts.push(rail("deck-edge-0", { x0: deck.x0, x1: platform.x0, z0: deck.z1, z1: deck.z1 + 2 * r }, top));
-  parts.push(rail("deck-edge-1", { x0: deck.x0, x1: platform.x0, z0: deck.z0 - 2 * r, z1: deck.z0 }, top));
+  for (const [i, [x0, x1]] of [[deck.x0, gunPlatform.x0], [gunPlatform.x1, platform.x0]].entries()) {
+    parts.push(rail(`deck-edge-0-${i}`, { x0, x1, z0: deck.z1, z1: deck.z1 + 2 * r }, top));
+    parts.push(rail(`deck-edge-1-${i}`, { x0, x1, z0: deck.z0 - 2 * r, z1: deck.z0 }, top));
+  }
+  // Round the gun platform's outboard sides and ends.
+  parts.push(rail("gun-edge-0", { x0: gunPlatform.x0, x1: gunPlatform.x1, z0: gunPlatform.z1, z1: gunPlatform.z1 + 2 * r }, top));
+  parts.push(rail("gun-edge-1", { x0: gunPlatform.x0, x1: gunPlatform.x1, z0: gunPlatform.z0 - 2 * r, z1: gunPlatform.z0 }, top));
+  for (const x of [gunPlatform.x0 - 2 * r, gunPlatform.x1]) {
+    parts.push(rail(`gun-end-0-${x}`, { x0: x, x1: x + 2 * r, z0: deck.z1, z1: gunPlatform.z1 }, top));
+    parts.push(rail(`gun-end-1-${x}`, { x0: x, x1: x + 2 * r, z0: gunPlatform.z0, z1: deck.z0 }, top));
+  }
   parts.push(rail("deck-end", { x0: deck.x0 - 2 * r, x1: deck.x0, z0: deck.z0, z1: deck.z1 }, top));
   parts.push(rail("platform-edge-0", { x0: platform.x0, x1: 0, z0: platform.z1, z1: platform.z1 + 2 * r }, top));
   parts.push(rail("platform-edge-1", { x0: platform.x0, x1: 0, z0: platform.z0 - 2 * r, z1: platform.z0 }, top));
   parts.push(rail("platform-end-0", { x0: platform.x0 - 2 * r, x1: platform.x0, z0: deck.z1, z1: platform.z1 }, top));
   parts.push(rail("platform-end-1", { x0: platform.x0 - 2 * r, x1: platform.x0, z0: platform.z0, z1: deck.z0 }, top));
   // Coamings round each hatch, open only where its stair arrives.
-  const [spawnHatch, bayHatch] = hatches;
+  const [spawnHatch, bayHatch, gunHatch] = hatches;
+  parts.push(rail("gun-hatch-0", { x0: gunHatch.x0, x1: gunHatch.x1, z0: gunHatch.z0 - 2 * r, z1: gunHatch.z0 }, top));
+  parts.push(rail("gun-hatch-1", { x0: gunHatch.x0, x1: gunHatch.x1, z0: gunHatch.z1, z1: gunHatch.z1 + 2 * r }, top));
+  parts.push(rail("gun-hatch-2", { x0: gunHatch.x0 - 2 * r, x1: gunHatch.x0, z0: gunHatch.z0, z1: gunHatch.z1 }, top));
   parts.push(rail("spawn-hatch-0", { x0: spawnHatch.x0, x1: spawnHatch.x1, z0: spawnHatch.z0 - 2 * r, z1: spawnHatch.z0 }, top));
   parts.push(rail("spawn-hatch-1", { x0: spawnHatch.x1, x1: spawnHatch.x1 + 2 * r, z0: spawnHatch.z0, z1: spawnHatch.z1 }, top));
   parts.push(rail("bay-hatch-0", { x0: bayHatch.x0, x1: bayHatch.x1, z0: bayHatch.z0 - 2 * r, z1: bayHatch.z0 }, top));
@@ -233,7 +256,8 @@ function sternHalf(): Box[] {
   bridgeRail("station-rail-0", station.x0, stationStairs[0].landing.x0, 1);
   bridgeRail("station-rail-1", stationStairs[1].landing.x1, station.x1, -1);
   bridgeRail("bay-rail-0", bombBay.x0, bayStair.landing.x0, 1);
-  bridgeRail("bay-rail-1", -10 + landingDepth, 0, -1);
+  // It stops short of the centre line, where the bow half's bay landing joins.
+  bridgeRail("bay-rail-1", -10 + landingDepth, -bayStair.landing.x1, -1);
   parts.push(rail("bay-landing-rail-0", { x0: bayStair.landing.x0 - r, x1: bayStair.landing.x0 + r, z0: 1.6, z1: bayStair.z[0] }, gallery));
   parts.push(rail("bay-landing-rail-1", { x0: bayStair.landing.x1 - r, x1: bayStair.landing.x1 + r, z0: 1.6, z1: bayStair.landing.z1 }, gallery));
   // A handrail up the open side of each stair along a wall, one bar per tread.
@@ -292,6 +316,10 @@ function sternHalf(): Box[] {
   parts.push(box("valve-1", { x0: -17, x1: -16, z0: -1.5, z1: -0.6 }, gallery, gallery + 1.9, "container"));
   parts.push(box("vent-0", { x0: -42.6, x1: -41.4, z0: -0.5, z1: 0.5 }, top, top + 1.9, "container"));
   parts.push(box("vent-1", { x0: -26.6, x1: -25.4, z0: -0.5, z1: 0.5 }, top, top + 1.9, "container"));
+  // On the gun platform: ammunition boxes either side to crouch behind, and
+  // an armoured shield across each outboard corner.
+  parts.push(crate("gun-ammo-0", -21.5, 4.2, 1.2, 0.9, 1.0, top), crate("gun-ammo-1", -16.5, 3.4, 1.2, 0.9, 1.0, top));
+  parts.push(box("gun-shield-0", { x0: -15.8, x1: -14.7, z0: -4.9, z1: -4.78 }, top, top + 1.25, structure));
   return parts;
 }
 
@@ -307,6 +335,7 @@ const spaces: Volume[] = [
   ...gangways.map((r) => volume(r, keel, 2.4)),
   volume(bombBay, keel, atriumCeiling),
   volume(outerOf(bayTower), bayTower.base - floorThickness, deckUnderside),
+  volume(outerOf(gunTower), gunTower.base - floorThickness, deckUnderside),
   ...bombDoors.map((r) => volume(r, -3, keel)),
 ];
 
@@ -351,8 +380,16 @@ function anchors(): Vec[] {
   // None stands over a hatch in the top walk, where only a stair is below.
   const overHatch = (x: number, z: number, y: number) =>
     y === top && hatches.some((h) => x > h.x0 - 0.5 && x < h.x1 + 0.5 && z > h.z0 - 0.5 && z < h.z1 + 0.5);
+  // Nor does any keel point stand inside the solid flights along the station
+  // and bay walls: buried there, they crowded the stairs' own anchors out of
+  // the route graph, and no route used those stairs at all (bots climbed back
+  // to the spawn tower to change level).
+  const underStair = (x: number, z: number, y: number) => y === keel && [...stationStairs, bayStair].some((s) => {
+    const end = s.foot + s.dir * 2 * flightRun;
+    return x > Math.min(s.foot, end) - 0.1 && x < Math.max(s.foot, end) + 0.1 && z > s.z[0] - 0.6 && z < s.z[1] + 0.6;
+  });
   const grid = (r: Rect, y: number, spacing = 1.25) => {
-    for (const x of along(r.x0, r.x1, spacing)) for (const z of along(r.z0, r.z1, spacing)) if (!overHatch(x, z, y)) points.push({ x, z, y });
+    for (const x of along(r.x0, r.x1, spacing)) for (const z of along(r.z0, r.z1, spacing)) if (!overHatch(x, z, y) && !underStair(x, z, y)) points.push({ x, z, y });
   };
   spawnRoom.forEach((r) => grid(r, keel));
   grid(keelWalk, keel);
@@ -365,13 +402,19 @@ function anchors(): Vec[] {
   [...stationStairs, bayStair].forEach((s) => grid(s.landing, gallery));
   grid({ x0: -10, x1: -10 + landingDepth, z0: bayTower.interior.z1, z1: -1.5 }, gallery, 0.6);
   grid(deck, top);
+  grid({ ...gunPlatform, z1: deck.z0 }, top, 1.5);
+  grid({ ...gunPlatform, z0: deck.z1 }, top, 1.5);
+  grid({ x0: -23, x1: -23 + landingDepth, z0: gunTower.interior.z1, z1: -1.5 }, gallery, 0.6);
   grid(platform, top, 1.5);
   // Stairs: the foot, middle and top of every flight.
   const { rise, run } = zeppelinStep;
   const flightAnchors = (xFoot: number, dir: number, z: [number, number], y: number, steps: number) => {
-    for (const i of [0, steps / 2 - 1, steps - 1]) points.push({ x: xFoot + dir * (i + 0.5) * run, z: (z[0] + z[1]) / 2, y: y + rise * (i + 1) });
+    // Close enough that neighbours fall inside the route graph's link reach
+    // (navSpacing x 1.45): a two-flight stair needs five, not three.
+    const marks = steps > zeppelinStep.flight ? [0, 6, 12, 18, steps - 1] : [0, steps / 2 - 1, steps - 1];
+    for (const i of marks) points.push({ x: xFoot + dir * (i + 0.5) * run, z: (z[0] + z[1]) / 2, y: y + rise * (i + 1) });
   };
-  for (const t of [spawnTower, bayTower]) {
+  for (const t of [spawnTower, bayTower, gunTower]) {
     const start = t.nearX + t.dir * landingDepth, end = start + t.dir * flightRun, far = end + t.dir * landingDepth;
     for (let n = 0; n < t.flights; n++) {
       const up = n % 2 === 0;
@@ -391,14 +434,24 @@ function anchors(): Vec[] {
   });
   const bayDoor = bayTower.interior.x0 + landingDepth / 2;
   points.push({ x: bayDoor, z: -1.0, y: gallery }, { x: bayDoor, z: bayTower.interior.z1 - 0.9, y: gallery });
+  // The turn onto the bay stair's foot, between the bay's end wall and its handrail.
+  const turnX = bombBay.x0 + 0.65, stairZ = (bayStair.z[0] + bayStair.z[1]) / 2;
+  points.push({ x: turnX, z: stairZ, y: keel }, { x: turnX, z: 1.6, y: keel });
+  // And off its landing onto the bridge, midway between the landing's rails.
+  const exitX = (bayStair.landing.x0 + bayStair.landing.x1) / 2;
+  points.push({ x: exitX, z: 2.6, y: gallery }, { x: exitX, z: 0.6, y: gallery });
+  const gunDoor = gunTower.interior.x0 + landingDepth / 2;
+  points.push({ x: gunDoor, z: -1.0, y: gallery }, { x: gunDoor, z: gunTower.interior.z1 - 0.9, y: gallery });
   return points;
 }
 const sternAnchors = anchors();
 
 const flags = [
   { id: "A", name: "Aft engines", x: -30, z: 0, y: keel, home: "blue" },
-  { id: "B", name: "Bomb bay", x: 0, z: 0, y: keel },
-  { id: "C", name: "Forward engines", x: 30, z: 0, y: keel, home: "red" },
+  { id: "B", name: "Aft gun platform", x: -18.5, z: 0, y: top },
+  { id: "C", name: "Bomb bay", x: 0, z: 0, y: keel },
+  { id: "D", name: "Forward gun platform", x: 18.5, z: 0, y: top },
+  { id: "E", name: "Forward engines", x: 30, z: 0, y: keel, home: "red" },
 ] satisfies MapDefinition["sectors"];
 
 const lanePoints = (team: "blue" | "red") => {
@@ -413,21 +466,21 @@ const lanePoints = (team: "blue" | "red") => {
 
 export const zeppelinMap: MapDefinition = {
   id: "zeppelin", name: "Zeppelin", width: 170, depth: 40, navSpacing: 2.5,
-  defaultTeamSize: 6, scoring: "domination", artillery: false,
+  defaultTeamSize: 8, scoring: "domination", artillery: false,
   sky: {
     floor: -400, fallLimit: -12,
     spawnAreas: { blue: { x0: -59, x1: -49, z0: -3.5, z1: 0.3 }, red: { x0: 49, x1: 59, z0: -0.3, z1: 3.5 } },
   },
   zeppelin: {
     hull: zeppelinHull, levels: zeppelinLevels,
-    towers: [spawnTower, bayTower, turnTower(spawnTower), turnTower(bayTower)],
+    towers: [spawnTower, bayTower, gunTower, turnTower(spawnTower), turnTower(bayTower), turnTower(gunTower)],
     engineCars: [...engineCars, ...engineCars.map(turnRect)],
     plan: (() => {
       const both = (rects: Rect[]) => [...rects, ...rects.map(turnRect)];
       return {
         keel: both([...spawnRoom, keelWalk, station, bombBay, ...gangways, ...engineCars]),
         gallery: both([galleryHead, galleryWalk]),
-        top: both([deck, platform]),
+        top: both([deck, platform, gunPlatform]),
       };
     })(),
     bombDoors: [...bombDoors, ...bombDoors.map(turnRect)],
