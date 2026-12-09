@@ -67,8 +67,8 @@ export function verdunFrontEnds(map: MapDefinition) {
 // A ruined village behind the French line and a fort on the ridge behind the
 // German one, both authored stand-ins rather than reconstructions.
 export const verdunLandmarks = {
-  village: { x: -186, z: 46 },
-  fort: { x: 222, z: -46 },
+  village: { x: -234, z: 46 },
+  fort: { x: 270, z: -46 },
   road: 7,
 };
 
@@ -91,7 +91,7 @@ export function verdunBackdropScenery(map: MapDefinition): { boxes: BackdropBox[
   // Woods over the rolling ground, broken by the village, the fort's glacis,
   // the rear roads and a shelled strip along the continuing front.
   const cell = 5.6;
-  for (let gx = -270; gx < 270; gx += cell)
+  for (let gx = -300; gx < 300; gx += cell)
     for (let gz = -270; gz < 270; gz += cell) {
       const k = Math.round(gx * 3.3 + gz * 57.7);
       const x = gx + (hash(k) - 0.5) * cell * 0.9, z = gz + (hash(k * 1.3) - 0.5) * cell * 0.9, d = beyond(x, z);

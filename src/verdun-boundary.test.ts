@@ -6,9 +6,9 @@ import { verdunMap } from "./verdun-map";
 
 const area = playArea(verdunMap);
 
-it("rings Verdun's unchanged 208 by 128 m field with a 16 m dead zone", () => {
-  expect(area).toEqual({ width: 208, depth: 128 });
-  expect([verdunMap.width, verdunMap.depth]).toEqual([240, 160]);
+it("rings Verdun's 304 by 128 m field with a 16 m dead zone", () => {
+  expect(area).toEqual({ width: 304, depth: 128 });
+  expect([verdunMap.width, verdunMap.depth]).toEqual([336, 160]);
   // Whole 8 m terrain patches tile the map exactly, edge to edge.
   expect((verdunMap.width / 2) % 8).toBe(0);
   expect((verdunMap.depth / 2) % 8).toBe(0);
@@ -19,12 +19,12 @@ it("rings Verdun's unchanged 208 by 128 m field with a 16 m dead zone", () => {
   for (const point of inside) expect(beyondPlayArea(point.x, point.z, verdunMap)).toBeLessThan(-4);
   // Every tree, log and stump stands in the field, short of the wire.
   for (const b of [...verdunMap.boxes, ...verdunMap.vegetation!]) expect(beyondPlayArea(b.x, b.z, verdunMap)).toBeLessThan(-1);
-  expect(inBoundaryWire(-105.5, 0, verdunMap)).toBe(true);
+  expect(inBoundaryWire(-153.5, 0, verdunMap)).toBe(true);
   expect(inBoundaryWire(0, 65, verdunMap)).toBe(true);
-  expect(inBoundaryWire(-103.5, 0, verdunMap)).toBe(false);
-  expect(inBoundaryWire(-110, 0, verdunMap)).toBe(false);
+  expect(inBoundaryWire(-151.5, 0, verdunMap)).toBe(false);
+  expect(inBoundaryWire(-158, 0, verdunMap)).toBe(false);
   // The dead zone beyond the wire is level, open ground.
-  for (const [x, z] of [[-112, 0], [112, 20], [0, -72], [-60, 72], [90, -76]])
+  for (const [x, z] of [[-160, 0], [160, 20], [0, -72], [-60, 72], [90, -76]])
     expect(groundHeight(x, z, verdunMap)).toBeCloseTo(t.bankHeight, 1);
   const wire = boundaryWireGeometry(verdunMap);
   expect(wire.pickets.bases.length).toBeGreaterThan(500);
@@ -34,7 +34,7 @@ it("rings Verdun's unchanged 208 by 128 m field with a 16 m dead zone", () => {
 it("shells a soldier who walks out past Verdun's wire and stays there", () => {
   const g = new Game(new TestCollision(verdunMap), false, 3000, 12345, undefined, { map: verdunMap, ambientArtillery: false });
   const p = g.players[0];
-  Object.assign(p, { x: -105.5, z: 4, y: groundHeight(-105.5, 4, verdunMap), vx: 0, vz: 0 });
+  Object.assign(p, { x: -153.5, z: 4, y: groundHeight(-153.5, 4, verdunMap), vx: 0, vz: 0 });
   const events: GameEvent[] = [];
   for (let i = 0; i < 220 && g.phase === "playing"; i++) {
     g.step(idle());
