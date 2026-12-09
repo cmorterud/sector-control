@@ -3751,7 +3751,7 @@ export class Renderer implements CollisionWorld {
     }
     applyPostFinish(this.app, frame, postFinishFor(!!this.map.night, postFinishEnabled()));
     // Light shafts through the mist on misty maps, High only (src/light-shafts.ts).
-    const shafts = quality === "high" && !this.raining ? lightShaftsFor(this.map, lightShaftsEnabled()) : undefined;
+    const shafts = quality === "high" && !this.raining ? lightShaftsFor(this.map, lightShaftsEnabled(this.map)) : undefined;
     frame.volumetricFog.enabled = !!shafts;
     if (shafts) {
       const fog = frame.volumetricFog;

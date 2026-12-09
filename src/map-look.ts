@@ -92,20 +92,22 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
     grade: { brightness: 0.02, contrast: 1.1, saturation: 0.86, tint: "#fff6e6" },
     vignette: 0.22, exposure: 1.06, ambient: 1.3, farClip: 440,
   },
-  // Overcast late morning; green-grey haze between the trees.
+  // Dawn, 23 June 1916 (proposal item 5, 2026-12-09): the attack goes in at
+  // first light. A low sun over the German side warms the mist through the
+  // woods, which lifts as it climbs; the trees cast long shadows west.
   verdun: {
-    // Lifted a little (2026-12-06): brighter cloud light and less vignette;
-    // the overcast grey-green and desaturated grade keep the mood.
-    sun: { color: "#ece9dc", intensity: 1.1, elevation: 30, azimuth: -20, shadowStrength: 0.6 },
-    sky: { zenith: "#8c989e", horizon: "#adb5ae", ground: "#545b4c", clouds: 0.85, cloud: "#b4b9b5", glow: "#e1e3d9" },
+    sun: { color: "#ffcb98", intensity: 1.2, elevation: 10, azimuth: 70, shadowStrength: 0.56 },
+    sky: { zenith: "#7f90a4", horizon: "#e4c6a2", ground: "#585a4a", clouds: 0.55, cloud: "#e6ccb2", glow: "#ffd7a4" },
     // Long enough to fold the far hills, woods and the fort's ridge into the haze.
     fog: { start: 45, end: 260 },
-    grade: { brightness: 0.02, contrast: 1.06, saturation: 0.88, tint: "#eef5ec" },
+    // The dawn mist close in at the whistle, thinning over the first five minutes.
+    fogLift: { start: 14, end: 120, seconds: 300 },
+    grade: { brightness: 0.02, contrast: 1.06, saturation: 0.9, tint: "#fff3e4" },
     vignette: 0.28, exposure: 1.2, ambient: 1.55, farClip: 400,
-    // Toward noon the cloud thins: the sun climbs, swings south and firms the shadows.
-    sunPath: { seconds: 600, elevation: 42, azimuth: -4, intensity: 1.25, color: "#f2efe4", shadowStrength: 0.72 },
-    // Mist lies through the woods across the whole field and pools in the trenches.
-    atmosphere: { fieldMist: 0.18, trenchMist: 0.14, fieldWidth: 132 },
+    // Ten minutes of the morning: the sun climbs out of the mist and whitens.
+    sunPath: { seconds: 600, elevation: 27, azimuth: 78, intensity: 1.3, color: "#f5ebdc", shadowStrength: 0.68 },
+    // Mist lies thick through the woods and pools in the trenches.
+    atmosphere: { fieldMist: 0.26, trenchMist: 0.2, fieldWidth: 132 },
   },
   // Warm late afternoon; long shadows down the streets.
   village: {
