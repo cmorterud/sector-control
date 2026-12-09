@@ -1,24 +1,29 @@
 import type { V3 } from "./simulation";
 
+// A shell-cut tree hangs a moment first: it creaks and leans a few degrees
+// (shuddering as the last fibres tear), then goes over under its own weight
+// (proposal item 7, 2026-12-09: a fall you can watch).
+export const treeLeanTime = 0.7;
+export const treeLeanAngle = 7;
 export const treeFallTime = 0.95;
+export const treeLandTime = treeLeanTime + treeFallTime;
 export const treeSettleTime = 0.3;
 export const maxFallingTrees = 8;
 // The renderer draws debris from instanced pools (src/debris-field.ts); this
 // is how many pieces can be in flight or lying about at once.
 export const maxDebris = 600;
 
-// Accelerate under the tree's weight, then rebound once without penetrating soil.
+// Lean, accelerate under the tree's weight, then rebound once without penetrating soil.
 export function treeFallPose(age: number) {
-  const t = Math.max(0, Math.min(1, age / treeFallTime));
-  const bounce = Math.max(
-    0,
-    Math.min(1, (age - treeFallTime) / treeSettleTime),
-  );
+  const lean = Math.max(0, Math.min(1, age / treeLeanTime)), fall = age - treeLeanTime;
+  const t = Math.max(0, Math.min(1, fall / treeFallTime));
+  const bounce = Math.max(0, Math.min(1, (fall - treeFallTime) / treeSettleTime));
+  const leaning = treeLeanAngle * lean * lean * (3 - 2 * lean) + (fall < 0 ? Math.sin(age * 38) * 0.6 * lean : 0);
   return {
-    angle: 90 * t ** 2.1 - Math.sin(bounce * Math.PI) * 3.5 * (1 - bounce),
+    angle: fall < 0 ? leaning : treeLeanAngle + (90 - treeLeanAngle) * t ** 2.1 - Math.sin(bounce * Math.PI) * 3.5 * (1 - bounce),
     blend: t * t * (3 - 2 * t),
-    landed: age >= treeFallTime,
-    finished: age >= treeFallTime + treeSettleTime,
+    landed: fall >= treeFallTime,
+    finished: fall >= treeFallTime + treeSettleTime,
   };
 }
 
