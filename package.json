@@ -10,6 +10,8 @@
     "preview": "vite preview --host 127.0.0.1",
     "profile": "node tools/profile.mjs",
     "profile:net": "node tools/net-profile.mjs",
+    "analytics": "node tools/match-analytics-batch.mjs",
+    "analytics:report": "node tools/match-report.mjs",
     "test": "vitest run",
     "test:timings": "vitest run --reporter=json --outputFile=playtest-artifacts/test-timings.json && node tools/test-timings.mjs playtest-artifacts/test-timings.json",
     "check": "tsc --noEmit && vitest run",

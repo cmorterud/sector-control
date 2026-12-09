@@ -1,0 +1,102 @@
+name: Match analytics
+
+# Plays many seeded all-bot matches per map and mode and publishes the
+# heatmap report (tools/match-analytics.ts, tools/match-report.mjs,
+# docs/MATCH_ANALYTICS.md). Manual only: a full batch is a few runner-hours
+# of simulation, so it never runs on main pushes. A pull request that changes
+# the tooling plays one short domination match as a smoke test.
+on:
+  workflow_dispatch:
+    inputs:
+      maps:
+        description: Battlefield ids, comma separated
+        default: spring-offensive,trenches,gallipoli
+      modes:
+        description: Modes to play (default = the map's own scoring)
+        default: default,domination,ctf
+      seeds:
+        description: Seed range, e.g. 1-6
+        default: 1-6
+  pull_request:
+    paths:
+      - '.github/workflows/match-analytics.yml'
+      - 'tools/match-analytics.ts'
+      - 'tools/match-analytics-batch.mjs'
+      - 'tools/match-report.mjs'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      maps: ${{ steps.maps.outputs.maps }}
+    steps:
+      - id: maps
+        env:
+          MAPS: ${{ github.event_name == 'workflow_dispatch' && inputs.maps || 'trenches' }}
+        run: echo "maps=$(jq -cn --arg m "$MAPS" '$m | split(",")')" >> "$GITHUB_OUTPUT"
+  matches:
+    needs: plan
+    name: Matches (${{ matrix.map }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        map: ${{ fromJson(needs.plan.outputs.maps) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Play seeded bot matches
+        env:
+          MAP: ${{ matrix.map }}
+          MODES: ${{ github.event_name == 'workflow_dispatch' && inputs.modes || 'domination' }}
+          SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.seeds || '1-1' }}
+        run: node tools/match-analytics-batch.mjs --maps "$MAP" --modes "$MODES" --seeds "$SEEDS" --jobs 4 --out playtest-artifacts/match-analytics --no-report
+      - uses: actions/upload-artifact@v7
+        with:
+          name: matches-${{ matrix.map }}
+          path: playtest-artifacts/match-analytics/*.json
+          retention-days: 14
+  report:
+    needs: matches
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: matches-*
+          path: playtest-artifacts/match-analytics
+          merge-multiple: true
+      - run: node tools/match-report.mjs playtest-artifacts/match-analytics
+      - name: Save report
+        id: report
+        uses: actions/upload-artifact@v7
+        with:
+          name: match-analytics-report
+          path: |
+            playtest-artifacts/match-analytics/report.html
+            playtest-artifacts/match-analytics/summary.json
+          retention-days: 30
+      - name: Link report
+        env:
+          ARTIFACT_URL: ${{ steps.report.outputs.artifact-url }}
+        run: printf '[Download the match analytics report](%s)\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
