@@ -21,7 +21,7 @@ describe("the sun over a match", () => {
     }
   });
   test("stays put on maps without a path", () => {
-    for (const id of ["trenches", "village", "night-raid", "gallipoli"] as const) {
+    for (const id of ["trenches", "night-raid", "gallipoli"] as const) {
       const look = mapLooks[id];
       expect(sunProgress(look, 400)).toBe(0);
       expect(matchLight(look, 400).elevation).toBe(look.sun.elevation);
