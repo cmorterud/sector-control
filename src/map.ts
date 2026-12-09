@@ -210,6 +210,9 @@ export interface OffensivePlan {
     // Grey columns (src/grey-columns.ts): for this many seconds after the
     // whistle the attackers march in close-order columns (Mons, 1914).
     columns?: { seconds: number };
+    // The bombardment opens this many seconds into the match rather than at
+    // once (Nimy: the church bells ring for Sunday mass until the first shell).
+    quietSeconds?: number;
   };
   // A phase falls once any one of its flags is taken: the attack has broken
   // into the line there and the rest of it is rolled up with it.
@@ -254,6 +257,9 @@ export interface MapDefinition {
   // Pickelhaube, no light machine guns or trench mortars, and the Maxim on
   // its tripod or sled (src/soldier-kit.ts, src/loadouts.ts).
   era?: 1914;
+  // A church tower whose bells ring a peal when the match opens, and fall
+  // silent for good at the first shell (src/battlefield.ts, Nimy's Sunday).
+  bells?: Vec & { y: number };
   fort?: FortLayout;
   // A battlefield in the air. There is no ground: every height query off the
   // decks returns `floor`, far below, and a soldier who falls past `fallLimit`

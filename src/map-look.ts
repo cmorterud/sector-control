@@ -109,13 +109,21 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
     // Mist lies thick through the woods and pools in the trenches.
     atmosphere: { fieldMist: 0.26, trenchMist: 0.2, fieldWidth: 132 },
   },
-  // Warm late afternoon; long shadows down the streets.
+  // Nimy, Sunday 23 August 1914: a misty morning, the sun low over the
+  // German side of the canal. The mist off the water burns away and the day
+  // turns hot: the sun climbs and whitens, and shadows harden (item 7).
   village: {
-    sun: { color: "#ffdcb2", intensity: 1.65, elevation: 22, azimuth: -68, shadowStrength: 0.7 },
-    sky: { zenith: "#6a8bb2", horizon: "#c8c8bf", ground: "#7a7262", clouds: 0.35, cloud: "#eee6d8", glow: "#ffd9a6" },
-    fog: { start: 50, end: 175 },
-    grade: { brightness: 0, contrast: 1.01, saturation: 0.96, tint: "#fff8ef" },
-    vignette: 0.22, exposure: 1.03, ambient: 1.95,
+    sun: { color: "#ffd9ae", intensity: 1.3, elevation: 17, azimuth: 74, shadowStrength: 0.58 },
+    sky: { zenith: "#7c93ad", horizon: "#d9d3c3", ground: "#6f6a5a", clouds: 0.3, cloud: "#efe7d8", glow: "#ffe0b3" },
+    fog: { start: 60, end: 190 },
+    // Mist close in at the whistle, gone after the first four minutes.
+    fogLift: { start: 12, end: 105, seconds: 240 },
+    grade: { brightness: 0.01, contrast: 1.02, saturation: 0.9, tint: "#fff6ea" },
+    vignette: 0.24, exposure: 1.08, ambient: 1.8,
+    // Fifteen minutes into the day: a high white sun, hard shadows, heat haze.
+    sunPath: { seconds: 900, elevation: 46, azimuth: 40, intensity: 1.85, color: "#fff4e4", shadowStrength: 0.76 },
+    // Mist lying along the canal and the water meadows.
+    atmosphere: { fieldMist: 0.18, trenchMist: 0.12, fieldWidth: 190 },
   },
   // Bright coastal light and clear distance.
   headland: {

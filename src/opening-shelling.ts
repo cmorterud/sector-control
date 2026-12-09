@@ -51,6 +51,9 @@ export interface OpeningShelling {
   seed: number;
   // Shells handed to the simulation so far: the index of the next.
   fired: number;
+  // The first shell's tick, when later than openingRules.start
+  // (MapDefinition.offensive.zeroHour.quietSeconds).
+  start?: number;
 }
 
 const other = (t: Team): Team => (t === "blue" ? "red" : "blue");
@@ -74,6 +77,7 @@ export function createOpeningShelling(g: Pick<Game, "map" | "offensive" | "artil
     mission: { blue: ++g.artillery.missionSequence, red: ++g.artillery.missionSequence },
     lines, interval: zero ? openingRules.replyInterval : openingRules.interval,
     seed: (g.seed ^ 0x0be41) >>> 0, fired: 0,
+    ...(zero && g.map.offensive?.zeroHour?.quietSeconds ? { start: Math.max(openingRules.start, Math.round(g.map.offensive.zeroHour.quietSeconds * 30)) } : {}),
   };
 }
 
@@ -83,7 +87,7 @@ export function openingEnd(g: Pick<Game, "offensive" | "standTo">) {
   return (zero ? zero.at : g.standTo) - openingRules.stopBefore;
 }
 
-export const openingLaunchTick = (s: OpeningShelling, k: number) => openingRules.start + k * s.interval;
+export const openingLaunchTick = (s: OpeningShelling, k: number) => (s.start ?? openingRules.start) + k * s.interval;
 
 /**
  * Where opening shell k falls and whose guns fire it, or null where it would
