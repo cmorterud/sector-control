@@ -1,4 +1,5 @@
 import { shotVoice, mechanicalVoice } from "./weapon-sound";
+import { bugleFundamental, bugleNotes, type BugleCall } from "./battle-endings";
 import { publicAsset } from "./public-assets";
 import type { CoopVoiceLine, SoundCue } from "./battlefield";
 import { treeLandTime } from "./environment-effects";
@@ -802,6 +803,47 @@ export class BattleAudio {
     };
     sources[0].onended = stop;
     this.voices.set(stop, 3);
+    this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
+  }
+  // A bugle call sounded down the line at the end of the battle
+  // (src/battle-endings.ts): brassy sawtooth notes on the bugle's harmonics,
+  // each tongued, with a little lip vibrato, heard from some way off.
+  bugle(call: BugleCall, volume = 0.05) {
+    if (!this.running || this.voices.size >= 36) return;
+    const c = this.context, now = c.currentTime + 0.05;
+    const out = c.createGain(), tone = c.createBiquadFilter();
+    out.gain.value = volume;
+    tone.type = "lowpass";
+    tone.frequency.value = 2200;
+    tone.Q.value = 1.4;
+    tone.connect(out).connect(this.world);
+    const parts: AudioScheduledSourceNode[] = [], nodes: AudioNode[] = [out, tone];
+    for (const [harmonic, at, length] of bugleNotes[call]) {
+      const start = now + at, end = start + length;
+      const o = c.createOscillator(), g = c.createGain(), lfo = c.createOscillator(), wobble = c.createGain();
+      o.type = "sawtooth";
+      o.frequency.value = bugleFundamental * harmonic;
+      lfo.frequency.value = 5.2;
+      wobble.gain.value = bugleFundamental * harmonic * 0.004;
+      lfo.connect(wobble).connect(o.frequency);
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(1, start + 0.035);
+      g.gain.setValueAtTime(0.8, end - 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0001, end + 0.08);
+      o.connect(g).connect(tone);
+      for (const s of [o, lfo]) { s.start(start); s.stop(end + 0.1); parts.push(s); }
+      nodes.push(g, wobble);
+    }
+    let cleaned = false;
+    const stop = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const p of parts) { p.onended = null; try { p.stop(); } catch { /* already stopped */ } p.disconnect(); }
+      for (const n of nodes) n.disconnect();
+      this.voices.delete(stop);
+    };
+    parts[parts.length - 1].onended = stop;
+    this.voices.set(stop, 2);
     this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
   }
   // One stroke of a church bell (Nimy's Sunday peal): the bell's own partials
