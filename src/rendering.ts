@@ -1288,6 +1288,9 @@ export class Renderer implements CollisionWorld {
     const log = this.map.destruction!.objects[`log-${b.id}`]?.original;
     const dx = log ? log.x - b.x : 0,
       dz = log ? log.z - b.z : 0;
+    // Birds break out of a crown that goes over, away from the fall.
+    if (standingCrown > 0 && log)
+      this.skyLifeView?.canopyFlush({ x: b.x, y: base + b.h * 0.8, z: b.z }, Math.atan2(-dz, -dx), (this.activeGame?.tick ?? 0) / 30);
     this.fallingTrees.push({
       pivot,
       root,
@@ -1370,8 +1373,14 @@ export class Renderer implements CollisionWorld {
           y: groundHeight(log?.x ?? b.x, log?.z ?? b.z, this.map) + 0.15,
         };
         this.spawnDebris(at, this.groundDebris(), 8, b.x * 7 + b.z);
-        this.spawnDebris(at, "wood", 6, b.z * 9);
-        if (fall.crown)
+        this.spawnDebris(at, "wood", 10, b.z * 9);
+        // The crown bursts as it hits: a spray of leaves and splinters where it lands.
+        if (fall.crown && log) {
+          const top = { x: b.x + (log.x - b.x) * 2, z: b.z + (log.z - b.z) * 2 };
+          const crown = { ...top, y: groundHeight(top.x, top.z, this.map) + 1 };
+          this.spawnDebris(crown, "leaf", 24, b.x + 3);
+          this.spawnDebris(crown, "wood", 8, b.z + 5);
+        } else if (fall.crown)
           this.spawnDebris({ ...at, y: at.y + 0.8 }, "leaf", 10, b.x);
       }
       if (pose.finished) this.finishTreeFall(fall);

@@ -3,6 +3,9 @@ import { Entity, Vec3 } from "playcanvas";
 import {
   treeFallPose,
   treeFallTime,
+  treeLandTime,
+  treeLeanTime,
+  treeLeanAngle,
   treeSettleTime,
   debrisPiece,
   advanceDebris,
@@ -16,12 +19,15 @@ import { industrialMap } from "./map";
 
 it("accelerates into the fall, rebounds above the floor once, and ends at the log orientation", () => {
   expect(treeFallPose(0).angle).toBe(0);
-  expect(treeFallPose(treeFallTime / 2).angle).toBeLessThan(25);
-  expect(treeFallPose(treeFallTime).angle).toBe(90);
-  const rebound = treeFallPose(treeFallTime + treeSettleTime / 2);
+  // It hangs, creaking and leaning a few degrees, before it goes.
+  expect(Math.abs(treeFallPose(treeLeanTime).angle - treeLeanAngle)).toBeLessThan(0.7);
+  expect(treeFallPose(treeLeanTime * 0.6).blend).toBe(0);
+  expect(treeFallPose(treeLeanTime + treeFallTime / 2).angle).toBeLessThan(30);
+  expect(treeFallPose(treeLandTime).angle).toBe(90);
+  const rebound = treeFallPose(treeLandTime + treeSettleTime / 2);
   expect(rebound.angle).toBeLessThan(90);
   expect(rebound.angle).toBeGreaterThan(87);
-  expect(treeFallPose(treeFallTime + treeSettleTime).finished).toBe(true);
+  expect(treeFallPose(treeLandTime + treeSettleTime).finished).toBe(true);
   expect(treeFallPose(5).angle).toBe(90);
 });
 
@@ -155,7 +161,7 @@ it("rotates real scene transforms toward the final log and retires old standing 
     expect(trunk.getPosition().distance(new Vec3(10, 4, 12))).toBeLessThan(
       0.0001,
     );
-    r.drawEnvironmentEffects(treeFallTime);
+    r.drawEnvironmentEffects(treeLandTime);
     expect(
       trunk.getPosition().distance(new Vec3(log.x, 2.5, log.z)),
     ).toBeLessThan(0.0001);

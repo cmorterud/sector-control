@@ -1,4 +1,5 @@
 import { it, expect, vi, afterEach } from "vitest";
+import { treeLandTime } from "./environment-effects";
 import { BattleAudio } from "./battle-audio";
 import type { SoundCue } from "./battlefield";
 import { readFileSync } from "node:fs";
@@ -180,20 +181,20 @@ it("keeps the ever-present mud footstep soft and dull next to harder surfaces", 
   expect(mud.top.time).toBeGreaterThan(concrete.top.time);
   expect(mud.cutoff).toBeLessThan(500);
 });
-it("gives falling timber a delayed landing thud without a pitched oscillator", () => {
+it("gives falling timber creaks as it leans, then a delayed landing thud, without a pitched oscillator", () => {
   const { a, c } = setup();
   a.play({ ...cue, kind: "timber", local: true });
   expect(c.oscillators).toBe(0);
   const envelope = c.nodes.find((n) =>
-    n.gain.ramps.some((p) => p.time > 0.9 && p.time < 1 && p.value > 0.2),
+    n.gain.ramps.some((p) => p.time > treeLandTime - 0.05 && p.time < treeLandTime + 0.05 && p.value > 0.2),
   )!;
   expect(envelope).toBeDefined();
-  expect(
-    envelope.gain.ramps.some(
-      (p) => p.time > 0.1 && p.time < 0.9 && p.value < 0.05,
-    ),
-  ).toBe(true);
-  expect(envelope.gain.ramps.at(-1)!.time).toBeGreaterThan(1.4);
+  // Creaks while it hangs, quiet between them, before the crash.
+  const before = envelope.gain.ramps.filter((p) => p.time > 0.1 && p.time < treeLandTime - 0.1);
+  const crash = Math.max(...envelope.gain.ramps.map((p) => p.value));
+  expect(before.some((p) => p.value < crash * 0.15)).toBe(true);
+  expect(before.filter((p) => p.value > crash * 0.3).length).toBeGreaterThanOrEqual(2);
+  expect(envelope.gain.ramps.at(-1)!.time).toBeGreaterThan(treeLandTime + 0.4);
 });
 it("bounds simultaneous battlefield voices but reserves room for local fire and nearby blasts", () => {
   const { a } = setup();

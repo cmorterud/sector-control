@@ -257,6 +257,28 @@ function feeding(home: { x: number; z: number }, i: number, seconds: number, r: 
   return out;
 }
 
+// --- Birds put up from a falling tree's crown ---------------------------------
+// When a tree with a crown goes over, the birds in it break out of the
+// canopy, scatter and fly off away from the fall (proposal item 7).
+export const canopyBirdRules = { flock: 5, seconds: 7 };
+export type CanopyFlush = V3 & { seconds: number; seed: number; away: number };
+// Where bird `i` of a flush is at `seconds`, or null once it has flown off.
+export function canopyBirdAt(f: CanopyFlush, i: number, seconds: number, out: Crow): Crow | null {
+  const t = seconds - f.seconds - hash(f.seed + i, 3) * 0.25;
+  if (t < 0 || t > canopyBirdRules.seconds) return null;
+  const a = f.away + (hash(f.seed + i, 1) - 0.5) * 1.6, speed = 7 + hash(f.seed + i, 2) * 4;
+  const along = speed * t + 1.5 * t * t, climb = Math.min(14, 4 * t) + hash(f.seed + i, 4) * 2;
+  const wobble = Math.sin(t * 5 + i) * 0.6;
+  out.x = f.x + Math.cos(a) * along - Math.sin(a) * wobble;
+  out.z = f.z + Math.sin(a) * along + Math.cos(a) * wobble;
+  out.y = f.y + climb;
+  out.yaw = Math.atan2(Math.cos(a), -Math.sin(a));
+  out.flap = t * 22 + i;
+  out.pitch = t < 1 ? 0.45 : 0.15;
+  out.flying = true;
+  return out;
+}
+
 // --- Rats ------------------------------------------------------------------
 
 export const ratRules = { count: { low: 3, medium: 6, high: 8 } as Record<string, number>, near: 7, far: 26, gone: 34, scatter: 3.5, dash: 2.2, flee: 4 };

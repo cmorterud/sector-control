@@ -1,7 +1,7 @@
 import { shotVoice, mechanicalVoice } from "./weapon-sound";
 import { publicAsset } from "./public-assets";
 import type { CoopVoiceLine, SoundCue } from "./battlefield";
-import { treeFallTime } from "./environment-effects";
+import { treeLandTime } from "./environment-effects";
 import { forestVoice } from "./forest-sound";
 import type { V3 } from "./simulation";
 import { shellVoices } from "./shell-sound";
@@ -368,7 +368,7 @@ export class BattleAudio {
                   : foot
                     ? wet ? 0.23 : sludge ? 0.3 : 0.16
                     : cue.kind === "timber"
-                      ? 1.5
+                      ? treeLandTime + 0.55
                       : 0.65);
     const delay = (cue.delay ?? 0) + (
       cue.local || crack || foot || whistle
@@ -460,21 +460,24 @@ export class BattleAudio {
         Math.max(0.0001, volume * 0.12),
         start + 0.12,
       );
+      // The trunk creaks and groans in pulses as it hangs and leans.
+      for (const [offset, level] of [[0.22, 0.32], [0.3, 0.08], [0.45, 0.4], [0.55, 0.1], [0.66, 0.28], [0.8, 0.1]])
+        envelope.gain.exponentialRampToValueAtTime(Math.max(0.0001, volume * level), start + offset);
       envelope.gain.exponentialRampToValueAtTime(
         Math.max(0.0001, volume * 0.1),
-        start + treeFallTime - 0.03,
+        start + treeLandTime - 0.03,
       );
       envelope.gain.exponentialRampToValueAtTime(
         Math.max(0.0001, volume * 0.85),
-        start + treeFallTime + 0.005,
+        start + treeLandTime + 0.005,
       );
       envelope.gain.exponentialRampToValueAtTime(
         Math.max(0.0001, volume * 0.15),
-        start + treeFallTime + 0.14,
+        start + treeLandTime + 0.14,
       );
       filter.frequency.setTargetAtTime(
         cue.occluded ? 300 : 550,
-        start + treeFallTime - 0.02,
+        start + treeLandTime - 0.02,
         0.015,
       );
     }
