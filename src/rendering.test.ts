@@ -399,7 +399,8 @@ it("exposes the helmet and rifle while keeping the torso below the firing-step p
           ys.push(e.getWorldTransform().transformPoint(new Vec3(x, y, z)).y);
     return { min: Math.min(...ys), max: Math.max(...ys) };
   };
-  for (const name of ["torso", "web belt", "backpack", "pelvis"])
+  // The national armies carry their own back kit (a British haversack here).
+  for (const name of ["torso", "web belt", nodes.has("backpack") ? "backpack" : "haversack", "pelvis"])
     expect(bounds(name).max).toBeLessThan(2.4);
   expect(bounds("helmet").max).toBeGreaterThan(2.65);
   expect(bounds("barrel").min).toBeGreaterThan(2.4);
@@ -439,7 +440,9 @@ it("crouches with bent knees and planted boots, keeps the support hand attached,
   p.crouched = false;
   for (let i = 0; i < 75; i++)
     r.animateSoldier(p, p.x, p.z, 1 / 60, 140 + i / 2);
-  expect(helmet.getPosition().y).toBeGreaterThan(2.65);
+  // The life-size head (soldier-kit.ts headScale) puts the helmet's middle
+  // a little lower; its crown still clears the parapet by a hand's width.
+  expect(helmet.getPosition().y).toBeGreaterThan(2.6);
 });
 
 it("kicks the barrel and shoulder back while keeping the support wrist on the grip throughout recovery", () => {
@@ -574,12 +577,12 @@ it("varies cadence and idle upper-body motion without moving planted boots or si
   );
   expect(p).toEqual(before);
   for (const name of [
-    "helmet brim",
+    "helmet",
     "web belt",
     "ammunition pouch",
     "webbing strap",
-    "pack flap",
-    "rolled blanket",
+    "haversack",
+    "groundsheet roll",
   ])
     expect(a.people[0].findByName(name)).toBeTruthy();
 });
