@@ -70,6 +70,8 @@ export function backdropHeight(map: MapDefinition, x: number, z: number) {
   const away = smooth(backdropRules.flatBand, backdropRules.flatBand + 70, d);
   const land = bank + (rolling * relief.roll + hills) * away + relief.rise * smooth(relief.riseFrom, backdropRules.radius, d);
   if (!map.terrain?.hill) return land;
+  // Inland relief (Verdun's ridges, Spring's knoll) fades out before the edge.
+  if (!map.coast) return land + hillHeight(x, z, map);
   // A hillside runs on past the edge as the edge's own ground, read from the
   // nearest edge point. Under the sea it sinks away out of sight; on land the
   // usual roll and rise come in once clear of the beach.

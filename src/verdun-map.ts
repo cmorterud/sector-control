@@ -1,7 +1,8 @@
-import { groundHeight, type MapDefinition, type Vec, type Box, type WireSegment } from "./map";
+import { groundHeight, hillHeight, type MapDefinition, type Vec, type Box, type WireSegment } from "./map";
 import { buildTrenchBanks } from "./trench-banks";
 import { buildTrenchElevation, buildTrenchRelief } from "./terrain-relief";
 import { buildVerdunForest, verdunWoodland, verdunFlankX, woodlandDensity } from "./verdun-forest";
+import { buildVerdunHill } from "./verdun-relief";
 import { buildVerdunLandmarks, verdunLandmarkClearings, rectGap } from "./verdun-landmarks";
 
 // Fleury and Thiaumont, 23 June 1916: the German push toward Fort Souville under
@@ -86,6 +87,9 @@ for (const side of [-1,1] as const) for (const end of [-1,1]) {
 for(const r of terrain.rectangles) for(let row=0;row<depth;row++) for(let col=0;col<width;col++)
   if(Math.abs(col+.5-width/2-r.x)<r.w/2 && Math.abs(row+.5-depth/2-r.z)<r.d/2)
     heights[row*width+col]=r.h;
+// The Souville and Fleury ridges, the Hardaumont spur and the Ravin de la
+// Dame (src/verdun-relief.ts), under everything authored above.
+terrain.hill=buildVerdunHill(width,depth);
 
 // Overlapping drumfire craters laid over no man's land after the spaced scars.
 export const verdunCraterRules={drumfire:44};
@@ -291,7 +295,7 @@ export const fleuryRuins=(()=>{
 for(const line of terrain.trenchLines!) for(const s of line.sections) for(const side of [-1,1])
  for(let z=s.z-s.length/2+1;z<s.z+s.length/2;z+=2) {
   const x=s.x+side*1.15;
-  if(groundHeight(x+side*.25,z,verdunMap)>.3 && groundHeight(x-side*.35,z,verdunMap)<.1) terrain.lining.push({x,z,w:.12,d:1.8});
+  if(groundHeight(x+side*.25,z,verdunMap)-hillHeight(x+side*.25,z,verdunMap)>.3 && groundHeight(x-side*.35,z,verdunMap)-hillHeight(x-side*.35,z,verdunMap)<.1) terrain.lining.push({x,z,w:.12,d:1.8});
  }
 
 // Wire belts about 5 m in front of each front line, in 4 m segments that only
@@ -314,7 +318,7 @@ for (const line of terrain.trenchLines!) {
      [-1, 0, 1].some(row => Math.abs(b.x - (x + row)) < b.w / 2 + 0.35))) continue;
    if (allSites.some(f => Math.hypot(f.x - x, f.z - z) < 9)) continue;
    let lowest = Infinity;
-   for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2.5; dz <= 2.5; dz += 1) lowest = Math.min(lowest, groundHeight(x + dx, z + dz, verdunMap));
+   for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2.5; dz <= 2.5; dz += 1) lowest = Math.min(lowest, groundHeight(x + dx, z + dz, verdunMap) - hillHeight(x + dx, z + dz, verdunMap));
    if (lowest < bankHeight - 1.2) continue;
    wireBelts.push({ id: `belt-${line.team}-${Math.round(s.x)}-${z}`, team: line.team, x, z, w: 3, d: 4 });
   }

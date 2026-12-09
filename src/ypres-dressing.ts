@@ -1,4 +1,5 @@
 import type { BackdropBox } from "./backdrop";
+import { verdunCorduroy } from "./verdun-relief";
 import { layoutOf } from "./ypres-layout";
 import type { FarmPart } from "./farm-props";
 import { dist, groundHeight, playArea, type Box, type MapDefinition, type Vec } from "./map";
@@ -114,7 +115,8 @@ export const trackRoutes: Vec[][] = [
 const segmentLength = 2.4;
 const surface = (map: MapDefinition) => map.terrain?.bankHeight ?? 0;
 export function duckboardTracks(map: MapDefinition): TrackSegment[] {
-  if (!ypresDressed(map)) return [];
+  // Verdun's corduroy roads share the duckboards' one mesh.
+  if (!ypresDressed(map)) return verdunCorduroy(map);
   const out: TrackSegment[] = [], top = surface(map), area = playArea(map);
   const clear = (p: Vec) =>
     Math.abs(p.x) < area.width / 2 - 3 && Math.abs(p.z) < area.depth / 2 - 3 &&

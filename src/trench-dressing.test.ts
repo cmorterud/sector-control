@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { brazierSites } from "./atmosphere";
 import { backdropBoxMesh } from "./backdrop";
-import { groundHeight } from "./map";
+import { groundHeight, hillHeight } from "./map";
 import {
   dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, trenchStretches,
 } from "./trench-dressing";
@@ -88,20 +88,20 @@ it("dresses Verdun's narrow trenches: parados bags, props, dugouts and French si
   expect(vStretches).toHaveLength(12);
   for (const s of vStretches) {
     expect(s.half).toBe(1);
-    expect(groundHeight(s.floorX, (s.z0 + s.z1) / 2, verdunMap)).toBeLessThan(0.1);
+    expect(groundHeight(s.floorX, (s.z0 + s.z1) / 2, verdunMap) - hillHeight(s.floorX, (s.z0 + s.z1) / 2, verdunMap)).toBeLessThan(0.1);
   }
   const vAt = (x: number, z: number) =>
     vStretches.filter((s) => z >= s.z0 - 0.5 && z <= s.z1 + 0.5).sort((a, b) => Math.abs(a.floorX - x) - Math.abs(b.floorX - x))[0];
   const bags = paradosBags(verdunMap);
   expect(bags.length).toBeGreaterThan(200);
   for (const b of bags) {
-    expect(Math.abs(groundHeight(b.x, b.z, verdunMap) - vBank)).toBeLessThan(0.06);
+    expect(Math.abs(groundHeight(b.x, b.z, verdunMap) - hillHeight(b.x, b.z, verdunMap) - vBank)).toBeLessThan(0.06);
     const s = vAt(b.x, b.z);
     expect((b.x - s.floorX) * s.rear).toBeGreaterThan(s.half + 1);
   }
   const props = trenchProps(verdunMap, brazierSites(verdunMap));
   expect(props.boxes.length).toBeGreaterThan(40);
-  for (const b of props.boxes) expect(groundHeight(b.x, b.z, verdunMap)).toBeLessThan(1);
+  for (const b of props.boxes) expect(groundHeight(b.x, b.z, verdunMap) - hillHeight(b.x, b.z, verdunMap)).toBeLessThan(1);
   expect(dugouts(verdunMap).length).toBeGreaterThanOrEqual(2);
   const signs = signboards(verdunMap);
   expect(signs.length).toBeGreaterThanOrEqual(8);
@@ -124,12 +124,12 @@ it("scaling ladders lean from the floor of front-line trenches to the parapet, c
     expect(rails.length).toBeGreaterThanOrEqual(8);
     const top = map.terrain!.bankHeight;
     for (const r of rails) {
-      expect(groundHeight(r.x, r.z, map)).toBeLessThan(1.15);
+      expect(groundHeight(r.x, r.z, map) - hillHeight(r.x, r.z, map)).toBeLessThan(1.15);
       // The rail's top is above the parapet, leaning onto it.
-      const tipY = r.y + Math.cos(r.lean!) * r.h, tipX = r.x - Math.sin(r.lean!) * r.h;
+      const tipY = r.y - hillHeight(r.x, r.z, map) + Math.cos(r.lean!) * r.h, tipX = r.x - Math.sin(r.lean!) * r.h;
       expect(tipY).toBeGreaterThan(top);
       expect(tipY).toBeLessThan(top + 0.7);
-      expect(groundHeight(tipX, r.z, map)).toBeGreaterThan(top - 0.4);
+      expect(groundHeight(tipX, r.z, map) - hillHeight(tipX, r.z, map)).toBeGreaterThan(top - 0.4);
       for (const f of map.terrain!.firingPositions ?? []) expect(Math.hypot(f.x - r.x, f.z - r.z)).toBeGreaterThan(0.6);
     }
   }

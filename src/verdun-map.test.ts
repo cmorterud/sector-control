@@ -1,7 +1,7 @@
 import {test,expect} from "vitest";
 import {verdunMap,verdunOffensiveMap,verdunSites,fleuryRuins} from "./verdun-map";
 import {Game,TestCollision,pathfind,botCommand,idle} from "./simulation";
-import {groundHeight, walkSegment, blocked} from "./map";
+import {groundHeight, hillHeight, walkSegment, blocked} from "./map";
 import { buildVerdunForest, woodlandDensity, verdunFlankX, woodZone, woodClump } from "./verdun-forest";
 import { artilleryExplosionProfile, grenadeExplosionProfile } from "./destruction";
 import { treeHasCrown, foliageBlocks } from "./vegetation";
@@ -93,7 +93,7 @@ test("keeps the woodland sap trenches connected, walkable and protected, with us
  const g=new Game(new TestCollision(verdunMap),false,100,41,undefined,{map:verdunMap});
  for(const r of g.map.terrain!.communicationRoutes!.slice(-3)) {
   for(const p of r.points) {
-   expect(groundHeight(p.x,p.z,g.map)).toBeLessThan(.1);
+   expect(groundHeight(p.x,p.z,g.map)-hillHeight(p.x,p.z,g.map)).toBeLessThan(.1);
    expect(blocked(p.x,p.z,.6,g.map)).toBe(false);
   }
   for(let i=1;i<r.points.length;i++)expect(walkSegment(r.points[i-1],r.points[i],g.map),JSON.stringify(r)).toBe(true);
