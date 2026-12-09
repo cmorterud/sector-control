@@ -49,6 +49,7 @@ import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
 import {movementWeight,advanceMovementWeight,type MovementWeight} from "./movement-weight";
 import {footRules,footCycle,gaitFrequency,updateFootContact,strideDip,advanceStandTurn,type FootContact,type StandTurn} from "./foot-placement";
+import {gaitBody,gaitLean,footRoll,advanceCarry,carryOffset,type Carry} from "./locomotion-pose";
 import {gripHandGeometry, type HandPose} from "./hand-geometry";
 import {viewCuffParts} from "./soldier-kit";
 import {ResolvedDepthCameraFrame} from "./camera-frame-depth";
@@ -237,6 +238,15 @@ function showRifle(rig: { rifle: pc.Entity }, shown: boolean) {
 }
 // Scratch for leg IK, reused for every soldier each frame (no garbage per leg).
 const footResults:(ReturnType<typeof updateFootContact>)[]=[null,null];
+const noRoll={pitch:0,raise:0,back:0};
+const carryGrip=new pc.Vec3(),carryTrigger=new pc.Vec3(),carryPull=new pc.Vec3();
+const carryTurn=new pc.Quat(),carryStep=new pc.Quat(),carryAxis=new pc.Quat();
+// The carry's turn in the rifle's own frame: yaw, then pitch, then roll.
+function carryRotation(held:{pitch:number;yaw:number;roll:number},out:pc.Quat){
+  out.setFromAxisAngle(pc.Vec3.UP,held.yaw);
+  out.mul(carryAxis.setFromAxisAngle(pc.Vec3.RIGHT,held.pitch));
+  return out.mul(carryAxis.setFromAxisAngle(pc.Vec3.BACK,held.roll));
+}
 const legInverse=new pc.Mat4(),legTarget=new pc.Vec3(),legDirection=new pc.Vec3(),legBend=new pc.Vec3(),legScratch=new pc.Vec3(),legKnee=new pc.Vec3();
 const legUpper=new pc.Quat(),legLower=new pc.Quat(),legInvert=new pc.Quat(),legFoot=new pc.Quat();
 const supportUpperLength = armLengths.upper;
@@ -273,6 +283,8 @@ type SoldierRig = {
   heading?: number;
   turnLean?: number;
   still?: boolean;
+  // Rifle carried at the low ready or the port while moving (src/locomotion-pose.ts).
+  carry?: Carry;
   // The ground under the boots (src/ground-gait.ts): last sample and where it
   // was taken, and the eased wade/mud/slope shape the gait is using.
   ground?: GroundGait & { x: number; z: number };
@@ -4472,6 +4484,8 @@ export class Renderer implements CollisionWorld {
     const skin = refined ? looksFor(p.faction as KitFaction)[look].skin : "#bba185";
     const part = (name: string, x: number, y: number, z: number, w: number, h: number, d: number, c: string, parent: pc.Entity, shape: CharacterShape = "soft", coarse = false) =>
       this.organic(name, x, y, z, w, h, d, c, parent, shape, refined ? modelSurfaceFor(name) : undefined, coarse);
+    // The new weapon starts from the shoulder, as one built with it would.
+    rig.carry = undefined;
     const shown = rifleShown(rig), rifleScale = rig.rifle.getLocalScale().clone();
     const position = rig.rifle.getLocalPosition().clone(), rotation = rig.rifle.getLocalRotation().clone();
     const reloadScale = rig.reloadMagazine.getLocalScale().clone(), magazineScale = rig.magazine.getLocalScale().clone();
@@ -4996,15 +5010,20 @@ export class Renderer implements CollisionWorld {
       pc.Vec3.DOWN,
       hand.sub(elbow).normalize(),
     );
+    // At full weight set the joints outright: pc.Quat.slerp averages two
+    // nearly equal rotations (or keeps the first), so a hand that moves a
+    // little each frame would trail its grip by up to a millimetre.
+    const bent = upper.clone().invert().mul(forearm);
+    if (weight >= 1) {
+      arm.shoulder.setLocalRotation(upper);
+      arm.elbow.setLocalRotation(bent);
+      return;
+    }
     arm.shoulder.setLocalRotation(
       new pc.Quat().slerp(arm.shoulder.getLocalRotation(), upper, weight),
     );
     arm.elbow.setLocalRotation(
-      new pc.Quat().slerp(
-        arm.elbow.getLocalRotation(),
-        upper.clone().invert().mul(forearm),
-        weight,
-      ),
+      new pc.Quat().slerp(arm.elbow.getLocalRotation(), bent, weight),
     );
   }
   private alignGripHand(rig:Pick<SoldierRig,"arms"|"rifle"|"bolt">,p:Soldier,tick:number) {
@@ -5149,6 +5168,24 @@ export class Renderer implements CollisionWorld {
     if (pose.right > 0) {
       const hand = toUpper.transformPoint(new pc.Vec3(m.edge.x, m.edge.y + .04, m.edge.z).add(right.mulScalar(.3)));
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm, pose.right);
+    }
+  }
+  // A carried rifle is drawn in toward the shoulders until both hands reach
+  // their grips, whatever its length and wherever its forend grip sits.
+  private keepCarryInReach(rig: SoldierRig, trigger?: readonly number[]) {
+    const reach = supportUpperLength + supportForearmLength - .012;
+    for (let pass = 0; pass < 2; pass++) {
+      const local = rig.rifle.getLocalTransform();
+      const grip = local.transformPoint(rig.supportHand.getLocalPosition(), carryGrip);
+      const shoulder = rig.arms[0].shoulder.getLocalPosition();
+      let over = grip.distance(shoulder) - reach, from = shoulder;
+      const hand = local.transformPoint(carryTrigger.set(trigger?.[0] ?? 0, trigger?.[1] ?? -.03, trigger?.[2] ?? .14), carryTrigger);
+      const right = rig.arms[1].shoulder.getLocalPosition(), overRight = hand.distance(right) - (armLengths.upper + armLengths.forearm - .012);
+      let point = grip;
+      if (overRight > over) { over = overRight; from = right; point = hand; }
+      if (over <= 0) return;
+      const pull = carryPull.copy(from).sub(point).normalize().mulScalar(over + .002), at = rig.rifle.getLocalPosition();
+      rig.rifle.setLocalPosition(at.x + pull.x, at.y + pull.y, at.z + pull.z);
     }
   }
   private attachSupportArm(rig: SoldierRig) {
@@ -5633,10 +5670,14 @@ export class Renderer implements CollisionWorld {
     let low=0;for(const r of footResults)if(r)low=Math.min(low,r.contact.y-footRules.sole-rootY);
     rig.body.setLocalPosition(position.x,position.y-rig.strideDip-.02*rig.sprint*rig.motion+Math.max(-.08,low*.35),position.z);
     const inverse=legInverse.copy(rig.hips.getWorldTransform()).invert();
+    // Heel strike, roll to the toe and toe off, and a runner's heel kick
+    // (src/locomotion-pose.ts), on top of the planted contact.
+    const rolling=rig.motion>=.06&&!rig.still,travelX=Math.sin(p.yaw)*rig.forward+Math.cos(p.yaw)*rig.sideways,travelZ=-Math.cos(p.yaw)*rig.forward+Math.sin(p.yaw)*rig.sideways;
     for(let i=0;i<2;i++){
       const result=footResults[i];if(!result)continue;
       const leg=rig.legs[i],hip=leg.hip.getLocalPosition();
-      const target=inverse.transformPoint(legTarget.set(result.contact.x,result.contact.y,result.contact.z),legTarget);
+      const roll=rolling?footRoll(rig.phase+i*Math.PI,rig.motion,rig.sprint,rig.crouch,rig.style.cadence*shape.cadence,shape.wade,shape.mud):noRoll;
+      const target=inverse.transformPoint(legTarget.set(result.contact.x-travelX*roll.back,result.contact.y+roll.raise,result.contact.z-travelZ*roll.back),legTarget);
       const direction=legDirection.copy(target).sub(hip),distance=Math.max(.06,Math.min(direction.length(),footRules.thigh+footRules.calf-.0005));direction.normalize();
       const bend=legBend.set(0,0,-1);bend.sub(legScratch.copy(direction).mulScalar(bend.dot(direction))).normalize();
       const along=(footRules.thigh**2-footRules.calf**2+distance**2)/(2*distance),height=Math.sqrt(Math.max(0,footRules.thigh**2-along**2));
@@ -5645,7 +5686,7 @@ export class Renderer implements CollisionWorld {
       const end=legScratch.copy(hip).add(direction.mulScalar(distance));
       const lower=legLower.setFromDirections(pc.Vec3.DOWN,end.sub(knee).normalize());
       leg.hip.setLocalRotation(upper);leg.knee.setLocalRotation(legInvert.copy(upper).invert().mul(lower));
-      const foot=legFoot.setFromEulerAngles(result.pitch*180/Math.PI,-result.contact.yaw*180/Math.PI,result.roll*180/Math.PI);
+      const foot=legFoot.setFromEulerAngles(result.pitch*180/Math.PI+roll.pitch,-result.contact.yaw*180/Math.PI,result.roll*180/Math.PI);
       leg.ankle.setLocalRotation(legInvert.copy(leg.knee.getRotation()).invert().mul(foot));
     }
   }
@@ -5721,12 +5762,15 @@ export class Renderer implements CollisionWorld {
     const stride = Math.sin(rig.phase) * rig.motion;
     const kick = recoilPulse(p, tick + 1);
     const ready = p.command.aim || p.command.fire || p.reloadAt > 0;
+    // Pelvis rise and fall, side to side over the standing leg, the free
+    // hip's drop and the pelvis swinging with the legs (src/locomotion-pose.ts).
+    const gb = gaitBody(rig.phase, rig.motion, rig.sprint, rig.crouch, cadence);
     rig.body.setLocalPosition(
-      -weight.side.value*.003,
+      -weight.side.value*.003 + gb.sway,
       0.94 -
         crouchDrop -
         (p.duckUntil > tick && !p.crouched ? 0.09 : 0) +
-        (Math.cos(rig.phase * 2) - 1) * 0.022 * rig.motion,
+        gb.bob,
       weight.forward.value*.003,
     );
     // A runner banks into a curve like a cyclist, by the turn's sideways pull
@@ -5740,8 +5784,10 @@ export class Renderer implements CollisionWorld {
     // A wader rolls from hip to hip with each heavy step and leans into the
     // water; on a slope the body leans into the climb or back off the drop.
     const wadeRoll = Math.sin(rig.phase) * 3.5 * shape.wade * rig.motion;
+    // Leaning into the run, harder at a sprint; a start pitches the body
+    // forward into it and a hard stop throws it back over the braking feet.
     rig.body.setLocalEulerAngles(
-      -forward * rig.motion * (2 + 8 * rig.sprint) - 8 * rig.crouch + weight.forward.value
+      gaitLean(forward, rig.motion, rig.sprint, rig.crouch, weight.forward.value / .35) - 8 * rig.crouch
         + shape.lean * (.35 + .65 * Math.min(1, rig.motion * 2)) * (1 - .6 * rig.crouch),
       0,
       -sideways * rig.motion * 4 + weight.side.value + weight.turn.value*.15 - rig.turnLean + wadeRoll,
@@ -5753,7 +5799,7 @@ export class Renderer implements CollisionWorld {
     const standTwist = Math.atan2(Math.sin(rig.standTurn.legYaw - p.yaw), Math.cos(rig.standTurn.legYaw - p.yaw));
     const hipsYaw = -Math.atan2(sideways, Math.abs(forward) + 0.001) * 40 * rig.motion + weight.turn.value*1.5 - standTwist * 180 / Math.PI;
     rig.facing = p.yaw - hipsYaw * Math.PI / 180;
-    rig.hips.setLocalEulerAngles(0, hipsYaw, 0);
+    rig.hips.setLocalEulerAngles(0, hipsYaw + gb.hipYaw, gb.roll);
     // The torso takes part of the aim pitch, so a soldier firing uphill leans
     // back and one firing down into a trench bends over it. The rifle keeps the
     // exact aim; the lean eases out for reloads, throws, melee and climbing.
@@ -5769,10 +5815,12 @@ export class Renderer implements CollisionWorld {
       (ready ? 0.25 : 1.6) *
       (1 - rig.motion);
     rig.upper.setLocalPosition(0, 0.08 + breath * 0.003 * (1 - rig.motion), 0);
+    // The chest turns against the pelvis and stays level over the hip drop;
+    // with the rifle up it holds steadier on the aim.
     rig.upper.setLocalEulerAngles(
-      lean - kick * 2 * (feelFor(p)?.shoulder ?? 1) + breath * 0.35 * (1 - rig.motion),
-      stride * (ready ? 1.5 : 4) * rig.style.sway + idleTurn + weight.turn.value*.3,
-      -stride * 1.5 * rig.style.sway,
+      lean - kick * 2 * (feelFor(p)?.shoulder ?? 1) + breath * 0.35 * (1 - rig.motion) + gb.chestPitch,
+      gb.chestYaw * (ready ? .3 : 1) * rig.style.sway + idleTurn + weight.turn.value*.3,
+      gb.chestRoll * rig.style.sway,
     );
     for (let i = 0; i < rig.legs.length; i++) {
       const phase = rig.phase + i * Math.PI;
@@ -5816,19 +5864,25 @@ export class Renderer implements CollisionWorld {
     rig.arms[1].elbow.setLocalEulerAngles(25 + rig.sprint * 10, 0, 0);
     // Wading, the rifle is carried up out of the water.
     const carryHigh = shape.wade * (ready ? 0 : 1) * Math.min(1, rig.motion * 3);
+    // Off the aim, a rifle rides at the low ready on the move and at the port
+    // across the chest at a sprint; it comes up to the shoulder to fire.
+    const longGun = p.weapon === "serviceRifle" || p.weapon === "rifle";
+    const carry = advanceCarry(rig.carry ??= { low: 0, port: 0 }, ready || tick - p.lastShotAt < 45 || !!p.melee || p.mountedGun !== undefined || !rig.alive, rig.motion, rig.sprint, longGun, dt);
+    const held = carryOffset(carry, rig.phase, rig.motion, rig.crouch), sprintDrop = longGun ? 0 : rig.sprint;
     rig.rifle.setLocalPosition(
-      weaponMount.x,
-      weaponMount.y - rig.sprint * 0.08 + rifleHeight(this.map) - 1.45 + .1 * carryHigh,
-      weaponMount.z + kick * 0.09 * (feelFor(p)?.shoulder ?? 1),
+      weaponMount.x + held.x,
+      weaponMount.y - sprintDrop * 0.08 + rifleHeight(this.map) - 1.45 + .1 * carryHigh + held.y,
+      weaponMount.z + kick * 0.09 * (feelFor(p)?.shoulder ?? 1) + held.z,
     );
     rig.rifle.setLocalEulerAngles(
-      -rig.sprint * 20 +
+      -sprintDrop * 20 +
         stride * 2 +
-        (weaponAim(p).pitch * 180) / Math.PI - lean +
+        ((weaponAim(p).pitch * 180) / Math.PI - lean) * (1 - carry.low - carry.port) +
         kick * 5 * (feelFor(p)?.shoulder ?? 1),
       (p.recoilYaw * 180) / Math.PI,
       p.reloadAt ? 12 : 0,
     );
+    if (carry.low + carry.port > .001) rig.rifle.setLocalRotation(carryTurn.copy(rig.rifle.getLocalRotation()).mul(carryRotation(held, carryStep)));
     const landing = Math.max(0, Math.min(1, 1 - (tick - p.landedAt) / 7));
     if (p.hop || p.fall || landing > 0) {
       const flight = p.hop
@@ -5867,7 +5921,8 @@ export class Renderer implements CollisionWorld {
       }
     }
     if (p.mantle) this.poseMantle(rig, p.mantle, tick);
-    if (this.map.terrain && !p.mantle) {
+    if (carry.low + carry.port > .01) this.keepCarryInReach(rig, design?.trigger);
+    if ((this.map.terrain || carry.low + carry.port > .01) && !p.mantle) {
       const trigger = rig.rifle
         .getLocalTransform()
         .transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
