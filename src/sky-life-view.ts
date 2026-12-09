@@ -1,7 +1,7 @@
 import * as pc from "playcanvas";
 import type { MapDefinition } from "./map";
 import {
-  aircraftAt, crowAt, crowRoosts, crowRules, RatPack, ratRules,
+  aircraftAt, canopyBirdAt, canopyBirdRules, crowAt, crowRoosts, crowRules, RatPack, ratRules, type CanopyFlush,
   type Aircraft, type AircraftType, type Crow, type Roost, type RoostState, type V3,
 } from "./sky-life";
 
@@ -218,7 +218,7 @@ export class SkyLifeView {
   readonly rats: RatPack;
   private crow: Crow = { x: 0, y: 0, z: 0, yaw: 0, flap: 0, flying: false, pitch: 0 };
   private lastCount = -1;
-  stats = { aircraft: 0, crows: 0, crowsFlying: 0, rats: 0, boxes: 0, flushes: 0 };
+  stats = { aircraft: 0, crows: 0, crowsFlying: 0, rats: 0, boxes: 0, flushes: 0, canopyFlushes: 0 };
   // A flock put up (for its caw).
   onFlush?: (at: V3) => void;
   constructor(app: pc.AppBase, parent: pc.Entity, readonly map: MapDefinition, readonly quality: string, private ground: (x: number, z: number) => number) {
@@ -244,6 +244,13 @@ export class SkyLifeView {
     instance.cull = false;
     entity.addComponent("render", { meshInstances: [instance], castShadows: false, receiveShadows: false });
     this.root.addChild(entity);
+  }
+  private canopyFlushes: CanopyFlush[] = [];
+  // A tree with a crown going over: the birds in it break out.
+  canopyFlush(at: V3, away: number, seconds: number) {
+    this.canopyFlushes = this.canopyFlushes.filter((f) => seconds - f.seconds < canopyBirdRules.seconds + 1).slice(-6);
+    this.canopyFlushes.push({ ...at, away, seconds, seed: Math.round(at.x * 31 + at.z * 17) });
+    this.stats.canopyFlushes++;
   }
   // A shell or bomb burst: put up any flock within reach.
   blast(at: V3, seconds: number) {
@@ -295,6 +302,15 @@ export class SkyLifeView {
         flying += Number(c.flying);
       }
     });
+    // Small birds scattering from a falling crown.
+    for (const f of this.canopyFlushes)
+      for (let k = 0; k < canopyBirdRules.flock; k++) {
+        const c = canopyBirdAt(f, k, seconds, this.crow);
+        if (!c || Math.hypot(c.x - eye.x, c.z - eye.z) > 160) continue;
+        w.model(crowParts, c, basisFor(c.yaw, c.pitch, 0), 0.6, Math.sin(c.flap) * 0.85, 1);
+        crows++;
+        flying++;
+      }
     this.stats.crows = crows;
     this.stats.crowsFlying = flying;
     // Rats.
