@@ -1,0 +1,117 @@
+name: Stall hunt (nightly)
+
+# Plays a seeded all-bot co-op round on every battlefield on the server alone
+# (tools/stall-hunt.ts) and times every tick. A stall is a tick over 66 ms:
+# the co-op room skips a snapshot, a solo player sees a hitch. The run summary
+# lists each round's stalls with the battle stages and functions that filled
+# them (from a CPU profile sampled through the round), and its heap. The run
+# fails when any tick takes longer than 250 ms, a freeze anyone would notice;
+# lower it as the remaining stalls are fixed. A pull request that changes the
+# tooling plays one short Fort Vaux round as a smoke test.
+
+run-name: >-
+  ${{ github.event_name == 'schedule' && 'Nightly stall hunt' ||
+      github.event_name == 'pull_request' && 'Stall hunt smoke test' ||
+      format('Stall hunt · {0}', inputs.maps) }}
+
+on:
+  schedule:
+    - cron: "47 8 * * *"
+  workflow_dispatch:
+    inputs:
+      maps:
+        description: Battlefields, comma separated, or all
+        default: all
+      seed:
+        description: Battle seed
+        default: "3"
+      seconds:
+        description: Round length in seconds
+        default: "480"
+  pull_request:
+    paths:
+      - '.github/workflows/stall-hunt.yml'
+      - 'tools/stall-hunt.ts'
+      - 'tools/stall-report.mjs'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      maps: ${{ steps.maps.outputs.maps }}
+    steps:
+      - id: maps
+        env:
+          MAPS: ${{ github.event_name == 'pull_request' && 'fort-vaux' || inputs.maps || 'all' }}
+        run: |
+          if [ "$MAPS" = all ]; then
+            MAPS=fort-vaux,zeppelin,trenches,night-raid,village,verdun,spring-offensive,gallipoli,headland
+          fi
+          echo "maps=$(jq -cn --arg m "$MAPS" '$m | split(",") | map(gsub("^ +| +$"; ""))')" >> "$GITHUB_OUTPUT"
+
+  hunt:
+    needs: plan
+    name: Hunt (${{ matrix.map }})
+    runs-on: ubuntu-latest
+    # A full Spring Offensive co-op round takes about 5 minutes of CPU here.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        map: ${{ fromJson(needs.plan.outputs.maps) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Play the round
+        env:
+          MAP: ${{ matrix.map }}
+          SEED: ${{ inputs.seed || '3' }}
+          SECONDS_TO_PLAY: ${{ github.event_name == 'pull_request' && '30' || inputs.seconds || '480' }}
+        run: npm run stalls -- --map "$MAP" --seed "$SEED" --coop --seconds "$SECONDS_TO_PLAY" --out playtest-artifacts/stall-hunt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stall-hunt-${{ matrix.map }}
+          path: playtest-artifacts/stall-hunt/*.json
+          retention-days: 30
+
+  report:
+    needs: hunt
+    if: always() && needs.hunt.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: stall-hunt-*
+          path: playtest-artifacts/stall-hunt
+          merge-multiple: true
+      - name: Summarize
+        run: |
+          status=0
+          node tools/stall-report.mjs playtest-artifacts/stall-hunt --fail-over 250 >/dev/null || status=$?
+          cat playtest-artifacts/stall-hunt/summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: stall-hunt-report
+          path: playtest-artifacts/stall-hunt/summary.md
+          retention-days: 30
