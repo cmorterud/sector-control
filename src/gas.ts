@@ -10,7 +10,7 @@ import { artilleryRules, artilleryTargetReason, barrageOffsets, launchShell, tea
 import { sightLimit } from "./night";
 import { spawnLineDistance } from "./spawn-front";
 import { teamSpawn } from "./offensive";
-import { blocked, dist, playArea, walkSegment, type MapDefinition, type Vec } from "./map";
+import { baseGroundHeight, blocked, dist, playArea, walkSegment, type MapDefinition, type Vec } from "./map";
 import { idle, pathfind, safeBotDestination, type Command, type Game, type Soldier, type Team } from "./simulation";
 
 // Which gas a map's shells carry. Mustard first came in July 1917; Verdun is set
@@ -143,20 +143,50 @@ export function cloudPosition(cloud: GasCloud, tick: number): Vec {
   };
 }
 export const cloudRadius = (density: number) => gasStrikeRules.radius * (0.45 + 0.55 * density);
-export interface GasPatch extends Vec { density: number; radius: number; index: number }
+// Phosgene is about three and a half times heavier than air (proposal item 6,
+// 2026-12-09): at Verdun each shell's gas slides down to the lowest ground
+// near where it burst and lies there to `depth` metres, filling trenches,
+// craters and the ravine; a soldier standing higher than its top breathes
+// little of it, and it reaches further along ground lower than where it lies.
+// Measured on the authored ground (baseGroundHeight), so a replay or a co-op
+// guest settles it the same way whatever has been blown in since.
+export const gasPoolRules = { depth: 1.8, settleSeconds: 8, search: 1.3, reach: 0.18, above: 0.7, pushOnAbove: 55 };
+export const gasPools = (map?: Pick<MapDefinition, "id">) => map?.id === "verdun";
+const poolCache = new WeakMap<GasCloud, Map<number, Vec & { floor: number }>>();
+// Where one shell's gas comes to rest: the lowest authored ground within
+// `search` patch radii of the burst, nearer ground preferred on a tie.
+function poolTarget(cloud: GasCloud, index: number, burst: Vec, map: MapDefinition) {
+  let targets = poolCache.get(cloud);
+  if (!targets) poolCache.set(cloud, (targets = new Map()));
+  let target = targets.get(index);
+  if (!target) {
+    const reach = gasStrikeRules.radius * gasPoolRules.search;
+    let best = { x: burst.x, z: burst.z, floor: baseGroundHeight(burst.x, burst.z, map) }, score = best.floor;
+    for (let ring = 1; ring <= 4; ring++)
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2 + ring * 0.4, r = (reach * ring) / 4;
+        const x = burst.x + Math.cos(a) * r, z = burst.z + Math.sin(a) * r, floor = baseGroundHeight(x, z, map);
+        if (floor + r * 0.02 < score) { best = { x, z, floor }; score = floor + r * 0.02; }
+      }
+    targets.set(index, (target = best));
+  }
+  return target;
+}
+export interface GasPatch extends Vec { density: number; radius: number; index: number; floor?: number }
 // A strike's patches for the tick last asked about. Route searches ask once
 // per graph edge, thousands of times a tick, and the answer only changes
 // from tick to tick.
-const patchCache = new WeakMap<GasCloud, { tick: number; width?: number; depth?: number; patches: readonly GasPatch[] }>();
+const patchCache = new WeakMap<GasCloud, { tick: number; width?: number; depth?: number; pools: boolean; patches: readonly GasPatch[] }>();
 // Each shell's patch of gas that is live at `tick`, drifting with the wind.
-export function cloudPatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }): readonly GasPatch[] {
-  const cached = patchCache.get(cloud);
-  if (cached && cached.tick === tick && cached.width === area?.width && cached.depth === area?.depth) return cached.patches;
-  const patches = livePatches(cloud, tick, area);
-  patchCache.set(cloud, { tick, width: area?.width, depth: area?.depth, patches });
+// `map` settles the gas into low ground where it pools (gasPools).
+export function cloudPatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }, map?: MapDefinition): readonly GasPatch[] {
+  const cached = patchCache.get(cloud), pools = gasPools(map);
+  if (cached && cached.tick === tick && cached.width === area?.width && cached.depth === area?.depth && cached.pools === pools) return cached.patches;
+  const patches = livePatches(cloud, tick, area, pools ? map : undefined);
+  patchCache.set(cloud, { tick, width: area?.width, depth: area?.depth, pools, patches });
   return patches;
 }
-function livePatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }): GasPatch[] {
+function livePatches(cloud: GasCloud, tick: number, area?: { width: number; depth: number }, map?: MapDefinition): GasPatch[] {
   if (tick < cloud.landAt || tick >= cloud.endsAt) return [];
   const offsets = gasShellOffsets(cloud), seconds = Math.max(0, tick - cloud.landAt) / 30;
   const dx = Math.cos(cloud.heading) * gasStrikeRules.drift * seconds, dz = Math.sin(cloud.heading) * gasStrikeRules.drift * seconds;
@@ -165,7 +195,11 @@ function livePatches(cloud: GasCloud, tick: number, area?: { width: number; dept
     const density = patchDensity(cloud.landAt + offsets[i], tick);
     if (density <= 0) continue;
     const at = gasShellTarget(cloud, i, area);
-    patches.push({ x: at.x + dx, z: at.z + dz, density, radius: cloudRadius(density), index: i });
+    if (!map) { patches.push({ x: at.x + dx, z: at.z + dz, density, radius: cloudRadius(density), index: i }); continue; }
+    // Heavy gas runs downhill to where it pools, and the wind barely stirs it there.
+    const pool = poolTarget(cloud, i, at, map), u = clamp((tick - cloud.landAt - offsets[i]) / (gasPoolRules.settleSeconds * 30), 0, 1), e = u * (2 - u);
+    patches.push({ x: at.x + (pool.x - at.x) * e + dx * 0.4, z: at.z + (pool.z - at.z) * e + dz * 0.4, density, radius: cloudRadius(density), index: i,
+      floor: baseGroundHeight(at.x, at.z, map) + (pool.floor - baseGroundHeight(at.x, at.z, map)) * e });
   }
   return patches;
 }
@@ -176,10 +210,17 @@ export function cloudExposure(g: Pick<Game, "gas" | "tick"> & { map?: MapDefinit
   let best: { cloud: GasCloud; strength: number; at: Vec } | null = null;
   const area = g.map && playArea(g.map);
   for (const cloud of g.gas.clouds) {
-    for (const patch of cloudPatches(cloud, g.tick, area)) {
-      const r = patch.radius + pad, d = dist(v, patch);
-      if (d >= r) continue;
-      const strength = patch.density * Math.min(1, 1.3 * (1 - d / r) + 0.25);
+    for (const patch of cloudPatches(cloud, g.tick, area, g.map)) {
+      // Pooled gas reaches further along ground lower than its floor, and
+      // thins to nothing on ground standing above its top.
+      let r = patch.radius + pad, d = dist(v, patch), lift = 1;
+      if (patch.floor !== undefined && d < r * (1 + gasPoolRules.reach * 3)) {
+        const ground = baseGroundHeight(v.x, v.z, g.map!), below = patch.floor - ground;
+        r *= 1 + gasPoolRules.reach * clamp(below, 0, 3);
+        lift = clamp((patch.floor + gasPoolRules.depth - ground) / gasPoolRules.above, 0, 1);
+      }
+      if (d >= r || lift <= 0) continue;
+      const strength = lift * patch.density * Math.min(1, 1.3 * (1 - d / r) + 0.25);
       if (!best || strength > best.strength) best = { cloud, strength, at: { x: patch.x, z: patch.z } };
     }
   }
@@ -379,7 +420,10 @@ function safePoint(g: Game, p: Soldier, cloud: GasCloud, patch: Vec): Vec {
 // A bot in a cloud, or at its edge, walks out of it first.
 export function escapeGas(g: Game, p: Soldier): Command | null {
   if (!g.gas.clouds.length && !p.gasEscape) return null;
-  const threat = cloudExposure(g, p, 1);
+  // Where phosgene pools (Verdun), a masked soldier still fit to fight holds
+  // his ground or goes on through it: the gas fills the trench he must take,
+  // and the mask keeps most of it out.
+  const threat = gasPools(g.map) && masked(p, g.tick) && p.hp > gasPoolRules.pushOnAbove ? null : cloudExposure(g, p, 1);
   let escape = p.gasEscape;
   if (!threat) {
     if (!escape) return null;

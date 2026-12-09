@@ -33,7 +33,7 @@ export class GasOverlay {
   update(g: Game, container: HTMLElement) {
     const { width, depth } = playArea(g.map);
     // One patch of gas on the map for each shell that has burst.
-    const live = g.gas.clouds.flatMap((c) => cloudPatches(c, g.tick, { width, depth }));
+    const live = g.gas.clouds.flatMap((c) => cloudPatches(c, g.tick, { width, depth }, g.map));
     this.root.hidden = !live.length;
     if (!live.length) return;
     if (this.root.parentElement !== container) container.append(this.root);

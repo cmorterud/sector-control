@@ -5,7 +5,7 @@
 // cloud never fills the screen; the screen haze in src/gas-ui.ts says you are
 // in it.
 import type { BillboardBuffer } from "./billboards";
-import { cloudPatches, gasAgent, gasStrikeRules } from "./gas";
+import { cloudPatches, gasAgent, gasPoolRules, gasStrikeRules } from "./gas";
 import type { Quality } from "./graphics-quality";
 import { groundHeight, playArea, type MapDefinition } from "./map";
 import type { Game } from "./simulation";
@@ -59,15 +59,21 @@ export class GasView {
     const clouds = this.hooks.begin(this.clouds);
     const area = playArea(map);
     for (const cloud of gas.clouds)
-      for (const patch of cloudPatches(cloud, tick, area)) {
+      for (const patch of cloudPatches(cloud, tick, area, map)) {
         // One low cloud where each shell burst.
         const { density, radius: r } = patch, at = patch, puffs = quality === "low" ? 4 : 8;
         for (let i = 0; i < puffs; i++) {
           const seed = cloud.id * 97 + patch.index * 13 + i, a = i * 2.39996 + patch.index + t * 0.05 * (i % 2 ? 1 : -1), d = r * 0.85 * Math.sqrt((i + 0.5) / puffs);
           const x = at.x + Math.cos(a) * d, z = at.z + Math.sin(a) * d;
           const size = (3.2 + hash(seed) * 2.4) * (0.6 + 0.4 * density) * (quality === "low" ? 1.4 : 1);
-          const y = groundHeight(x, z, map) + size * 0.3 + (i % 3) * 0.25;
-          clouds.add(x, y, z, size * 1.3, size * 0.75, (hash(seed + 1) - 0.5) * 40, density * fade(x, y, z));
+          const ground = groundHeight(x, z, map);
+          // Pooled phosgene lies flat at its own level: low and thick in the trench
+          // or crater it filled, thin where the ground stands above it.
+          const top = patch.floor === undefined ? Infinity : patch.floor + gasPoolRules.depth;
+          const over = Math.min(1, Math.max(0, (top - ground) / 0.7));
+          if (over <= 0) continue;
+          const y = patch.floor === undefined ? ground + size * 0.3 + (i % 3) * 0.25 : Math.min(ground + size * 0.3, top - size * 0.2) + (i % 3) * 0.15;
+          clouds.add(x, y, z, size * 1.3, size * (patch.floor === undefined ? 0.75 : 0.55), (hash(seed + 1) - 0.5) * 40, density * over * fade(x, y, z));
         }
       }
     this.hooks.end(this.clouds);
