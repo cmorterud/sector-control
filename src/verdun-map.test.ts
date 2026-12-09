@@ -2,7 +2,7 @@ import {test,expect} from "vitest";
 import {verdunMap,verdunOffensiveMap,verdunSites,fleuryRuins} from "./verdun-map";
 import {Game,TestCollision,pathfind,botCommand,idle} from "./simulation";
 import {groundHeight, walkSegment, blocked} from "./map";
-import { buildVerdunForest, woodlandDensity, verdunFlankX } from "./verdun-forest";
+import { buildVerdunForest, woodlandDensity, verdunFlankX, woodZone, woodClump } from "./verdun-forest";
 import { artilleryExplosionProfile, grenadeExplosionProfile } from "./destruction";
 import { treeHasCrown, foliageBlocks } from "./vegetation";
 import { groundField, groundSurfacePixels } from "./ground-surface";
@@ -44,9 +44,10 @@ test("attack and defend runs west through the whole wood in three phases",()=>{
 
 test("forms dense broken woods on both sides of the relay with low undergrowth and clear objectives", () => {
  const trees = verdunMap.vegetation!.filter(b=>b.kind==="tree");
- // The original field's woods plus the Souville and Caillette woods in each side's rear.
- expect(trees.length).toBeGreaterThanOrEqual(380);
- expect(trees.length).toBeLessThanOrEqual(410);
+ // The original field's woods plus the living Souville woods (with their
+ // saplings) in the French rear and Caillette Wood in the German.
+ expect(trees.length).toBeGreaterThanOrEqual(600);
+ expect(trees.length).toBeLessThanOrEqual(660);
  // June 1916: most crowns between the front lines are shelled away, more
  // survive toward each side's line, and behind the lines the woods stand.
  const between = trees.filter(b=>Math.abs(b.x)<59), behind = trees.filter(b=>Math.abs(b.x)>=59);
@@ -56,7 +57,8 @@ test("forms dense broken woods on both sides of the relay with low undergrowth a
  // In the middle of no man's land a share of the trunks are broken off short.
  const middle = trees.filter(b=>Math.abs(b.x)<30);
  expect(middle.filter(b=>b.treeStyle==="snapped").length / middle.length).toBeGreaterThan(.2);
- expect(new Set(trees.map(b=>b.treeStyle)).size).toBe(4);
+ // Pine, sparse, bare, snapped, and the whole broadleaf crowns of the living woods.
+ expect(new Set(trees.map(b=>b.treeStyle)).size).toBe(5);
  for(const side of [-1,1])expect(trees.filter(b=>b.z*side>28).length).toBeGreaterThan(90);
  const central = trees.filter(b=>b.id!.startsWith("verdun-wood-central"));
  expect(central.length).toBeGreaterThanOrEqual(125);
@@ -210,4 +212,27 @@ test("lays Fleury out as a rubble field of low wall stumps around its flag", () 
   if(blocked(from.x,from.z,.4,verdunMap))continue;
   expect(pathfind(from,flag,verdunMap).length, `from ${a}`).toBeGreaterThan(0);
  }
+});
+
+test("walks from a living wood in the French rear to stakes between the lines", () => {
+ const trees = verdunMap.vegetation!.filter(b=>b.kind==="tree");
+ const share = (zone: string) => { const z = trees.filter(b=>woodZone(b.x)===zone); return { n: z.length, crowned: z.filter(treeHasCrown).length / z.length }; };
+ const living = share("living"), dead = share("dead"), german = share("german");
+ // Every tree in the Souville woods keeps its crown; between the lines few do.
+ expect(living.crowned).toBe(1);
+ expect(living.n).toBeGreaterThan(220);
+ expect(dead.crowned).toBeLessThan(.2);
+ // Caillette Wood is torn but standing: some crowns, many dead trunks.
+ expect(german.crowned).toBeGreaterThan(.3);
+ expect(german.crowned).toBeLessThan(.75);
+ // Saplings grow only under the living canopy, and the woods stand in stands and glades.
+ const saplings = trees.filter(b=>b.id!.includes("sapling"));
+ expect(saplings.length).toBeGreaterThanOrEqual(50);
+ for (const b of saplings) { expect(woodZone(b.x)).toBe("living"); expect(b.h).toBeLessThan(4.5); }
+ const living2 = trees.filter(b=>woodZone(b.x)==="living" && !b.id!.includes("sapling"));
+ const thick = living2.filter(b=>woodClump(b.x,b.z)>.7).length, glade = living2.filter(b=>woodClump(b.x,b.z)<.35).length;
+ expect(thick).toBeGreaterThan(glade);
+ // Undergrowth is thickest under the living canopy.
+ const brush = verdunMap.vegetation!.filter(b=>b.kind==="brush");
+ expect(brush.filter(b=>woodZone(b.x)==="living").length).toBeGreaterThan(30);
 });

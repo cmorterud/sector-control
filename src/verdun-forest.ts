@@ -32,10 +32,11 @@ const originalWoodland: Woodland = {
 
 // Insert a central sector while keeping each side's original local distances.
 export const verdunFlankX = (x: number) => x + (x < 0 ? -24 : x > 0 ? 24 : 0);
-// Woods in the depth added behind each side (verdunRear): the Souville woods
-// in the French rear, Caillette Wood in the German.
+// Woods in the depth added behind each side (verdunRear): the living Souville
+// woods fill the whole French rear; Caillette Wood in the German rear stands
+// in broken stands, torn by French counter-battery fire.
 const rearBelts = [
-  { x: -128, z: -46, radiusX: 26, radiusZ: 16 }, { x: -130, z: 44, radiusX: 26, radiusZ: 18 }, { x: -146, z: 2, radiusX: 9, radiusZ: 16 },
+  { x: -128, z: 0, radiusX: 34, radiusZ: 76 },
   { x: 128, z: 46, radiusX: 26, radiusZ: 16 }, { x: 130, z: -44, radiusX: 26, radiusZ: 18 }, { x: 146, z: -2, radiusX: 9, radiusZ: 16 },
 ];
 export const verdunWoodland: Woodland = {
@@ -77,6 +78,24 @@ function trackDistance(p: Vec, woodland: Woodland): number {
   return nearest;
 }
 
+// How much of the wood still lives, by distance along the attack (Cody,
+// 2026-12-09: "I very much like the forest vibe"). West of the French rear
+// trench the Souville woods stand whole; toward the French lines their crowns
+// are torn; between the lines four months of shelling has left stakes; the
+// German wood behind its own lines is torn but standing.
+export const verdunLife = { living: -84, torn: -60, german: 84 };
+export type WoodZone = "living" | "torn" | "dead" | "german";
+export const woodZone = (x: number): WoodZone =>
+  x < verdunLife.living ? "living" : x < verdunLife.torn ? "torn" : x > verdunLife.german ? "german" : "dead";
+// Stands and glades rather than an even scatter: a smooth field from about
+// 0.1 (a glade) to 1 (a thick stand), fixed by position only.
+export const woodClump = (x: number, z: number) => {
+  const v = 0.55 + 0.3 * Math.sin(x * 0.083 + 1.3) * Math.sin(z * 0.097 + 0.7) + 0.22 * Math.sin(x * 0.041 - z * 0.052 + 2.1);
+  return Math.max(0.1, Math.min(1, v));
+};
+// Live tree counts for the flanks, the saplings under the living canopy and the brush.
+export const verdunForestRules = { trees: 430, saplings: 70, brush: 120 };
+
 export function buildVerdunForest(map: MapDefinition): Box[] {
   const parts: Box[] = [];
   // Separate streams retain reproducible flanks and central grove placement.
@@ -106,13 +125,19 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
     return true;
   };
   let trees = 0;
-  for (let attempt = 0; attempt < 6000 && trees < 260; attempt++) {
+  for (let attempt = 0; attempt < 12000 && trees < verdunForestRules.trees; attempt++) {
     const x = (random() - .5) * (span - 12), z = (random() - .5) * 116;
-    const density = woodlandDensity(flanks, x, z);
+    const zone = woodZone(x);
+    const density = woodlandDensity(flanks, x, z) * woodClump(x, z) * (zone === "living" ? 1.25 : 1);
     if (random() > density || (Math.abs(x) < 24 && Math.abs(z) < 28)) continue;
-    if (parts.some((b) => dist(b, { x, z }) < 3.2 + random() * .7)) continue;
+    if (parts.some((b) => dist(b, { x, z }) < (zone === "living" ? 2.7 : 3.2) + random() * .7)) continue;
     const choice = random();
-    const treeStyle: Box["treeStyle"] = choice < .35 ? "pine" : choice < .53 ? "sparse" : choice < .82 ? "bare" : "snapped";
+    // Living: whole beech and pine. Torn and German: thinned crowns and dead
+    // trunks among the green. Between the lines: the old mix, stripped below.
+    const treeStyle: Box["treeStyle"] = zone === "living" ? (choice < .38 ? "pine" : undefined)
+      : zone === "torn" ? (choice < .25 ? "pine" : choice < .5 ? "sparse" : choice < .68 ? undefined : choice < .9 ? "bare" : "snapped")
+      : zone === "german" ? (choice < .28 ? "pine" : choice < .6 ? "sparse" : choice < .86 ? "bare" : "snapped")
+      : choice < .35 ? "pine" : choice < .53 ? "sparse" : choice < .82 ? "bare" : "snapped";
     const diameter = .5 + random() * .48;
     const h = treeStyle === "snapped" ? 2.8 + random() * 1.9 : 6.2 + random() * 4.2;
     if (place({ id: `verdun-wood-tree-${trees}`, kind: "tree", x, z, w: diameter, d: diameter, h, treeStyle }, .5)) trees++;
@@ -120,11 +145,13 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
   // Soldier-height sightlines stay open below the canopy. Low brush adds
   // ground texture, never a hedge that hides an entire flank.
   let brush = 0, logs = 0, stumps = 0;
-  for (let attempt = 0; attempt < 1200 && (brush < 42 || logs < 14 || stumps < 12); attempt++) {
+  const brushCap = verdunForestRules.brush;
+  for (let attempt = 0; attempt < 4000 && (brush < brushCap || logs < 22 || stumps < 12); attempt++) {
     const x = (random() - .5) * (span - 16), z = (random() - .5) * 114;
-    if (woodlandDensity(flanks, x, z) < .45) continue;
-    const kind = attempt % 5 === 0 && logs < 14 ? "log" : attempt % 4 === 0 && stumps < 12 ? "stump" : "brush";
-    if (kind === "brush" && brush >= 42) continue;
+    // Undergrowth grows thickest under the living canopy.
+    if (woodlandDensity(flanks, x, z) < (woodZone(x) === "living" ? .3 : .45)) continue;
+    const kind = attempt % 5 === 0 && logs < 22 ? "log" : attempt % 4 === 0 && stumps < 12 ? "stump" : "brush";
+    if (kind === "brush" && brush >= brushCap) continue;
     const alongX = random() < .5, length = 2.1 + random() * 1.7;
     const b: Box = {
       id: `verdun-wood-${kind}-${kind === "log" ? logs : kind === "stump" ? stumps : brush}`,
@@ -138,6 +165,15 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
       else if (kind === "stump") stumps++;
       else brush++;
     }
+  }
+  // Saplings and young pines under the living canopy of the Souville woods.
+  let saplings = 0;
+  for (let attempt = 0; attempt < 3000 && saplings < verdunForestRules.saplings; attempt++) {
+    const x = (random() - .5) * (span - 12), z = (random() - .5) * 116;
+    if (woodZone(x) !== "living" || random() > woodlandDensity(flanks, x, z) * woodClump(x, z)) continue;
+    const pine = random() < .4, w = .2 + random() * .12;
+    if (parts.some((b) => dist(b, { x, z }) < 1.6)) continue;
+    if (place({ id: `verdun-wood-sapling-${saplings}`, kind: "tree", x, z, w, d: w, h: 2.6 + random() * 1.8, ...(pine ? { treeStyle: "pine" as const } : {}) }, .4)) saplings++;
   }
   seed = 0xc37a1917;
   for (const [groveIndex, grove] of (woodland.groves ?? []).entries()) {
