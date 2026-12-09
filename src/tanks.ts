@@ -1238,10 +1238,12 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
 }
 
 // Plans part-way through, per tank, beside the tank state (never in a snapshot).
-const plansInProgress = new WeakMap<object, Map<number, TankPlan>>();
+// `routed`: tanks that have had a route, so are past their first plan.
+type TankPlans = Map<number, TankPlan> & { routed: Set<number> };
+const plansInProgress = new WeakMap<object, TankPlans>();
 function tankPlans(owner: object) {
   let plans = plansInProgress.get(owner);
-  if (!plans) plansInProgress.set(owner, plans = new Map());
+  if (!plans) plansInProgress.set(owner, plans = Object.assign(new Map<number, TankPlan>(), { routed: new Set<number>() }));
   return plans;
 }
 
@@ -1261,16 +1263,20 @@ function routeHeading(g: Game, t: Tank, goal: Vec): number | undefined {
     // tank has driven far from where it began, starts again.
     if (plan && (dist(plan.goal, goal) > 4 || g.tick - plan.started > routeRules.planTicks)) plan = undefined;
     plan ??= startTankPlan(t, goal, g.tick, tankRules.standoff - 1);
-    // A tank with no route at all (fresh from its spawn) still plans at once:
-    // holding it in the spawn, or letting it drive blind out of it, changes
-    // where the infantry leaving the spawn can get past it.
-    const budget = route ? routeRules.checksPerTick : Infinity;
+    // A tank fresh from its spawn with no route still plans at once: holding
+    // it in the spawn, or letting it drive blind out of it, changes where the
+    // infantry leaving the spawn can get past it. One that lost its route by
+    // getting stuck plans within the budget and holds still meanwhile (below).
+    const budget = route || tankPlans(g.tanks).routed.has(t.id) ? routeRules.checksPerTick : Infinity;
     const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => tankFits(g, t, x, z, yaw, 0.5), budget);
     if (done) {
       plans.delete(t.id);
+      plans.routed.add(t.id);
       routes.set(t.id, route = done);
     } else plans.set(t.id, plan);
   }
+  // Stuck and still planning its way out: no blind drive at the goal.
+  if (!route && tankPlans(g.tanks).has(t.id)) return undefined;
   const points = route?.points ?? [];
   while (points.length > 1 && dist(points[0], t) < routeRules.reach) points.shift();
   if (points.length === 1 && dist(points[0], t) < routeRules.reach && !route?.complete) points.shift();
@@ -1314,6 +1320,20 @@ function warmRoute(g: Game, key: string, from: Vec | undefined, goal: Vec | unde
   if (done) plan.expansions = -1;
 }
 const forgetWarmRoute = (g: Game, key: string) => warmPlans.get(g.tanks)?.delete(key);
+
+// Before the first tick, while the map loads: the opening tanks' first
+// routes, so the plans they make at once on tick one find their hull checks
+// cached (30-110 ms each otherwise, the round's first server stall).
+export function warmTankRoutes(g: Game) {
+  if (!g.tanks?.enabled || g.map.id === "training") return;
+  for (const team of ["blue", "red"] as const) {
+    if (activeTank(g, team)) continue;
+    const spot = spawnSpot(g, team), goal = spot && tankObjective(g, team, spot.c);
+    if (!spot || !goal || dist(goal, spot.c) < tankRules.standoff + 2) continue;
+    continueTankPlan(g.tanks, startTankPlan(spot.c, goal, g.tick, tankRules.standoff - 1), g.tick,
+      (x, z, yaw) => tankFits(g, undefined, x, z, yaw, 0.5));
+  }
+}
 
 function warmSpawnRoute(g: Game, team: Team) {
   const key = `spawn ${team}`;

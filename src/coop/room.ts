@@ -9,6 +9,7 @@ import { coopSeats, coopTeamSize, coopTickRate, rallyCooldownTicks, rallyVisible
 import { walkStep, walkingFreely } from "./prediction";
 import { beckonDurationTicks, beckonHandsFree, saluteActive, saluteHandsFree } from "./salute";
 import { localSoldierSnapshot, soldierSnapshot } from "./soldier-snapshot";
+import { warmTankRoutes } from "../tanks";
 
 const inputExpiresMs = 500;
 export const coopNavigationChecks = 64;
@@ -110,6 +111,7 @@ export class CoopRoom {
     this.game.navigationSteps = coopNavigationSteps;
     this.game.navigationRestart = false;
     this.game.hitHistory = new HitHistory();
+    warmTankRoutes(this.game);
   }
 
   /** Seats a player in their soldier's place: a bot until now, wherever it stands. */
