@@ -138,7 +138,7 @@ it("hands over facing the nearest objective the player's side doesn't hold", () 
 it("frames each battlefield's landmark on the way, the fleet from the shore", () => {
   const lighthouse = setUp(headlandMap).plan.stops.find((s) => s.note);
   expect(lighthouse?.label).toBe("THE LIGHTHOUSE");
-  expect(setUp(villageMap).plan.stops.some((s) => s.label === "THE MANOR")).toBe(true);
+  expect(setUp(villageMap).plan.stops.some((s) => s.label === "NIMY CHURCH")).toBe(true);
   const fleet = setUp(gallipoliMap, "red").plan.stops.find((s) => s.note)!;
   expect(fleet.label).toBe("THE FLEET");
   expect(fleet.from).toBeDefined();

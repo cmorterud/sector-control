@@ -5,6 +5,7 @@ import { fallenTreeParts, timberSupport } from "./vegetation";
 import { craterShape, craterSampler, type CraterShape } from "./crater-shape";
 import { hillHeight,
   updateTerrainCutGrid,
+  canalDepthInto,
   baseGroundHeight,
   groundHeight,
   terrainResolution,
@@ -124,6 +125,8 @@ export interface DestructionState {
   tick?: number;
   // Wire belt segments blown apart.
   wire?: Record<string, true>;
+  // Canal swing spans swung shut (src/swing-bridge.ts).
+  swings?: Record<string, true>;
 }
 // Every destructible in insertion order, plus the supported roofs, cached so
 // each blast doesn't rebuild these lists from the whole map. Add objects with
@@ -157,6 +160,8 @@ export interface DestructionChange {
   patches: string[];
   // Wire belt segments this explosion cut.
   wire?: string[];
+  // Canal swing spans this change swung shut.
+  swings?: string[];
   // Co-op only: where rubble, logs and stumps this change touched came to
   // rest on the server, so a replaying client places them exactly.
   shapes?: CoverShape[];
@@ -671,6 +676,10 @@ export function deformExplosion(
     if (Math.hypot(dx, dz) < cutReach) wire.push(b.id);
   }
   for (const id of wire) (state.wire ??= {})[id] = true;
+  // A shell into the canal throws up water, not a crater: its bed and quay
+  // edges stay as they are, so a swimmer can always reach the steps.
+  if (map.canal) for (const cell of [...edits.keys()])
+    if (canalDepthInto((Math.floor(cell / cellStride) - cellOffset) * terrainResolution, (cell % cellStride - cellOffset) * terrainResolution, map) > -1.5) edits.delete(cell);
   if (!edits.size && !objects.length && !wire.length) return null;
   const patches = new Set<string>();
   const bounds: [number, number, number, number] = [
@@ -919,6 +928,14 @@ function applyCoverChanges(
   return collapses;
 }
 
+// A swing span swung shut across the canal: its deck becomes ground.
+export function closeSwing(map: MapDefinition, id: string, at: Point): DestructionChange | null {
+  const state = map.destruction;
+  if (!state || state.swings?.[id]) return null;
+  (state.swings ??= {})[id] = true;
+  state.revision++;
+  return { revision: state.revision, kind: "swing", at: { ...at }, crater: null, terrain: [], objects: [], patches: [], swings: [id] };
+}
 // A tank rolling over wire belt segments flattens them. Changes no collision.
 export function crushWire(map: MapDefinition, ids: string[], at: Point): DestructionChange | null {
   const state = map.destruction;
@@ -1040,6 +1057,7 @@ export function replayDestruction(map: MapDefinition, change: DestructionChange,
     replayCover(map, change, bounds);
   } else if (change.objects.length) replayCover(map, change);
   for (const id of change.wire ?? []) (state.wire ??= {})[id] = true;
+  for (const id of change.swings ?? []) (state.swings ??= {})[id] = true;
   if (change.crater && !state.craters.some((c) => c.id === change.crater!.id)) state.craters.push({ ...change.crater });
   for (const key of change.patches) state.patches[key] = true;
   state.revision = change.revision;

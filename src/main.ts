@@ -2888,8 +2888,8 @@ try {
       return {building:target.id,relit:renderer.roomRelights,x:target.x,z:target.z,y:target.baseY,w:target.w,d:target.d,walls:walls.map(o=>({id:o.id,stage:o.stage,x:o.original.x,z:o.original.z}))};
     },
     survey:(firstPerson:boolean,detail?:string)=>{
-      const poses:Record<string,[number,number,number,number]>={training:[0,66,0,47],industrial:[-18,3,0,0],trenches:[-10,-16,8,-8],"night-raid":[-10,-16,8,-8],verdun:[-10,-18,8,0],"spring-offensive":[-30,-4,0,0],gallipoli:[-80,0,-40,8],village:[-23,-30,0,-15],headland:[-35,-4,5,-9],"fort-vaux":[-6.4,5.6,5,-3]};
-      const villageDetails:Record<string,[number,number,number,number]>={school:[-41,-63,-46,-48],inn:[41,-63,46,-48],street:[-36,-19,-17,-5],"manor-room":[-3.3,-2.4,-6.8,-5.6]};
+      const poses:Record<string,[number,number,number,number]>={training:[0,66,0,47],industrial:[-18,3,0,0],trenches:[-10,-16,8,-8],"night-raid":[-10,-16,8,-8],verdun:[-10,-18,8,0],"spring-offensive":[-30,-4,0,0],gallipoli:[-80,0,-40,8],village:[-40,-30,10,-10],headland:[-35,-4,5,-9],"fort-vaux":[-6.4,5.6,5,-3]};
+      const villageDetails:Record<string,[number,number,number,number]>={school:[-40,52,-54,66],inn:[62,4,76,16],street:[-36,-4,-6,8],"manor-room":[-73.3,-46.4,-76.8,-49.6]};
       const fortDetails:Record<string,[number,number,number,number]>={cistern:poses["fort-vaux"],barracks:[-35.4,2,-23,-1],casemate:[34.5,1,23,-1],yard:[-6,19,7,18]};
       if (map.fort) {
         const { yard, yardPassage: { z } } = map.fort;
@@ -3042,7 +3042,7 @@ try {
       : map.fort
       ? `France and Imperial Germany fight for the flooded cistern under Fort Vaux. The service passage and Sunken Yard connect the barracks and east casemate. ${teamSize}v${teamSize} · three-flag domination · no artillery.`
       : map.id === "village"
-      ? `Fight through orchard gardens, workyards and paved courtyards to hold Saint-Martin Manor. Use low destructible cover between the houses; smoke screens the streets and artillery opens new routes. ${teamSize} soldiers per team · domination · first to 300 or eight minutes.`
+      ? `Nimy, Mons, Sunday 23 August 1914. The British Expeditionary Force holds the loop of the Mons-Condé canal against the German First Army. ${map.offensive ? `Germany storms the canal crossings (the railway bridge, the swing bridge and the lock), then Nimy (the pottery works, the church and the town square), then the Mons rear (the station and the slag heap). ${teamSize} soldiers per team · attack and defend in three phases · Germany attacks against the clock.` : `Seven flags through the whole town, from the slag heap and Mons station in the British rear, through the brewery, the church and the pottery works, to the railway and swing bridges on the German bank. ${teamSize} soldiers per team · seven-flag domination · first to 300 or eight minutes.`}`
       : map.id === "night-raid"
         ? `Ypres after dark. You can see about fifteen meters; beyond that, only what a lamp, a flare or a shell burst shows. Capture flags A–D and hold them to score. ${teamSize} soldiers per team · domination · first to 300 or eight minutes.`
       : map.id === "trenches"

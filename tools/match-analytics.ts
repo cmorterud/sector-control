@@ -64,6 +64,8 @@ const sectorStats = g.sectors.map((s) => ({
 const deaths: { t: number; team: string; x: number; z: number; kx?: number; kz?: number; kind: string; weapon?: string }[] = [];
 const timeline: { t: number; alive: Record<string, number>; front: Record<string, number | null>; reach: Record<string, number | null>; owners: string; scores: Record<string, number> }[] = [];
 const ctfEvents: { t: number; action: string; team: string; flag: string; x?: number; z?: number }[] = [];
+// Canal swing spans swung shut (src/swing-bridge.ts), with the time.
+const swings: { t: number; id: string }[] = [];
 const phases: number[] = [];
 const ctfReach = { blue: 0, red: 0 }; // farthest a carrier got toward the home drop, 0..1
 let samples = 0;
@@ -91,6 +93,7 @@ while (g.phase === "playing") {
       const s = sectorStats.find((q) => q.id === e.sector);
       s?.changes.push({ t: t(), team: e.team, kind: e.type });
     } else if (e.type === "offensive" && e.phase === "taken") phases.push(t());
+    else if (e.type === "destruction" && e.change.swings?.length) swings.push(...e.change.swings.map((id) => ({ t: t(), id })));
     else if (e.type === "flag") ctfEvents.push({ t: t(), action: e.action, team: e.team, flag: e.flag, ...(e.at ? { x: +e.at.x.toFixed(1), z: +e.at.z.toFixed(1) } : {}) });
   }
   if (g.tick <= start || g.tick % 30 !== 0) continue;
@@ -152,6 +155,7 @@ const result = {
   winner: g.winner, scores: g.scores,
   offensive: o ? { attacker: o.attacker, result: o.result ?? null, phasesTotal: o.phases.length, phasesTaken: o.phase, phaseTimes: phases,
     phaseFlags: o.phases.map((ids) => ids.map((i) => g.sectors[i].id)), phaseSpawns: phaseSpawns() } : null,
+  ...(swings.length ? { swings } : {}),
   ctf: g.ctf ? { takes: g.ctf.takes, reach: ctfReach, events: ctfEvents,
     pickups: g.ctf.flags.map((f) => ({ id: f.id, team: f.team, x: +f.home.x.toFixed(1), z: +f.home.z.toFixed(1) })),
     drops: Object.fromEntries(Object.entries(g.ctf.drops).map(([k, d]) => [k, { x: +d.x.toFixed(1), z: +d.z.toFixed(1), name: d.name }])) } : null,

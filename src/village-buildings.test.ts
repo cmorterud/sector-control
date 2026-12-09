@@ -5,11 +5,14 @@ import { Game, TestCollision, idle, pathfind } from "./simulation";
 import { flagContains } from "./domination";
 import { artilleryExplosionProfile } from "./destruction";
 const scene=()=>new Game(new TestCollision(villageMap),false,6000,12345,undefined,{map:villageMap,ambientArtillery:false});
+// The kit manor (Mons station) and offsets from its centre.
+const M=villageMap.buildings!.find(b=>b.id==="manor")!;
+const at=(x:number,z:number,y?:number)=>({x:M.x+x,z:M.z+z,...(y===undefined?{}:{y})});
 const localBlast={...artilleryExplosionProfile,damage:0,structuralDamage:2000,structuralRadius:1,craterRadius:0,craterDepth:0,terrainReach:0};
-it("authors nine distinct standing buildings around four accessible corner flags and the central manor flag",()=>{
+it("authors nine distinct standing buildings and seven accessible domination flags",()=>{
   expect(villageMap.buildings).toHaveLength(9);
   expect(villageMap.buildings!.filter(b=>b.stories===2).map(b=>b.id)).toEqual(["manor"]);
-  expect(villageMap.sectors.map(s=>s.id)).toEqual(["A","B","C","D","E"]);
+  expect(villageMap.sectors.map(s=>s.id)).toEqual(["A","B","C","D","E","F","G"]);
   for(const b of villageMap.buildings!) {
     const parts=villageMap.boxes.filter(p=>p.architecture?.building===b.id);
     expect(parts.filter(p=>p.architecture!.part==="roof").length).toBeGreaterThan(10);
@@ -21,7 +24,7 @@ it("authors nine distinct standing buildings around four accessible corner flags
   for(const s of villageMap.sectors)expect(bodyBlocked(s.x,s.z,groundHeight(s.x,s.z,villageMap),.6,villageMap)).toBe(false);
 });
 // The kit manor's stone core: two half-flights and a mid landing per story.
-const coreClimb=[{x:-1.25,z:5.2,y:2.42},{x:-1.25,z:4.4,y:2.42},{x:-1.25,z:.3,y:4.1},{x:1.25,z:.3,y:4.1},{x:1.25,z:4.6,y:5.8}];
+const coreClimb=[at(-1.25,5.2,2.42),at(-1.25,4.4,2.42),at(-1.25,.3,4.1),at(1.25,.3,4.1),at(1.25,4.6,5.8)];
 const drive=(g:Game,leg:{x:number;z:number;y?:number}[])=>{
   const soldier=g.players[0];let i=0;
   for(let tick=0;tick<420&&i<leg.length;tick++) {
@@ -41,13 +44,13 @@ it("keeps downstairs and upstairs support separate and lets a soldier climb the 
   expect(p.y).toBeCloseTo(2.42,1);expect(p.fall).toBeNull();
   expect(bodyBlocked(p.x,p.z,p.y,.45,g.map)).toBe(false);
   // The entrance hall and the gallery above it are separate floors.
-  expect(supportHeight(0,-3.75,villageMap,2.63)).toBeCloseTo(2.42);
-  expect(supportHeight(0,-3.75,villageMap,6)).toBeCloseTo(5.8);
-  expect(walkSegment({x:0,z:-3.75,y:2.4},{x:0,z:-3.75,y:5.8},villageMap)).toBe(false);
+  expect(supportHeight(M.x,M.z-3.75,villageMap,2.63)).toBeCloseTo(2.42);
+  expect(supportHeight(M.x,M.z-3.75,villageMap,6)).toBeCloseTo(5.8);
+  expect(walkSegment(at(0,-3.75,2.4),at(0,-3.75,5.8),villageMap)).toBe(false);
 });
 it("routes to a genuine upper-floor position through stairs, without a floor teleport",()=>{
-  const g=scene();const start={x:0,z:-16,y:groundHeight(0,-16,g.map)};
-  const target={x:-1.25,z:-2.6,y:5.8};
+  const g=scene();const start=at(0,-16,groundHeight(M.x,M.z-16,g.map));
+  const target=at(-1.25,-2.6,5.8);
   const route=pathfind(start,target,g.map);
   expect(route.length).toBeGreaterThan(3);
   expect(route.some(p=>p.y!==undefined&&p.y>2.5&&p.y<5.5)).toBe(true);
@@ -84,7 +87,7 @@ it("uses compact household stair pitches with a clear landing at the top",()=>{
   expect(bodyBlocked(top.x,z,5.8,.45,villageMap)).toBe(false);
 });
 it("blasts a local floor hole, drops its occupant and preserves neighboring support",()=>{
-  const g=scene(),p=g.players[0];p.x=-1.25;p.z=-2.6;p.y=5.8;p.protectedUntil=Infinity;
+  const g=scene(),p=g.players[0];p.x=M.x-1.25;p.z=M.z-2.6;p.y=5.8;p.protectedUntil=Infinity;
   const floor=g.map.boxes.find(b=>b.architecture?.part==="floor" && b.architecture.level===1 && Math.abs(b.x-p.x)<b.w/2 && Math.abs(b.z-p.z)<b.d/2)!;
   expect(floor).toBeDefined();
   g.explode({x:floor.x,y:floor.baseY!-.05,z:floor.z},-1,null,localBlast);
@@ -111,7 +114,7 @@ it("breaks individual wall panels and collapses a building only after enough bea
   const left=g.map.boxes.filter(b=>b.architecture?.building==="school"&&!kit.survivors.includes(b.id!)&&
     !(b.architecture.part==="floor"&&!b.supports)&&!b.id!.includes("porch"));
   expect(left.map(b=>b.id)).toEqual([]);
-  expect(g.map.boxes.some(b=>b.id?.startsWith("village-rubble-school"))).toBe(true);
+  expect(Object.keys(g.map.destruction!.objects).some(id=>id.startsWith("village-rubble-school"))).toBe(true);
   expect(villageMap.boxes.some(b=>b.id===wall.id)).toBe(true);
   const flag=g.sectors[0];expect(bodyBlocked(flag.x,flag.z,groundHeight(flag.x,flag.z,g.map),.6,g.map)).toBe(false);
 });
@@ -132,9 +135,9 @@ it("makes real window holes and roof surfaces block only where their geometry ex
   expect(g.collision.ray(from,to)).toBeGreaterThan(before);
 });
 
-it("captures central C in the manor hall, without capturing through its upstairs floor",()=>{
-  const g=scene(),c=g.sectors.find(s=>s.id==="C")!;
-  expect(c.x).toBe(0);expect(c.home).toBeUndefined();
+it("captures the station flag in the manor hall, without capturing through its upstairs floor",()=>{
+  const g=scene(),c=g.sectors.find(s=>s.name==="Mons station")!;
+  expect(c.x).toBe(M.x);expect(c.z).toBe(M.z-3.75);expect(c.home).toBe("blue");
   expect(flagContains(g,{...c,y:2.4},c)).toBe(true);
   expect(flagContains(g,{...c,y:5.8},c)).toBe(false);
 });

@@ -265,6 +265,11 @@ export interface MapDefinition {
   // Closed outline of the playable land. Ground beyond it is sea: authored
   // below the land and closed to movement, navigation and deployment.
   coast?: Vec[];
+  // A canal across the field (src/village-map.ts, the Mons–Condé canal at
+  // Nimy): `width` metres of water along `points`, its bed `bed` and surface
+  // `water` metres above the map's zero. Soldiers swim it slowly; the
+  // crossings (bridges and lock gates) keep the ground at bank height.
+  canal?: Canal;
   // The fought-over rectangle, centred like the map. The terrain may extend
   // past it as a dead zone that bots never use and humans are shelled in.
   playArea?: { width: number; depth: number };
@@ -497,6 +502,7 @@ export function groundHeight(
   map: MapDefinition = industrialMap,
 ): number {
   if (map.sky) return map.sky.floor;
+  if (map.canal && swingDeck(x, z, map)) return map.terrain!.bankHeight;
   return Math.max(-0.9, localBaseHeight(x, z, map) - terrainCut(x, z, map)) + hillHeight(x, z, map);
 }
 // Numeric lookup keeps repeated movement/ray queries cheap after large barrages.
@@ -749,10 +755,85 @@ export function coastDistance(x: number, z: number, map: MapDefinition): number 
   if (col < 0 || row < 0 || col >= field.columns || row >= field.rows) return -Infinity;
   return field.values[row * field.columns + col];
 }
-// The rectangular map edge and, where authored, the coastline.
+export interface CanalCrossing extends Vec {
+  id: string;
+  w: number;
+  d: number;
+  // A swing span: its ground is canal water while the span stands open along
+  // the bank and bank-height deck once it is swung shut (map.destruction
+  // .swings, set by src/swing-bridge.ts). `winch` is the gear that closes it.
+  swing?: { start: "open" | "closed"; winch: Vec; pivot: Vec };
+}
+export interface Canal {
+  points: Vec[];
+  width: number;
+  bed: number;
+  water: number;
+  crossings: CanalCrossing[];
+}
+const canalFields = new WeakMap<Canal, { columns: number; rows: number; values: Float32Array }>();
+const inside = (c: Vec & { w: number; d: number }, x: number, z: number) => Math.max(Math.abs(x - c.x) - c.w / 2, Math.abs(z - c.z) - c.d / 2);
+export function swingClosed(c: CanalCrossing, map: Pick<MapDefinition, "destruction">) {
+  return !!c.swing && (c.swing.start === "closed" || !!map.destruction?.swings?.[c.id]);
+}
+// How far a point lies inside the canal's water, in metres: positive over the
+// water (its distance from the nearer bank), negative on land. Fixed
+// crossings count as land, and so does a swing span once it is shut. Baked
+// once at half-metre resolution like the coast.
+export function canalDepthInto(x: number, z: number, map: Pick<MapDefinition, "canal" | "width" | "depth" | "destruction">): number {
+  const canal = map.canal;
+  if (!canal) return -Infinity;
+  let field = canalFields.get(canal);
+  if (!field) {
+    const columns = map.width * 2, rows = map.depth * 2, values = new Float32Array(columns * rows), half = canal.width / 2;
+    for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
+      const px = -map.width / 2 + (col + 0.5) / 2, pz = -map.depth / 2 + (row + 0.5) / 2;
+      let nearest = Infinity;
+      for (let i = 1; i < canal.points.length; i++) {
+        const a = canal.points[i - 1], b = canal.points[i], dx = b.x - a.x, dz = b.z - a.z;
+        const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (pz - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        nearest = Math.min(nearest, Math.hypot(px - a.x - dx * t, pz - a.z - dz * t));
+      }
+      let into = half - nearest;
+      for (const c of canal.crossings) {
+        if (c.swing) continue;
+        const gap = inside(c, px, pz);
+        if (gap < 0) into = Math.min(into, gap);
+      }
+      values[row * columns + col] = into;
+    }
+    canalFields.set(canal, (field = { columns, rows, values }));
+  }
+  const col = Math.floor((x + map.width / 2) * 2), row = Math.floor((z + map.depth / 2) * 2);
+  if (col < 0 || row < 0 || col >= field.columns || row >= field.rows) return -Infinity;
+  let into = field.values[row * field.columns + col];
+  if (into > -4) for (const c of canal.crossings) {
+    if (!c.swing || !swingClosed(c, map)) continue;
+    const gap = inside(c, x, z);
+    if (gap < 0) into = Math.min(into, gap);
+  }
+  return into;
+}
+// The deck of a shut swing span, where the ground stands at bank height.
+function swingDeck(x: number, z: number, map: MapDefinition) {
+  for (const c of map.canal!.crossings)
+    if (c.swing && Math.abs(x - c.x) <= c.w / 2 && Math.abs(z - c.z) <= c.d / 2 && swingClosed(c, map)) return true;
+  return false;
+}
+// In the canal's water up to the chest: slow, no weapon up (src/swimming.ts).
+export function swimmingAt(x: number, z: number, feet: number, map: MapDefinition) {
+  return !!map.canal && feet < map.canal.water - 0.25 && canalDepthInto(x, z, map) > -0.5;
+}
+// The rectangular map edge and, where authored, the coastline. The canal is
+// not out of bounds: soldiers swim it, and climb out only where the quays
+// give way to landing steps (src/village-map.ts).
 export function outOfBounds(x: number, z: number, margin: number, map: MapDefinition): boolean {
   return Math.abs(x) > map.width / 2 - margin || Math.abs(z) > map.depth / 2 - margin ||
     (!!map.coast && coastDistance(x, z, map) < margin);
+}
+// Nowhere to deploy: out of bounds or in the canal.
+export function offLand(x: number, z: number, margin: number, map: MapDefinition): boolean {
+  return outOfBounds(x, z, margin, map) || (!!map.canal && canalDepthInto(x, z, map) > -margin);
 }
 export const playArea = (map: Pick<MapDefinition, "width" | "depth" | "playArea">) =>
   map.playArea ?? { width: map.width, depth: map.depth };
@@ -810,6 +891,9 @@ function moveAcrossSupports(p:Vec & {fall?:unknown;hop?:unknown;crouched?:boolea
     const next=supportHeight(nx,nz,map,feet+(airborne?0:.23),.45);
     const targetFeet=!airborne&&next>=feet-.23?next:feet;
     if(outOfBounds(nx,nz,1.45,map))return;
+    // Nobody walks off a quay into the canal by mistake: they go in by the
+    // landing steps, or jump (src/swimming.ts).
+    if(map.canal&&!airborne&&next<feet-.23&&canalDepthInto(nx,nz,map)>-1)return;
     if(map.terrain?.banks&&!airborne&&next>feet+.00001 && groundHeight(x+Math.sign(nx-x)*.15,z+Math.sign(nz-z)*.15,map)-feet>.23)return;
     const collision=nearbyCover(nx,nz,.45,map).some(b=>{
       const overlap=area(b,nx,nz);

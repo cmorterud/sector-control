@@ -158,8 +158,9 @@ function posts(g: Game, p: Soldier) {
       found.push({ x: at.x, z: at.z, capture: flagContains(g, { ...at, y }, flag), cover: villageCover(g, p, at) });
     }
   }
+  // Upstairs posts in buildings near the flag (on a deep map a far one is no post for it).
   for(const building of g.map.buildings??[])for(const at of building.posts) {
-    if(at.y===undefined || bodyBlocked(at.x,at.z,at.y,.6,g.map) || Math.abs(supportHeight(at.x,at.z,g.map,at.y+.02)-at.y)>.1)continue;
+    if(at.y===undefined || dist(at,flag)>25 || bodyBlocked(at.x,at.z,at.y,.6,g.map) || Math.abs(supportHeight(at.x,at.z,g.map,at.y+.02)-at.y)>.1)continue;
     found.push({...at,capture:false,cover:villageCover(g,p,at),building:building.id,floor:floorUnder(g,at)});
   }
   // Window firing posts on every floor of kit buildings near the flag.
