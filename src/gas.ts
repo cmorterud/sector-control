@@ -386,11 +386,53 @@ function botMask(g: Game, p: Soldier) {
 }
 
 // Extra route cost through gas, so bots plan around clouds.
+// A route search asks this of every graph edge it opens, so most calls are
+// far from any gas. A box round everything the gas could reach this tick
+// (each patch at its widest pooled reach, src/gas.ts cloudExposure) answers
+// those at once, exactly: cloudExposure finds nothing outside it. Without
+// it, searches under a gas strike ran a second and more in one tick.
+const gasCostPad = 3;
+// Every live patch with the furthest its pooled gas reaches (`reach`), for gasCost.
+type GasReach = { tick: number; clouds: readonly GasCloud[]; count: number; minX: number; maxX: number; minZ: number; maxZ: number; patches: { patch: GasPatch; reach: number }[] };
+const gasReach = new WeakMap<Game, GasReach>();
+export function gasReachBox(g: Game, pad: number) {
+  const cached = gasReach.get(g);
+  if (cached && cached.tick === g.tick && cached.clouds === g.gas.clouds && cached.count === g.gas.clouds.length) return cached;
+  const area = playArea(g.map), box: GasReach = { tick: g.tick, clouds: g.gas.clouds, count: g.gas.clouds.length,
+    minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, patches: [] };
+  for (const cloud of g.gas.clouds)
+    for (const patch of cloudPatches(cloud, g.tick, area, g.map)) {
+      const r = (patch.radius + pad) * (patch.floor === undefined ? 1 : 1 + gasPoolRules.reach * 3) + 0.01;
+      box.patches.push({ patch, reach: r });
+      box.minX = Math.min(box.minX, patch.x - r); box.maxX = Math.max(box.maxX, patch.x + r);
+      box.minZ = Math.min(box.minZ, patch.z - r); box.maxZ = Math.max(box.maxZ, patch.z + r);
+    }
+  gasReach.set(g, box);
+  return box;
+}
 export function gasCost(g: Game): ((a: Vec, b: Vec) => number) | undefined {
   if (!g.gas.clouds.length) return undefined;
+  const box = gasReachBox(g, gasCostPad);
+  if (box.minX > box.maxX) return undefined;
   return (a, b) => {
-    const mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
-    return cloudExposure(g, mid, 3) ? dist(a, b) * 4 : 0;
+    const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2;
+    if (x <= box.minX || x >= box.maxX || z <= box.minZ || z >= box.maxZ) return 0;
+    // Whether cloudExposure would find any patch here, stopping at the first
+    // and skipping patches whose furthest reach is clear of the point: the
+    // full check per graph edge was 40% of bots' route searches in a gas attack.
+    const v = { x, z };
+    for (const { patch, reach } of box.patches) {
+      if (Math.abs(x - patch.x) >= reach || Math.abs(z - patch.z) >= reach) continue;
+      let r = patch.radius + gasCostPad, lift = 1;
+      const d = dist(v, patch);
+      if (patch.floor !== undefined && d < r * (1 + gasPoolRules.reach * 3)) {
+        const ground = baseGroundHeight(x, z, g.map), below = patch.floor - ground;
+        r *= 1 + gasPoolRules.reach * clamp(below, 0, 3);
+        lift = clamp((patch.floor + gasPoolRules.depth - ground) / gasPoolRules.above, 0, 1);
+      }
+      if (d < r && lift > 0) return dist(a, b) * 4;
+    }
+    return 0;
   };
 }
 

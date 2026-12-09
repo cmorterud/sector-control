@@ -23,7 +23,7 @@ import { idle, projectileRange, raySphere, type Command, type Game, type Project
 import { hitCentres, hitRadius } from "./crouch";
 import { tankHullPoints, tankImmobilizedBelow, weaponStats } from "./weapon-stats";
 import { equippedStats, weaponProfile } from "./weapons";
-import { blockRouteNear, planTankRoute, routeRules, type TankRoute } from "./tank-routes";
+import { blockRouteNear, continueTankPlan, routeRules, startTankPlan, type TankPlan, type TankRoute } from "./tank-routes";
 
 export const tankRules = {
   length: 8,
@@ -422,6 +422,12 @@ function obstacle(g: Game, self: Tank | undefined, x: number, z: number, yaw: nu
 // ---- Life cycle ------------------------------------------------------------
 
 function spawnTank(g: Game, team: Team) {
+  const spot = spawnSpot(g, team);
+  return spot && deployTank(g, team, spot.c, spot.yaw, spot.pose);
+}
+
+// Where a team's next tank arrives, as things stand.
+function spawnSpot(g: Game, team: Team) {
   // A map's tank depot, else beside the infantry's formation and a few metres behind it.
   const depot = g.map.tankDepot?.[team], spawn = depot ? { x: depot.x, z: depot.z - 14 } : g.map.spawn[team], ahead = team === "blue" ? 1 : -1;
   const yaw = team === "blue" ? Math.PI / 2 : -Math.PI / 2;
@@ -435,7 +441,7 @@ function spawnTank(g: Game, team: Team) {
     const pose = tankPose(g.map, c.x, c.z, yaw);
     if (Math.abs(pose.pitch) > 0.15 || Math.abs(pose.roll) > 0.15 || pose.gap > 0.6) continue;
     if (obstacle(g, undefined, c.x, c.z, yaw, pose.y)) continue;
-    return deployTank(g, team, c, yaw, pose);
+    return { c, yaw, pose };
   }
   return undefined;
 }
@@ -1111,6 +1117,17 @@ function clearAhead(g: Game, t: Tank, heading: number) {
 
 // A bot commander: make for the nearest flag not yet held, stop short of it,
 // and shoot whatever enemy it can see.
+export function tankObjective(g: Game, team: Team, from: Vec): Vec | undefined {
+  const ctf = g.scoring === "ctf";
+  const sectors = g.sectors.filter(s => ctf ? s.home !== team : (s.owner !== team || s.contested) && objectiveOpen(g, s));
+  // A tank can't take a flag itself, so it goes where the fight is: an
+  // enemy-held or contested flag before a quiet neutral one its infantry
+  // may never come to (the Spring Offensive's rear flags behind the spawn).
+  const fought = ctf ? sectors : sectors.filter(s => (s.owner && s.owner !== team) || s.contested);
+  const pick = (fought.length ? fought : sectors.length ? sectors : g.sectors.filter(s => s.home !== team)).sort((a, b) => dist(a, from) - dist(b, from))[0] ?? g.sectors[0];
+  return pick ? { x: pick.x, z: pick.z } : undefined;
+}
+
 export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
   const c = idle();
   c.yaw = p.yaw;
@@ -1119,14 +1136,7 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
   const bot = t.bot;
   if (g.tick >= bot.nextPlan) {
     bot.nextPlan = g.tick + 150 + (t.id % 30);
-    const ctf = g.scoring === "ctf";
-    const sectors = g.sectors.filter(s => ctf ? s.home !== t.team : (s.owner !== t.team || s.contested) && objectiveOpen(g, s));
-    // A tank can't take a flag itself, so it goes where the fight is: an
-    // enemy-held or contested flag before a quiet neutral one its infantry
-    // may never come to (the Spring Offensive's rear flags behind the spawn).
-    const fought = ctf ? sectors : sectors.filter(s => (s.owner && s.owner !== t.team) || s.contested);
-    const pick = (fought.length ? fought : sectors.length ? sectors : g.sectors.filter(s => s.home !== t.team)).sort((a, b) => dist(a, t) - dist(b, t))[0] ?? g.sectors[0];
-    bot.objective = pick ? { x: pick.x, z: pick.z } : undefined;
+    bot.objective = tankObjective(g, t.team, t);
   }
   // Targets: the nearest enemy soldier or tank in sight.
   if (g.tick >= bot.nextScan) {
@@ -1207,6 +1217,7 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
     bot.check = { x: t.x, z: t.z, tick: g.tick, yaw: t.yaw };
   }
   if (g.tick < bot.reverseUntil) {
+    warmRoute(g, `tank ${t.id}`, t, goal, t);
     // Back out only where the hull can go; otherwise turn on the spot.
     const back = forwardOf(t.yaw);
     const open = settle(g, t, t.x - back.x * 0.5, t.z - back.z * 0.5, t.yaw).ok;
@@ -1215,6 +1226,7 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
   }
   // Close enough to cover the flag: hold and fight.
   if (d < tankRules.standoff + 2) return c;
+  forgetWarmRoute(g, `tank ${t.id}`);
   const want = routeHeading(g, t, goal);
   if (want === undefined) return c;
   const off = angleDelta(t.yaw, want);
@@ -1225,17 +1237,39 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
   return c;
 }
 
+// Plans part-way through, per tank, beside the tank state (never in a snapshot).
+const plansInProgress = new WeakMap<object, Map<number, TankPlan>>();
+function tankPlans(owner: object) {
+  let plans = plansInProgress.get(owner);
+  if (!plans) plansInProgress.set(owner, plans = new Map());
+  return plans;
+}
+
 // The heading a bot driver steers for: along its planned route, with a
 // local swerve round anything new in the way (another tank, a fresh wreck).
 function routeHeading(g: Game, t: Tank, goal: Vec): number | undefined {
   const routes = (g.tanks.routes ??= new Map());
   let route = routes.get(t.id);
   const stale = !route || g.tick >= route.until || dist(route.goal, goal) > 4 || !route.points.length;
-  // One plan a tick across all tanks keeps the cost of planning flat.
+  // One tank plans a tick, within a budget of hull checks; a long search goes
+  // on next tick where it stopped, and the tank drives its old route meanwhile.
   if (stale && g.tanks.plannedAt !== g.tick) {
     g.tanks.plannedAt = g.tick;
-    route = planTankRoute(g.tanks, t, goal, g.tick, (x, z, yaw) => tankFits(g, t, x, z, yaw, 0.5), tankRules.standoff - 1);
-    routes.set(t.id, route);
+    const plans = tankPlans(g.tanks);
+    let plan = plans.get(t.id);
+    // A plan for a goal that has since moved, or one going on so long the
+    // tank has driven far from where it began, starts again.
+    if (plan && (dist(plan.goal, goal) > 4 || g.tick - plan.started > routeRules.planTicks)) plan = undefined;
+    plan ??= startTankPlan(t, goal, g.tick, tankRules.standoff - 1);
+    // A tank with no route at all (fresh from its spawn) still plans at once:
+    // holding it in the spawn, or letting it drive blind out of it, changes
+    // where the infantry leaving the spawn can get past it.
+    const budget = route ? routeRules.checksPerTick : Infinity;
+    const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => tankFits(g, t, x, z, yaw, 0.5), budget);
+    if (done) {
+      plans.delete(t.id);
+      routes.set(t.id, route = done);
+    } else plans.set(t.id, plan);
   }
   const points = route?.points ?? [];
   while (points.length > 1 && dist(points[0], t) < routeRules.reach) points.shift();
@@ -1258,14 +1292,46 @@ function routeHeading(g: Game, t: Tank, goal: Vec): number | undefined {
   return Math.abs(angleDelta(direct, bot.heading)) < 1.2 ? bot.heading : direct;
 }
 
+// A tank with no route plans its next one at once and in full: holding a
+// fresh tank in its spawn, or letting it drive blind, changes where the
+// infantry can get past it. A cold plan makes some 1,600 hull checks, 30-140
+// ms (2026-12-09), so the same plan is run beforehand a slice a tick while
+// the tank has nothing else to plan for: in the last seconds of the respawn
+// wait, from where it will arrive to the flag it will pick, and while a stuck
+// tank backs off. Its checks fill the route cache; the real plan finds them.
+const warmPlans = new WeakMap<object, Map<string, TankPlan>>();
+function warmRoute(g: Game, key: string, from: Vec | undefined, goal: Vec | undefined, self: Tank | undefined) {
+  let plans = warmPlans.get(g.tanks);
+  if (!plans) warmPlans.set(g.tanks, plans = new Map());
+  let plan = plans.get(key);
+  if (plan && goal && dist(plan.goal, goal) > 4) plan = undefined;
+  if (!plan) {
+    if (!from || !goal || dist(goal, from) < tankRules.standoff + 2) return;
+    plans.set(key, plan = startTankPlan(from, goal, g.tick, tankRules.standoff - 1));
+  }
+  if (plan.expansions < 0) return;
+  const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => tankFits(g, self, x, z, yaw, 0.5), routeRules.warmChecksPerTick);
+  if (done) plan.expansions = -1;
+}
+const forgetWarmRoute = (g: Game, key: string) => warmPlans.get(g.tanks)?.delete(key);
+
+function warmSpawnRoute(g: Game, team: Team) {
+  const key = `spawn ${team}`;
+  if (g.tanks.nextSpawn[team] - g.tick > routeRules.warmTicks) { forgetWarmRoute(g, key); return; }
+  const spot = warmPlans.get(g.tanks)?.has(key) ? undefined : spawnSpot(g, team);
+  warmRoute(g, key, spot?.c, spot && tankObjective(g, team, spot.c), undefined);
+}
+
 // Once a tick, before soldiers act.
 export function advanceTanks(g: Game) {
   const state = g.tanks;
   if (!state?.enabled) return;
   for (const team of ["blue", "red"] as const)
-    if (g.map.id !== "training" && !activeTank(g, team) && g.tick >= state.nextSpawn[team]) {
-      state.nextSpawn[team] = g.tick + 150;
-      spawnTank(g, team);
+    if (g.map.id !== "training" && !activeTank(g, team)) {
+      if (g.tick >= state.nextSpawn[team]) {
+        state.nextSpawn[team] = g.tick + 150;
+        spawnTank(g, team);
+      } else warmSpawnRoute(g, team);
     }
   advanceShells(g);
   for (const t of state.list) {
