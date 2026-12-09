@@ -27,6 +27,10 @@ export const routeRules = {
   checksPerTick: 3000,
   // A plan still going after this long starts again from where the tank is.
   planTicks: 10 * 30,
+  // A fresh tank's first route is warmed over the last ticks of the respawn
+  // wait, this many checks a tick (src/tanks.ts warmSpawnRoute).
+  warmTicks: 4 * 30,
+  warmChecksPerTick: 1000,
 };
 
 export interface TankRoute {

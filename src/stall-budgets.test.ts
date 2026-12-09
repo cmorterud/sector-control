@@ -112,3 +112,32 @@ test("when a whole side wants new posts in one tick, some wait a few ticks for a
   // Bots' own orders send some elsewhere; as many find a post as without the budget, give or take.
   expect(held.replanned).toBeGreaterThanOrEqual(free.replanned - 3);
 }, 120_000);
+
+test("a tank's first route is warmed in the respawn wait, so the plan it makes on arrival finds its checks cached", async () => {
+  const { springOffensiveMap } = await import("./spring-offensive-map");
+  const { activeTank, advanceTanks, damageTank, tankFits, tankObjective, tankRules } = await import("./tanks");
+  const map = springOffensiveMap;
+  const g = new Game(new TestCollision(map), true, 30 * 600, 7, undefined, { map, ambientArtillery: false, tanks: true });
+  advanceTanks(g);
+  const first = activeTank(g, "blue")!;
+  damageTank(g, first, tankRules.hp, -1, null);
+  // Spawn sooner than the 90 s wait, so the test steps only the warm-up.
+  g.tanks.nextSpawn.blue = g.tick + routeRules.warmTicks + 2;
+  let spawned;
+  for (let i = 0; i < routeRules.warmTicks + 3 && !(spawned = activeTank(g, "blue")); i++) {
+    g.tick++;
+    advanceTanks(g);
+  }
+  expect(spawned).toBeDefined();
+  const t = spawned!, goal = tankObjective(g, "blue", t)!;
+  const freshChecks = (owner: object) => {
+    let n = 0;
+    const route = continueTankPlan(owner, startTankPlan(t, goal, g.tick, tankRules.standoff - 1), g.tick, (x, z, yaw) => (n++, tankFits(g, t, x, z, yaw, 0.5)))!;
+    return { n, route };
+  };
+  const cold = freshChecks({}), warm = freshChecks(g.tanks);
+  expect(cold.n).toBeGreaterThan(800);
+  // Only the route's smoothing (never cached) and a few steps near the hull.
+  expect(warm.n).toBeLessThan(cold.n / 4);
+  expect(warm.route).toEqual(cold.route);
+});
