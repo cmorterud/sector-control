@@ -373,25 +373,37 @@ export const industrialMap: MapDefinition = {
 // contains a point is the same one a scan of the whole list finds.
 const rampCell = 4;
 const noRamps: Ramp[] = [];
-const rampGrids = new WeakMap<Ramp[], { length: number; cells: Map<number, Ramp[]> }>();
 const rampKey = (col: number, row: number) => (col + 32768) * 65536 + (row + 32768);
+// A dense array over the cells the ramps cover: a Map keyed by numbers past
+// the small-integer range hashed every query, and ground height asks here for
+// every sample (tank hull checks, walk checks, shell rays).
+interface RampGrid { length: number; c0: number; r0: number; columns: number; rows: number; cells: (Ramp[] | undefined)[] }
+const rampGrids = new WeakMap<Ramp[], RampGrid>();
+let lastRamps: Ramp[] | undefined, lastRampGrid: RampGrid | undefined;
 export function rampsNear(ramps: Ramp[], x: number, z: number): Ramp[] {
   if (ramps.length < 8) return ramps;
-  let grid = rampGrids.get(ramps);
+  let grid = ramps === lastRamps ? lastRampGrid : rampGrids.get(ramps);
   if (!grid || grid.length !== ramps.length) {
-    grid = { length: ramps.length, cells: new Map() };
-    for (const ramp of ramps) {
-      const c0 = Math.floor((ramp.x - ramp.w / 2 - 1e-6) / rampCell), c1 = Math.floor((ramp.x + ramp.w / 2 + 1e-6) / rampCell);
-      const r0 = Math.floor((ramp.z - ramp.d / 2 - 1e-6) / rampCell), r1 = Math.floor((ramp.z + ramp.d / 2 + 1e-6) / rampCell);
-      for (let c = c0; c <= c1; c++)
-        for (let r = r0; r <= r1; r++) {
-          const key = rampKey(c, r), list = grid.cells.get(key);
-          if (list) list.push(ramp); else grid.cells.set(key, [ramp]);
+    const span = ramps.map((ramp) => [
+      Math.floor((ramp.x - ramp.w / 2 - 1e-6) / rampCell), Math.floor((ramp.x + ramp.w / 2 + 1e-6) / rampCell),
+      Math.floor((ramp.z - ramp.d / 2 - 1e-6) / rampCell), Math.floor((ramp.z + ramp.d / 2 + 1e-6) / rampCell),
+    ]);
+    const c0 = Math.min(...span.map((s) => s[0])), r0 = Math.min(...span.map((s) => s[2]));
+    const columns = Math.max(...span.map((s) => s[1])) - c0 + 1, rows = Math.max(...span.map((s) => s[3])) - r0 + 1;
+    grid = { length: ramps.length, c0, r0, columns, rows, cells: new Array(columns * rows) };
+    ramps.forEach((ramp, k) => {
+      for (let c = span[k][0]; c <= span[k][1]; c++)
+        for (let r = span[k][2]; r <= span[k][3]; r++) {
+          const at = (r - r0) * columns + (c - c0), list = grid!.cells[at];
+          if (list) list.push(ramp); else grid!.cells[at] = [ramp];
         }
-    }
+    });
     rampGrids.set(ramps, grid);
   }
-  return grid.cells.get(rampKey(Math.floor(x / rampCell), Math.floor(z / rampCell))) ?? noRamps;
+  lastRamps = ramps; lastRampGrid = grid;
+  const col = Math.floor(x / rampCell) - grid.c0, row = Math.floor(z / rampCell) - grid.r0;
+  if (col < 0 || row < 0 || col >= grid.columns || row >= grid.rows) return noRamps;
+  return grid.cells[row * grid.columns + col] ?? noRamps;
 }
 function authoredMapHeight(
   x: number,
