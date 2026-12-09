@@ -26,6 +26,9 @@ export const architecturePalette = (id:string) => ({
   // darker and redder than the Vermandois villages.
   "flanders-brick":{wall:"#8e5e4e",trim:"#b8ad96",wood:"#47382c",roof:"#7b4a3a",roofSurface:"tiles",wallSurface:"brick"},
   "flanders-brick-dark":{wall:"#7a5244",trim:"#ab9f88",wood:"#3f3228",roof:"#6e4335",roofSurface:"tiles",wallSurface:"brick"},
+  // Hainaut (Nimy, Mons): red brick terraces under blue slate.
+  "hainaut-brick":{wall:"#8d5a49",trim:"#c4baa3",wood:"#3e4a44",roof:"#5a6266",roofSurface:"slate",wallSurface:"brick"},
+  "hainaut-brick-dark":{wall:"#764a3d",trim:"#b8ad96",wood:"#4a3a2e",roof:"#545b5f",roofSurface:"slate",wallSurface:"brick"},
   "picardy-chalk":{wall:"#d8d2c1",trim:"#c4bba5",wood:"#5a4e3d",roof:"#8a6550",roofSurface:"tiles"},
 } as Record<string,{wall:string;trim:string;wood:string;roof:string;roofSurface:"slate"|"tiles";wallSurface?:"brick"}>)[id] ??
   {wall:"#cdc4ae",trim:"#aa9b83",wood:"#625b45",roof:"#807363",roofSurface:"tiles" as const};
@@ -119,6 +122,27 @@ export function architecturePieces(b:Box,stage:number):ArchitecturePiece[] {
       if(a.corner && outside) {
         if(a.building==="inn"||a.building==="stable")face("exterior timber upright",a.corner*(length/2-.08),h/2,side,.16,h,.055,p.wood);
         else for(let y=.16;y<h;y+=.34)face("dressed corner stone",a.corner*(length/2-.15),y,side,.3,.29,.04,p.trim,"stone");
+      }
+      if(a.facade && outside) {
+        // Sash windows in brick reveals, stone sills, a brick arch over each,
+        // and the street door with its fanlight; the back has plainer ones.
+        const f=a.facade,story=h/f.stories,bay=length/f.bays;
+        for(let s=0;s<f.stories;s++)for(let i=0;i<f.bays;i++) {
+          const u=-length/2+(i+.5)*bay,door=s===0&&f.door===i,wide=f.back?.9:1.1,tall=door?2.35:f.back?1.2:1.55;
+          const y=s*story+(door?0:story*.36),cy=y+tall/2;
+          face(door?"panelled street door":"dark window glass",u,cy,side,wide,tall,.012,door?p.wood:"#262c2d",door?"wood":"iron");
+          if(!door)face("window glazing bar",u,cy,side,.05,tall,.02,"#d8d4c4","stone");
+          if(!door)face("window glazing bar",u,cy+tall*.12,side,wide,.05,.02,"#d8d4c4","stone");
+          for(const edge of [-1,1])face("brick window reveal",u+edge*(wide/2+.06),cy,side,.12,tall,.05,p.wall,"brick");
+          face("segmental brick arch",u,y+tall+.12,side,wide+.32,.24,.06,p.wall,"brick");
+          if(door)face("door fanlight",u,y+tall+.02,side,wide*.9,.22,.02,"#2c3332","iron");
+          else face("stone window sill",u,y-.05,side,wide+.18,.1,.09,p.trim,"stone");
+        }
+        if(!f.back) {
+          face("first-floor string course",0,story,side,length,.09,.05,p.trim,"stone");
+          face("brick eaves cornice",0,h-.1,side,length,.2,.08,p.wall,"brick");
+          face("blue stone plinth",0,.3,side,length,.6,.035,"#5d6466","stone");
+        }
       }
       if(a.wallRow===2 && outside)face("story cornice",0,h-.055,side,length,.11,.07,a.building==="inn"?p.wood:p.trim,a.building==="inn"?"wood":"stone");
       if(outside && a.wallRow===0 && seed%2===0)face("worn limewash edge",length*.22,.37,side,length*.26,.15,.006,"#a69e84","limewash",true);
