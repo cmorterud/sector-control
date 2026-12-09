@@ -2989,14 +2989,16 @@ export class Game {
       const memo = navigationSegments.get(this.map);
       if (memo && memo.revision === change.revision - 1) memo.revision = change.revision;
       const cached = navigation.get(this.map), pending = navigationWork.get(this.map);
+      carryClosestMemo(this.map, cached, change.revision, { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity });
       if (cached?.revision === change.revision - 1) cached.revision = change.revision;
       if (pending) pending.revision = change.revision;
       this.collision.updateWorld?.(change);
       this.emit({ type: "destruction", actor, change });
       return;
     }
-    const bounds = navigationChangeBounds(this.map, change);
-    invalidateNavigationSegments(this.map, change, navigationChangeBounds(this.map, change, true), bounds);
+    const bounds = navigationChangeBounds(this.map, change), cells = navigationChangeBounds(this.map, change, true);
+    invalidateNavigationSegments(this.map, change, cells, bounds);
+    carryClosestMemo(this.map, navigation.get(this.map), change.revision, cells);
     // Keep the last complete graph available while new checks are scheduled.
     // Completed local checks survive cancellation by overlapping shell edits.
     if (this.navigationRestart && navigationWork.delete(this.map)) battlePerformance.count("navigationRestarts");
@@ -3308,7 +3310,58 @@ export function* prepareNavigationWork(map: MapDefinition): Work {
 // Weakly connected components of a navigation graph, cached per graph
 // object (a rebuilt graph is a new object).
 const componentCache = new WeakMap<object, Int32Array>();
-const closestMemo = new WeakMap<object, { revision: number; found: Map<string, number | undefined> }>();
+// Each remembered nearest node keeps the box around every walk check that
+// chose it (its candidates, and the nudged starts beside a wall), so a blast
+// elsewhere keeps it: only answers whose checks the blast's cells touch go.
+type ClosestFound = { at: Vec; i: number | undefined; revision?: number; minX: number; maxX: number; minZ: number; maxZ: number };
+const closestMemo = new WeakMap<object, { revision: number; found: Map<string, ClosestFound> }>();
+function closestNode(nodes: Vec[], p: Vec, map: MapDefinition): ClosestFound {
+  const box: ClosestFound = { at: { x: p.x, z: p.z, ...(p.y === undefined ? {} : { y: p.y }) }, i: undefined, minX: p.x - .4, maxX: p.x + .4, minZ: p.z - .4, maxZ: p.z + .4 };
+  const walk = (from: Vec, node: Vec) => {
+    box.minX = Math.min(box.minX, node.x); box.maxX = Math.max(box.maxX, node.x);
+    box.minZ = Math.min(box.minZ, node.z); box.maxZ = Math.max(box.maxZ, node.z);
+    return walkSegment(from, node, map);
+  };
+  const candidates = nearestCandidates(nodes, p);
+  let i = candidates.find(({ i }) => walk(p, nodes[i]))?.i;
+  // A soldier can stand nearer a wall than the planner's clearance allows,
+  // and then no route leaves its feet. Plan from the nearest clear spot
+  // beside it instead; it walks there on the way to the first node. The
+  // airship's narrow stairs and catwalks need it, and so does a soldier
+  // pressed against the corner of a prop on open ground.
+  for (const reach of i === undefined ? [0.2, 0.4] : []) {
+    for (let k = 0; k < 8 && i === undefined; k++) {
+      const q = { ...p, x: p.x + Math.cos(k * Math.PI / 4) * reach, z: p.z + Math.sin(k * Math.PI / 4) * reach };
+      i = candidates.find(({ i }) => walk(q, nodes[i]))?.i;
+    }
+    if (i !== undefined) break;
+  }
+  box.i = i;
+  return box;
+}
+// Every nearest node remembered for the map's graph, against a fresh search
+// now. Tests check none went stale through a barrage.
+export function staleClosestAnswers(map: MapDefinition) {
+  const available = navigation.get(map), memo = available && closestMemo.get(available);
+  const stale: { key: string; kept?: number; now?: number }[] = [];
+  let checked = 0, carried = 0;
+  if (memo && memo.revision === (map.destruction?.revision ?? 0))
+    for (const [key, f] of memo.found) {
+      if (f.revision !== memo.revision) carried++;
+      const now = closestNode(available.nodes, f.at, map).i;
+      checked++;
+      if (now !== f.i) stale.push({ key, kept: f.i, now });
+    }
+  return { checked, carried, stale };
+}
+function carryClosestMemo(map: MapDefinition, graph: object | undefined, revision: number, bounds?: NavigationBounds) {
+  const memo = graph && closestMemo.get(graph);
+  if (!memo || memo.revision !== revision - 1) return;
+  memo.revision = revision;
+  if (!bounds) { memo.found.clear(); return; }
+  for (const [key, f] of memo.found)
+    if (f.minX - .7 <= bounds.maxX && f.maxX + .7 >= bounds.minX && f.minZ - .7 <= bounds.maxZ && f.maxZ + .7 >= bounds.minZ) memo.found.delete(key);
+}
 function navigationComponents(graph: { nodes: Vec[]; edges: number[][] }) {
   let component = componentCache.get(graph);
   if (component) return component;
@@ -3344,23 +3397,12 @@ export function pathfind(
   if (!memo || memo.revision !== revision || memo.found.size > 4096) closestMemo.set(available, memo = { revision, found: new Map() });
   const closest = (p: Vec) => {
     const key = p.x.toFixed(2) + "," + p.z.toFixed(2) + "," + (p.y === undefined ? "" : p.y.toFixed(2));
-    if (memo!.found.has(key)) return memo!.found.get(key);
-    const candidates = nearestCandidates(nodes, p);
-    let i = candidates.find(({ i }) => walkSegment(p, nodes[i], map))?.i;
-    // A soldier can stand nearer a wall than the planner's clearance allows,
-    // and then no route leaves its feet. Plan from the nearest clear spot
-    // beside it instead; it walks there on the way to the first node. The
-    // airship's narrow stairs and catwalks need it, and so does a soldier
-    // pressed against the corner of a prop on open ground.
-    for (const reach of i === undefined ? [0.2, 0.4] : []) {
-      for (let k = 0; k < 8 && i === undefined; k++) {
-        const q = { ...p, x: p.x + Math.cos(k * Math.PI / 4) * reach, z: p.z + Math.sin(k * Math.PI / 4) * reach };
-        i = candidates.find(({ i }) => walkSegment(q, nodes[i], map))?.i;
-      }
-      if (i !== undefined) break;
-    }
-    memo!.found.set(key, i);
-    return i;
+    const known = memo!.found.get(key);
+    if (known) return known.i;
+    const found = closestNode(nodes, p, map);
+    found.revision = revision;
+    memo!.found.set(key, found);
+    return found.i;
   };
   const start = closest(a),
     goal = closest(b);
