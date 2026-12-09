@@ -21,9 +21,11 @@ export const routeRules = {
   // Waypoints this close are reached.
   reach: 3.5,
   // Fresh hull checks a plan may make in one tick before it goes on next
-  // tick (about 20 ms; one check is a few ground samples, ~7 µs). Most plans
-  // finish well inside it; only the long searches that stalled the server
-  // for 250-580 ms (2026-12-09) are spread out.
+  // tick. Most plans finish inside it; the long searches that stalled the
+  // server for 250-580 ms are spread out. A check (34 ground samples under
+  // the tracks and the obstacle tests) measured 25 µs in a co-op round, so
+  // this still lets about 75 ms through (2026-12-09); 800 (~20 ms) changed
+  // the seeded Ypres CTF bot-progress round, so it waits on that.
   checksPerTick: 3000,
   // A plan still going after this long starts again from where the tank is.
   planTicks: 10 * 30,

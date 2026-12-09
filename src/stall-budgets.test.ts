@@ -141,3 +141,23 @@ test("a tank's first route is warmed in the respawn wait, so the plan it makes o
   expect(warm.n).toBeLessThan(cold.n / 4);
   expect(warm.route).toEqual(cold.route);
 });
+
+test("the opening tanks' first routes are warmed while the map loads", async () => {
+  const { springOffensiveMap } = await import("./spring-offensive-map");
+  const { activeTank, advanceTanks, tankFits, tankObjective, tankRules, warmTankRoutes } = await import("./tanks");
+  const map = springOffensiveMap;
+  const g = new Game(new TestCollision(map), true, 30 * 600, 7, undefined, { map, ambientArtillery: false, tanks: true });
+  warmTankRoutes(g);
+  advanceTanks(g);
+  for (const team of ["blue", "red"] as const) {
+    const t = activeTank(g, team)!, goal = tankObjective(g, team, t)!;
+    const fresh = (owner: object) => {
+      let n = 0;
+      continueTankPlan(owner, startTankPlan(t, goal, g.tick, tankRules.standoff - 1), g.tick, (x, z, yaw) => (n++, tankFits(g, t, x, z, yaw, 0.5)));
+      return n;
+    };
+    const cold = fresh({});
+    expect(cold).toBeGreaterThan(800);
+    expect(fresh(g.tanks)).toBeLessThan(cold / 4);
+  }
+});

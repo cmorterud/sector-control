@@ -128,7 +128,7 @@ import { ReinforcementNotices, outOfReinforcements, reinforcementEndReason, rein
 import { soldierName } from "./soldier-names";
 import { casualtyNote, casualtyReturn, deployNotice, operationOrderHead, orderHeadings, placeOfDeath, soldierIdentity, soldierTitle, soldierUnit, type SoldierIdentity } from "./soldier-record";
 import { rainChoice, rainIntensity, rainStorageKey, supportsRain } from "./weather";
-import { crewTank, supportsTanks, takeCommand, tankRules, toWorld } from "./tanks";
+import { crewTank, supportsTanks, takeCommand, tankRules, toWorld, warmTankRoutes } from "./tanks";
 import { TankHitFeedback } from "./tank-hit-feedback";
 import { tankEngineVoice } from "./tank-audio";
 import { battleFxSettings } from "./battle-fx";
@@ -802,7 +802,7 @@ function presentMatch(operationStart: number | undefined, walkingKeys: readonly 
   woundedThisMatch = false;
   battleStartTick = game.tick; openBattleNoted = -Infinity;
   identityNoticeUntil = game.tick + 150;
-  if (!coopMode && (bots || training)) prepareNavigation(game.map);
+  if (!coopMode && (bots || training)) { prepareNavigation(game.map); warmTankRoutes(game); }
   renderer.reset(game);
   battlefield.reset(game);
   combatFeedback.reset();tankHits.reset();tankHit=undefined;
