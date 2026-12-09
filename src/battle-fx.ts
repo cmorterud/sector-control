@@ -527,6 +527,48 @@ export class BattleFxCore {
     this.sparks(at, this.count(10), 14, seed, 0.7, -0.6);
   }
 
+  // A burning airship far off (src/zeppelin-raid.ts): great sheets of flame
+  // licking up off the hull and a pall of black smoke left hanging behind it
+  // as it falls. Call every frame per burning point; `heat` 0..1.
+  private skyCarry = new Map<number, { fire: number; smoke: number; n: number }>();
+  skyFire(id: number, at: V3, heat: number, dt: number) {
+    dt = Math.min(0.1, Math.max(0, dt));
+    let c = this.skyCarry.get(id);
+    if (!c) this.skyCarry.set(id, (c = { fire: 0, smoke: 0, n: 0 }));
+    const r = () => hash(id * 17.3, (c!.n += 1));
+    c.fire += 14 * heat * dt * this.density;
+    c.smoke += 1.6 * Math.max(0.4, heat) * dt * this.density;
+    while (c.fire >= 1) {
+      c.fire--;
+      this.add("fire", { x: at.x + (r() - 0.5) * 6, y: at.y + (r() - 0.5) * 3, z: at.z + (r() - 0.5) * 6, vx: (r() - 0.5) * 3, vy: 5 + r() * 6, vz: (r() - 0.5) * 3,
+        size: 10 + r() * 12 * heat, grow: 8, life: 0.7 + r() * 0.6, drag: 0.8, frame: flashFrames.blast[Math.floor(r() * flashFrames.blast.length)], roll: r() * 6.28, spin: (r() - 0.5) * 1.5,
+        r: 1, g: 0.66, b: 0.3, r2: 0.7, g2: 0.18, b2: 0.03, fadeIn: 0.05 });
+      // Against a bright sky additive flame washes out: every other tongue is
+      // also laid down opaque, so the fire reads at dusk from 200 m.
+      if (c.n % 2) this.add("smoke", { x: at.x + (r() - 0.5) * 5, y: at.y + r() * 2, z: at.z + (r() - 0.5) * 5, vx: (r() - 0.5) * 2, vy: 4 + r() * 5, vz: (r() - 0.5) * 2,
+        size: 9 + r() * 10 * heat, grow: 7, life: 0.8 + r() * 0.5, drag: 0.8, frame: smokeFrames.puff[Math.floor(r() * 6)], roll: r() * 6.28, spin: (r() - 0.5) * 1.2,
+        r: 1, g: 0.62 + r() * 0.25, b: 0.18, r2: 0.55, g2: 0.12, b2: 0.02, alpha: 0.95, fadeIn: 0.04 });
+    }
+    while (c.smoke >= 1) {
+      c.smoke--;
+      const grey = 0.05 + r() * 0.06;
+      this.add("smoke", { x: at.x + (r() - 0.5) * 5, y: at.y + 3, z: at.z + (r() - 0.5) * 5, vx: (r() - 0.5) * 2, vy: 3 + r() * 2, vz: (r() - 0.5) * 2,
+        size: 15, grow: 12 + r() * 8, life: 24 + r() * 12, drag: 0.5, wind: 0.6, frame: r() < 0.5 ? smokeFrames.dense : smokeFrames.puff[Math.floor(r() * 6)], roll: r() * 6.28, spin: (r() - 0.5) * 0.1,
+        r: grey, g: grey * 0.95, b: grey * 0.9, alpha: 0.85, fadeIn: 0.04 });
+    }
+  }
+  // The moment the hydrogen goes up: a vast soft flash and a rolling fireball.
+  skyBurst(at: V3, seed: number) {
+    const r = (salt: number) => hash(seed, salt);
+    this.add("fire", { ...at, size: 60, grow: 40, life: 0.5, frame: flashFrames.glow, r: 1, g: 0.85, b: 0.55, r2: 1, g2: 0.4, b2: 0.1, fadeIn: 0.01 });
+    for (let i = 0, n = this.count(14); i < n; i++) {
+      const a = r(i) * 6.28, v = 6 + r(30 + i) * 10;
+      this.add("fire", { x: at.x + Math.cos(a) * 8, y: at.y + (r(60 + i) - 0.3) * 6, z: at.z + Math.sin(a) * 8, vx: Math.cos(a) * v, vy: 4 + r(90 + i) * 8, vz: Math.sin(a) * v,
+        size: 14, grow: 18, life: 1.4 + r(120 + i) * 0.8, drag: 1.2, frame: flashFrames.blast[i % flashFrames.blast.length], roll: a,
+        r: 1, g: 0.7, b: 0.32, r2: 0.6, g2: 0.15, b2: 0.02, fadeIn: 0.02 });
+    }
+  }
+
   // A field gun firing behind the lines (`scale` up for a warship's big gun):
   // a fireball blown out of the muzzle,
   // a ring of dust ripped off the ground round the gun, and a cloud of smoke

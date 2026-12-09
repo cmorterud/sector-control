@@ -12,7 +12,9 @@ import { coopGesture, type CoopGesture } from "./coop/salute";
 import type { Snapshot } from "./coop/protocol";
 import { publicAsset } from "./public-assets";
 import { architectureGeometry, architectureKey, type ArchitectureSurface } from "./architecture-geometry";
-import { hullSkin, ringBands } from "./zeppelin-geometry";
+import { longitudinals, lowerSkin, ringBands, tailSurfaces, upperSkin, type MeshData as ZeppelinMesh } from "./zeppelin-geometry";
+import { ZeppelinRaidView } from "./zeppelin-raid-view";
+import { fallRules, raidFlak, raidRounds, sisterFireSites, type RaidRound } from "./zeppelin-raid";
 import { hullRadius } from "./zeppelin-map";
 import { qualityProfiles, type Quality } from "./graphics-quality";
 import { lookFor, type MapLook } from "./map-look";
@@ -390,6 +392,13 @@ export class Renderer implements CollisionWorld {
   private battleFxView?: BattleFx;
   // The last draw tick whose flak bursts were drawn (src/flak.ts).
   private flakSeen = -1;
+  // The Zeppelin's turning propellers, the raid's sky and its tracer rounds.
+  private zeppelinProps: pc.Entity[] = [];
+  private zeppelinRaid?: ZeppelinRaidView;
+  private raidRoundsBuffer: RaidRound[] = [];
+  private raidFlakSeen = -1;
+  private raidBurstShown = false;
+  private raidFireSites: ReturnType<typeof sisterFireSites> = [];
   private battleFxKey = "";
   // Aircraft, crows and rats (src/sky-life.ts); ?skyLife=0 turns them off.
   private skyLifeView?: SkyLifeView;
@@ -1141,6 +1150,9 @@ export class Renderer implements CollisionWorld {
     this.fortLamps = [];
     this.heatView?.destroy();
     this.heatView = undefined;
+    this.zeppelinRaid?.destroy();
+    this.zeppelinRaid = undefined;
+    this.zeppelinProps = [];
     this.groundScatter?.destroy();
     this.groundScatter = undefined;
     this.mapRoot.destroy();
@@ -2152,40 +2164,71 @@ export class Renderer implements CollisionWorld {
   private buildZeppelin() {
     const layout = this.map.zeppelin!, { axis } = layout.hull, previous = this.batchGroup, parent = this.mapRoot;
     this.batchGroup = this.mapBatch;
-    const shell = (name: string, key: string, build: () => ReturnType<typeof hullSkin>, surface: ArchitectureSurface, tint: string) => {
+    const shell = (name: string, key: string, build: () => ZeppelinMesh, surface: ArchitectureSurface, tint: string) => {
       const e = this.cube(name, 0, 0, 0, 1, 1, 1, tint, false, parent);
       e.render!.meshInstances = [new pc.MeshInstance(this.modelMesh(key, build), this.surfaceMaterial(surface, tint), e)];
     };
-    shell("airship skin", "zeppelin:skin", () => hullSkin(layout), "fabric", "#b9bab1");
-    shell("airship ring bands", "zeppelin:rings", () => ringBands(layout), "iron", "#8c8e86");
+    // The 1917 height climbers' paint: clear-doped linen along the top,
+    // black dope over the sides and underside against the searchlights.
+    shell("airship skin, clear doped", "zeppelin:skin-top", () => upperSkin(layout), "fabric", "#c3c2b8");
+    shell("airship skin, black doped", "zeppelin:skin-under", () => lowerSkin(layout), "fabric", "#232425");
+    shell("airship ring bands", "zeppelin:rings", () => ringBands(layout), "iron", "#7d7f78");
+    shell("airship longitudinals", "zeppelin:longitudinals", () => longitudinals(layout), "fabric", "#8e8d85");
+    // Cruciform tail: fixed fins, with the rudders and elevators behind
+    // them doped dark.
+    shell("tail fins", "zeppelin:fins", () => tailSurfaces(layout).fins, "fabric", "#b4b2a8");
+    shell("rudders and elevators", "zeppelin:controls", () => tailSurfaces(layout).controls, "fabric", "#2c2e30");
     const part = (name: string, x: number, y: number, z: number, w: number, h: number, d: number, tint: string) =>
       this.cube(name, x, y, z, w, h, d, tint, false, parent);
-    // Cruciform tail: fixed fins with darker rudders and elevators behind.
-    const finX = -67.5, finR = hullRadius(finX);
-    part("upper fin", finX, axis + finR + 2, 0, 12, 5, 0.3, "#a9aaa2");
-    part("lower fin", finX, axis - finR - 2, 0, 12, 5, 0.3, "#a9aaa2");
-    for (const s of [-1, 1]) part("tail plane", finX, axis, s * (finR + 2), 12, 0.3, 5, "#a9aaa2");
-    part("upper rudder", -74.4, axis + finR + 2.2, 0, 2.2, 4.4, 0.24, "#8f9089");
-    part("lower rudder", -74.4, axis - finR - 2.2, 0, 2.2, 4.4, 0.24, "#8f9089");
-    for (const s of [-1, 1]) part("elevator", -74.4, axis, s * (finR + 2.2), 2.2, 0.24, 4.4, "#8f9089");
+    // Propellers turn (drawZeppelinRaid), so they stay out of the batch:
+    // a hub with four blades on a pivot about the thrust line (x).
+    this.zeppelinProps = [];
+    const propeller = (x: number, y: number, z: number) => {
+      const batched = this.batchGroup;
+      this.batchGroup = previous;
+      const pivot = new pc.Entity("propeller");
+      pivot.setLocalPosition(x, y, z);
+      parent.addChild(pivot);
+      this.cube("propeller hub", 0, 0, 0, 0.35, 0.35, 0.35, "#2f3230", false, pivot);
+      for (const a of [0, 90]) {
+        const blade = this.cube("propeller blade", -0.05, 0, 0, 0.08, 3.6, 0.26, "#5a4632", false, pivot);
+        blade.setLocalEulerAngles(a, 0, 0);
+      }
+      // A faint disc where the blades blur.
+      const disc = this.cube("propeller blur", -0.06, 0, 0, 0.01, 3.6, 3.6, "#3a3028", false, pivot);
+      disc.render!.material = this.zeppelinBlur();
+      disc.render!.castShadows = false;
+      this.zeppelinProps.push(pivot);
+      this.batchGroup = batched;
+    };
     // Gondolas on struts under the hull: the control car forward, an engine car aft.
     const bottom = (x: number) => axis - hullRadius(x);
     const gondola = (x: number, length: number, name: string) => {
       const top = bottom(x) - 0.75;
-      part(name, x, top - 1.1, 0, length, 2.2, 2.8, "#5d6059");
-      part(`${name} windows`, x, top - 0.8, 0, length - 0.6, 0.5, 2.84, "#27343b");
+      part(name, x, top - 1.1, 0, length, 2.2, 2.8, "#4f524d");
+      part(`${name} keel`, x, top - 2.3, 0, length - 1.2, 0.3, 1.6, "#3b3e3a");
+      part(`${name} roof`, x, top + 0.05, 0, length - 0.4, 0.15, 2.4, "#3b3e3a");
       for (const dx of [-length / 2 + 0.8, length / 2 - 0.8]) for (const z of [-1, 1])
         part(`${name} strut`, x + dx, (top + bottom(x + dx)) / 2, z, 0.12, bottom(x + dx) - top + 0.1, 0.12, "#3d413e");
       return top - 1.1;
     };
+    // The control car: a long glazed cabin, lit warm inside, with the
+    // window frames picked out and a rounded glazed nose.
     gondola(51, 9, "control car");
-    part("control car nose", 56.2, bottom(51) - 1.85, 0, 1.4, 1.7, 2.2, "#5d6059");
+    const carTop = bottom(51) - 0.75;
+    for (const z of [-1.43, 1.43]) {
+      const glass = part("control car windows", 51.4, carTop - 0.85, z, 8.0, 0.75, 0.04, "#ffd59a");
+      glass.render!.material = this.zeppelinGlow("#e8b678");
+      for (let dx = -3.6; dx <= 4.4; dx += 0.8) part("window frame", 51.4 + dx, carTop - 0.85, z * 1.005, 0.06, 0.8, 0.05, "#2d302d");
+    }
+    part("control car nose", 56.1, bottom(51) - 1.85, 0, 1.2, 2.0, 2.4, "#4f524d");
+    const nose = part("control car nose glazing", 56.75, bottom(51) - 1.6, 0, 0.06, 0.75, 2.0, "#ffd59a");
+    nose.render!.material = this.zeppelinGlow("#e8b678");
+    part("control car gun", 47, bottom(51) - 1.2, 1.7, 1.3, 0.1, 0.1, "#1f2120");
+    part("trail rope", 45, bottom(51) - 6, 0, 0.05, 9, 0.05, "#4a3f30");
     const aft = gondola(-51, 7, "aft engine car");
-    const propeller = (x: number, y: number, z: number) => {
-      part("propeller hub", x, y, z, 0.3, 0.3, 0.3, "#2f3230");
-      part("propeller blade", x - 0.05, y, z, 0.07, 3.4, 0.24, "#5a4632");
-      part("propeller blade", x - 0.05, y, z, 0.07, 0.24, 3.4, "#5a4632");
-    };
+    // Radiators either side of each engine car.
+    for (const z of [-1.5, 1.5]) part("radiator", -49, aft + 0.2, z, 1.2, 0.9, 0.12, "#2a2c2a");
     propeller(-55, aft, 0);
     // Rails are bars on posts.
     for (const b of this.map.boxes) {
@@ -2229,6 +2272,48 @@ export class Renderer implements CollisionWorld {
       for (const x of [c.x0 + 0.5, c.x1 - 0.5]) part("engine car strut", x, 3.6, inner + side * 0.15, 0.12, 2.1, 0.12, "#3d413e");
     }
     this.batchGroup = previous;
+  }
+  // The raid round the Zeppelin (src/zeppelin-raid.ts): propellers turning,
+  // sister ships, cloud streaming past, the French scouts' tracer, Archie
+  // all match and L 44 going down in flames.
+  private drawZeppelinRaid(g: Game, alpha: number, dt: number) {
+    if (!this.app.graphicsDevice) return;
+    const start = battlePerformance.begin(), tick = this.drawTick(g, alpha) + 1, seconds = tick / 30;
+    for (const [i, prop] of this.zeppelinProps.entries()) prop.setLocalEulerAngles((seconds * 1400 + i * 37) % 360, 0, 0);
+    const view = (this.zeppelinRaid ??= new ZeppelinRaidView(this.app, this.mapRoot, this.map.zeppelin!, this.look));
+    const eye = this.camera.getPosition();
+    view.draw(seconds, eye, this.camera.right, this.camera.up);
+    const core = this.battle().core;
+    for (const r of raidRounds(seconds, this.raidRoundsBuffer))
+      core.streaks.push({ x: r.x, y: r.y, z: r.z, dx: r.dx, dy: r.dy, dz: r.dz, length: 14, kind: "tracer", width: 0.08 });
+    if (tick < this.raidFlakSeen) this.raidFlakSeen = -1;
+    if (g.standTo > 0) for (const b of raidFlak(this.raidFlakSeen + 1e-6, tick, g.standTo)) core.flak(b, b.seed);
+    this.raidFlakSeen = tick;
+    const l44 = view.sisterPoses.find((p) => p.name === "L 44");
+    if (l44) {
+      const burning = seconds >= fallRules.hit;
+      if (burning && !this.raidBurstShown && seconds < fallRules.hit + 2) {
+        const stern = sisterFireSites({ ...l44, fire: 0.05 })[0];
+        if (stern) core.skyBurst(stern, 4417);
+      }
+      this.raidBurstShown = burning;
+      for (const f of sisterFireSites(l44, this.raidFireSites)) core.skyFire(4400 + f.id, f, f.heat, dt);
+    }
+    battlePerformance.end("zeppelinRaid", start);
+  }
+  private zeppelinGlow(hex: string) {
+    const key = `zeppelin glow ${hex}`;
+    let glow = this.materials.get(key);
+    if (!glow) { glow = new pc.StandardMaterial(); glow.useLighting = false; glow.emissive = color(hex); glow.update(); this.materials.set(key, glow); }
+    return glow;
+  }
+  private zeppelinBlur() {
+    let blur = this.materials.get("zeppelin propeller blur");
+    if (!blur) {
+      blur = new pc.StandardMaterial(); blur.diffuse = color("#3a3028"); blur.opacity = 0.18; blur.blendType = pc.BLEND_NORMAL; blur.depthWrite = false; blur.cull = pc.CULLFACE_NONE; blur.update();
+      this.materials.set("zeppelin propeller blur", blur);
+    }
+    return blur;
   }
   private buildFort() {
     const fort = this.map.fort!;
@@ -7665,6 +7750,7 @@ export class Renderer implements CollisionWorld {
       for (const b of flakBursts(this.flakSeen + 1e-6, tick, g.standTo)) this.battle().core.flak(b, b.seed);
       this.flakSeen = tick;
     }
+    if (this.map.zeppelin && !overview) this.drawZeppelinRaid(g, alpha, dt);
     if (this.battleFxView) {
       const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength);
       this.battleFxView.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up, { x: wind.dir.x * pace, z: wind.dir.z * pace });

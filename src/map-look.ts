@@ -128,9 +128,10 @@ export const mapLooks: Record<MapDefinition["id"], MapLook> = {
   zeppelin: {
     sun: { color: "#ffc48a", intensity: 1.25, elevation: 9, azimuth: -68, shadowStrength: 0.8 },
     sky: { zenith: "#3c4a74", horizon: "#e8a77e", ground: "#b98f87", clouds: 0.35, cloud: "#f2c3a1", glow: "#ffd29a" },
-    fog: { start: 110, end: 420 },
+    // Clear air at height: the raid's other ships read out to 300 m and more.
+    fog: { start: 170, end: 680 },
     grade: { brightness: 0, contrast: 1.06, saturation: 1.05, tint: "#fff1e2" },
-    vignette: 0.26, exposure: 1.02, ambient: 1.1, farClip: 520,
+    vignette: 0.26, exposure: 1.02, ambient: 1.1, farClip: 820,
     cloudSea: { top: "#f6d6bb", shade: "#9a7f88", scale: 2.4 },
   },
   "fort-vaux": {
