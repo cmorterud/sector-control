@@ -1,4 +1,4 @@
-import { beyondPlayArea, blocked, coastDistance, dist, inWire, outOfBounds, playArea, walkSegment, type MapDefinition, type TrenchLine, type Vec } from "./map";
+import { beyondPlayArea, blocked, coastDistance, dist, inWire, offLand, playArea, walkSegment, type MapDefinition, type TrenchLine, type Vec } from "./map";
 import { dominationRules } from "./domination";
 import { teamSpawn } from "./offensive";
 import { pathfind, type Game, type Soldier, type Team } from "./simulation";
@@ -113,7 +113,7 @@ export function spawnFront(map: MapDefinition, team: Team, s: Vec = map.spawn[te
     hi = Math.min(hi, Math.max(...lines.flatMap((l) => l.sections.map((q) => q.z + q.length / 2))));
   }
   // Walk out from the spawn while there is land under foot.
-  const land = (z: number) => !outOfBounds(s.x, z, 2, map) && (!map.coast || coastDistance(s.x, z, map) > 4);
+  const land = (z: number) => !offLand(s.x, z, 2, map) && (!map.coast || coastDistance(s.x, z, map) > 4);
   let z0 = s.z, z1 = s.z;
   while (z0 - 1 >= lo && land(z0 - 1)) z0--;
   while (z1 + 1 <= hi && land(z1 + 1)) z1++;

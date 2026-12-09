@@ -32,7 +32,10 @@ export const villageCanal: Canal = {
     // The railway bridge (Dease's machine guns held its south end), the
     // road swing bridge into Nimy, and the lock gates further along.
     { id: "railway-bridge", x: 104.6, z: -48, w: 26, d: 8 },
-    { id: "swing-bridge", x: 116, z: 0, w: 24, d: 9 },
+    { id: "swing-bridge", x: 116, z: 0, w: 24, d: 9,
+      // Swung open along the Nimy bank before the attack; Germany closes it
+      // with the gear on that bank (Niemeyer swam over and did).
+      swing: { start: "closed", winch: { x: 106.5, z: 6 }, pivot: { x: 108.6, z: -3.8 } } },
     { id: "lock", x: 102.1, z: 56, w: 24, d: 6 },
   ],
 };
@@ -53,7 +56,13 @@ const canalDistance = (p: Vec) => {
   for (let i = 1; i < villageCanal.points.length; i++) d = Math.min(d, segmentDistance(p, villageCanal.points[i - 1], villageCanal.points[i]));
   return d;
 };
-const onCrossing = (x: number, z: number) => villageCanal.crossings.some((c) => Math.abs(x - c.x) <= c.w / 2 && Math.abs(z - c.z) <= c.d / 2);
+const onCrossing = (x: number, z: number) => villageCanal.crossings.some((c) => !c.swing && Math.abs(x - c.x) <= c.w / 2 && Math.abs(z - c.z) <= c.d / 2);
+// Landing steps down both quays: where swimmers climb out. Each bank's flight
+// runs 4.5 m into the water, leaving 5 m to swim between them.
+export const landingSteps = [-28, 14, 32].flatMap((z) => [-1, 1].map((side) => {
+  const edge = canalCentreX(z) + side * villageCanal.width / 2;
+  return { id: `steps-${z}-${side < 0 ? "west" : "east"}`, x: edge - side * 1.7, z, w: 5.6, d: 3, low: villageCanal.bed, high: bankHeight, direction: side as 1 | -1 };
+}));
 for (let row = 0; row < depth; row++) for (let col = 0; col < width; col++) {
   const x = col + 0.5 - width / 2, z = row + 0.5 - depth / 2;
   if (canalDistance({ x, z }) < villageCanal.width / 2 && !onCrossing(x, z)) heights[row * width + col] = villageCanal.bed;
@@ -163,7 +172,7 @@ export const villageMap: MapDefinition = {
   boxes, vegetation,
   terrain: {
     columns: width, rows: depth, cellSize: 1, heights, bankHeight,
-    rectangles: [], ramps: [], trenchLines: [], communicationRoutes: [], lining: [], craters: [],
+    rectangles: [], ramps: landingSteps, trenchLines: [], communicationRoutes: [], lining: [], craters: [],
     shellScars: [
       { x: -29, z: -26, radiusX: 2.1, radiusZ: 2.8, depth: 0.35, rotation: 0.4, irregularity: 0.18, phase: 2 },
       { x: 40, z: 28, radiusX: 2.6, radiusZ: 2, depth: 0.4, rotation: 1.2, irregularity: 0.15, phase: 5 },
@@ -198,6 +207,7 @@ for (let i = 1; i < villageCanal.points.length; i++) {
     for (const side of [-1, 1]) {
       const x = cx + nx * side * (villageCanal.width / 2 + 0.4), z = cz + nz * side * (villageCanal.width / 2 + 0.4);
       if (villageCanal.crossings.some((c) => Math.abs(x - c.x) < c.w / 2 + 1 && Math.abs(z - c.z) < c.d / 2 + 1)) continue;
+      if (landingSteps.some((r) => Math.abs(x - r.x) < 6 && Math.abs(z - r.z) < r.d / 2 + 2.2)) continue;
       // Axis-aligned boxes: the canal runs mostly north-south.
       add(`quay-${i}-${s}-${side}`, x, z, 0.8, 4.1, bankHeight - villageCanal.bed + 0.35, "masonry", { baseY: villageCanal.bed });
     }
@@ -207,12 +217,17 @@ for (let i = 1; i < villageCanal.points.length; i++) {
 // water, so it reads as a bridge from the bank (girders and the swing span
 // come with the landmarks).
 for (const c of villageCanal.crossings) {
+  // The swing span is drawn on its own, turning on its pivot.
+  if (c.swing) continue;
   const cut = (canalCentreX(c.z)), span = villageCanal.width + 4;
   add(`${c.id}-deck`, cut, c.z, span, c.d, 0.12, c.id === "lock" ? "wood" : "concrete", { walkable: true, baseY: bankHeight - 0.02 });
   for (const side of [-1, 1])
     add(`${c.id}-parapet-${side}`, cut, c.z + side * (c.d / 2 - 0.25), span, 0.5, bankHeight - villageCanal.water + (c.id === "lock" ? 1.05 : 1.1),
       c.id === "lock" ? "wood" : "masonry", { baseY: villageCanal.water });
 }
+
+// The swing span's gear on the Nimy bank: a cast-iron winch drum.
+for (const c of villageCanal.crossings) if (c.swing) add(`${c.id}-winch`, c.swing.winch.x, c.swing.winch.z, 0.9, 0.9, 1.05, "concrete", { baseY: bankHeight });
 
 // Garden walls round the houses, broken by gates on every side.
 for (const [index, b] of buildings.entries()) {
@@ -257,6 +272,8 @@ addVillageOutdoors(villageMap);
 // the bridges and the doors.
 for (const s of allSites) for (let x = -8; x <= 8; x += 2) for (let z = -8; z <= 8; z += 2) villageMap.navigationPoints!.push({ x: s.x + x, z: s.z + z });
 for (const c of villageCanal.crossings) for (let x = -c.w / 2 - 2; x <= c.w / 2 + 2; x += 2) villageMap.navigationPoints!.push({ x: c.x + x, z: c.z });
+// Down each flight of landing steps and across the water between them.
+for (const r of landingSteps) for (let x = -r.w / 2 - 2; x <= r.w / 2 + 3; x += 1) villageMap.navigationPoints!.push({ x: r.x + x * r.direction, z: r.z });
 
 // The attack (the default): Germany comes out of the woods behind a short
 // bombardment and storms the canal crossings; then fights through Nimy (the
@@ -264,6 +281,7 @@ for (const c of villageCanal.crossings) for (let x = -c.w / 2 - 2; x <= c.w / 2 
 // heap in front of Mons. Britain falls back a line each time.
 export const villageOffensiveMap: MapDefinition = {
   ...villageMap,
+  canal: { ...villageCanal, crossings: villageCanal.crossings.map((c) => c.swing ? { ...c, swing: { ...c.swing, start: "open" as const } } : c) },
   sectors: [
     site("railwayBridge", "A", "blue"), site("swingBridge", "B", "blue"), site("lock", "C", "blue"),
     site("pottery", "D", "blue"), site("church", "E", "blue"), site("square", "F", "blue"),
@@ -272,13 +290,13 @@ export const villageOffensiveMap: MapDefinition = {
   offensive: {
     attacker: "red",
     phases: [
-      { flags: ["A", "B", "C"], spawn: { red: { x: 148, z: 0 }, blue: { x: 44, z: 4 } } },
+      { flags: ["A", "B", "C"], spawn: { red: { x: 148, z: 0 }, blue: { x: 28, z: 4 } } },
       { flags: ["D", "E", "F"], spawn: { red: { x: 80, z: 2 }, blue: { x: -40, z: 4 } } },
       { flags: ["G", "H"], spawn: { red: { x: 2, z: 4 }, blue: { x: -116, z: 2 } } },
     ],
-    pool: { perSoldier: 2, perPhase: 1.1 },
-    clock: { start: 240, perPhase: 180 },
-    defenderRespawn: 10,
+    pool: { perSoldier: 2.2, perPhase: 1.1 },
+    clock: { start: 270, perPhase: 180 },
+    defenderRespawn: 14,
     zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 } },
     breakIn: true,
     // Domination and capture the flag play the seven flags end to end.

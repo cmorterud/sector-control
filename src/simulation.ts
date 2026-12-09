@@ -1,3 +1,5 @@
+import { advanceSwingBridges, swingWinchGoal } from "./swing-bridge";
+import { swimRules, swimming } from "./swimming";
 import { forwardDeployment } from "./deployment";
 import { frontSpawn } from "./spawn-front";
 import { advanceEmplacements, checkEmplacementSupport, damageEmplacements, dismount, emplacementCommand, emplacementView, mountedGun, operateGun, type Emplacement } from "./emplacements";
@@ -115,6 +117,7 @@ import { hillHeight,
   type Box,
   type MapDefinition,
   trenchGround,
+  swimmingAt,
 } from "./map";
 import {
   runtimeMap,
@@ -1204,7 +1207,8 @@ export function advanceSoldierStride(g: Pick<Game, "tick" | "map" | "collision" 
   const stride = p.downed ? downedRules.crawlSpeed : p.tending?.dragging ? downedRules.dragSpeed : p.carrying ? stretcherRules.carrySpeed :
     g.tick < p.staggerUntil ? 1.2 : meleeSpeed ?? (changingStance(p, g.tick) ? proneRules.changeSpeed : p.prone ? proneRules.speed : p.crouched ? crouchRules.speed : c.sprint && !c.aim ? 7 : 4.5);
   const muddy = g.rain ? stride * rainPace(p, g.map, floodAt(g.tick - g.rainSince)) : stride;
-  const speed = inWire(p.x, p.z, g.map, p.team) ? Math.min(muddy, boundaryRules.wireSpeed) : muddy;
+  const wired = inWire(p.x, p.z, g.map, p.team) ? Math.min(muddy, boundaryRules.wireSpeed) : muddy;
+  const speed = swimming(g.map, p) ? Math.min(wired, swimRules.speed) : wired;
   p.vx += ((c.x / len) * speed - p.vx) * 0.24;
   p.vz += ((c.z / len) * speed - p.vz) * 0.24;
   const pos = g.collision.move(p, { x: p.vx / 30, z: p.vz / 30 });
@@ -1774,6 +1778,7 @@ export class Game {
       if (change.objects.every((o) => stages.get(o.id) === o.stage)) change.geometry = false;
       this.applyDestruction(-1, change);
     });
+    for (const change of advanceSwingBridges(this)) this.applyDestruction(-1, change);
     advanceEmplacements(this);
     advanceMortars(this);
     for (const p of this.players) coolBarrel(p.barrel);
@@ -1832,6 +1837,8 @@ export class Game {
       // masked commander can still fire it.
       if (maskBlocksAim(p) && p.tank === undefined) c.aim = false;
       ctfCommand(this, p, c);
+      // Swimming the canal: no weapon up, no stance but upright, no sprint.
+      if (swimming(this.map, p)) { c.fire = c.aim = c.sprint = c.crouch = c.prone = c.grenade = c.mantle = false; c.reload = false; }
       if (!playerControlled) evadeFlame(this,p);
       const interactPressed = !!c.interact && !p.commandInteractHeld;
       p.commandInteractHeld = !!c.interact;
@@ -1841,6 +1848,8 @@ export class Game {
       let rescuing = false;
       if (p.downed) {
         if (restrainDowned(this, p, c)) { this.finishDowned(p, "gaveUp"); continue; }
+        // Wounded in the canal, a soldier in full kit goes under.
+        if (swimming(this.map, p)) { this.finishDowned(p, "bled"); continue; }
         // On a stretcher: carried, nothing else.
         if (carried(this, p)) { c.x = c.z = 0; c.fire = c.aim = c.reload = false; }
         rescuing = true;
@@ -3078,6 +3087,10 @@ function navigationChangeBounds(map: MapDefinition, change: DestructionChange, c
     const b = map.destruction?.objects[object.id]?.original;
     if (b) include(b.x - b.w / 2, b.x + b.w / 2, b.z - b.d / 2, b.z + b.d / 2);
   }
+  for (const id of change.swings ?? []) {
+    const c = map.canal?.crossings.find((q) => q.id === id);
+    if (c) include(c.x - c.w / 2 - 2, c.x + c.w / 2 + 2, c.z - c.d / 2 - 2, c.z + c.d / 2 + 2);
+  }
   return Number.isFinite(minX) ? {minX,maxX,minZ,maxZ} : undefined;
 }
 // Checks over `bounds` walk again; the rest of `recount` only count as walked
@@ -3369,7 +3382,12 @@ export function pathfind(
   // every node it can reach before failing.
   const component = navigationComponents(available);
   if (component[start] !== component[goal]) return [];
-  const found = searchGraph(nodes, edges, start, goal, extra);
+  // A metre swum costs a planner several walked (src/swimming.ts).
+  const swim = map.canal ? (u: Vec, v: Vec) => {
+    const x = (u.x + v.x) / 2, z = (u.z + v.z) / 2;
+    return swimmingAt(x, z, groundHeight(x, z, map), map) ? dist(u, v) * (swimRules.routeCost - 1) : 0;
+  } : undefined;
+  const found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra);
   if (!found) return [];
   const route: Vec[] = found.map((i) => nodes[i]);
   route.push({ ...b });
@@ -3475,7 +3493,33 @@ function pickBotCommand(g: Game, p: Soldier): Command {
   return stretcherBotCommand(g, p, () => chooseBotCommand(g, p)) ?? rescueBotCommand(g, p, () => chooseBotCommand(g, p)) ?? dressBotCommand(g, p) ??
     unstick(g, p, zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p)))));
 }
+// In the canal a bot neither fights nor takes cover: it swims on along its
+// route, or for the nearest landing steps, and climbs out (src/swimming.ts).
+function swimBotCommand(g: Game, p: Soldier): Command | undefined {
+  if (!swimming(g.map, p)) return undefined;
+  const c = { ...idle(), yaw: p.yaw, pitch: p.pitch };
+  const goal = p.path[p.path.length - 1] ?? p.villagePlan?.goal ?? g.sectors[p.objective];
+  if (!p.path.length || g.tick >= p.nextThink) {
+    p.nextThink = g.tick + 30;
+    p.path = goal ? pathfind(p, goal, g.map, true) : [];
+    if (!p.path.length) {
+      const steps = (g.map.terrain?.ramps ?? []).filter((r) => r.low <= g.map.canal!.bed + 0.01);
+      const r = steps.reduce<(typeof steps)[number] | undefined>((best, q) => !best || dist(p, q) < dist(p, best) ? q : best, undefined);
+      if (r) p.path = [{ x: r.x - r.direction * (r.w / 2 - 0.5), z: r.z }, { x: r.x + r.direction * (r.w / 2 + 1), z: r.z }];
+    }
+  }
+  while (p.path.length > 1 && dist(p, p.path[0]) < 1) p.path.shift();
+  const dest = p.path[0];
+  if (!dest) return c;
+  const d = Math.max(0.1, dist(p, dest));
+  c.x = (dest.x - p.x) / d;
+  c.z = (dest.z - p.z) / d;
+  p.mode = "Swimming";
+  return c;
+}
 function chooseBotCommand(g: Game, p: Soldier): Command {
+  const swim = swimBotCommand(g, p);
+  if (swim) return swim;
   const evasion = evadeArtillery(g, p);
   if (evasion) return evasion;
   const gasEscape = escapeGas(g, p);
@@ -3500,7 +3544,9 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
   c.pitch = p.pitch;
   // A capture-the-flag order, or for the anti-tank kit an enemy tank to hunt
   // down (src/anti-tank.ts), outranks the firing step or the flag.
-  const ctfRaid = ctfGoal(g, p), raid = ctfRaid ?? antiTankHunt(g, p);
+  const ctfRaid = ctfGoal(g, p), hunt = ctfRaid ? undefined : antiTankHunt(g, p);
+  // Some attackers on the Nimy bank make for the swing bridge's gear.
+  const raid = ctfRaid ?? hunt ?? swingWinchGoal(g, p);
   const station = raid ? undefined : firingPosition(g, p);
   if (g.tick >= p.nextThink && p.assaultId === null) {
     p.nextThink = g.tick + 30;
@@ -3509,7 +3555,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       p.path = pathfind(p, raid, g.map, true, dangerCost(g, p.team));
       if (!p.path.length && dist(p, raid) > 1) {
         if (ctfRaid) ctfGoalUnroutable(g, p);
-        else blockAntiTankHunt(g, p);
+        else if (hunt) blockAntiTankHunt(g, p);
       }
     }
     else if (station) p.path = pathfind(p, station, g.map, true);

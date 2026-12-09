@@ -1,3 +1,4 @@
+import { swingRules } from "./swing-bridge";
 import { insigniaParts, viewInsignia } from "./career-insignia";
 import { blendLook, type RememberedPose } from "./soldier-look";
 import { emplacementRules, emplacementView, mountedGun, type Placement } from "./emplacements";
@@ -48,6 +49,8 @@ import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdrop
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
 import { canalWaterGeometry } from "./canal-geometry";
+// Turned along the Nimy quay, its far end swung downstream (south).
+const swingOpenAngle = 90;
 import {movementWeight,advanceMovementWeight,type MovementWeight} from "./movement-weight";
 import {footRules,footCycle,gaitFrequency,updateFootContact,strideDip,advanceStandTurn,type FootContact,type StandTurn} from "./foot-placement";
 import {gaitBody,gaitLean,footRoll,advanceCarry,carryOffset,type Carry} from "./locomotion-pose";
@@ -193,6 +196,8 @@ import { hillHeight, baseGroundHeight,
   type MapDefinition,
   type Vec,
   type Box,
+  swingClosed,
+  type CanalCrossing,
 } from "./map";
 import {
   type CollisionWorld,
@@ -504,6 +509,7 @@ export class Renderer implements CollisionWorld {
   materials = new Map<string, pc.StandardMaterial>();
   private architecturalModels?: Map<string,{surface:ArchitectureSurface;meshKey:string}[]>;
   private coastalSea?: {water:pc.StandardMaterial;foam:pc.StandardMaterial;time:number;pending:number};
+  private swingSpans: {crossing:CanalCrossing;pivot:pc.Entity;angle:number}[] = [];
   // Intact and cut no-man's-land wire, rebuilt when a blast cuts a segment.
   private wireBelts?: pc.Entity;
   private wireCache: WireCache = new Map();
@@ -1337,6 +1343,12 @@ export class Renderer implements CollisionWorld {
     return impactDebris(groundMaterial(this.map)) ?? "earth";
   }
   private drawEnvironmentEffects(dt: number) {
+    // Swing spans turn shut over swingRules.turnSeconds, eased at both ends.
+    for(const s of this.swingSpans??[]) {
+      if(!s.angle||!swingClosed(s.crossing,this.map))continue;
+      s.angle=Math.max(0,s.angle-swingOpenAngle*Math.min(dt,.1)/swingRules.turnSeconds);
+      const t=s.angle/swingOpenAngle;s.pivot.setLocalEulerAngles(0,swingOpenAngle*t*t*(3-2*t),0);
+    }
     const sea=this.coastalSea;
     if(sea&&(this.map.coast||this.map.canal)) {
       sea.time+=Math.min(dt,.1);sea.pending+=dt;
@@ -3377,6 +3389,29 @@ export class Renderer implements CollisionWorld {
     const e=this.cube("canal water",0,0,0,1,1,1,"#ffffff",false,this.mapRoot);
     e.render!.meshInstances=[new pc.MeshInstance(this.modelMesh("canal-"+this.map.id,()=>canalWaterGeometry(this.map)),water,e)];
     e.render!.castShadows=false;
+    // Swing spans (src/swing-bridge.ts): an iron deck and its two side
+    // girders on a pivot at the Nimy quay, turned along the bank while open
+    // and swung across once the gear closes it. Not batched: it moves.
+    const previous=this.batchGroup;this.batchGroup=-1;
+    const bank=this.map.terrain?.bankHeight??0,span=this.map.canal!.width+4;
+    for(const c of this.map.canal!.crossings) {
+      if(!c.swing)continue;
+      const pivot=new pc.Entity("swing span "+c.id);pivot.setLocalPosition(c.swing.pivot.x,bank,c.swing.pivot.z);this.mapRoot.addChild(pivot);
+      const across=c.z-c.swing.pivot.z;
+      this.cube("swing deck",span/2,-.08,across,span,.16,c.d-.4,"#4c4740",false,pivot);
+      this.cube("swing deck boards",span/2,.005,across,span-.4,.02,c.d-1.6,"#5d5245",false,pivot);
+      for(const side of [-1,1]) {
+        const z=across+side*(c.d/2-.35);
+        this.cube("swing girder",span/2,.45,z,span,.9,.22,"#3b3d3c",false,pivot);
+        this.cube("swing girder flange",span/2,.93,z,span,.08,.42,"#333534",false,pivot);
+        for(let x=1;x<span;x+=2)this.cube("swing girder rib",x,.45,z,.12,.86,.3,"#2f3130",false,pivot);
+      }
+      this.cube("swing under girder",span/2,-.5,across,span,.7,c.d-2.4,"#2f312f",false,pivot);
+      const closed=swingClosed(c,this.map);
+      pivot.setLocalEulerAngles(0,closed?0:swingOpenAngle,0);
+      this.swingSpans.push({crossing:c,pivot,angle:closed?0:swingOpenAngle});
+    }
+    this.batchGroup=previous;
   }
   private buildCoast() {
     const map=this.map,previous=this.batchGroup,meshes=coastalGeometry(map);

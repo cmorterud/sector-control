@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { canalCentreX, villageCanal, villageMap, villageOffensiveMap } from "./village-map";
-import { blocked, canalDepthInto, groundHeight, walkSegment } from "./map";
-import { Game, TestCollision, pathfind, botCommand } from "./simulation";
-import { artilleryExplosionProfile } from "./destruction";
+import { canalCentreX, landingSteps, villageCanal, villageMap, villageOffensiveMap } from "./village-map";
+import { blocked, canalDepthInto, groundHeight, offLand, swimmingAt, swingClosed, walkSegment } from "./map";
+import { Game, TestCollision, pathfind, botCommand, idle } from "./simulation";
+import { artilleryExplosionProfile, runtimeMap } from "./destruction";
+import { advanceSwingBridges, swingRules } from "./swing-bridge";
+import { swimRules, swimming } from "./swimming";
 import { villageRoad } from "./ground-surface";
 import { footSurface } from "./battlefield";
 
@@ -35,18 +37,64 @@ it("offers 50v50 domination with WW1 weapons and clear spawning/flag footing", (
   for (const flag of [...g.sectors, ...villageOffensiveMap.sectors])
     expect(blocked(flag.x, flag.z, 0.5, g.map), flag.name).toBe(false);
 });
-it("closes the canal except at its three crossings", () => {
+it("keeps the canal to its crossings and landing steps, swum in between", () => {
+  const attack = runtimeMap(villageOffensiveMap);
   for (const c of villageCanal.crossings) {
     expect(blocked(c.x - 4, c.z, 0.5, villageMap), c.id).toBe(false);
     expect(walkSegment({ x: c.x + c.w / 2 + 1, z: c.z }, { x: c.x - c.w / 2 - 1, z: c.z }, villageMap), c.id).toBe(true);
+    // Attack and defend opens with the swing span open along the bank.
+    expect(walkSegment({ x: c.x + c.w / 2 + 1, z: c.z }, { x: c.x - c.w / 2 - 1, z: c.z }, attack), c.id).toBe(!c.swing);
   }
-  for (const z of [-80, -24, 30, 80]) {
+  for (const z of [-80, -42, 24, 80]) {
     const x = canalCentreX(z);
     expect(canalDepthInto(x, z, villageMap)).toBeGreaterThan(6);
-    expect(blocked(x, z, 0.5, villageMap)).toBe(true);
+    // Swimmable, but no walking straight over: the quays stand 2 m above it.
+    expect(blocked(x, z, 0.5, villageMap)).toBe(false);
+    expect(swimmingAt(x, z, groundHeight(x, z, villageMap), villageMap)).toBe(true);
     expect(walkSegment({ x: x + 12, z }, { x: x - 12, z }, villageMap)).toBe(false);
     expect(groundHeight(x, z, villageMap)).toBeLessThan(villageCanal.water);
   }
+  // Each pair of landing steps carries a swimmer from bank to bank.
+  for (const z of new Set(landingSteps.map((r) => r.z))) {
+    const x = canalCentreX(z);
+    expect(walkSegment({ x: x + 12, z }, { x: x - 12, z }, villageMap), `steps at ${z}`).toBe(true);
+  }
+  // Nowhere to deploy in the water.
+  expect(offLand(canalCentreX(0), 30, 1, villageMap)).toBe(true);
+});
+it("swings the bridge shut once Germany works the winch, and routes over it", () => {
+  const g = new Game(new TestCollision(villageOffensiveMap), true, 3600, 12345, undefined, { map: villageOffensiveMap, humanPlayerIds: [], ambientArtillery: false });
+  const c = g.map.canal!.crossings.find((q) => q.swing)!, winch = c.swing!.winch;
+  expect(swingClosed(c, g.map)).toBe(false);
+  const bank = g.map.terrain!.bankHeight;
+  const german = g.players.find((p) => p.team === "red")!, briton = g.players.find((p) => p.team === "blue")!;
+  for (const p of g.players) if (p !== german && p !== briton) { p.x = p.team === "red" ? 150 : -150; p.z = p.id - 50; }
+  Object.assign(german, { x: winch.x + 1, z: winch.z, y: bank });
+  Object.assign(briton, { x: winch.x - 1, z: winch.z, y: bank });
+  for (let i = 0; i < swingRules.seconds * 30 + 5; i++) advanceSwingBridges(g);
+  expect(swingClosed(c, g.map), "a defender at the gear holds it").toBe(false);
+  briton.x = -150;
+  let changes: ReturnType<typeof advanceSwingBridges> = [];
+  for (let i = 0; i < swingRules.seconds * 30 + 1 && !changes.length; i++) changes = advanceSwingBridges(g);
+  expect(changes.map((ch) => ch.swings)).toEqual([[c.id]]);
+  expect(swingClosed(c, g.map)).toBe(true);
+  expect(groundHeight(c.x, c.z, g.map)).toBeCloseTo(bank, 3);
+  expect(walkSegment({ x: c.x + c.w / 2 + 1, z: c.z }, { x: c.x - c.w / 2 - 1, z: c.z }, g.map)).toBe(true);
+});
+it("slows swimmers and keeps their rifles out of the water", () => {
+  const g = new Game(new TestCollision(villageMap), false, 3600, 12345, undefined, { map: villageMap, humanPlayerIds: [0], ambientArtillery: false });
+  const p = g.players[0], z = -42, x = canalCentreX(z);
+  Object.assign(p, { x, z, y: groundHeight(x, z, g.map), vx: 0, vz: 0, hp: 100 });
+  expect(swimming(g.map, p)).toBe(true);
+  let fired = false;
+  for (let i = 0; i < 60; i++) {
+    g.step({ ...idle(), yaw: p.yaw, z: -1, sprint: true, fire: i % 2 === 0, aim: true });
+    fired ||= g.events.some((e) => e.type === "fire" && e.actor === p.id);
+  }
+  const moved = Math.hypot(p.x - x, p.z - z);
+  expect(moved / 2).toBeLessThan(swimRules.speed + 0.1);
+  expect(moved).toBeGreaterThan(1.5);
+  expect(fired).toBe(false);
 });
 it("connects both spawns to every flag in every mode", () => {
   const g = scene();
@@ -61,6 +109,11 @@ it("connects both spawns to every flag in every mode", () => {
         p = next;
       }
     }
+  // With the swing span still open, over the other crossings and the steps.
+  const attack = runtimeMap(villageOffensiveMap);
+  for (const phase of villageOffensiveMap.offensive!.phases)
+    for (const flag of villageOffensiveMap.sectors.filter((s) => phase.flags.includes(s.id)))
+      expect(pathfind(phase.spawn!.red!, flag, attack).length, flag.name).toBeGreaterThan(0);
 });
 it("turns ruined walls into low rubble cover and persists excavation without editing the source map", () => {
   const g = scene(),
