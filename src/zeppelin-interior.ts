@@ -81,11 +81,16 @@ const keelBays: [number, number][] = [[-48.75, -36], [-24, -10.5]];
 const galleryBays: [number, number][] = [[-49, -36], [-24, -10]];
 // The bay tower climbs from the gallery bridge against the bay's -z wall here.
 const inBayTower = (x: number, z: number) => x < -2 && x > -10.5 && z < -1.8;
+// The gun platform's tower opens off the gallery's -z wall here.
+const gunDoor = (x0: number, x1: number, z: number) => z < 0 && x0 < -20.8 && x1 > -23.2;
 export function cellWalls(): Wall[] {
   const walls: Wall[] = [];
   const bays = (spans: [number, number][], step: number, y0: number, y1: number, z: number, bulge: number) => {
     for (const [a, b] of spans)
-      for (let x = a; x < b - 0.5; x += step) walls.push([x + 0.08, Math.min(b, x + step) - 0.08, y0, y1, z, z > 0 ? -1 : 1], [x + 0.08, Math.min(b, x + step) - 0.08, y0, y1, -z, z > 0 ? 1 : -1]);
+      for (let x = a; x < b - 0.5; x += step) {
+        const x0 = x + 0.08, x1 = Math.min(b, x + step) - 0.08;
+        for (const zz of [z, -z]) if (!(zz === -1.5 && gunDoor(x0, x1, zz))) walls.push([x0, x1, y0, y1, zz, zz > 0 ? -1 : 1]);
+      }
     void bulge;
   };
   bays(keelBays, 2.5, keel + 0.35, keel + 2.7, 2, 0.12);
@@ -123,7 +128,8 @@ export function interiorBoxes(): BackdropBox[] {
       out.push({ x: (a + b) / 2, y, z, w: b - a, h: 0.07, d: 0.07, color: t });
   // Netting over the gallery's gas cells: two wires along each wall.
   for (const [a, b] of galleryBays) for (const z of [-1.38, 1.38]) for (const y of [gallery + 2.2, gallery + 4.6, gallery + 6.6])
-    out.push({ x: (a + b) / 2, y, z, w: b - a, h: 0.025, d: 0.025, color: interiorTints.netting });
+    for (const [x0, x1] of z < 0 && gunDoor(a, b, z) ? [[a, -23.2], [-20.8, b]] : [[a, b]])
+      out.push({ x: (x0 + x1) / 2, y, z, w: x1 - x0, h: 0.025, d: 0.025, color: interiorTints.netting });
   // Netting over the station's and bay's cells: a coarse grid of cords.
   for (const [a, b, z] of [[-36, -24, 4.5], [-10, 0, 5]] as const)
     for (const zz of [z - 0.5, -z + 0.5]) {

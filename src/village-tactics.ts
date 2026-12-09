@@ -49,7 +49,7 @@ export const usesVillageTactics = (map: { id: string }) =>
 function laneWaypoint(g: Game, p: Soldier, flag: Vec & { id: string }): Vec | null {
   const lanes = g.map.zeppelin?.lanes[p.team];
   if (!lanes) return null;
-  const lane = p.teamIndex % 3 === 1 ? lanes.gallery : p.teamIndex % 3 === 2 && flag.id === "B" ? lanes.top : null;
+  const lane = p.teamIndex % 3 === 1 ? lanes.gallery : p.teamIndex % 3 === 2 && flag.id === "C" ? lanes.top : null;
   const ahead = forward(g, p);
   return lane?.find((w) => !(Math.abs(p.y - w.y!) < 1.2 && (p.x - w.x) * ahead > -1.5)) ?? null;
 }
