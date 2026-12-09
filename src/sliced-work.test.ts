@@ -69,7 +69,7 @@ const recorded = {
   spring: "7909dd864e6d5e6d44ffe21bce804d504e8ed4836b18e2d69dec1118bb260270",
   trench: "407b8cf387ded0257592f165ff8ee2f85e2c2ad4e9b2372672f64bb9cc665bc4",
   // Verdun re-recorded with the living Souville woods (whole and sliced agree).
-  verdun: "c8184f0daaf3b51d146f23dd42d4445a2d5cc13c8c1a9f7d9c73cb66ecd1248b",
+  verdun: "c164f4fa5762808985ed7c2701ad34004ae06efd4d0549fce6fd9719149e139f",
   earth: "3f3b47e30b9910324c91cf90ce3e9b20b242751b29b1f5eb7173e98b132eba8f",
   chalk: "e3f8d4c931226675ed01150215b471c4342d191eccdee56fbb01c13e76d0570d",
   sky: "e3077d7aba5b8c9e91217ee8e156bd8b199eb034ebfe5fa89a85c42143d941fe",
