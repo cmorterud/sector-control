@@ -38,16 +38,18 @@ export function pronePose(p: Pick<Soldier, "prone" | "proneAt" | "pitch" | "vx" 
   const tilted = tilt(rifleAt, net);
   const weaponAt = { x: weaponMount.x + (tilted.x - weaponMount.x) * flat, y: weaponMount.y + (tilted.y - weaponMount.y) * flat, z: weaponMount.z + (tilted.z - weaponMount.z) * flat };
   return {
-    bodyY: 0.94 - 0.4 * kneel * (1 - flat) - 0.78 * flat,
-    bodyZ: proneHipBack * flat,
+    // Each elbow-and-knee pull surges the body forward and lifts the chest
+    // a touch; the hips roll toward the knee that draws up.
+    bodyY: 0.94 - 0.4 * kneel * (1 - flat) - 0.78 * flat + 0.025 * Math.abs(push) * moving,
+    bodyZ: proneHipBack * flat - 0.06 * Math.sin(crawl * 2) * moving,
     bodyPitch,
-    bodyRoll: 5 * push * moving,
+    bodyRoll: 9 * push * moving,
     hipsPitch: 0,
     upperPitch,
-    upperTwist: -3 * push * moving,
+    upperTwist: -9 * push * moving,
     legs: [
-      { hip: 70 * kneel * (1 - flat) - 3 * flat, knee: -100 * kneel * (1 - flat) - (14 + 42 * Math.max(0, push) * moving) * flat, ankle: 30 * kneel * (1 - flat) + 55 * flat },
-      { hip: 60 * kneel * (1 - flat) - 5 * flat, knee: -90 * kneel * (1 - flat) - (8 + 42 * Math.max(0, pushB) * moving) * flat, ankle: 30 * kneel * (1 - flat) + 60 * flat },
+      { hip: 70 * kneel * (1 - flat) - 3 * flat, knee: -100 * kneel * (1 - flat) - (14 + 60 * Math.max(0, push) * moving) * flat, ankle: 30 * kneel * (1 - flat) + 55 * flat },
+      { hip: 60 * kneel * (1 - flat) - 5 * flat, knee: -90 * kneel * (1 - flat) - (8 + 60 * Math.max(0, pushB) * moving) * flat, ankle: 30 * kneel * (1 - flat) + 60 * flat },
     ],
     hands: [null, null],
     weapon: "aim",
