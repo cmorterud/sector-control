@@ -4563,13 +4563,15 @@ export class Renderer implements CollisionWorld {
     this.cube("front sight", 0, sightHeight - 0.02,
       design?.front ?? (service ? -0.65 : gunner ? -0.72 : p.weapon === "pistol" ? -0.35 : -0.54),
       0.008, 0.04, 0.018, "#202724", false, rifle);
+    // A pistol's notch is cut in a slim frame: narrower ears and bridge.
+    const notch = p.weapon === "pistol" ? .55 : 1;
     for (const side of [-1, 1]) {
-      const ear = this.cube("rear sight ear", side * 0.018, sightHeight - 0.0125,
+      const ear = this.cube("rear sight ear", side * 0.018 * notch, sightHeight - 0.0125,
         design?.rear ?? (service ? -0.13 : 0.08), 0.008, 0.025, 0.025, "#202724", false, rifle);
       if (service && ear.render) ear.removeComponent("render");
     }
     const bridge = this.cube("rear sight bridge", 0, sightHeight - 0.0315,
-      design?.rear ?? (service ? -0.13 : 0.08), 0.044, 0.014, 0.025, "#202724", false, rifle);
+      design?.rear ?? (service ? -0.13 : 0.08), 0.044 * notch, 0.014, 0.025, "#202724", false, rifle);
     if (service && bridge.render) bridge.removeComponent("render");
     if(design && service) {
       this.riflePart("V-notch rear sight",0,.1005,design.rear,.075,.035,.04,"steel",rifle,"notch");
