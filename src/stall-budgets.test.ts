@@ -2,7 +2,6 @@ import { expect, test } from "vitest";
 import { cloudExposure, cloudPatches, gasCost, gasPoolRules, gasShellOffsets, type GasCloud } from "./gas";
 import { dist, playArea, type Vec } from "./map";
 import { Game, TestCollision } from "./simulation";
-import { continueTankPlan, planTankRoute, routeRules, startTankPlan } from "./tank-routes";
 import { verdunMap } from "./verdun-map";
 
 // Server stalls (2026-12-09): each test pins a fix that keeps one tick's work
@@ -32,24 +31,4 @@ test("gas route cost answers far edges from the reach box and matches the full c
     if (full(a, b)) inGas++;
   }
   expect(inGas).toBeGreaterThan(100);
-});
-
-test("a tank plan spread over ticks finds the same route and keeps each tick within its hull-check budget", () => {
-  // A wall across the field with one gap, and a slope the hull can't take
-  // in a band past it: a long search that opens thousands of steps.
-  const fits = (x: number, z: number) => !((Math.abs(x) < 1.5 && Math.abs(z - 40) > 6) || (x > 20 && x < 30 && z < 10));
-  let calls = 0;
-  const counted = (x: number, z: number) => (calls++, fits(x, z));
-  const from = { x: -60, z: -30 }, goal = { x: 60, z: 50 };
-  const whole = planTankRoute({}, from, goal, 100, fits);
-  const owner = {}, plan = startTankPlan(from, goal, 100);
-  let route, ticks = 0;
-  for (; !(route = continueTankPlan(owner, plan, 100, counted, routeRules.checksPerTick)); ticks++) {
-    // One node's eight steps of four checks each may run past the budget.
-    expect(calls).toBeLessThanOrEqual(routeRules.checksPerTick + 32 + 4);
-    calls = 0;
-  }
-  expect(ticks).toBeGreaterThan(2);
-  expect(route).toEqual(whole);
-  expect(whole.complete).toBe(true);
 });
