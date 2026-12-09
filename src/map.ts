@@ -1025,6 +1025,9 @@ export function moveOnMap(
   }
   return { x, z };
 }
+// Ground samples every walk check has taken, ever: per-tick budgets of route
+// planning read it before and after (src/village-tactics.ts).
+export const walkWork = { samples: 0 };
 export function walkSegment(
   a: Vec,
   b: Vec,
@@ -1038,6 +1041,7 @@ export function walkSegment(
   const sx = Math.sign(b.x - a.x) * 0.15, sz = Math.sign(b.z - a.z) * 0.15;
   let px = a.x, pz = a.z, steep = false;
   for (let i = 0; i <= n; i++) {
+    walkWork.samples++;
     const x = a.x + ((b.x - a.x) * i) / n,
       z = a.z + ((b.z - a.z) * i) / n;
     const next = supportHeight(x, z, map, height + 0.23, map.buildings ? .45 : 0);
