@@ -27,7 +27,9 @@ test("Broken Relay has four walkable shallow dogleg approaches and no high firin
   expect(walkSegment(a,b,g.map)).toBe(true);expect(walkSegment(b,a,g.map)).toBe(true);
  }
  const pieces=g.map.boxes.filter(b=>b.landmark==="C");expect(pieces.length).toBeGreaterThanOrEqual(12);
- for(const b of pieces.filter(b=>b.id!=="relay-mast"))expect(b.h+(b.baseY??0)-groundHeight(b.x,b.z,g.map)).toBeLessThan(1.1);
+ // The Thiaumont work stands back from the relay; the relay itself stays low.
+ for(const b of pieces.filter(b=>b.id!.startsWith("verdun-landmark-")))expect(Math.hypot(b.x-flag.x,b.z-flag.z)).toBeGreaterThan(9);
+ for(const b of pieces.filter(b=>b.id!=="relay-mast"&&!b.id!.startsWith("verdun-landmark-")))expect(b.h+(b.baseY??0)-groundHeight(b.x,b.z,g.map)).toBeLessThan(1.1);
  for(const x of [-2,0,2])for(const z of [-2,0,2])expect(blocked(x,z,.6,g.map)).toBe(false);
 });
 

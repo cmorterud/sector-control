@@ -123,9 +123,9 @@ it("rebuilds only the cut and nearby wire segments from its cache", () => {
 it("wires Verdun's front lines without closing a single exit, and only slows the enemy", () => {
   const vBelts = verdunMap.wireBelts!, t = verdunMap.terrain!;
   const counts = (["blue", "red"] as const).map((team) => vBelts.filter((b) => b.team === team).length);
-  expect(Math.min(...counts)).toBeGreaterThanOrEqual(5);
-  // The woods are asymmetric, so trunks close a few more segments on one side.
-  expect(Math.abs(counts[0] - counts[1])).toBeLessThanOrEqual(3);
+  expect(Math.min(...counts)).toBeGreaterThanOrEqual(6);
+  // Saps and scars are asymmetric, so a few more segments drop out on one side.
+  expect(Math.abs(counts[0] - counts[1])).toBeLessThanOrEqual(4);
   for (const b of vBelts) {
     const side = b.team === "blue" ? -1 : 1;
     // In front of its own line, toward the enemy.

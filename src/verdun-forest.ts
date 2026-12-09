@@ -1,4 +1,5 @@
 import { dist, groundHeight, playArea, type Box, type MapDefinition, type Vec } from "./map";
+import { verdunLandmarkClearings } from "./verdun-landmarks";
 
 export interface Woodland {
   belts: (Vec & { radiusX: number; radiusZ: number })[];
@@ -105,13 +106,21 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
   const span = playArea(map).width;
   let seed = 0x7e4d1917;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  // Open ground for each flag site's landmark (src/verdun-landmarks.ts).
+  const clearings = map.landmarks ? verdunLandmarkClearings(map, map.landmarks) : [];
   const place = (b: Box, clearance: number): boolean => {
     if (Object.values(map.spawn).some((s) => dist(s, b) < 15)) return false;
+    if (clearings.some((c) => Math.abs(c.x - b.x) < (c.w + b.w) / 2 + 1.2 && Math.abs(c.z - b.z) < (c.d + b.d) / 2 + 1.2)) return false;
     // Every flag site in any mode (landmarks), not only this layout's flags.
     if ((map.landmarks ?? map.sectors).some((s) => dist(s, b) < (s.id === "C" ? 8 : 5))) return false;
     if (map.terrain?.ramps.some((r) => Math.abs(r.x - b.x) < (r.w + b.w) / 2 + .9 && Math.abs(r.z - b.z) < (r.d + b.d) / 2 + .9)) return false;
     if (map.terrain?.rectangles.some(r => r.h < map.terrain!.bankHeight &&
       Math.abs(r.x-b.x) < (r.w+b.w)/2+.8 && Math.abs(r.z-b.z) < (r.d+b.d)/2+.8)) return false;
+    // The wire belt rows 6 m in front of each front line stay clear of trunks.
+    if (b.kind !== "brush" && map.terrain?.trenchLines?.some((l) => l.role === "front" && l.sections.some((s) => {
+      const wx = s.x - (l.team === "blue" ? -1 : 1) * 6;
+      return Math.abs(b.x - wx) < b.w / 2 + 1.6 && Math.abs(b.z - s.z) < s.length / 2 + b.d / 2;
+    }))) return false;
     if (trackDistance(b, woodland) < clearance + Math.max(b.w, b.d) / 2) return false;
     if ([...map.boxes, ...parts].some((q) => Math.abs(q.x - b.x) < (q.w + b.w) / 2 + clearance && Math.abs(q.z - b.z) < (q.d + b.d) / 2 + clearance)) return false;
     const levels: number[] = [];

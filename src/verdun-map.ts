@@ -2,6 +2,7 @@ import { groundHeight, type MapDefinition, type Vec, type Box, type WireSegment 
 import { buildTrenchBanks } from "./trench-banks";
 import { buildTrenchElevation, buildTrenchRelief } from "./terrain-relief";
 import { buildVerdunForest, verdunWoodland, verdunFlankX, woodlandDensity } from "./verdun-forest";
+import { buildVerdunLandmarks, verdunLandmarkClearings, rectGap } from "./verdun-landmarks";
 
 // Fleury and Thiaumont, 23 June 1916: the German push toward Fort Souville under
 // the first big phosgene barrage. The flags carry the names of real positions in
@@ -164,6 +165,10 @@ for(let i=0;i<12;i++) {
 for(let i=0;i<17;i++) terrain.shellScars!.push({x:verdunFlankX(-31+(i%6)*12+(i%2)*2),z:-23+Math.floor(i/6)*19,radiusX:2.6+(i%3)*.5,radiusZ:2.3+(i%4)*.3,depth:.65+(i%3)*.18,rotation:i*.7,irregularity:.13,phase:i*1.4});
 for (const [x,z] of [[-24,-3],[24,3],[-23,21],[24,-23],[0,-21],[3,22]])
  terrain.shellScars!.push({x,z,radiusX:3.2,radiusZ:2.8,depth:.7,rotation:x*.1,irregularity:.15,phase:z});
+// The ground each flag site's landmark will stand on (src/verdun-landmarks.ts):
+// no later crater cuts into it.
+const landmarkGround=verdunLandmarkClearings(verdunMap,allSites);
+const onLandmark=(x:number,z:number,r:number)=>landmarkGround.some(g=>rectGap(g,{x,z})<r+1.2);
 // By June 1916 the ground between the lines was a field of overlapping craters.
 // More shell holes go only where no tree can grow (outside every belt and grove)
 // and clear of flags, cover, trenches and the wire, so the woods, routes and
@@ -175,6 +180,7 @@ for (const [x,z] of [[-24,-3],[24,3],[-23,21],[24,-23],[0,-21],[3,22]])
    if(woodlandDensity(verdunWoodland,px,pz)>0)return false;
   }
   if(allSites.some(f=>Math.hypot(f.x-x,f.z-z)<r+8))return false;
+  if(onLandmark(x,z,r))return false;
   if(boxes.some(b=>Math.abs(b.x-x)<b.w/2+r+1.5&&Math.abs(b.z-z)<b.d/2+r+1.5))return false;
   if([...terrain.rectangles,...terrain.ramps].some(q=>Math.abs(q.x-x)<q.w/2+r+3&&Math.abs(q.z-z)<q.d/2+r+3))return false;
   return terrain.shellScars!.every(s=>Math.hypot(s.x-x,s.z-z)>Math.max(s.radiusX,s.radiusZ)+r-.8);
@@ -199,6 +205,7 @@ for (const [x,z] of [[-24,-3],[24,3],[-23,21],[24,-23],[0,-21],[3,22]])
    if(woodlandDensity(verdunWoodland,px,pz)>=.25)return false;
   }
   if(allSites.some(f=>Math.hypot(f.x-x,f.z-z)<r+8))return false;
+  if(onLandmark(x,z,r))return false;
   if(boxes.some(b=>Math.abs(b.x-x)<b.w/2+r+1.2&&Math.abs(b.z-z)<b.d/2+r+1.2))return false;
   if([...terrain.rectangles,...terrain.ramps].some(q=>Math.abs(q.x-x)<q.w/2+r+3&&Math.abs(q.z-z)<q.d/2+r+3))return false;
   return terrain.shellScars!.every(s=>Math.hypot(s.x-x,s.z-z)>Math.max(s.radiusX,s.radiusZ)*.6+r*.6);
@@ -223,6 +230,14 @@ for(const b of [...boxes,...vegetation]) b.baseY=groundHeight(b.x,b.z,verdunMap)
 const forest = buildVerdunForest(verdunMap);
 vegetation.push(...forest.filter(b=>b.kind==="tree" || b.kind==="brush"));
 boxes.push(...forest.filter(b=>b.kind!=="tree" && b.kind!=="brush"));
+// One landmark at every flag site, laid after the woods and before the
+// Fleury ruins (which then keep clear of the church tower).
+export const verdunLandmarkBoxes=(()=>{
+ const {boxes:placed,missing}=buildVerdunLandmarks(verdunMap,allSites,vegetation);
+ if(missing.length)throw Error(`Verdun landmarks found no room at ${missing.join(", ")}`);
+ boxes.push(...placed);
+ return placed;
+})();
 // Fleury itself (laid out after the woods, clear of every trunk): by June 1916 the village was a field of brick and stone with
 // only knee-high wall stumps tracing where its houses stood along the street.
 // Each plot keeps a few broken stretches of its outline (low enough to vault,
