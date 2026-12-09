@@ -29,8 +29,10 @@ export const architecturePalette = (id:string) => ({
   // Hainaut (Nimy, Mons): red brick terraces under blue slate.
   "hainaut-brick":{wall:"#8d5a49",trim:"#c4baa3",wood:"#3e4a44",roof:"#5a6266",roofSurface:"slate",wallSurface:"brick"},
   "hainaut-brick-dark":{wall:"#764a3d",trim:"#b8ad96",wood:"#4a3a2e",roof:"#545b5f",roofSurface:"slate",wallSurface:"brick"},
+  // Riveted girders of the railway bridge, painted iron grey.
+  "iron-girder":{wall:"#3c403e",trim:"#2f3331",wood:"#2f3331",roof:"#3c403e",roofSurface:"slate",wallSurface:"iron"},
   "picardy-chalk":{wall:"#d8d2c1",trim:"#c4bba5",wood:"#5a4e3d",roof:"#8a6550",roofSurface:"tiles"},
-} as Record<string,{wall:string;trim:string;wood:string;roof:string;roofSurface:"slate"|"tiles";wallSurface?:"brick"}>)[id] ??
+} as Record<string,{wall:string;trim:string;wood:string;roof:string;roofSurface:"slate"|"tiles";wallSurface?:"brick"|"iron"}>)[id] ??
   {wall:"#cdc4ae",trim:"#aa9b83",wood:"#625b45",roof:"#807363",roofSurface:"tiles" as const};
 // Rendered floorboards stand this far above the walkable surface.
 export const floorboardLift=.006;
@@ -87,6 +89,7 @@ export function architecturePieces(b:Box,stage:number):ArchitecturePiece[] {
     if(slate)add("slate mansard slope",0,h/2,0,w,h,d,p.roof,p.roofSurface);
     else if(planks)add("weathered plank wall",0,h/2,0,w,h,d,p.wood,"wood");
     else if(p.wallSurface==="brick")add("brick wall panel",0,h/2,0,w,h,d,p.wall,"brick");
+    else if(p.wallSurface==="iron")add("riveted iron girder",0,h/2,0,w,h,d,p.wall,"iron");
     else add("limewashed masonry panel",0,h/2,0,w,h,d,p.wall,"limewash");
     pieces[pieces.length-1].topSlope=a.gableSlope;
     for(const side of [-1,1]) {
@@ -220,6 +223,11 @@ export function architecturePieces(b:Box,stage:number):ArchitecturePiece[] {
       return pieces;
     }
     const f=a.feature??"cupboard";
+    if(f==="tricolour") {
+      // Belgium's black, yellow and red in vertical bands, black at the hoist.
+      for(const [k,tint] of ["#1d1c1a","#e9b92c","#c3262c"].entries())add("flag band",0,h/2,(k-1)*d/3,w,h,d/3,tint,"plaster");
+      return pieces;
+    }
     if(f==="oven"||f==="hearth") {
       add("brick hearth",0,h/2,0,w,h,d,"#b09678","brick");
       add("dark firebox",0,h*.39,-d/2-.012,w*.56,h*.5,.025,"#34332b","iron");

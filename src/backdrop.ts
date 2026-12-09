@@ -167,9 +167,64 @@ export function backdropScenery(map: MapDefinition): { boxes: BackdropBox[]; lin
     warships(boxes, lines);
     return { boxes, lines };
   }
+  // Nimy, August 1914: no trenches yet and nothing shelled. Mons on the
+  // western skyline, its colliery country round it, woods behind the canal.
+  if (map.id === "village") {
+    monsScenery(map, boxes);
+    return { boxes, lines };
+  }
   continuingFront(map, backdropTrenches(map), boxes, lines, true);
   trenchFrontScenery(map, boxes, lines);
   return { boxes, lines };
+}
+
+// Mons from Nimy: the baroque belfry on its hill over a sea of slate roofs,
+// the long roof of Sainte-Waudru beside it, pit headframes and chimneys,
+// and the black cones of the slag heaps (terrils) of the Borinage. East,
+// past the canal, the woods the German columns came out of.
+export const monsBelfry = { x: -262, z: -18 };
+function monsScenery(map: MapDefinition, boxes: BackdropBox[]) {
+  const ground = (x: number, z: number) => backdropHeight(map, x, z);
+  const slate = ["#4f565b", "#5a5f61", "#545552"], brick = ["#6e4d43", "#7a5649", "#644940"];
+  // The town: rows of roofs climbing the hill to the belfry.
+  for (let i = 0; i < 70; i++) {
+    const x = -215 - hash(i * 2.3) * 85, z = -110 + hash(i * 3.1) * 200, rise = Math.max(0, 1 - Math.hypot(x - monsBelfry.x, z - monsBelfry.z) / 90) * 9;
+    const w = 6 + hash(i * 1.3) * 10, d = 5 + hash(i * 4.7) * 6, h = 6 + hash(i * 5.9) * 5, y = ground(x, z) - 0.3 + rise;
+    boxes.push({ x, y, z, w, h, d, yaw: (hash(i * 6.1) - 0.5) * 0.5, color: brick[i % 3] });
+    boxes.push({ x, y: y + h, z, w: w + 0.4, h: 2.2, d: d * 0.6, yaw: (hash(i * 6.1) - 0.5) * 0.5, color: slate[i % 3] });
+  }
+  // The belfry, 87 m in life: a square tower in three diminishing stages,
+  // its bulbous lantern and four corner turrets at the top.
+  const by = ground(monsBelfry.x, monsBelfry.z) + 8, { x: bx, z: bz } = monsBelfry;
+  boxes.push({ x: bx, y: by, z: bz, w: 11, h: 30, d: 11, color: "#7c7466" },
+    { x: bx, y: by + 30, z: bz, w: 9, h: 14, d: 9, color: "#797163" },
+    { x: bx, y: by + 44, z: bz, w: 7, h: 9, d: 7, color: "#756d60" },
+    { x: bx, y: by + 53, z: bz, w: 5.4, h: 6, d: 5.4, color: "#3f4a46", shape: "crown" },
+    { x: bx, y: by + 59, z: bz, w: 3, h: 5, d: 3, color: "#3b4642" },
+    { x: bx, y: by + 64, z: bz, w: 1.2, h: 5, d: 1.2, color: "#3b4642", shape: "spire" });
+  for (const [dx, dz] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) boxes.push({ x: bx + dx, y: by + 44, z: bz + dz, w: 1.6, h: 11, d: 1.6, color: "#3f4a46" });
+  // Sainte-Waudru: a long high nave and its squat unfinished tower.
+  const wy = ground(-290, 40) + 6;
+  boxes.push({ x: -290, y: wy, z: 40, w: 12, h: 15, d: 44, color: "#6f6a5f" }, { x: -290, y: wy + 15, z: 40, w: 8, h: 6, d: 42, color: "#4c5356" },
+    { x: -290, y: wy, z: 15, w: 10, h: 24, d: 9, color: "#6b665b" });
+  // Collieries: headframes, winding-house chimneys and terrils.
+  const pit = (x: number, z: number, seed: number) => {
+    const y = ground(x, z) - 0.2;
+    for (const dx of [-2, 2]) boxes.push({ x: x + dx, y, z, w: 0.6, h: 22, d: 0.6, lean: dx * 0.04, color: "#2f2d2a" });
+    boxes.push({ x, y: y + 21, z, w: 6, h: 1, d: 2, color: "#2f2d2a" }, { x: x + 9, y, z: z + 4, w: 10, h: 9, d: 7, color: brick[seed % 3] },
+      { x: x + 13, y, z: z + 9, w: 2.2, h: 30 + seed % 7, d: 2.2, color: "#5c4038" });
+  };
+  pit(-222, 132, 1); pit(-236, -150, 4); pit(-300, 104, 2);
+  const terril = (x: number, z: number, r: number, h: number) => {
+    const y = ground(x, z) - 0.5;
+    for (let k = 0; k < 6; k++) boxes.push({ x, y: y + (h * k) / 6, z, w: r * 2 * (1 - k / 6), h: h / 6 + 0.1, d: r * 2 * (1 - k / 6), yaw: k * 0.4, color: k % 2 ? "#2a2725" : "#312d2a" });
+  };
+  terril(-228, 150, 34, 30); terril(-290, -140, 40, 38); terril(-210, -170, 22, 18); terril(-330, 140, 30, 26);
+  // The woods east of the canal, dark full crowns.
+  for (let i = 0; i < 80; i++) {
+    const x = 186 + hash(i * 7.7) * 70, z = -120 + hash(i * 8.3) * 240, h = 9 + hash(i * 2.9) * 6, y = ground(x, z) - 0.3;
+    boxes.push({ x, y, z, w: 0.6, h: h * 0.5, d: 0.6, color: "#3a3127" }, { x, y: y + h * 0.4, z, w: 6, h: h * 0.6, d: 6, color: i % 2 ? "#3f4c32" : "#465638", shape: "crown" });
+  }
 }
 
 // Grey silhouettes riding at anchor west of Anzac, bows to the north: two

@@ -1,4 +1,4 @@
-import { groundHeight, trenchGround, type MapDefinition, type Vec } from "./map";
+import { groundHeight, hillHeight, trenchGround, type MapDefinition, type Vec } from "./map";
 import { lookNoise, surfacePixels } from "./battlefield-look";
 import { woodlandDensity } from "./verdun-forest";
 import { villagePaving,villageYardSurface } from "./village-outdoors";
@@ -314,6 +314,13 @@ export function* groundSurfacePixelsWork(map: MapDefinition, size = 1024): Work<
         const mix = chalk * (.55 + lump * .45);
         const white = [(.8 + lump * .1) * flint, (.79 + lump * .1) * flint, (.74 + lump * .09) * flint];
         for (let c = 0; c < 3; c++) diffuse[i + c] = diffuse[i + c] * (1 - mix) + white[c] * 255 * mix;
+      }
+      // Nimy's slag heap: black colliery shale with grey flecks of burnt spoil.
+      const slag = map.id === "village" ? Math.max(0, Math.min(1, (hillHeight(x, z, map) - .15) / .8)) : 0;
+      if (slag > .01) {
+        const grain = lookNoise(x * 5.7 + 9, z * 5.7 - 3), burnt = lookNoise(x * 11.3 - 5, z * 11.3 + 7) > .86 ? 1.9 : 1;
+        const shale = [(.16 + grain * .05) * burnt, (.15 + grain * .045) * burnt, (.145 + grain * .04) * burnt];
+        for (let c = 0; c < 3; c++) diffuse[i + c] = diffuse[i + c] * (1 - slag * .92) + shale[c] * 255 * slag * .92;
       }
       const road = villageRoad(map, x, z);
       let pavingRelief=0;
