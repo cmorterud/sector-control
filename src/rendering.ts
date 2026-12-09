@@ -67,6 +67,7 @@ import { droppedKitBoxes, droppedKitFor, settledPieces, settledRules, type Dropp
 import { rearFigures, rearPose, rearRules, rearVisible, type RearFigure } from "./rear-figures";
 import { deathImpulse, deathStyle, deathStyleRules, deathStyleTicks, type DeathCause, type DeathStyle } from "./death-style";
 import { idleFidget, idleRules, wallBeside } from "./idle-life";
+import { gripShift, type GripShift } from "./grip-shift";
 import { mantleKind, mantlePose } from "./mantle-pose";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { bearerPose, downedPose, rescuerPose, stretcherHeight } from "./downed-pose";
@@ -90,7 +91,8 @@ import { characterGeometry, type CharacterShape } from "./character-geometry";
 import { kitOccluders, kitShade, shadedFigureShapes } from "./figure-geometry";
 import { RagdollPhysics, type Ragdoll, type RagdollPart } from "./ragdoll";
 import { anzacDress, backKit, bodyFit, collarTint, factionKit, shadeHex, uniformParts, faceParts, headPivot, headScale, putteeTint, isKitFaction, looksFor, soldierLookFor, wearsHat, type KitFaction } from "./soldier-kit";
-import { detailedRifleParts, detailedBoltParts, boltGrip, rifleGeometry, rifleSurfaceMaps, rifleTextureSize, type RifleShape } from "./rifle-geometry";
+import { detailedRifleParts, detailedBoltParts, boltGrip, rifleGeometry, type RifleShape } from "./rifle-geometry";
+import { weaponSurfaceMaps, weaponSurfaceSize, weaponLooks, type WeaponSurface } from "./weapon-surfaces";
 import { armLengths, weaponMount, boltMotion } from "./weapons";
 import {
   groundSurfacePixelsWork,
@@ -313,6 +315,8 @@ type SoldierRig = {
   supportHand: pc.Entity;
   // Where the left hand sits on the weapon while it is borrowed (a flag staff).
   supportRest?: { at: pc.Vec3; rotation: pc.Quat };
+  // Tick the weapon has been held still since (src/grip-shift.ts).
+  gripSince?: number;
   bolt: pc.Entity;
   magazine: pc.Entity;
   reloadMagazine: pc.Entity;
@@ -370,7 +374,9 @@ type FirstPersonRig = Pick<SoldierRig,
 > & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose;
   carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 }; weight?: ViewWeight; supportRest?: { at: pc.Vec3; rotation: pc.Quat };
   // Holding a flag staff this frame, and its sway (src/flag-carry.ts).
-  flagStaff?: boolean; flagBob?: [number, number] };
+  flagStaff?: boolean; flagBob?: [number, number];
+  // Tick the weapon has been held still since (src/grip-shift.ts).
+  gripSince?: number };
 // Where a clip reload holds the rifle in the first-person view, as offsets
 // from the hip position (metres) and angles (degrees) while the hands work.
 // Degrees the planted hands tip down from the line of sight.
@@ -4081,45 +4087,63 @@ export class Renderer implements CollisionWorld {
     }
     return entity;
   }
+  // Weapon materials (src/weapon-surfaces.ts): oiled walnut, blued steel,
+  // bare worn steel, and "dark" (the blued maps, blacker and duller). One
+  // material per tint, shared by every weapon in the view and the world.
+  private weaponMaterial(tint: string, base: string) {
+    const materialKey = `rifle-material-${tint}`;
+    const material = new pc.StandardMaterial();
+    material.diffuse = color(base);
+    const look = weaponLooks[tint] ?? weaponLooks.steel;
+    material.gloss = look.gloss;
+    material.specular = color(look.specular);
+    if (this.app.graphicsDevice) {
+      const kind: WeaponSurface = tint === "walnut" ? "walnut" : tint === "edge" || tint === "brass" ? "edge" : "steel";
+      let maps = this.weaponMaps.get(kind);
+      if (!maps) {
+        const data = weaponSurfaceMaps(kind);
+        maps = {} as Record<"diffuse" | "normal" | "gloss", pc.Texture>;
+        for (const channel of ["diffuse", "normal", "gloss"] as const) {
+          const texture = new pc.Texture(this.app.graphicsDevice, {
+            name: `weapon ${kind} ${channel}`, width: weaponSurfaceSize, height: weaponSurfaceSize,
+            format: channel === "diffuse" ? pc.PIXELFORMAT_SRGBA8 : pc.PIXELFORMAT_RGBA8, mipmaps: true,
+            minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR,
+            addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT, anisotropy: 4,
+          });
+          (texture.lock() as Uint8Array).set(data[channel]); texture.unlock();
+          this.textures.set(`weapon-${kind}-${channel}`, texture);
+          maps[channel] = texture;
+        }
+        this.weaponMaps.set(kind, maps);
+      }
+      material.diffuseMap = maps.diffuse; material.normalMap = maps.normal; material.glossMap = maps.gloss;
+      material.glossMapChannel = "r"; material.bumpiness = look.bump;
+      const [r, g, b] = look.tint ?? [1, 1, 1];
+      material.diffuse = new pc.Color(look.shade * r, look.shade * g, look.shade * b);
+    }
+    material.update(); this.materials.set(materialKey, material);
+    this.weaponTints.set(material, color(base));
+    return material;
+  }
+  // The flat colour each weapon material stands for where a mesh is baked
+  // into vertex colours (casualties, distant stand-ins).
+  private weaponTintMap?: Map<pc.Material, pc.Color>;
+  private get weaponTints() { return this.weaponTintMap ??= new Map(); }
+  private weaponMapCache?: Map<WeaponSurface, Record<"diffuse" | "normal" | "gloss", pc.Texture>>;
+  private get weaponMaps() { return this.weaponMapCache ??= new Map(); }
   private riflePart(
     name: string, x: number, y: number, z: number,
     w: number, h: number, d: number, tint: string,
     parent: pc.Entity, shape: RifleShape,
   ) {
-    const base = tint === "walnut" ? "#715037" : tint === "edge" ? "#858d85" : tint === "dark" ? "#151b1c" : "#353c3a";
+    const base = tint === "walnut" ? "#5e3b22" : tint === "edge" ? "#6f716e" : tint === "dark" ? "#131517" : tint === "brass" ? "#a07a3c" : "#2c2f33";
     const entity = this.cube(name, x, y, z, w, h, d, base, false, parent);
     if (!this.app.graphicsDevice || !entity.render) return entity;
     this.modelMesh(`rifle-${shape}-world`,()=>rifleGeometry(shape,"world"));
     entity.tags.add(`rifle-shape:${shape}`,`rifle-tint:${tint}`);
     const materialKey = `rifle-material-${tint}`;
     let material = this.materials.get(materialKey);
-    if (!material) {
-      material = new pc.StandardMaterial();
-      material.diffuse = color(base);
-      material.gloss = tint === "walnut" ? 0.38 : tint === "dark" ? 0.12 : 0.6;
-      // Moderate steel specular: the sky's reflection reads as blued metal, not chrome.
-      material.specular = color(tint === "walnut" ? "#514439" : tint === "dark" ? "#1e2323" : "#56605e");
-      if (tint === "walnut" || tint === "steel") {
-        const kind = tint === "walnut" ? "walnut" : "steel";
-        const maps=rifleSurfaceMaps(kind);
-        for(const channel of ["diffuse","normal","gloss"] as const){
-          const texture = new pc.Texture(this.app.graphicsDevice, {
-            name: `rifle ${kind} ${channel}`, width: rifleTextureSize, height: rifleTextureSize,
-            format: pc.PIXELFORMAT_RGBA8, mipmaps: true,
-            minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR,
-            addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT,
-          });
-          (texture.lock() as Uint8Array).set(maps[channel]);texture.unlock();
-          this.textures.set(`${materialKey}-${channel}`,texture);
-          if(channel==="diffuse")material.diffuseMap=texture;
-          else if(channel==="normal")material.normalMap=texture;
-          else material.glossMap=texture;
-        }
-        material.bumpiness=.4;material.glossMapChannel="r";
-        material.diffuse = new pc.Color(1, 1, 1);
-      }
-      material.update(); this.materials.set(materialKey, material);
-    }
+    if (!material) material = this.weaponMaterial(tint, base);
     entity.render.meshInstances = [new pc.MeshInstance(this.kitMeshes.get(`rifle-${shape}-world`)!, material, entity)];
     return entity;
   }
@@ -4559,9 +4583,25 @@ export class Renderer implements CollisionWorld {
         if(spec.rotation)piece.setLocalEulerAngles(...spec.rotation);
       }
     } else if (p.weapon === "flamethrower") {
-      part("flame lance",0,.025,-.22,.045,.66,.045,"#5d665d",rifle,"limb").setLocalEulerAngles(90,0,0);
-      part("flame nozzle",0,.025,-.55,.085,.12,.085,"#454a41",rifle,"limb").setLocalEulerAngles(90,0,0);
-      part("flame grip",0,-.08,.05,.07,.19,.08,"#4e4030",rifle);
+      // The Wex lance: a steel tube with the fuel valve at the back, a wooden
+      // grip under it and another forward, the igniter box under the nozzle
+      // and the armoured hose running back from the valve to the tanks.
+      const lance=(name:string,x:number,y:number,z:number,w:number,h:number,d:number,tint:string,shape:RifleShape,rotation?:[number,number,number])=>{
+        const e=this.riflePart(name,x,y,z,w,h,d,tint,rifle,shape);if(rotation)e.setLocalEulerAngles(...rotation);return e;};
+      lance("flame lance",0,.025,-.24,.034,.62,.034,"steel","barrel",[90,0,0]);
+      lance("flame lance sleeve",0,.025,-.04,.046,.2,.046,"steel","shroud",[90,0,0]);
+      lance("flame nozzle",0,.025,-.565,.052,.07,.052,"edge","barrel",[90,0,0]);
+      lance("flame nozzle collar",0,.025,-.52,.06,.02,.06,"steel","shroud",[90,0,0]);
+      lance("flame igniter box",0,-.022,-.5,.036,.04,.075,"dark","slot");
+      lance("flame igniter wire",.014,-.008,-.32,.006,.34,.006,"brass","pin",[90,0,0]);
+      lance("flame valve body",0,.03,.09,.055,.065,.1,"steel","slot");
+      lance("flame valve wheel",.04,.05,.09,.06,.01,.06,"edge","sling",[0,90,0]);
+      lance("flame valve stem",.025,.05,.09,.012,.03,.012,"steel","pin",[0,0,90]);
+      lance("flame grip",0,-.08,.05,.042,.18,.062,"walnut","handguard",[-8,0,0]);
+      lance("flame trigger lever",0,-.03,-.005,.01,.07,.016,"steel","slot",[-30,0,0]);
+      lance("flame fore grip",0,-.035,-.22,.04,.1,.05,"walnut","handguard");
+      lance("flame hose",0,-.055,.24,.034,.3,.034,"dark","shroud",[60,0,0]);
+      for(let i=0;i<5;i++)lance("flame hose ring",0,-.012-i*.022,.15+i*.04,.04,.008,.04,"steel","shroud",[60,0,0]);
       for(const side of [-1,1]) part("fuel cylinder",side*.12,.25,.29,.18,.52,.18,"#535d42",upper,"limb");
       part("fuel hose",.21,.05,.14,.035,.3,.035,"#3b3930",upper,"limb");
     } else if (p.weapon === "pistol") {
@@ -4680,13 +4720,15 @@ export class Renderer implements CollisionWorld {
     this.cube("front sight", 0, sightHeight - 0.02,
       design?.front ?? (service ? -0.65 : gunner ? -0.72 : p.weapon === "pistol" ? -0.35 : -0.54),
       0.008, 0.04, 0.018, "#202724", false, rifle);
+    // A pistol's notch is cut in a slim frame: narrower ears and bridge.
+    const notch = p.weapon === "pistol" ? .55 : 1;
     for (const side of [-1, 1]) {
-      const ear = this.cube("rear sight ear", side * 0.018, sightHeight - 0.0125,
+      const ear = this.cube("rear sight ear", side * 0.018 * notch, sightHeight - 0.0125,
         design?.rear ?? (service ? -0.13 : 0.08), 0.008, 0.025, 0.025, "#202724", false, rifle);
       if (service && ear.render) ear.removeComponent("render");
     }
     const bridge = this.cube("rear sight bridge", 0, sightHeight - 0.0315,
-      design?.rear ?? (service ? -0.13 : 0.08), 0.044, 0.014, 0.025, "#202724", false, rifle);
+      design?.rear ?? (service ? -0.13 : 0.08), 0.044 * notch, 0.014, 0.025, "#202724", false, rifle);
     if (service && bridge.render) bridge.removeComponent("render");
     if(design && service) {
       this.riflePart("V-notch rear sight",0,.1005,design.rear,.075,.035,.04,"steel",rifle,"notch");
@@ -4695,9 +4737,9 @@ export class Renderer implements CollisionWorld {
     if (service) {
       // Mounted at this rifle's own muzzle, wherever that is.
       const mount = bayonetMount(design?.muzzle ?? -0.7);
-      part("bayonet blade", ...mount.blade.at, ...mount.blade.size, "#aeb6ad", rifle, "stock")
+      this.riflePart("bayonet blade", ...mount.blade.at, ...mount.blade.size, "edge", rifle, "blade")
         .setLocalEulerAngles(90, 0, 0);
-      this.cube("bayonet guard", ...mount.guard.at, ...mount.guard.size, "#565d53", false, rifle);
+      this.riflePart("bayonet guard", ...mount.guard.at, ...mount.guard.size, "steel", rifle, "slot");
     }
     if (!design && service && p.faction === "british") part("SMLE box magazine", 0, -.11, .03, .09, .12, .16, "#414945", rifle);
     if (!design && service && p.faction === "french") part("Berthier extended magazine", 0, -.12, .04, .075, .15, .13, "#424a46", rifle);
@@ -4871,7 +4913,9 @@ export class Renderer implements CollisionWorld {
   // a bone the batch must carry, a transform to refresh every frame and a box
   // to bound. Identical sets of parts share one mesh. `keep` lists the entities
   // the animation moves on their own.
-  private mergeRigidParts(root: pc.Entity, keep: Set<pc.GraphNode>) {
+  // `view`: the first-person weapon, which is in no batch; merging its rigid
+  // pieces per material keeps the detailed view weapon to a few draw calls.
+  private mergeRigidParts(root: pc.Entity, keep: Set<pc.GraphNode>, view = false) {
     if (!this.app.graphicsDevice) return;
     const joints: pc.Entity[] = [];
     root.forEach((node) => { joints.push(node as pc.Entity); });
@@ -4880,7 +4924,7 @@ export class Renderer implements CollisionWorld {
       for (const child of joint.children as pc.Entity[]) {
         const render = child.render;
         if (!render || !child.enabled || child.children.length || keep.has(child) || child.name === "Luger toggle front link" || child.name === "head"
-          || !this.isActorBatch(render.batchGroupId) || render.meshInstances.length !== 1 || !render.meshInstances[0].mesh) continue;
+          || (!view && !this.isActorBatch(render.batchGroupId)) || render.meshInstances.length !== 1 || !render.meshInstances[0].mesh) continue;
         const material = render.meshInstances[0].material;
         if (!material) continue;
         groups.set(material, [...(groups.get(material) ?? []), child]);
@@ -4912,6 +4956,8 @@ export class Renderer implements CollisionWorld {
         joint.addChild(merged);
         merged.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, material, merged)], batchGroupId: first.batchGroupId,
           castShadows: first.castShadows, receiveShadows: first.receiveShadows });
+        // The view weapon's merged pieces still answer to their names.
+        if (view) merged.tags.add(...parts.map((part) => `part:${part.name}`));
         for (const part of parts) part.destroy();
       }
     }
@@ -5102,6 +5148,40 @@ export class Renderer implements CollisionWorld {
       }
     }
   }
+  // Apply a grip shift (src/grip-shift.ts) to a rig, first person or third:
+  // the weapon hefted and rolled about its bore, the support hand lifted off
+  // the wood, slid along it and turned round it. The hand's rest is kept in
+  // supportRest and put back at the start of the next frame.
+  private shiftGrip(rig: Pick<SoldierRig, "rifle" | "supportHand" | "supportRest">, grip: GripShift) {
+    if (grip.roll || grip.heft) {
+      const at = rig.rifle.getLocalPosition();
+      rig.rifle.setLocalPosition(at.x, at.y + grip.heft, at.z);
+      rig.rifle.rotateLocal(0, 0, grip.roll);
+    }
+    if (grip.lift || grip.slide || grip.turn) {
+      rig.supportRest ??= { at: rig.supportHand.getLocalPosition().clone(), rotation: rig.supportHand.getLocalRotation().clone() };
+      const rest = rig.supportRest;
+      rig.supportHand.setLocalPosition(rest.at.x, rest.at.y + grip.lift, rest.at.z + grip.slide);
+      rig.supportHand.setLocalRotation(new pc.Quat().setFromEulerAngles(0, 0, grip.turn).mul(rest.rotation));
+    }
+  }
+  // Third person: the same shifts on a soldier holding his weapon still,
+  // at ease or aiming. Only standing still (the carry while moving is the
+  // gait's), never during a fidget, reload, throw or other handling.
+  private poseGripShift(p: Soldier, rig: SoldierRig, tick: number, free: boolean, aiming: boolean) {
+    const fidgeting = rig.idleSince !== undefined && idleFidget(p.id, (tick - rig.idleSince) / 30) !== null;
+    const still = free && rig.alive && rig.motion < .05 && !p.mantle && !p.hop && !p.fall && !p.melee && p.throwUntil <= tick
+      && p.mountedGun === undefined && p.tank === undefined && !p.downed && tick - p.lastShotAt > 30 && rifleShown(rig);
+    if (!still || rig.gripSince === undefined) rig.gripSince = tick;
+    const grip = !fidgeting && still ? gripShift(p.id, (tick - rig.gripSince) / 30, aiming) : null;
+    if (!grip) return;
+    this.shiftGrip(rig, grip);
+    if (grip.drop) {
+      const trigger = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0, -.03, .14]) as [number, number, number]));
+      trigger.add(rig.rifle.getLocalRotation().transformVector(new pc.Vec3(0, -grip.drop, grip.drop * .6)));
+      this.poseArm(rig, 1, trigger, armLengths.upper, armLengths.forearm);
+    }
+  }
   // A soldier at ease fidgets now and then, and a bot waiting beside a
   // trench wall leans on it (src/idle-life.ts). Runs before the feet are
   // planted, so the legs bend to suit the shifted body.
@@ -5263,9 +5343,19 @@ export class Renderer implements CollisionWorld {
       explosive.addChild(ball);
       this.cube("held bomb fuse", 0, 0.075, 0, 0.025, 0.03, 0.025, bomb.fuse, false, explosive);
     } else {
-      this.riflePart("held grenade shell", 0, 0.015, 0, 0.11, 0.14, 0.11, "dark", explosive, "knob");
-      this.cube("held grenade lever", 0.025, 0.08, 0, 0.018, 0.08, 0.025, "#868c75", false, explosive, 15);
-      this.riflePart("held grenade pin", -0.01, 0.09, 0, 0.035, 0.035, 0.012, "edge", explosive, "hood");
+      // A cast-iron segmented bomb: the body cut into a grid of squares, a
+      // base plug, the striker lever down its side and the ring of the pin.
+      this.riflePart("held grenade shell", 0, 0.015, 0, 0.1, 0.13, 0.1, "dark", explosive, "knob");
+      for (const y of [-0.025, 0.015, 0.055])
+        this.riflePart("held grenade groove", 0, y, 0, 0.1 * Math.sqrt(1 - (y - 0.015) ** 2 / 0.0042), 0.006, 0.1 * Math.sqrt(1 - (y - 0.015) ** 2 / 0.0042), "steel", explosive, "shroud");
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 4;
+        this.riflePart("held grenade rib", 0, 0.015, 0, 0.103, 0.125, 0.006, "steel", explosive, "knob").setLocalEulerAngles(0, a * 180 / Math.PI, 0);
+      }
+      this.riflePart("held grenade base plug", 0, -0.052, 0, 0.04, 0.014, 0.04, "edge", explosive, "shroud");
+      this.riflePart("held grenade striker top", 0, 0.08, 0, 0.032, 0.02, 0.032, "steel", explosive, "shroud");
+      this.riflePart("held grenade lever", 0.042, 0.04, 0, 0.012, 0.09, 0.022, "steel", explosive, "slot").setLocalEulerAngles(0, 0, 12);
+      this.riflePart("held grenade pin", -0.012, 0.085, 0, 0.032, 0.032, 0.008, "edge", explosive, "hood");
     }
     this.riflePart("held smoke canister", 0, 0.025, 0, 0.085, 0.16, 0.085, "edge", smoke, "shroud");
     this.cube("held smoke cap", 0, 0.115, 0, 0.05, 0.025, 0.05, "#414d29", false, smoke);
@@ -5315,6 +5405,10 @@ export class Renderer implements CollisionWorld {
       if(e.render){e.render.meshInstances[0].mesh=this.modelMesh(`rifle-${spec.shape}-view`,()=>rifleGeometry(spec.shape,"view"));
         e.render.batchGroupId=-1;e.render.castShadows=false;}
     }
+    // One mesh per material for everything that never moves on the weapon.
+    const keepView = new Set<pc.GraphNode>([rifle.findByName("left hand grip"), rifle.findByName("bolt"), rifle.findByName("weapon magazine"), seated]
+      .filter((n): n is pc.GraphNode => !!n));
+    this.mergeRigidParts(rifle, keepView, true);
     // The last hand's breadth of barrel, which glows when it gets hot.
     const heatGlow = this.heatGlow(rifle, (source.design?.muzzle ?? -0.7) + 0.07, 0.042, 0.14);
     this.firstPersonRig = {
@@ -5433,9 +5527,16 @@ export class Renderer implements CollisionWorld {
     rig.arms[0].shoulder.setLocalPosition(-0.22, -0.3, -0.12 + rig.pullback);
     // A throw or a raised fist leaves the rifle: that arm stays out of a wall's pull-back.
     rig.arms[1].shoulder.setLocalPosition(0.24, -0.3, -0.1 + (throwing ? 0 : rig.pullback * (1 - lift)));
+    // Now and then a hand loosens and settles again (src/grip-shift.ts).
+    const gripStill = source.motion < .05 && !loading && !throwing && !melee && !charge.ready && !change.active && !lift
+      && tick - p.lastShotAt > 30 && !boltMotion(p, tick) && p.weapon !== "flamethrower";
+    if (!gripStill || rig.gripSince === undefined) rig.gripSince = tick;
+    const grip = gripShift(p.id, (tick - rig.gripSince) / 30, rig.ads > .5);
+    if (grip) this.shiftGrip(rig, grip);
     const left = rig.rifle.getLocalTransform().transformPoint(rig.supportHand.getLocalPosition());
     this.poseArm(rig, 0, left, armLengths.upper, armLengths.forearm);
     let right = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
+    if (grip) right.add(rig.rifle.getLocalRotation().transformVector(new pc.Vec3(0, -grip.drop, grip.drop * .6)));
     if (loading || boltMotion(p, tick)) {
       // Reuse the actual clip/bolt hand path in the new weapon's coordinate space.
       const hand = source.arms[1].elbow.getWorldTransform()
@@ -6216,6 +6317,7 @@ export class Renderer implements CollisionWorld {
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
     }
     this.poseIdleLife(p, rig, tick, dt, !ready && !reloading && !loading && !cycling && !gesture && !raisedBy && !change.active && !wounded?.weight);
+    if (distance < 40) this.poseGripShift(p, rig, tick, !reloading && !loading && !cycling && !gesture && !raisedBy && !change.active && !wounded?.weight, !!ready);
     this.plantFeet(p,rig,dt,tick,distance>=2);
     this.attachSupportArm(rig);
     if (raisedBy > 0.01) this.poseArm(rig, 0, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -0.62, -0.02)), supportUpperLength, supportForearmLength);
@@ -6510,7 +6612,7 @@ export class Renderer implements CollisionWorld {
         const mesh = (farTag && this.kitMeshes.get(farTag.slice("model-far:".length))) || instance.mesh;
         if (!mesh || !material) continue;
         const tile = material === walnut ? "walnut" : material === steel ? "steel" : "solid";
-        const tint = material === walnut ? color("#715037") : material === steel ? color("#353c3a") : material.diffuse ?? new pc.Color(0.4, 0.4, 0.35);
+        const tint = this.weaponTints.get(material) ?? material.diffuse ?? new pc.Color(0.4, 0.4, 0.35);
         parts.push({ mesh, world: entity.getWorldTransform(), tint, atlased: !!atlas && material.diffuseMap === atlas, tile: (u, v) => modelUV(u, v, tile), piece });
       }
     }
@@ -6564,8 +6666,7 @@ export class Renderer implements CollisionWorld {
         let tint =
           (instance.material as pc.StandardMaterial).diffuse ??
           new pc.Color(0.4, 0.4, 0.35);
-        if (instance.material === this.materials.get("rifle-material-walnut")) tint = color("#715037");
-        if (instance.material === this.materials.get("rifle-material-steel")) tint = color("#353c3a");
+        tint = this.weaponTints.get(instance.material as pc.StandardMaterial) ?? tint;
         // Per-vertex work only: one army's kit is merged several times at
         // deployment (once per face), so nothing here allocates or searches.
         const material=instance.material as pc.StandardMaterial,atlas=this.textures?.get("model-atlas-diffuse");
@@ -6983,14 +7084,22 @@ export class Renderer implements CollisionWorld {
       this.cube("wooden base", 0, 0.05, 0.02, 0.46, 0.1, 0.5, wood, false, root);
       for (const x of [-0.17, 0.17]) this.cube("base batten", x, 0.105, 0.02, 0.06, 0.02, 0.52, "#54402b", false, root);
     } else {
-      this.cube("baseplate", 0, 0.03, 0.02, german ? 0.42 : 0.56, 0.05, german ? 0.36 : 0.46, plate, false, root);
-      this.cube("baseplate rib", 0, 0.065, 0.02, 0.06, 0.025, german ? 0.34 : 0.44, steel, false, root);
+      this.riflePart("baseplate", 0, 0.03, 0.02, german ? 0.42 : 0.56, 0.05, german ? 0.36 : 0.46, "steel", root, "slot");
+      this.riflePart("baseplate rib", 0, 0.065, 0.02, 0.06, 0.025, german ? 0.34 : 0.44, "edge", root, "slot");
     }
     const yaw = this.joint("traverse", root, 0, 0.07, 0);
     const barrel = this.joint("elevation", yaw);
     const slide = this.joint("recoiling tube", barrel);
     const length = german ? 0.62 : french ? 0.78 : garland ? 0.5 : 1.05, bore = german ? 0.07 : french ? 0.1 : garland ? 0.085 : 0.095;
+    // Steel parts take the weapon materials (blued steel, worn edges, the
+    // black bore); anything painted keeps its flat colour.
+    const metal: Record<string, string> = { [steel]: "steel", [plate]: "steel", [dark]: "dark" };
     const cylinder = (label: string, y: number, diameter: number, height: number, color: string) => {
+      if (metal[color]) {
+        const part = this.riflePart(label, 0, y, 0, diameter, height, diameter, metal[color], slide, "shroud");
+        if (part.render) part.render.castShadows = true;
+        return part;
+      }
       const part = this.joint(label, slide, 0, y, 0);
       part.addComponent("render", { type: "cylinder", material: this.material(color), castShadows: true, receiveShadows: true });
       part.setLocalScale(diameter, height, diameter);

@@ -20,7 +20,8 @@ import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { eyeHeightOf } from "./crouch";
 import { weaponAim } from "./recoil";
 import { viewDirection } from "./player-view";
-import { boltGrip, rifleGeometry, rifleTextureSize, type RifleShape } from "./rifle-geometry";
+import { boltGrip, rifleGeometry, type RifleShape } from "./rifle-geometry";
+import { weaponSurfaceSize } from "./weapon-surfaces";
 import { weaponDesign } from "./weapon-design";
 import { viewMuzzle } from "./player-view";
 import { updateAimMotion } from "./weapon-handling";
@@ -186,7 +187,7 @@ it("uploads real wood pixels and shares detailed rifle buffers/materials between
   expect(indices.length).toBe(rifleGeometry("stock","world").indices.length);
   const material = first.material as StandardMaterial, texture = material.diffuseMap!;
   const pixels = texture.lock({ mode: TEXTURELOCK_READ }) as Uint8Array;
-  expect(pixels.length).toBe(rifleTextureSize ** 2 * 4);
+  expect(pixels.length).toBe(weaponSurfaceSize ** 2 * 4);
   expect(pixels[3]).toBe(255); expect(new Set(pixels.filter((_, i) => i % 4 === 0)).size).toBeGreaterThan(16);
   texture.unlock();
   first.destroy(); second.destroy(); mesh.destroy(); texture.destroy(); material.destroy(); device.destroy();

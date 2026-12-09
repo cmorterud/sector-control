@@ -4,7 +4,8 @@ import {modelScene} from '../tools/model-scene';
 import {gripHandGeometry} from './hand-geometry';
 import {characterGeometry,type CharacterShape} from './character-geometry';
 import {modelSurfaceAtlas,modelSurfaces,modelUV} from './model-surfaces';
-import {rifleGeometry,rifleSurfaceMaps} from './rifle-geometry';
+import {rifleGeometry} from './rifle-geometry';
+import {weaponSurfaceMaps as rifleSurfaceMaps} from './weapon-surfaces';
 import {idle} from './simulation';
 import {armLengths,weaponProfiles} from './weapons';
 
@@ -69,8 +70,9 @@ test.each(['french','german'] as const)('%s actual rig retains material UVs thro
   expect(rig.upper.render.batchGroupId).toBe(-1);
   expect(rig.rifle.findByName('flush stock screw')).toBeNull();
   r.createFirstPersonRig();const view=r.firstPersonRig;
-  expect(view.rifle.findByName('flush stock screw')).toBeTruthy();
-  const worldStock=rig.rifle.findByName('wooden stock').render.meshInstances[0].mesh,viewStock=view.rifle.findByName('wooden stock').render.meshInstances[0].mesh;
+  // The view weapon's rigid pieces are merged per material; they keep their names as tags.
+  expect(view.rifle.findByTag('part:flush stock screw').length).toBeGreaterThan(0);
+  const worldStock=rig.rifle.findByName('wooden stock').render.meshInstances[0].mesh,viewStock=(view.rifle.findByTag('part:wooden stock')[0] as pc.Entity).render!.meshInstances[0].mesh!;
   const count=(m:pc.Mesh)=>{const a:number[]=[];m.getIndices(a);return a.length/3;};
   expect(count(viewStock)).toBeGreaterThan(count(worldStock)*2);
   for(const loading of [false,true])for(const crouched of [false,true]){

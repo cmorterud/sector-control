@@ -51,7 +51,7 @@ const furniture: Record<string, { rear: [number, BandPiece[]]; front: [number, B
 // barrel, and its guard covers the blade's root and reaches up to ring the barrel.
 export function bayonetMount(muzzle: number): { blade: { at: V; size: V }; guard: { at: V; size: V } } {
   return {
-    blade: { at: [0, -.012, muzzle - .12], size: [.025, .3, .03] },
+    blade: { at: [0, -.012, muzzle - .12], size: [.009, .3, .03] },
     guard: { at: [0, .0035, muzzle + .03], size: [.03, .083, .014] },
   };
 }
@@ -178,35 +178,53 @@ function tankgewehr(): WeaponDesign {
   };
 }
 function support(family: string): WeaponDesign {
-  const lewis = family === "lewis", chauchat = family === "chauchat";
-  const parts: RiflePart[] = [stock(.46, .115, .18, .22), guard(),
-    round("barrel", [0, .025, -.39], [.035, .82, .035]),
-    box("receiver", [0, .018, -.02], [lewis ? .1 : .14, .13, lewis ? .28 : .35]),
+  const lewis = family === "lewis", chauchat = family === "chauchat", mg08 = !lewis && !chauchat;
+  // Real proportions: the receivers are a hand's width, not a brick.
+  const parts: RiflePart[] = [stock(.46, .105, .17, .22), guard(),
+    round("barrel", [0, .025, -.39], [.032, .82, .032]),
+    box("receiver", [0, mg08 ? .03 : .018, -.02], [lewis ? .072 : mg08 ? .092 : .07, lewis ? .105 : mg08 ? .118 : .11, lewis ? .3 : .36]),
   ];
   if (lewis) {
-    parts.push(round("Lewis cooling shroud", [0, .02, -.49], [.145, .56, .145]));
-    for (let i = 0; i < 12; i++) parts.push(round("Lewis radiator ring", [0, .02, -.25 - i * .035], [.154, .007, .154]));
-    parts.push(box("Lewis pan spindle", [0, .112, -.055], [.025, .065, .025]));
+    parts.push(round("Lewis cooling shroud", [0, .02, -.49], [.13, .56, .13]));
+    for (let i = 0; i < 12; i++) parts.push(round("Lewis radiator ring", [0, .02, -.25 - i * .035], [.138, .007, .138]));
+    parts.push(box("Lewis pan spindle", [0, .09, -.055], [.022, .05, .022]));
+    // The shroud's mouth narrows to the muzzle, and the gas cylinder runs beneath.
+    parts.push(round("Lewis shroud mouth", [0, .02, -.79], [.07, .06, .07]));
+    parts.push(round("Lewis gas cylinder", [0, -.035, -.4], [.026, .5, .026], "dark"));
+    parts.push(box("Lewis cocking slide", [.04, .0, .02], [.012, .02, .12], "edge"));
+    parts.push(box("Lewis rear sight leaf", [0, .085, .1], [.02, .04, .012]));
+    for (const side of [-1, 1]) parts.push(part("Lewis receiver pin", "pin", [side * .037, .0, -.08], [.014, .006, .014], "edge", [0, 0, 90]));
   } else if (chauchat) {
-    parts.push(round("Chauchat perforated jacket", [0, .025, -.44], [.09, .62, .09]));
+    parts.push(round("Chauchat perforated jacket", [0, .025, -.44], [.075, .62, .075]));
     for (const side of [-1, 1]) for (let i = 0; i < 7; i++)
-      parts.push(box("Chauchat cooling slot", [side * .044, .025, -.22 - i * .07], [.006, .035, .04], "dark"));
-    parts.push(box("Chauchat forward grip", [0, -.14, -.27], [.065, .2, .085], "walnut"));
-    parts.push(box("Chauchat pistol grip", [0, -.12, .16], [.075, .18, .08], "walnut"));
+      parts.push(box("Chauchat cooling slot", [side * .036, .025, -.22 - i * .07], [.006, .03, .04], "dark"));
+    parts.push(round("Chauchat radiator", [0, .025, -.21], [.095, .1, .095]));
+    for (let i = 0; i < 6; i++) parts.push(round("Chauchat radiator fin", [0, .025, -.17 - i * .016], [.11, .005, .11]));
+    parts.push(box("Chauchat forward grip", [0, -.13, -.27], [.045, .18, .06], "walnut"));
+    parts.push(box("Chauchat pistol grip", [0, -.11, .16], [.045, .16, .065], "walnut"));
+    parts.push(box("Chauchat side plate", [.037, .01, -.02], [.006, .08, .3], "dark"));
+    parts.push(box("Chauchat rear sight", [0, .082, .06], [.03, .03, .05]));
   } else {
-    parts.push(round("MG08 water jacket", [0, .025, -.44], [.18, .58, .18]));
-    parts.push(box("MG08 squared breech", [0, .07, -.02], [.17, .16, .34]));
-    parts.push(round("MG08 muzzle booster", [0, .025, -.75], [.07, .1, .07]));
-    parts.push(box("MG08 pistol grip", [0, -.125, .17], [.075, .19, .085], "walnut"));
-    parts.push(round("water filler cap", [.025, .13, -.24], [.035, .04, .035], "edge"));
+    parts.push(round("MG08 water jacket", [0, .03, -.44], [.112, .58, .112]));
+    for (const z of [-.16, -.72]) parts.push(round("MG08 jacket collar", [0, .03, z], [.122, .025, .122]));
+    for (let i = 0; i < 5; i++) parts.push(round("MG08 jacket seam", [0, .03, -.24 - i * .1], [.115, .004, .115], "dark"));
+    parts.push(round("MG08 muzzle booster", [0, .03, -.77], [.06, .1, .06]));
+    parts.push(box("MG08 pistol grip", [0, -.115, .17], [.048, .17, .07], "walnut"));
+    parts.push(round("water filler cap", [.025, .088, -.24], [.03, .03, .03], "edge"));
+    // The feed block on the right side, the belt entering it, the side plates riveted on.
+    parts.push(box("MG08 feed block", [.058, .03, -.15], [.03, .065, .075]));
+    parts.push(box("MG08 side plate", [-.047, .03, -.02], [.004, .09, .3], "dark"));
+    for (const side of [-1, 1]) for (let i = 0; i < 6; i++)
+      parts.push(part("MG08 rivet", "knob", [side * .048, .074, -.15 + i * .05], [.009, .009, .009], "edge"));
+    parts.push(box("MG08 tangent sight", [0, .1, .06], [.035, .016, .07]));
   }
-  for (const side of [-1, 1]) parts.push(part("folded bipod", "steel", [side * .06, -.065, -.45], [.025, .36, .025], "steel", [88, 0, side * 5]));
+  for (const side of [-1, 1]) parts.push(part("folded bipod", "steel", [side * .05, -.055, -.45], [.02, .36, .02], "steel", [88, 0, side * 5]));
   return {
     family, kind: "machineGun", parts,
-    actionParts: [box("charging handle", [.07, 0, 0], [.065, .025, .04]), ...(family === "mg08" ? [box("hinged feed cover", [-.05, .075, -.13], [.17, .035, .26])] : [])],
-    magazine: lewis ? part("weapon magazine", "band", [0, .14, -.055], [.34, .065, .34])
+    actionParts: [box("charging handle", [.02, 0, 0], [.05, .022, .03]), ...(family === "mg08" ? [box("hinged feed cover", [-.05, .048, -.15], [.096, .02, .24])] : [])],
+    magazine: lewis ? part("weapon magazine", "band", [0, .125, -.055], [.25, .055, .25])
       : chauchat ? part("weapon magazine", "crescent", [0, -.19, -.06], [.045, .55, .36])
-        : box("weapon magazine", [.19, .025, -.07], [.27, .045, .1], "walnut"),
+        : box("weapon magazine", [.15, .025, -.12], [.2, .03, .07], "dark"),
     reload: lewis ? "pan" : chauchat ? "crescent" : "belt", muzzle: -.8, front: -.73, rear: .09,
     feed: lewis ? [0, .2, -.055] : chauchat ? [0, -.16, -.06] : [.16, .075, -.07],
     grip: chauchat ? [-.025, -.18, -.27] : [-.035, -.07, -.2],
@@ -218,39 +236,39 @@ function pistol(family: string): WeaponDesign {
   const webley = family === "webley", luger = family === "luger", c96 = family === "c96";
   const origin: V = webley ? [0, -.035, -.065] : [0, .045, .025];
   // The C96's round "broomhandle" grip is upright; the Luger's rakes back.
-  const parts = [part("pistol grip", "handguard", [0, -.085, .09], [c96 ? .07 : .078, .19, c96 ? .085 : .1], "walnut", [luger ? -28 : c96 ? -6 : -12, 0, 0]),
+  const parts = [part("pistol grip", "handguard", [0, -.085, .09], [c96 ? .036 : .042, .19, c96 ? .07 : .085], "walnut", [luger ? -28 : c96 ? -6 : -12, 0, 0]),
     part("open trigger guard", "guard", [0, -.065, -.015], [.01, .075, .12]),
-    box("pistol frame", [0, -.005, .025], [.075, .07, .18]),
+    box("pistol frame", [0, -.005, .025], [.036, .07, .18]),
   ];
   const absoluteAction: RiflePart[] = [];
   if (webley) {
-    absoluteAction.push(round("Webley heavy barrel", [0, .025, -.225], [.05, .31, .05]));
-    absoluteAction.push(box("Webley top strap", [0, .082, -.015], [.055, .025, .16]));
-    parts.push(box("Webley stirrup latch", [0, .09, .095], [.08, .03, .045]));
-    parts.push(box("Webley hammer", [0, .085, .15], [.025, .065, .025]));
+    absoluteAction.push(round("Webley heavy barrel", [0, .025, -.225], [.032, .31, .032]));
+    absoluteAction.push(box("Webley top strap", [0, .066, -.015], [.03, .018, .16]));
+    parts.push(box("Webley stirrup latch", [0, .07, .095], [.044, .024, .04]));
+    parts.push(box("Webley hammer", [0, .075, .14], [.014, .05, .02]));
   } else if (luger) {
-    parts.push(round("P08 slender barrel", [0, .025, -.225], [.033, .31, .033]));
-    absoluteAction.push(box("Luger toggle rear link", [0, .035, .035], [.052, .027, .085]));
-    absoluteAction.push(box("Luger toggle front link", [0, .035, -.045], [.052, .027, .085]));
-    for (const side of [-1, 1]) absoluteAction.push(part("knurled toggle knob", "knob", [side * .04, .035, .04], [.028, .036, .036], "edge"));
+    parts.push(round("P08 slender barrel", [0, .025, -.225], [.024, .31, .024]));
+    absoluteAction.push(box("Luger toggle rear link", [0, .035, .035], [.03, .026, .085]));
+    absoluteAction.push(box("Luger toggle front link", [0, .035, -.045], [.03, .026, .085]));
+    for (const side of [-1, 1]) absoluteAction.push(part("knurled toggle knob", "knob", [side * .024, .035, .04], [.022, .03, .03], "edge"));
   } else if (c96) {
     // The "broomhandle" Mauser: a long thin barrel, a deep frame and the fixed
     // ten-round magazine ahead of the trigger guard; the bolt runs in the frame top.
     parts.push(round("C96 long barrel", [0, .035, -.25], [.03, .38, .03]));
-    parts.push(box("C96 deep frame", [0, .02, -.03], [.07, .1, .2]));
-    parts.push(box("C96 tangent sight", [0, .075, -.06], [.04, .018, .06]));
+    parts.push(box("C96 deep frame", [0, .02, -.03], [.034, .1, .2]));
+    parts.push(box("C96 tangent sight", [0, .075, -.06], [.026, .016, .06]));
     parts.push(box("C96 front sight", [0, .06, -.43], [.008, .025, .015]));
-    parts.push(box("C96 hammer", [0, .085, .1], [.03, .055, .03]));
-    absoluteAction.push(box("C96 bolt", [0, .065, .045], [.05, .035, .1]));
-    for (const side of [-1, 1]) absoluteAction.push(box("C96 bolt grip", [side * .03, .065, .085], [.012, .03, .03], "edge"));
+    parts.push(box("C96 hammer", [0, .085, .1], [.016, .05, .024]));
+    absoluteAction.push(box("C96 bolt", [0, .065, .045], [.03, .032, .1]));
+    for (const side of [-1, 1]) absoluteAction.push(box("C96 bolt grip", [side * .019, .065, .085], [.01, .026, .026], "edge"));
   } else {
-    absoluteAction.push(box("Ruby slide", [0, .034, -.07], [.077, .078, .31]));
+    absoluteAction.push(box("Ruby slide", [0, .034, -.07], [.04, .06, .31]));
     parts.push(round("Ruby muzzle", [0, .025, -.19], [.027, .12, .027]));
-    for (const side of [-1, 1]) for (let i = 0; i < 6; i++) absoluteAction.push(box("Ruby slide serration", [side * .039, .04, .045 - i * .012], [.003, .04, .004], "edge"));
+    for (const side of [-1, 1]) for (let i = 0; i < 6; i++) absoluteAction.push(box("Ruby slide serration", [side * .0205, .04, .045 - i * .012], [.002, .035, .004], "edge"));
   }
-  const magazine = webley ? round("weapon magazine", [0, .023, .025], [.103, .12, .103])
-    : c96 ? box("weapon magazine", [0, -.065, -.075], [.05, .1, .1])
-    : box("weapon magazine", [0, -.1, .09], [.057, .15, .075]);
+  const magazine = webley ? round("weapon magazine", [0, .023, .025], [.066, .11, .066])
+    : c96 ? box("weapon magazine", [0, -.065, -.075], [.032, .1, .1])
+    : box("weapon magazine", [0, -.1, .09], [.032, .15, .065]);
   return {
     family, kind: "pistol", parts, actionParts: absoluteAction.map(p => ({...p, at: p.at.map((v,i)=>v-origin[i]) as V})), magazine,
     reload: webley ? "revolver" : "box", muzzle: c96 ? -.44 : webley || luger ? -.38 : -.25, front: c96 ? -.43 : webley || luger ? -.345 : -.225, rear: .085,

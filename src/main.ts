@@ -46,7 +46,7 @@ import { ambientArtilleryExplosionProfile, artilleryExplosionProfile, grenadeExp
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
 import { nearestDrop } from "./weapon-drops";
-import { equipLoadout, switchWeapon, factionOverride, factions, factionFor, kitFor, loadoutIds, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
+import { equipLoadout, switchWeapon, factionOverride, factions, factionFor, kitFor, loadoutIds, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot, type FactionId } from "./loadouts";
 import { battlefieldCard, battlefieldInfo } from "./battlefield-info";
 import { LoadoutPicker } from "./loadout-picker";
 import { weaponPicture } from "./kit-render";
@@ -2599,6 +2599,22 @@ try {
       Object.assign(p,{x,z,y:groundHeight(x,z,game.map),vx:0,vz:0,yaw:heading,pitch:tilt,protectedUntil:Infinity});
       yaw=heading;pitch=tilt;renderer.remember(game);advanceReview(6);
       return {x:p.x,z:p.z,y:p.y};
+    },
+    // Arm the player (first person) with one army's kit to look at the view
+    // weapon: `loadout`, the slot in hand, aimed or at the hip, and `idle`
+    // seconds already stood still (for the grip shifts). "flame" hands the
+    // flame kit over instead.
+    arms:(faction:FactionId,loadout:Loadout|"flame"="rifleman",slot:WeaponSlot="primary",aimed=false,idleTicks=6,tilt=-0.05)=>{
+      reviewManual=true;keys.clear();triggerDown=fire=false;aim=aimed;preferredFirstPerson=true;
+      const p=game.localPlayer;p.faction=faction;
+      equipLoadout(p,loadout==="flame"?"rifleman":loadout,kitFor(map));
+      if(loadout==="flame"&&p.inventory){p.inventory.primary={kind:"flamethrower",id:"Wex-inspired flame kit",ammo:100,reserve:0,nextShot:0,lastShotAt:-1000};p.weapon="flamethrower";p.weaponId=p.inventory.primary.id;p.ammo=100;}
+      else if(p.equippedSlot!==slot){p.throwUntil=0;p.melee=null;switchWeapon(p,slot,game.tick);p.weaponChange=undefined;}
+      Object.assign(p,{vx:0,vz:0,pitch:tilt,protectedUntil:Infinity,crouched:false,aimSince:aimed?game.tick-60:-1});
+      yaw=p.yaw;pitch=tilt;
+      game.commandOverride=(_,q)=>q.id===p.id?{...idle(),firstPerson:true,yaw,pitch:tilt,aim:aimed}:{...idle(),yaw:q.yaw};
+      renderer.remember(game);advanceReview(idleTicks);
+      return {weapon:p.weaponId,kind:p.weapon,slot:p.equippedSlot};
     },
     // Drive one soldier by a script of the review tick (others stand idle and
     // face where they are), to film gait and turns from the player's view.
