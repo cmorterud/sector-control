@@ -1,4 +1,5 @@
 import { objectiveOpen } from "./offensive";
+import { dominationRules } from "./domination";
 import { weaponProfile } from "./weapons";
 import { availableCraterCover, craterDepth } from "./crater-cover";
 import { hillHeight,
@@ -8,7 +9,7 @@ import { hillHeight,
   walkSegment,
   type Vec,
 } from "./map";
-import { artilleryThreat } from "./artillery";
+import { artilleryRules, artilleryThreat, barrageOffsets, type FireMission } from "./artillery";
 import { botSmokeAvailable, smokeDensity } from "./smoke";
 import type { Game, Soldier, Team, Command } from "./simulation";
 export interface Assault {
@@ -26,17 +27,30 @@ export interface Assault {
   waitUntil: Record<number, number>;
   screens: Record<number, { actor: number; tick: number; ready?: boolean }>;
   objective?: string;
+  // A domination side holding every flag between the lines goes over like an
+  // attack and defend wave (no smoke to wait for, every man at once).
+  push?: boolean;
 }
 export interface AssaultState {
   enabled: boolean;
   readyAt: Record<Team, number>;
   sequence: number;
   missions: Assault[];
+  // Domination: when each side's preparatory bombardment lifts and its push goes over.
+  prep?: Partial<Record<Team, number>>;
 }
 // The attacker's waves in attack and defend: this many missions out at
 // once, up to this many men past the front trench, this many men a wave,
 // and long enough to cross behind a creeping barrage.
 export const assaultWaves = { missions: 10, attackers: 60, members: 8, seconds: 100 };
+// Domination on trench ground goes over in waves too (2026-12-09): every
+// ready launch point at once, all for one flag, up to `share` of the side
+// past its front trench, then a lull of `gapSeconds` before the next. Bot
+// match analytics (tools/match-analytics.ts) found raids of three to six,
+// one at a time, crossing no man's land but never once taking a trench flag
+// (0 of 80 raiders on Ypres), so the flags behind the lines never changed hands.
+export const dominationWaves = { missions: 6, share: 0.45, members: 6, seconds: 110, gapSeconds: 40, minPoints: 2, muster: 0.2, pushMuster: 0.3,
+  bombardSpacing: 14, bombardStagger: 3 * 30, leanSeconds: 3, formUp: 30 };
 export const createAssaultState = (): AssaultState => ({
   enabled: true,
   readyAt: { blue: 18 * 30, red: 29 * 30 },
@@ -84,8 +98,17 @@ export function advanceAssaults(g: Game) {
     const active = g.assaults.missions.filter((m) => m.team === team);
     // Attacking in attack and defend the whole side goes over, wave after
     // wave from every launch point, once the whistles blow at zero hour.
-    const o = g.offensive, wave = o?.attacker === team;
-    if (wave && o.zeroHour && !o.zeroHour.whistled) continue;
+    const o = g.offensive;
+    let wave = o?.attacker === team;
+    if (wave && o?.zeroHour && !o.zeroHour.whistled) continue;
+    // Only on the big fields that play to the larger score limit (seven
+    // flags or more, Ypres and Spring Offensive); smaller trench fields keep
+    // their raids.
+    const surge = !o && g.scoring === "domination" && g.sectors.length >= dominationRules.largeFlags;
+    // Holding every flag between the lines, a side goes over for the other's
+    // home flags as an attack wave would.
+    const push = surge && g.sectors.some((s) => !s.home) && g.sectors.every((s) => s.home || s.owner === team);
+    if (push) wave = true;
     // Include returning survivors from expired plans, not just current squads.
     const attackers = g.players.filter(
       (p) =>
@@ -98,7 +121,8 @@ export function advanceAssaults(g: Game) {
     );
     if (
       g.tick < g.assaults.readyAt[team] ||
-      (wave ? active.length >= assaultWaves.missions || attackers.length > assaultWaves.attackers
+      (wave ? active.length >= assaultWaves.missions || attackers.length > (push ? g.teamSize * 0.6 : assaultWaves.attackers)
+        : surge ? active.length >= dominationWaves.missions || attackers.length > g.teamSize * dominationWaves.share
         // Where each side's flags stand deep in its rear (MapDefinition.homesHeld,
         // Ypres) a raid of five dies in the other side's support line: bigger
         // parties go, three at a time.
@@ -113,11 +137,16 @@ export function advanceAssaults(g: Game) {
       g.scoring === "domination"
         ? g.sectors.filter(
             // Attack and defend: whichever open flag the side does not hold.
-            // Domination: the other side's flags, and any flag nobody's home.
-            (s) => (g.offensive ? objectiveOpen(g, s) : s.home === enemy || !s.home) && (s.owner !== team || s.contested),
+            // Domination: the other side's flags, any flag nobody's home, and
+            // its own home flags once the other side has taken them.
+            (s) => (g.offensive ? objectiveOpen(g, s) : s.home === enemy || !s.home || s.owner === enemy) && (s.owner !== team || s.contested),
           )
         : [];
     if (g.scoring === "domination" && !flags.length) continue;
+    // A domination wave goes for one flag: the nearest to its own front line.
+    const frontAt = { x: front.sections.reduce((a, q) => a + q.x, 0) / front.sections.length, z: 0 };
+    const surgeFlag = surge ? flags.slice().sort((a, b) => dist(a, frontAt) - dist(b, frontAt))[0] : undefined;
+    const pushNow = push && (g.assaults.prep?.[team] ?? g.tick) <= g.tick;
     const candidates = front.sections
       .map((section, index) => {
         const launch = {
@@ -142,9 +171,11 @@ export function advanceAssaults(g: Game) {
             !p.forwardPost &&
             p.assaultId === null &&
             !artilleryThreat(g, p) &&
-            p.y > 0.65 &&
-            p.y < 1.5 &&
-            dist(p, launch) < 4,
+            // A push forms up from the whole trench around each point as
+            // its bombardment lifts; other launches take the men on the step.
+            (pushNow
+              ? dist(p, launch) < dominationWaves.formUp && Math.abs(p.z - launch.z) < 12
+              : p.y > 0.65 && p.y < 1.5 && dist(p, launch) < 4),
         );
         const first = near
           .slice()
@@ -158,7 +189,7 @@ export function advanceAssaults(g: Game) {
             (a, b) =>
               dist(first, a) - a.depth * 2 - (dist(first, b) - b.depth * 2),
           )[0];
-        const flag = flags
+        const flag = surgeFlag ?? flags
           .slice()
           .sort(
             (a, b) =>
@@ -196,6 +227,26 @@ export function advanceAssaults(g: Game) {
           !active.some((m) => dist(m.launch, c.launch) < 12 && (!wave || g.tick - m.startedAt < 3 * 30)),
       )
       .sort((a, b) => a.score - b.score);
+    // A wave waits until it can go over from more than one point.
+    // ...and with enough men on the steps to go over together: one at a
+    // time, parties of three were cut down before the enemy wire.
+    const prep = (g.assaults.prep ??= {});
+    if (surge) {
+      const ready = candidates.reduce((n, c) => n + Math.min(c.members.length, push ? assaultWaves.members : dominationWaves.members), 0);
+      const mustered = candidates.length >= dominationWaves.minPoints && ready >= g.teamSize * (push ? dominationWaves.pushMuster : dominationWaves.muster);
+      if (push && prep[team] === undefined) {
+        // A push opens with a short bombardment of the trench in its way and
+        // goes over as it lifts, as the attack does at zero hour.
+        if (mustered && surgeFlag) {
+          const goAt = bombard(g, team, surgeFlag, opposing);
+          if (goAt !== undefined) { prep[team] = goAt; g.assaults.readyAt[team] = goAt; }
+        }
+        continue;
+      }
+      if (!push) prep[team] = undefined;
+      if (!mustered && !(push && candidates.length)) continue;
+    }
+    let launched = 0;
     for (const {
       launch,
       members,
@@ -210,11 +261,11 @@ export function advanceAssaults(g: Game) {
         id: ++g.assaults.sequence,
         team,
         members: members
-          .slice(0, wave ? assaultWaves.members : g.map.homesHeld ? Math.min(6, 18 - attackers.length) : Math.min(4, 8 - attackers.length))
+          .slice(0, wave ? assaultWaves.members : surge ? dominationWaves.members : g.map.homesHeld ? Math.min(6, 18 - attackers.length) : Math.min(4, 8 - attackers.length))
           .map((p) => p.id),
         leader: leader.id,
         startedAt: g.tick,
-        expiresAt: g.tick + (wave ? assaultWaves.seconds : g.map.homesHeld ? 80 : 45) * 30,
+        expiresAt: g.tick + (wave ? assaultWaves.seconds : surge ? dominationWaves.seconds : g.map.homesHeld ? 80 : 45) * 30,
         launch,
         departure: { x: edge(front, side), z: launch.z },
         approach: { x: edge(opposing, -side), z: target.z },
@@ -223,6 +274,7 @@ export function advanceAssaults(g: Game) {
         waitUntil: {},
         screens: {},
         ...(objective ? { objective } : {}),
+        ...(push ? { push } : {}),
       };
       if (!m.members.includes(leader.id)) m.members[0] = leader.id;
       for (const id of m.members) {
@@ -243,10 +295,50 @@ export function advanceAssaults(g: Game) {
         route: m.route,
         ...(m.objective ? { objective: m.objective } : {}),
       });
+      launched++;
       // A wave launches from every ready point at once.
-      if (!wave) break;
+      if (!wave && !surge) break;
+      if (surge && !push && launched >= dominationWaves.missions - active.length) break;
+    }
+    if (surge && launched) {
+      g.assaults.readyAt[team] = g.tick + dominationWaves.gapSeconds * 30;
+      prep[team] = undefined;
     }
   }
+}
+
+// Fire missions along the enemy front trench across the push's lane and on
+// its flag, a few seconds apart. Returns the tick the wave goes over.
+function bombard(g: Game, team: Team, flag: Vec, line: NonNullable<NonNullable<Game["map"]["terrain"]>["trenchLines"]>[number]): number | undefined {
+  const actor = g.players.find((p) => p.team === team && p.hp > 0 && !g.humanPlayerIds.includes(p.id));
+  if (!actor) return undefined;
+  const near = line.sections.slice().sort((a, b) => Math.abs(a.z - flag.z) - Math.abs(b.z - flag.z))[0];
+  const aims = [-1, 0, 1].map((k) => {
+    const z = near.z + k * dominationWaves.bombardSpacing;
+    const at = line.sections.slice().sort((a, b) => Math.abs(a.z - z) - Math.abs(b.z - z))[0];
+    return { x: at.x, z };
+  });
+  aims.push({ x: flag.x, z: flag.z });
+  const half = { x: (g.map.playArea?.width ?? g.map.width) / 2 - 1, z: (g.map.playArea?.depth ?? g.map.depth) / 2 - 1 };
+  let last = g.tick;
+  aims.forEach((aim, i) => {
+    const first = g.tick + artilleryRules.warning + i * dominationWaves.bombardStagger;
+    const mission: FireMission = {
+      id: ++g.artillery.missionSequence, actor: actor.id, team, target: aim, uncertainty: 0,
+      dangerRadius: artilleryRules.dangerRadius, calledAt: g.tick, firstImpactAt: first,
+      endsAt: first + artilleryRules.barrageDuration + 30, launched: 0, impacts: [],
+      impactOffsets: barrageOffsets(g.seed ^ Math.imul(g.artillery.missionSequence, 83492791) ^ g.tick),
+    };
+    for (let k = 0; k < artilleryRules.shellCount; k++) {
+      const a = g.random() * Math.PI * 2, r = Math.sqrt(g.random()) * artilleryRules.scatterRadius * 0.7;
+      mission.impacts.push({ x: Math.max(-half.x, Math.min(half.x, aim.x + Math.cos(a) * r)), z: Math.max(-half.z, Math.min(half.z, aim.z + Math.sin(a) * r)) });
+    }
+    g.artillery.missions.push(mission);
+    g.emit({ type: "artilleryCall", actor: actor.id, team, mission: mission.id, target: aim, firstImpactAt: first, endsAt: mission.endsAt, radius: mission.dangerRadius!, uncertainty: 0 });
+    last = Math.max(last, first + artilleryRules.barrageDuration);
+  });
+  // Over the top as the last shells fall on the far trench.
+  return last - dominationWaves.leanSeconds * 30;
 }
 
 export function assaultCommand(g: Game, p: Soldier, c: Command): Command {
@@ -285,7 +377,7 @@ export function assaultCommand(g: Game, p: Soldier, c: Command): Command {
     );
   const carrier = carriers.find((q) => q.id === m.leader) ?? carriers[0];
   // A wave going over at zero hour has the barrage for its screen: no smoke.
-  const wave = g.offensive?.attacker === p.team;
+  const wave = g.offensive?.attacker === p.team || !!m.push;
   if (!wave && !screen && carrier?.id === p.id) {
     const desired =
       stage === 0
@@ -361,8 +453,16 @@ export function assaultCommand(g: Game, p: Soldier, c: Command): Command {
   }
   // Route directly across the walkable field; mantle only at a terrain edge.
   // Regrouping in each bowl supplies pauses between the exposed sprints.
+  // In domination the last leg runs into the defenders' trench: men who
+  // can see a foe fight their way in at a walk instead of sprinting past
+  // with their rifles shouldered.
+  const fighting = !g.offensive && stage === 2 && c.fire;
   c.x = (destination.x - p.x) / Math.max(0.7, distance);
   c.z = (destination.z - p.z) / Math.max(0.7, distance);
+  if (fighting) {
+    p.mode = "Fighting into trench";
+    return c;
+  }
   c.yaw = Math.atan2(c.x, -c.z);
   c.pitch = 0;
   c.sprint = true;

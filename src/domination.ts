@@ -7,7 +7,15 @@ export const dominationRules = {
   heightTolerance: 1.1,
   scoreInterval: 3 * 30,
   scoreLimit: 300,
+  // A field of this many flags or more plays to `largeScoreLimit`
+  // (2026-12-09): at 300, Ypres and Spring Offensive ended in about four and
+  // a half minutes, before a fight could reach the flags in either side's
+  // rear (bot match analytics, tools/match-analytics.ts).
+  largeFlags: 7,
+  largeScoreLimit: 600,
 };
+export const dominationScoreLimit = (flags: number) =>
+  flags >= dominationRules.largeFlags ? dominationRules.largeScoreLimit : dominationRules.scoreLimit;
 
 // A flag belongs to the trench around it. The nearby bank top or another
 // corridor behind solid earth must not capture it through the wall.

@@ -54,7 +54,8 @@ describe("capture the flag layout", () => {
     expect(trenchMap.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G"]);
     const g = new Game(new TestCollision(trenchMap), true, 3000, 12345, undefined, { map: trenchMap, teamSize: 5 });
     expect(g.scoring).toBe("domination");
-    expect(g.scoreLimit).toBe(300);
+    // Seven flags play to the larger limit (src/domination.ts).
+    expect(g.scoreLimit).toBe(600);
     expect(g.ctf).toBeUndefined();
     expect(g.assaults.enabled).toBe(true);
     expect(g.snapshot().ctf).toBeUndefined();
