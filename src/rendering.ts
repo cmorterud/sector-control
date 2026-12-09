@@ -83,8 +83,9 @@ import { finish, runSliced, type SliceOptions, type Work } from "./sliced-work";
 import { meleePose } from "./melee";
 import { meleeBody, parryFlinch } from "./melee-pose";
 import { characterGeometry, type CharacterShape } from "./character-geometry";
+import { kitOccluders, kitShade, shadedFigureShapes } from "./figure-geometry";
 import { RagdollPhysics, type Ragdoll, type RagdollPart } from "./ragdoll";
-import { anzacDress, factionKit, faceParts, isKitFaction, looksFor, soldierLookFor, wearsHat, type KitFaction } from "./soldier-kit";
+import { anzacDress, backKit, bodyFit, collarTint, factionKit, shadeHex, uniformParts, faceParts, headPivot, headScale, putteeTint, isKitFaction, looksFor, soldierLookFor, wearsHat, type KitFaction } from "./soldier-kit";
 import { detailedRifleParts, detailedBoltParts, boltGrip, rifleGeometry, rifleSurfaceMaps, rifleTextureSize, type RifleShape } from "./rifle-geometry";
 import { armLengths, weaponMount, boltMotion } from "./weapons";
 import {
@@ -3940,7 +3941,10 @@ export class Renderer implements CollisionWorld {
         this.modelMesh(meshKey,()=>{
           const data=characterGeometry(shape,surface?(detail==="near"?(coarse?8:16):6):10);
           if(surface)data.uvs=data.uvs.flatMap((_,i,a)=>i%2?[]:modelUV(a[i],a[i+1],surface));
-          return data;
+          // Baked shade (eye sockets, helmet insides) for the merged torso
+          // mesh only: batched limbs keep one vertex format.
+          const colors=shadedFigureShapes.has(shape)&&data.shade?data.shade.flatMap(v=>[v,v,v,1]):undefined;
+          return {...data,colors};
         });
       }
       entity.render.meshInstances=[new pc.MeshInstance(this.kitMeshes.get(`${key}-near`)!,surface?this.modelMaterial(tint):this.material(tint),entity)];
@@ -4036,13 +4040,24 @@ export class Renderer implements CollisionWorld {
       shape: CharacterShape = "soft",
       coarse = false,
     ) => {
-      const shaped:Record<string,CharacterShape>={torso:"coat","upper arm":"sleeve",forearm:"sleeve",thigh:"trouser",shin:"trouser",boot:"boot",head:"face",backpack:"pouch","ammunition pouch":"pouch",helmet:p.faction==="french"?"adrian":p.faction==="british"?"brodie":"stahlhelm"};
+      const shaped:Record<string,CharacterShape>={torso:"coat","upper arm":"sleeve",forearm:"sleeve",thigh:"trouser",shin:"trouser",boot:"ankleBoot",puttee:"puttee",head:"sculptHead",backpack:"pouch","ammunition pouch":"pouch",helmet:p.faction==="french"?"adrian":p.faction==="british"?"brodie":"stahlhelm"};
+      // The head and all it wears (helmet, hat, face, gas mask) are drawn at
+      // life size: the whole group shrinks about the middle of the head.
+      if (headParents.has(parent) && y > .55) {
+        x *= headScale; y = headPivot + (y - headPivot) * headScale; z *= headScale;
+        w *= headScale; h *= headScale; d *= headScale;
+      }
       return this.organic(name,x,y,z,w,h,d,c,parent,refined?(shaped[name]??shape):shape,refined?modelSurfaceFor(name):undefined,coarse);
     };
-    part("pelvis", 0, -0.015, 0, 0.43, 0.24, 0.3, trousers, hips);
-    part("torso", 0, 0.25, 0, 0.55, 0.55, 0.34, shirt, upper, "tunic");
+    const headParents = new Set<pc.Entity>([upper]);
+    // Life-size limbs for the national armies (src/soldier-kit.ts bodyFit);
+    // the training figures keep their chunkier pattern.
+    const fit = bodyFit(refined);
+    part("pelvis", 0, -0.015, 0, ...fit.pelvis, trousers, hips);
+    part("torso", 0, 0.25, 0, ...fit.torso, shirt, upper, "tunic");
     if(!refined)part("vest", 0, 0.27, -0.166, 0.39, 0.34, 0.035, equipment, upper, "tunic");
-    part(
+    // The national armies carry their own back kit (soldier-kit.ts backKit).
+    if (!refined) part(
       "backpack",
       0,
       0.27,
@@ -4054,11 +4069,15 @@ export class Renderer implements CollisionWorld {
       upper,
       "tunic",
     );
-    part("neck", 0, 0.53, 0, 0.13, 0.17, 0.14, skin, upper, "limb");
+    // The throat sits in the shadow of the chin.
+    part("neck", 0, refined ? .535 : 0.53, refined ? .005 : 0, ...fit.neck, refined ? shadeHex(skin, .86) : skin, upper, "limb");
     part("head", 0, 0.66, -0.005, 0.255, 0.32, 0.27, skin, upper, "head");
     if(!refined)part("nose", 0, 0.665, -0.145, 0.043, 0.067, 0.075, skin, upper);
     if(!refined)part("chin", 0, 0.55, -0.075, 0.14, 0.075, 0.12, skin, upper);
     for (const side of [-1, 1]) {
+      // Life-size armies: a flatter ear set close to the head; the eyes are
+      // face kit (soldier-kit.ts faceParts).
+      if (refined) { part("ear", side * .126, .668, .012, .026, .075, .052, skin, upper).setLocalEulerAngles(0, side * -14, 0); continue; }
       part("ear", side * 0.131, 0.665, 0, 0.045, 0.085, 0.06, skin, upper);
       part(
         "eye",
@@ -4077,8 +4096,8 @@ export class Renderer implements CollisionWorld {
     // Hats and the kabalak are kit parts (src/soldier-kit.ts), not a shaped helmet.
     const hat = wearsHat(p.faction);
     if (hat) { /* drawn with the faction kit below */ }
-    else if (brodie) part("helmet", 0, .815, -.008, .34, .155, .36, helmetTint, upper, "helmet");
-    else part("helmet", 0, refined?.86:.83, 0, refined?.4:.375, refined?.265:.2, refined?.46:.395, helmetTint, upper, "helmet");
+    else if (brodie) part("helmet", 0, .79, -.008, .47, .19, .5, helmetTint, upper, "helmet");
+    else part("helmet", 0, refined?.845:.83, 0, refined?.41:.375, refined?.28:.2, refined?.47:.395, helmetTint, upper, "helmet");
     if(!refined)part(
       "helmet brim",
       0,
@@ -4106,15 +4125,20 @@ export class Renderer implements CollisionWorld {
     if (p.faction === "french") part("Adrian helmet crest", 0, .91, 0, .04, .08, .33, helmetTint, upper);
     if(refined){
       for(const side of [-1,1]){
-        if (p.faction !== "ottoman") part("chin strap",side*.12,.635,-.018,.016,.21,.017,leather,upper,"limb").setLocalEulerAngles(0,0,side*13);
-        part("turned coat collar",side*.075,.47,-.12,.095,.13,.045,shirt,upper,"pouch").setLocalEulerAngles(0,0,side*24);
+        // (No chin straps: most men wore them up over the brim, and hanging
+        // down the cheeks they read as rods at any distance.)
+        // The tunic's turned-down collar points, either side of the throat.
+        part("turned coat collar",side*.05,.478,-.122,.07,.075,.026,shirt,upper,"pouch").setLocalEulerAngles(-18,side*-20,side*30);
       }
+      // The collar stands round the neck, the national dye for its facing.
+      part("collar",0,.49,.005,.165,.075,.155,collarTint(p.faction as KitFaction, shirt),upper,"limb");
       // A single short hem overlaps the waist. Separate thigh-shaped panels
       // stayed vertical during the gait and looked like extra dangling legs.
       part("coat hem",0,.015,0,.51,p.faction==="french"?.18:p.faction==="british"?.12:.14,.34,shirt,hips,"coatHem");
       for(let i=0;i<5;i++)part("coat button",p.faction==="french"?.045:0,.09+i*.073,-.185,.017,.017,.009,"#515345",upper,"disc");
       part("belt buckle",0,.025,-.201,.085,.057,.022,"#767867",upper,"pouch");
-      for (const kit of [...factionKit(p.faction as KitFaction, shirt, helmetTint, look), ...faceParts(look, p.faction)]) {
+      const back = p.weapon === "flamethrower" ? [] : backKit(p.faction as KitFaction, shirt);
+      for (const kit of [...factionKit(p.faction as KitFaction, shirt, helmetTint, look), ...uniformParts(p.faction as KitFaction, shirt, look), ...back, ...faceParts(look, p.faction)]) {
         const e = part(kit.name, ...kit.at, ...kit.size, kit.tint, kit.parent === "hips" ? hips : upper, kit.shape, Math.max(...kit.size) < .13);
         if (kit.rotation) e.setLocalEulerAngles(...kit.rotation);
         if (kit.small) e.tags.add("far-omit");
@@ -4148,6 +4172,7 @@ export class Renderer implements CollisionWorld {
         "tunic",
       );
     }
+    if (!refined) {
     part("pack flap", 0, 0.405, 0.29, 0.29, 0.1, 0.04, "#8a8166", upper);
     const blanket = part(
       "rolled blanket",
@@ -4162,19 +4187,21 @@ export class Renderer implements CollisionWorld {
       "limb",
     );
     blanket.setLocalEulerAngles(0, 0, 90);
+    }
     // ANZAC shirt sleeves are rolled above the elbow, and some men wear shorts.
     const anzac = p.faction === "anzac" && refined, shorts = anzac && anzacDress(look).shorts;
     const mud = mudLook(this.map), mudPatches: NonNullable<SoldierRig["mudPatches"]> = [];
     const legs = [-1, 1].map((side) => {
       const hip = this.joint("hip", hips, side * 0.145);
-      part("thigh", 0, shorts ? -0.15 : -0.21, 0, 0.225, shorts ? 0.32 : 0.46, 0.25, trousers, hip, "limb");
-      if (shorts) part("bare knee", 0, -0.35, 0, 0.17, 0.16, 0.19, skin, hip, "limb");
+      part("thigh", 0, shorts ? -0.15 : -0.21, 0, fit.thigh[0], shorts ? 0.32 : 0.46, fit.thigh[1], trousers, hip, "limb");
+      if (shorts) part("bare knee", 0, -0.35, 0, fit.knee[0] * .92, 0.16, fit.knee[2] * .95, skin, hip, "limb");
       const knee = this.joint("knee", hip, 0, -0.42);
-      part("knee joint", 0, 0, 0, 0.185, 0.18, 0.2, shorts ? skin : trousers, knee);
-      part("shin", 0, -0.185, 0, 0.17, 0.4, 0.2, shorts ? skin : trousers, knee, "limb");
-      part("puttee", 0, -0.23, 0, 0.19, 0.29, 0.215, "#77715a", knee, "limb");
+      part("knee joint", 0, 0, 0, ...fit.knee, shorts ? skin : trousers, knee, "soft", refined);
+      part("shin", 0, -0.185, 0, fit.shin[0], 0.4, fit.shin[1], shorts ? skin : trousers, knee, "limb");
+      // Puttees (refined armies) are wound from the trouser cloth's own dye.
+      part("puttee", 0, refined ? -.245 : -0.23, 0, ...fit.puttee, refined ? putteeTint(p.faction as KitFaction, trousers) : "#77715a", knee, "limb");
       const ankle = this.joint("ankle", knee, 0, -0.4);
-      part("boot", 0, -0.04, -0.065, 0.205, 0.145, 0.32, leather, ankle);
+      part("boot", 0, refined ? -.02 : -0.04, refined ? -.05 : -0.065, ...fit.boot, leather, ankle);
       if (mud) {
         // Shin: boot top to knee. Thigh: its lower half (kneeling, wading).
         for (const [parent, bottom, height, w, d, thigh] of [[knee, -0.4, 0.4, 0.21, 0.235, false], [hip, -0.42, 0.24, 0.245, 0.27, true]] as const) {
@@ -4196,15 +4223,15 @@ export class Renderer implements CollisionWorld {
         0.41,
         support ? -0.12 : 0,
       );
-      part("shoulder cap", 0, 0, 0, 0.195, 0.18, 0.21, shirt, shoulder);
+      part("shoulder cap", 0, refined ? .01 : 0, 0, ...fit.shoulder, shirt, shoulder);
       part(
         "upper arm",
         0,
         -armLengths.upper / 2,
         0,
-        0.18,
+        fit.upperArm[0],
         armLengths.upper + 0.045,
-        0.2,
+        fit.upperArm[1],
         shirt,
         shoulder,
         "limb",
@@ -4214,24 +4241,22 @@ export class Renderer implements CollisionWorld {
         0,
         -0.12,
         0,
-        0.185,
-        0.065,
-        0.205,
+        ...fit.armband,
         this.shownTeam(p) === "blue" ? "#428fae" : "#b45e4c",
         shoulder,
         "disc",
       );
       const elbow = this.joint("elbow", shoulder, 0, -armLengths.upper);
-      if (anzac) part("rolled sleeve", 0, -armLengths.upper + 0.035, 0, 0.2, 0.075, 0.22, shirt, shoulder, "pouch");
-      part("elbow joint", 0, 0, 0, 0.15, 0.145, 0.17, anzac ? skin : shirt, elbow);
+      if (anzac) part("rolled sleeve", 0, -armLengths.upper + 0.035, 0, fit.upperArm[0] * 1.1, 0.075, fit.upperArm[1] * 1.1, shirt, shoulder, "pouch");
+      part("elbow joint", 0, 0, 0, ...fit.elbow, anzac ? skin : shirt, elbow, "soft", refined);
       part(
         "forearm",
         0,
         -armLengths.forearm / 2,
         0,
-        anzac ? 0.13 : 0.145,
+        fit.forearm[0] * (anzac ? .88 : 1),
         armLengths.forearm + 0.04,
-        anzac ? 0.15 : 0.17,
+        fit.forearm[1] * (anzac ? .88 : 1),
         anzac ? skin : shirt,
         elbow,
         "limb",
@@ -4251,7 +4276,7 @@ export class Renderer implements CollisionWorld {
           elbow,
         );
       if(!p.unarmed && !support && refined)this.gripHand("hand",elbow,"right").setLocalPosition(0,-armLengths.forearm,0);
-      if(refined && !anzac)part("sleeve cuff",0,-armLengths.forearm+.024,0,.15,.07,.17,shirt,elbow,"pouch");
+      if(refined && !anzac)part("sleeve cuff",0,-armLengths.forearm+.03,0,fit.forearm[0]*1.08,.065,fit.forearm[1]*1.08,shirt,elbow,"pouch");
       return { shoulder, elbow };
     });
     const heldGrenade = this.joint("held grenade", arms[1].elbow, 0, -armLengths.forearm - .055, -.025);
@@ -4270,6 +4295,7 @@ export class Renderer implements CollisionWorld {
     // own, scaled away while it is not worn, so masking never rebuilds the
     // soldier's batched kit.
     const gasMask = this.joint("gas mask", upper), maskKind = maskKindFor(p.faction, p.team);
+    headParents.add(gasMask);
     if (maskKind === "sbr") {
       // Small box respirator: khaki rubberised facepiece, glass eyepieces, the
       // corrugated hose down to the box's haversack worn high on the chest.
@@ -4799,21 +4825,25 @@ export class Renderer implements CollisionWorld {
       if(this.kitMeshes.has(meshKey))continue;
       const positions:number[]=[],normals:number[]=[],indices:number[]=[],colors:number[]=[],uvs:number[]=[];
       const basis=upper.getWorldTransform().clone().invert();
-      for(const e of parts){
-        if(detail==="far"&&e.tags.has("far-omit"))continue;
+      const kept=parts.filter(e=>!(detail==="far"&&e.tags.has("far-omit")));
+      const occluders=textured?kitOccluders(kept.map(e=>new pc.Mat4().mul2(basis,e.getWorldTransform()))):undefined;
+      for(const [index,e] of kept.entries()){
         const matrix=new pc.Mat4().mul2(basis,e.getWorldTransform()),normalMatrix=matrix.clone().invert().transpose();
         const tag=e.tags.list().find(t=>t.startsWith(`model-${detail}:`));
         for(const instance of e.render!.meshInstances){
           const mesh=tag?this.kitMeshes.get(tag.slice(`model-${detail}:`.length)):instance.mesh;
           if(!mesh)continue;
-          const points:number[]=[],ns:number[]=[],is:number[]=[],sourceUV:number[]=[];
-          mesh.getPositions(points);mesh.getNormals(ns);mesh.getIndices(is);mesh.getUvs(0,sourceUV);
+          const points:number[]=[],ns:number[]=[],is:number[]=[],sourceUV:number[]=[],baked:number[]=[];
+          mesh.getPositions(points);mesh.getNormals(ns);mesh.getIndices(is);mesh.getUvs(0,sourceUV);mesh.getColors(baked);
           // Alpha weights the rain's sheen (wetKit): steel helmets shine most.
           const base=positions.length/3,tint=(instance.material as pc.StandardMaterial).diffuse,wet=/helmet|crest|cape|groundsheet/i.test(e.name)?1:/head|face|hand|ear|nose|neck/i.test(e.name)?.3:.62;
           for(let i=0;i<points.length;i+=3){
             const v=matrix.transformPoint(new pc.Vec3(points[i],points[i+1],points[i+2]));positions.push(v.x,v.y,v.z);
             const n=normalMatrix.transformVector(new pc.Vec3(ns[i],ns[i+1],ns[i+2])).normalize();normals.push(n.x,n.y,n.z);
-            colors.push(tint.r**2.2,tint.g**2.2,tint.b**2.2,wet);
+            // Baked light: the shape's own creases times where other kit
+            // crowds it (under pouches, the collar, the helmet's brim).
+            const shade=(baked[i/3*4]??1)*(occluders?kitShade(occluders,index,v.x,v.y,v.z,n.x,n.y,n.z):1);
+            colors.push(tint.r**2.2*shade,tint.g**2.2*shade,tint.b**2.2*shade,wet);
             uvs.push(sourceUV[i/3*2]??modelUV(.5,.5,"solid")[0],sourceUV[i/3*2+1]??modelUV(.5,.5,"solid")[1]);
           }
           indices.push(...is.map(i=>i+base));

@@ -17,6 +17,34 @@ export type KitPart = {
   small?: boolean;
 };
 
+// The head and everything on it (helmet, hat, face, gas mask) is modelled in
+// the older, larger head's units and drawn shrunk by headScale about the
+// middle of the head (y = headPivot in upper-body space), so it is life size.
+export const headScale = .78, headPivot = .66;
+type Size = [number, number, number];
+// Limb and body sizes (w, h, d in metres; thigh/shin/upperArm/forearm give w, d
+// only, their lengths follow the rig). The national armies are drawn life-size
+// on the same joints; the training figures keep their chunky proportions.
+export function bodyFit(life: boolean) {
+  if (!life) return {
+    pelvis: [.43, .24, .3] as Size, torso: [.55, .55, .34] as Size, neck: [.13, .17, .14] as Size,
+    thigh: [.225, .25], knee: [.185, .18, .2] as Size, shin: [.17, .2], puttee: [.19, .29, .215] as Size, boot: [.205, .145, .32] as Size,
+    shoulder: [.195, .18, .21] as Size, upperArm: [.18, .2], armband: [.185, .065, .205] as Size, elbow: [.15, .145, .17] as Size, forearm: [.145, .17],
+  };
+  return {
+    pelvis: [.38, .24, .27] as Size, torso: [.53, .55, .33] as Size, neck: [.105, .16, .115] as Size,
+    thigh: [.19, .205], knee: [.155, .15, .165] as Size, shin: [.14, .155], puttee: [.15, .31, .155] as Size, boot: [.13, .16, .285] as Size,
+    shoulder: [.165, .15, .17] as Size, upperArm: [.135, .145], armband: [.145, .06, .155] as Size, elbow: [.118, .118, .128] as Size, forearm: [.112, .122],
+  };
+}
+// Collar facings: the German Bluse's darker field-grey collar, the French
+// horizon blue collar (its patches are kit), the Ottoman collar a shade
+// darker; British and ANZAC collars are the tunic's own khaki.
+export const collarTint = (faction: KitFaction, shirt: string) =>
+  faction === "german" ? "#4f5f55" : faction === "ottoman" ? shadeHex(shirt, .86) : faction === "french" ? shadeHex(shirt, .93) : shirt;
+// Puttees are wound from the trouser cloth: khaki, field grey or horizon blue.
+export const putteeTint = (_faction: KitFaction, trousers: string) => trousers;
+
 export const kitFactions: readonly KitFaction[] = ["british", "german", "french", "anzac", "ottoman"];
 export const isKitFaction = (faction?: string): faction is KitFaction =>
   !!faction && (kitFactions as readonly string[]).includes(faction);
@@ -80,20 +108,29 @@ function sideStrap(name: string, from: [number, number, number], to: [number, nu
 export function faceParts(look: number, faction?: string): KitPart[] {
   const looks = looksFor(faction);
   const { skin, hair, moustache } = looks[look % looks.length];
+  const lip = shadeHex(skin, .78);
   const parts: KitPart[] = [
-    { name: "nose", at: [0, .662, -.138], size: [.04 + (look % 2) * .008, .07, .052], tint: skin, shape: "soft", rotation: [-8, 0, 0], small: true },
+    // A shaped nose (bridge, tip and nostril wings), a little broader on some faces.
+    { name: "nose", at: [0, .662, -.142], size: [.046 + (look % 2) * .008, .082, .05], tint: skin, shape: "nose", small: true },
+    { name: "lip", at: [0, .594, -.131], size: [.06, .016, .018], tint: lip, shape: "soft", small: true },
   ];
-  for (const side of [-1, 1])
-    parts.push({ name: "brow", at: [side * .054, .724, -.13], size: [.062, .017, .022], tint: hair, shape: "limb", rotation: [0, side * 12, side * 8], small: true });
+  for (const side of [-1, 1]) {
+    parts.push({ name: "eye white", at: [side * .053, .694, -.12], size: [.034, .018, .016], tint: "#aea38f", shape: "soft", small: true });
+    parts.push({ name: "eye", at: [side * .051, .694, -.1265], size: [.016, .017, .008], tint: "#2e251c", shape: "soft", small: true });
+    parts.push({ name: "brow", at: [side * .056, .724, -.137], size: [.058, .012, .016], tint: hair, shape: "limb", rotation: [-6, side * 14, side * (look % 2 ? 4 : 9)], small: true });
+  }
   if (moustache === "clipped")
-    parts.push({ name: "moustache", at: [0, .617, -.142], size: [.058, .019, .024], tint: hair, shape: "pouch", small: true });
+    parts.push({ name: "moustache", at: [0, .617, -.141], size: [.05, .016, .02], tint: hair, shape: "soft", small: true });
   if (moustache === "full") {
-    parts.push({ name: "moustache", at: [0, .616, -.14], size: [.112, .028, .034], tint: hair, shape: "pouch", small: true });
+    parts.push({ name: "moustache", at: [0, .616, -.14], size: [.1, .024, .028], tint: hair, shape: "soft", small: true });
     for (const side of [-1, 1])
-      parts.push({ name: "moustache end", at: [side * .052, .602, -.133], size: [.026, .03, .024], tint: hair, shape: "soft", rotation: [0, 0, side * 25], small: true });
+      parts.push({ name: "moustache end", at: [side * .05, .604, -.132], size: [.03, .022, .022], tint: hair, shape: "soft", rotation: [0, 0, side * 30], small: true });
   }
   return parts;
 }
+// A colour `k` times as bright (k < 1 darker).
+export const shadeHex = (hex: string, k: number) =>
+  "#" + [1, 3, 5].map((i) => Math.round(Math.min(255, parseInt(hex.slice(i, i + 2), 16) * k)).toString(16).padStart(2, "0")).join("");
 
 // The national kit, on top of the shared tunic, belt, braces and pack.
 export function factionKit(faction: KitFaction, shirt: string, helmet: string, look = 0): KitPart[] {
@@ -110,9 +147,9 @@ export function factionKit(faction: KitFaction, shirt: string, helmet: string, l
       for (const x of [.095, .165]) pouch("ammunition pouch", side * x, .235, .066, .1, .062, strap);
       parts.push({ name: "breast pocket", at: [side * .12, .4, front(.12, .008).z], size: [.11, .04, .016], tint: shirt, shape: "pouch", rotation: [0, front(side * .12, 0).yaw, 0], small: true });
     }
-    // The Brodie: a shallow bowl on a broad flat brim.
-    parts.push({ name: "helmet brim", at: [0, .748, -.008], size: [.5, .022, .53], tint: helmet, shape: "disc" });
-    parts.push({ name: "helmet rim", at: [0, .752, -.008], size: [.505, .012, .535], tint: "#4f513f", shape: "disc", small: true });
+    // The Brodie's bowl and brim are one pressed shell (the helmet part);
+    // its rolled rim and the liner rivet catch the light.
+    parts.push({ name: "helmet rivet", at: [0, .87, -.008], size: [.03, .016, .03], tint: helmet, shape: "disc", small: true });
     parts.push({ name: "water bottle", at: [.255, -.02, .07], size: [.085, .17, .075], tint: "#6c6650", shape: "limb" });
     parts.push({ name: "spade carrier", at: [0, -.03, .2], size: [.19, .13, .06], tint: strap, shape: "pouch" });
     parts.push({ name: "spade helve", at: [-.245, -.06, .1], size: [.032, .34, .032], tint: "#6e5338", shape: "limb", rotation: [-14, 0, 0] });
@@ -178,6 +215,83 @@ export function factionKit(faction: KitFaction, shirt: string, helmet: string, l
     // The wound bands cross the crown on a slant, alternately left and right.
     for (const [i, y] of [.77, .81, .85, .885].entries())
       parts.push({ name: "kabalak wrap", at: [0, y, -.006], size: [.305 - i * .03, .032, .325 - i * .032], tint: i % 2 ? "#6f6243" : "#a19066", shape: "disc", rotation: [i % 2 ? 9 : -8, 0, i % 2 ? -6 : 5], small: i > 1 });
+  }
+  return parts;
+}
+
+// What each army carries on its back, in battle order. These shapes are what
+// tells the armies apart at a distance, from behind and in silhouette.
+export function backKit(faction: KitFaction, shirt: string): KitPart[] {
+  const roll = (name: string, from: [number, number, number], to: [number, number, number], thick: number, tint: string): KitPart => {
+    const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2], length = Math.hypot(dx, dy, dz);
+    const roll = Math.atan2(-dx, dy) * 180 / Math.PI, pitch = Math.atan2(dz, Math.hypot(dx, dy)) * 180 / Math.PI;
+    return { name, at: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2], size: [thick, length + thick * .6, thick], tint, shape: "limb", rotation: [pitch, 0, roll] };
+  };
+  const strap = webbing[faction];
+  if (faction === "british" || faction === "anzac") return [
+    // 1908 pattern haversack worn on the back, the mess tin in its khaki
+    // cover strapped to the flap; the straps over the shoulders.
+    { name: "haversack", at: [0, .29, .225], size: [.3, .27, .11], tint: faction === "anzac" ? "#8f8664" : "#857d5e", shape: "pouch" },
+    { name: "haversack top", at: [0, .385, .277], size: [.31, .1, .022], tint: faction === "anzac" ? "#867d5c" : "#7c7457", shape: "pouch", small: true },
+    { name: "mess kit cover", at: [0, .27, .292], size: [.18, .13, .05], tint: "#77704f", shape: "pouch" },
+    { name: "groundsheet roll", at: [0, .13, .235], size: [.085, .3, .085], tint: "#5e5b46", shape: "limb", rotation: [0, 0, 90] },
+    ...[-1, 1].map((side) => roll("webbing brace", [side * .13, .5, -.06], [side * .12, .42, .2], .045, strap)),
+  ];
+  if (faction === "german") return [
+    // Sturmgepäck (1916 on): the greatcoat rolled in the Zeltbahn and bent
+    // in a horseshoe round the mess tin, on the back straps.
+    { name: "mess tin kochgeschirr", at: [0, .3, .245], size: [.2, .18, .12], tint: "#4f5a4e", shape: "pouch" },
+    { name: "mess tin lid", at: [0, .4, .245], size: [.205, .03, .125], tint: "#475045", shape: "pouch", small: true },
+    roll("greatcoat roll", [-.17, .2, .24], [-.15, .44, .25], .09, "#5d6458"),
+    roll("greatcoat roll", [.17, .2, .24], [.15, .44, .25], .09, "#5d6458"),
+    roll("greatcoat roll", [-.17, .47, .25], [.17, .47, .25], .095, "#5d6458"),
+    { name: "zeltbahn strap", at: [0, .47, .25], size: [.05, .1, .1], tint: "#2f2a24", shape: "limb", small: true },
+    ...[-1, 1].map((side) => roll("webbing brace", [side * .13, .5, -.06], [side * .12, .42, .2], .04, strap)),
+  ];
+  if (faction === "french") return [
+    // The tall Mle 1893 pack, the blanket rolled over its top and down its
+    // sides, the gamelle strapped above.
+    { name: "pack", at: [0, .27, .245], size: [.33, .42, .15], tint: "#4d4a3f", shape: "pouch" },
+    roll("blanket roll", [-.19, .1, .25], [-.18, .48, .25], .085, "#7a6d5c"),
+    roll("blanket roll", [.19, .1, .25], [.18, .48, .25], .085, "#7a6d5c"),
+    roll("blanket roll", [-.19, .51, .25], [.19, .51, .25], .09, "#7a6d5c"),
+    { name: "mess tin gamelle", at: [0, .6, .25], size: [.11, .14, .09], tint: "#6f7466", shape: "pouch" },
+    { name: "tent canvas", at: [0, .25, .33], size: [.3, .2, .03], tint: "#6c6957", shape: "pouch", small: true },
+    ...[-1, 1].map((side) => roll("shoulder strap", [side * .13, .5, -.06], [side * .12, .42, .21], .04, "#4a3b2c")),
+  ];
+  // Ottoman: the blanket rolled and slung over the left shoulder to the
+  // right hip, front and back, over a small canvas pack.
+  return [
+    { name: "haversack", at: [0, .3, .215], size: [.27, .24, .09], tint: "#6d6247", shape: "pouch" },
+    roll("blanket roll", [-.2, .5, -.12], [.24, .06, -.19], .085, "#6f5d44"),
+    roll("blanket roll", [-.2, .5, .14], [.24, .06, .2], .085, "#6f5d44"),
+    { name: "blanket roll", at: [-.22, .51, .01], size: [.085, .3, .1], tint: "#6f5d44", shape: "limb", rotation: [90, 0, 0] },
+  ];
+}
+
+// Tunic details for each army: shoulder straps, skirt pockets and buttons.
+export function uniformParts(faction: KitFaction, shirt: string, look: number): KitPart[] {
+  const parts: KitPart[] = [], dark = shadeHex(shirt, .86);
+  for (const side of [-1, 1]) {
+    if (faction !== "anzac")
+      parts.push({ name: "shoulder board", at: [side * .19, .51, -.005], size: [.06, .014, .15], tint: faction === "german" ? "#56665c" : dark, shape: "pouch", rotation: [0, 0, side * -18] });
+    parts.push({ name: "shoulder strap button", at: [side * .155, .528, -.06], size: [.016, .008, .016], tint: faction === "british" || faction === "anzac" ? brass : "#585a4d", shape: "disc", rotation: [0, 0, side * -18], small: true });
+    if (faction === "british" || faction === "german" || faction === "ottoman") {
+      // Skirt pockets: the German Bluse's flaps sit on a slant.
+      const slant = faction === "german" ? side * 14 : 0;
+      parts.push({ name: "skirt pocket", at: [side * .14, .0, -.172], size: [.12, .1, .02], tint: shirt, shape: "pouch", rotation: [6, side * -24, slant], parent: "hips", small: true });
+      parts.push({ name: "skirt pocket lid", at: [side * .14, .045, -.18], size: [.125, .04, .02], tint: dark, shape: "pouch", rotation: [6, side * -24, slant], parent: "hips" });
+    }
+    if (faction === "ottoman")
+      parts.push({ name: "breast pocket", at: [side * .12, .4, front(.12, .008).z], size: [.1, .045, .016], tint: dark, shape: "pouch", rotation: [0, front(side * .12, 0).yaw, 0], small: true });
+    if (faction === "french") {
+      // Collar patches with the regimental number.
+      parts.push({ name: "collar patch", at: [side * .07, .49, -.075], size: [.035, .04, .012], tint: "#3d4d6b", shape: "pouch", rotation: [0, side * -40, 0], small: true });
+      parts.push({ name: "collar number", at: [side * .072, .49, -.083], size: [.016, .02, .006], tint: "#a8904e", shape: "pouch", rotation: [0, side * -40, 0], small: true });
+    }
+    if (faction === "german" && look % 2)
+      // Some men wore the Litzen of a Guards or long-service regiment.
+      parts.push({ name: "collar patch", at: [side * .065, .495, -.078], size: [.03, .03, .01], tint: "#9aa093", shape: "pouch", rotation: [0, side * -40, 0], small: true });
   }
   return parts;
 }
