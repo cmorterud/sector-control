@@ -32,3 +32,24 @@ test("gas route cost answers far edges from the reach box and matches the full c
   }
   expect(inGas).toBeGreaterThan(100);
 });
+
+test("shells that strike in the same tick burst one a tick, each where it struck", async () => {
+  const { advanceArtillery, artilleryRules, launchShell } = await import("./artillery");
+  const g = new Game(new TestCollision(verdunMap), true, 5000, 12345, undefined, { map: verdunMap, ambientArtillery: false });
+  const targets = [{ x: 10, z: 0 }, { x: 20, z: 5 }, { x: 30, z: -5 }, { x: 40, z: 0 }];
+  for (const t of targets) launchShell(g, t, 1, -1, "red");
+  const bursts: { tick: number; x: number; z: number }[] = [];
+  for (let i = 0; i < 200 && bursts.length < targets.length; i++) {
+    g.tick++;
+    g.events = [];
+    advanceArtillery(g);
+    for (const e of g.events) if (e.type === "artilleryImpact") bursts.push({ tick: g.tick, x: e.at.x, z: e.at.z });
+  }
+  expect(bursts).toHaveLength(targets.length);
+  const perTick = new Map<number, number>();
+  for (const b of bursts) perTick.set(b.tick, (perTick.get(b.tick) ?? 0) + 1);
+  expect(Math.max(...perTick.values())).toBeLessThanOrEqual(artilleryRules.burstsPerTick);
+  // All of them within a few ticks of the first, near where each was aimed.
+  expect(bursts.at(-1)!.tick - bursts[0].tick).toBeLessThanOrEqual(targets.length);
+  for (const b of bursts) expect(Math.min(...targets.map(t => Math.hypot(t.x - b.x, t.z - b.z)))).toBeLessThan(15);
+});
