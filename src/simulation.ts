@@ -136,7 +136,7 @@ import {
   weaponMount,
   type WeaponKind,
 } from "./weapons";
-import { dominationRules, dominationPost, flagOccupant } from "./domination";
+import { dominationRules, dominationPost, dominationScoreLimit, flagOccupant } from "./domination";
 import { advanceCtf, createCtf, ctfBotCommand, ctfCommand, ctfGoal, ctfGoalUnroutable, ctfRules, type CtfEvent, type CtfState } from "./ctf";
 import { terrainRayCeiling } from "./terrain-ray-bounds";
 import { advanceOffensive, createOffensive, objectiveOpen, offensiveDuration, respawnTicks, teamSpawn, type OffensiveState } from "./offensive";
@@ -1357,7 +1357,7 @@ export class Game {
     this.scoring = this.map.scoring ?? "sectors";
     this.scoreLimit =
       this.scoring === "ctf" ? ctfRules.captureLimit :
-      this.scoring === "domination" && this.map.id !== "training" && !this.map.offensive ? dominationRules.scoreLimit : null;
+      this.scoring === "domination" && this.map.id !== "training" && !this.map.offensive ? dominationScoreLimit(this.map.sectors.length) : null;
     this.ctf = createCtf(this.map);
     this.botSettings = {
       ...botSettingsFor(this.map, botSettings?.difficulty),

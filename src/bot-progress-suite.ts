@@ -31,7 +31,10 @@ export const botProgressRules = {
   // Ypres domination: the nearest flag a side doesn't hold is the culvert in
   // the middle of no man's land, 45 m out, and the rest stand in the other
   // side's depth beyond its trenches.
-  ypresDominationSeconds: 170,
+  // Its waves muster on the fire steps before going over (src/assault.ts
+  // dominationWaves), so the first flag falls later than the old raids took
+  // (it passed at 260 s in rain at seed 12345, where 170 s no longer did).
+  ypresDominationSeconds: 260,
   // A soldier has left its spawn once it is this far from where it appeared.
   leave: 12,
   // ...and it must do so within this long of appearing, unless it dies first.

@@ -168,7 +168,7 @@ describe("attack and defend", () => {
     expect(map.offensive).toBeUndefined();
     const g = still(6, map);
     expect(g.offensive).toBeUndefined();
-    expect(g.scoreLimit).toBe(dominationRules.scoreLimit);
+    expect(g.scoreLimit).toBe(dominationRules.largeScoreLimit);
     expect(g.sectors.every((s) => s.owner === null && flagStatus(g, s) === "open")).toBe(true);
     expect(teamSpawn(g, "red")).toEqual(gallipoliMap.spawn.red);
     expect(dominationMap(trenchMap)).toBe(trenchMap);
