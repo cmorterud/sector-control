@@ -23,7 +23,7 @@ import { idle, projectileRange, raySphere, type Command, type Game, type Project
 import { hitCentres, hitRadius } from "./crouch";
 import { tankHullPoints, tankImmobilizedBelow, weaponStats } from "./weapon-stats";
 import { equippedStats, weaponProfile } from "./weapons";
-import { blockRouteNear, planTankRoute, routeRules, type TankRoute } from "./tank-routes";
+import { blockRouteNear, continueTankPlan, routeRules, startTankPlan, type TankPlan, type TankRoute } from "./tank-routes";
 
 export const tankRules = {
   length: 8,
@@ -1225,17 +1225,35 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
   return c;
 }
 
+// Plans part-way through, per tank, beside the tank state (never in a snapshot).
+const plansInProgress = new WeakMap<object, Map<number, TankPlan>>();
+function tankPlans(owner: object) {
+  let plans = plansInProgress.get(owner);
+  if (!plans) plansInProgress.set(owner, plans = new Map());
+  return plans;
+}
+
 // The heading a bot driver steers for: along its planned route, with a
 // local swerve round anything new in the way (another tank, a fresh wreck).
 function routeHeading(g: Game, t: Tank, goal: Vec): number | undefined {
   const routes = (g.tanks.routes ??= new Map());
   let route = routes.get(t.id);
   const stale = !route || g.tick >= route.until || dist(route.goal, goal) > 4 || !route.points.length;
-  // One plan a tick across all tanks keeps the cost of planning flat.
+  // One tank plans a tick, within a budget of hull checks; a long search goes
+  // on next tick where it stopped, and the tank drives its old route meanwhile.
   if (stale && g.tanks.plannedAt !== g.tick) {
     g.tanks.plannedAt = g.tick;
-    route = planTankRoute(g.tanks, t, goal, g.tick, (x, z, yaw) => tankFits(g, t, x, z, yaw, 0.5), tankRules.standoff - 1);
-    routes.set(t.id, route);
+    const plans = tankPlans(g.tanks);
+    let plan = plans.get(t.id);
+    // A plan for a goal that has since moved, or one going on so long the
+    // tank has driven far from where it began, starts again.
+    if (plan && (dist(plan.goal, goal) > 4 || g.tick - plan.started > routeRules.planTicks)) plan = undefined;
+    plan ??= startTankPlan(t, goal, g.tick, tankRules.standoff - 1);
+    const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => tankFits(g, t, x, z, yaw, 0.5), routeRules.checksPerTick);
+    if (done) {
+      plans.delete(t.id);
+      routes.set(t.id, route = done);
+    } else plans.set(t.id, plan);
   }
   const points = route?.points ?? [];
   while (points.length > 1 && dist(points[0], t) < routeRules.reach) points.shift();
