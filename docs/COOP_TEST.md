@@ -95,3 +95,11 @@ The co-op Worker also keeps its own numbers for every round, whether or not anyo
 - Each minute of a round, and at the final whistle, the room writes one `coopRoom` JSON line to the Worker's log. Read it live with `npx wrangler tail sector-control-coop`, or later on the Logs (Observability) tab of sector-control-coop under Workers & Pages in the Cloudflare dashboard. Workers Logs is on in `worker/wrangler.jsonc` (console lines only, no log per invocation), so every deploy keeps those lines.
 - CPU time per request can't be measured from inside a Worker. It appears on the same dashboard page under Metrics.
 
+
+## Simulated co-op match (nightly, CPU only)
+
+Every night at 08:23 UTC the "Co-op simulated match (nightly)" workflow plays a full simulated co-op round, intro included, on every battlefield, one runner per map, with no browser and no Worker. One `CoopRoom` runs on the Worker's 30 Hz timer, with the same catch-up rule and the same per-seat snapshot strings. Four real `CoopClient`s join it over lagged, jittery, in-order links with 40, 90, 140 and 220 ms round trips, and bot brains play their controls off the clock. Simulated time is used, but every CPU cost is real. A slow tick holds back its own snapshot by its own length, as it would in the Durable Object, so each player's input-to-confirm latency includes the room's tick time on that machine.
+
+The run summary has one row per map: the room's tick mean, p95, p99 and max; ticks over 33 ms; the room's share of one core; snapshot size, raw and deflated; each page's snapshot handling; and each player's latency. It also lists the top stages of the room's time and the slowest ticks with what filled them. A trend table compares tonight with the median of the last seven nights. It flags a move of more than 25%, since a shared runner varies 10 to 20% from night to night. The history is kept in the `coop-sim-history` artifact, and each scheduled night adds to it.
+
+Use "Run workflow" for chosen maps, a short round (`seconds`), or a V8 CPU profile per map, which opens in Chrome DevTools under Performance. Locally, run `npm run sim:coop -- --maps spring-offensive [--seconds 120] [--rtt 40,90] [--cpu-prof]`. Results go to `playtest-artifacts/coop-sim/`. What it doesn't measure: drawing and GPU (use `npm run profile`), and the real network and Cloudflare (the weekly "Co-op profile (live)").
