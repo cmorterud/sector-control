@@ -1879,7 +1879,7 @@ function hud(now: number) {
   root.classList.toggle("scoped", aimingScope);
   root.classList.toggle("periscope", periscopeView);
   staged.ammo =
-    `<small>${p.weaponId ?? weaponProfiles[p.weapon].label}</small><strong>${Math.max(0, p.ammo - (coopClient?.fire.unconfirmed ?? 0))}<em> / ${p.reserve}</em></strong><small>${p.melee ? (p.melee.kind === "charge" ? "BAYONET CHARGE / RECOVERY" : "MELEE / RECOVERY") : p.reloadAt ? "RELOADING · " + ((p.reloadAt - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" && game.tick < p.nextShot ? "CYCLING BOLT · " + ((p.nextShot - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" ? "BOLT ACTION · CLICK TO FIRE" : p.weapon === "machineGun" ? "AUTO · HOLD TO FIRE / BRACE FOR ACCURACY" : "SEMI · CLICK TO FIRE"}</small><small>${keyLabel(settings.bindings.grenade)} · GRENADES ${p.grenades}　 ${keyLabel(settings.bindings.smoke)} · SMOKE ${p.smokes}</small>`;
+    `<small>${p.weaponId ?? weaponProfiles[p.weapon].label}</small><strong>${Math.max(0, p.ammo - (coopClient?.fire.unconfirmed ?? 0))}<em> / ${p.reserve}</em></strong><small>${game.ctf && p.hp > 0 && carriedFlag(game, p) ? "SLUNG · BOTH HANDS ON THE FLAG" : p.melee ? (p.melee.kind === "charge" ? "BAYONET CHARGE / RECOVERY" : "MELEE / RECOVERY") : p.reloadAt ? "RELOADING · " + ((p.reloadAt - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" && game.tick < p.nextShot ? "CYCLING BOLT · " + ((p.nextShot - game.tick) / 30).toFixed(1) + "s" : p.weapon === "serviceRifle" ? "BOLT ACTION · CLICK TO FIRE" : p.weapon === "machineGun" ? "AUTO · HOLD TO FIRE / BRACE FOR ACCURACY" : "SEMI · CLICK TO FIRE"}</small><small>${keyLabel(settings.bindings.grenade)} · GRENADES ${p.grenades}　 ${keyLabel(settings.bindings.smoke)} · SMOKE ${p.smokes}</small>`;
   const readyIn = Math.max(
     0,
     Math.ceil((game.artillery.readyAt[p.team] - game.tick) / 30),
@@ -2661,6 +2661,35 @@ try {
       Object.assign(p,{protectedUntil:Infinity});yaw=p.yaw;pitch=p.pitch=-0.05;
       renderer.remember(game);advanceReview(24);
       return row.map(q=>({id:q.id,lift:q.periscope?.lift,weapon:q.weaponId}));
+    },
+    // Capture the flag: carriers holding their flags. "first": the player
+    // carries flag E in first person. "third": two Blue carriers and a Red
+    // one a few metres in front of the player, and a fourth far off (`far` m).
+    ctfCarry:(view:"first"|"third"="third",far=45,walk=false)=>{
+      if(!game.ctf)throw Error("Not a capture the flag match");
+      reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;
+      const p=game.localPlayer,flag=(id:string)=>game.ctf!.flags.find(f=>f.id===id)!;
+      const carry=(q:Soldier,id:string)=>{const f=flag(id);f.state="carried";f.carrier=q.id;f.at=null;};
+      for(const f of game.ctf.flags)if(f.state==="carried"){f.state="home";f.carrier=null;}
+      Object.assign(p,{protectedUntil:Infinity,vx:0,vz:0});
+      if(view==="first"){
+        carry(p,"E");
+        game.commandOverride=(_,q)=>q.id===p.id?{...idle(),firstPerson:true,yaw,pitch,z:walk?-1:0}:{...idle(),yaw:q.yaw};
+        renderer.remember(game);advanceReview(walk?30:12);
+        return {carrying:"E",weapon:p.weaponId};
+      }
+      const blue=game.players.filter(q=>q.team==="blue"&&q.id!==p.id&&q.hp>0).slice(0,3),red=game.players.filter(q=>q.team==="red"&&q.hp>0).slice(0,1);
+      const row=[[blue[0],"D",-2.2,6],[blue[1],"E",0.4,7.5],[red[0],"A",2.6,6.5],[blue[2],"F",3,far]] as const;
+      const ids=new Set<number>();
+      for(const [q,id,side,ahead] of row){
+        if(!q)continue;ids.add(q.id);
+        const x=p.x+Math.sin(p.yaw)*ahead+Math.cos(p.yaw)*side,z=p.z-Math.cos(p.yaw)*ahead+Math.sin(p.yaw)*side;
+        Object.assign(q,{x,z,y:groundHeight(x,z,game.map),vx:0,vz:0,hp:100,yaw:p.yaw+(id==="E"?Math.PI*0.5:id==="A"?Math.PI*1.2:Math.PI*0.8),pitch:0,protectedUntil:Infinity,command:idle(),downed:undefined});
+        carry(q,id);
+      }
+      game.commandOverride=(_,q)=>q.id===p.id?{...idle(),firstPerson:true,yaw,pitch}:ids.has(q.id)&&walk?{...idle(),yaw:q.yaw,z:-Math.cos(q.yaw),x:Math.sin(q.yaw)}:{...idle(),yaw:q.yaw};
+      renderer.remember(game);advanceReview(walk?20:6);
+      return row.map(([q,id])=>({id:q?.id,flag:id}));
     },
     antiTank:(stage:"aim"|"fire"|"status",side:"german"|"british"="german",range=22)=>{
       const p=game.localPlayer;reviewManual=true;keys.clear();preferredFirstPerson=true;

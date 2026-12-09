@@ -128,17 +128,27 @@ describe("capture the flag rules", () => {
     }
   });
 
-  it("slows the carrier to a walk, keeps the pistol in hand and holds the frags", () => {
+  it("slows the carrier to a walk and lets him fire, swing or throw nothing", () => {
     const { g, p } = carrying();
     expect(p.inventory).toBeDefined();
-    run(g, 30);
-    expect(p.equippedSlot).toBe("sidearm");
-    expect(p.weapon).toBe("pistol");
-    run(g, 10, { equip: "primary" });
-    expect(p.equippedSlot).toBe("sidearm");
-    const grenades = p.grenades;
+    const slot = p.equippedSlot, ammo = p.ammo, reserve = p.reserve;
+    run(g, 10, { equip: slot === "primary" ? "sidearm" : "primary" });
+    expect(p.equippedSlot).toBe(slot);
+    run(g, 60, { fire: true, aim: true });
+    run(g, 2);
+    run(g, 60, { fire: true });
+    expect(p.ammo).toBe(ammo);
+    expect(g.projectiles.filter((b) => b.actor === p.id)).toHaveLength(0);
+    run(g, 30, { reload: true });
+    expect(p.reloadAt).toBe(0);
+    expect(p.reserve).toBe(reserve);
+    run(g, 2, { melee: true });
+    expect(p.melee).toBeFalsy();
+    const grenades = p.grenades, smokes = p.smokes;
     run(g, 40, { grenade: true });
+    run(g, 40, { smoke: true });
     expect(p.grenades).toBe(grenades);
+    expect(p.smokes).toBe(smokes);
     // Out in no-man's land, sprinting north.
     place(g, 0, -8, -1);
     let fastest = 0;
@@ -392,7 +402,7 @@ describe("capture the flag presentation", () => {
   it("tells the carrier where to go and what he cannot do", () => {
     const { g, p } = carrying();
     expect(ctfPrompt(g, p)).toContain("YOU HAVE FLAG E");
-    expect(ctfPrompt(g, p)).toContain("PISTOL ONLY · NO SPRINT");
+    expect(ctfPrompt(g, p)).toContain("BOTH HANDS ON THE FLAG · NO WEAPON · NO SPRINT");
     expect(ctfPrompt(g, g.players[1])).toBe("");
   });
 
@@ -410,17 +420,18 @@ describe("capture the flag bots", () => {
   // A seeded five-minute Ypres at night (classic layout) at 24 a side: a small real
   // roster, so the battle stays quick enough to run with the other tests.
   // Full 50v50 Ypres and Verdun matches are in tools/ctf-audit.ts.
-  // Seed 1 exercises captures by both teams with the default bot aim and
+  // Seed 2 exercises captures by both teams with the default bot aim and
   // wounded soldiers going down and being bandaged (src/downed.ts); re-picked
   // when timber fire, slumping trench walls, quicker mantles, gas strikes as wide as a fire mission,
-  // reserve-trench spawns, rounds' full reach, the front-line pillboxes and raiders' side-steps joined the sim
+  // reserve-trench spawns, rounds' full reach, the front-line pillboxes, raiders' side-steps and unarmed
+  // flag carriers with close escorts joined the sim
   // (each moves every seeded match).
   it("raid, carry and capture for both teams without stalling", () => {
     // On the classic, narrower layout: with Ypres's 90 m no man's land a
     // capture takes most of a match (accepted, Cody 2026-12-07), so the
     // live map is checked for raids reaching a flag in bot-progress instead.
     const map = ctfMap(classicNightRaidMap);
-    const g = new Game(new TestCollision(map), true, 300 * 30, 1, undefined, { map, teamSize: 24, humanPlayerIds: [] });
+    const g = new Game(new TestCollision(map), true, 300 * 30, 2, undefined, { map, teamSize: 24, humanPlayerIds: [] });
     const actions: Record<string, number> = {}, captured = { blue: 0, red: 0 }, roles = new Set<string>();
     while (g.phase === "playing") {
       g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
