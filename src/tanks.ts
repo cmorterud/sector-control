@@ -309,23 +309,30 @@ export function rayTanks(g: Game, a: V3, b: V3, ignore?: Tank): { t: number; tan
   return { t: best, tank: hit };
 }
 
+// Scratch rows for tankPose: route planning calls it some thousands of times
+// a tick, and fresh arrays, slices and spreads there fed the collector.
+const poseLeft = new Float64Array(17), poseRight = new Float64Array(17);
+const rowMax = (list: Float64Array, from: number, to: number) => {
+  let m = -Infinity;
+  for (let i = from; i <= to; i++) if (list[i] > m) m = list[i];
+  return m;
+};
 // Sample the ground under both tracks. The hull rests on the highest support
 // front and back, so it bridges an ordinary trench without dropping into it.
 export function tankPose(map: MapDefinition, x: number, z: number, yaw: number) {
   const fw = forwardOf(yaw), r = rightOf(yaw), track = halfW - 0.45, n = 17;
-  const left: number[] = [], right: number[] = [];
+  const left = poseLeft, right = poseRight;
   for (let i = 0; i < n; i++) {
     const f = -halfL + (i * tankRules.length) / (n - 1);
-    for (const [side, list] of [[-track, left], [track, right]] as const)
-      list.push(groundHeight(x + fw.x * f + r.x * side, z + fw.z * f + r.z * side, map));
+    left[i] = groundHeight(x + fw.x * f + r.x * -track, z + fw.z * f + r.z * -track, map);
+    right[i] = groundHeight(x + fw.x * f + r.x * track, z + fw.z * f + r.z * track, map);
   }
   // Front and rear supports overlap about the middle, so a hull whose centre
   // of gravity is still close to a lip stays level instead of nosing in.
   const mid = (n - 1) / 2, overlap = Math.round((tankRules.overhang / tankRules.length) * (n - 1));
-  const max = (list: number[], from: number, to: number) => Math.max(...list.slice(from, to + 1));
-  const front = Math.max(max(left, mid - overlap, n - 1), max(right, mid - overlap, n - 1));
-  const rear = Math.max(max(left, 0, mid + overlap), max(right, 0, mid + overlap));
-  const l = Math.max(...left), rt = Math.max(...right);
+  const front = Math.max(rowMax(left, mid - overlap, n - 1), rowMax(right, mid - overlap, n - 1));
+  const rear = Math.max(rowMax(left, 0, mid + overlap), rowMax(right, 0, mid + overlap));
+  const l = rowMax(left, 0, n - 1), rt = rowMax(right, 0, n - 1);
   const y = (front + rear) / 2;
   const pitch = Math.atan2(front - rear, halfL);
   const roll = Math.atan2(l - rt, track * 2);
