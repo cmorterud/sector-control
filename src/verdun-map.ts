@@ -339,9 +339,11 @@ export const verdunOffensiveMap: MapDefinition = {
     phases: [
       { flags: ["A", "B"], spawn: { red: { x: 63, z: 0 }, blue: { x: -86, z: 0 } } },
       { flags: ["C", "D", "E"], spawn: { red: { x: 14, z: 0 }, blue: { x: -100, z: 0 } } },
-      { flags: ["F", "G"], spawn: { red: { x: -52, z: 0 }, blue: { x: -146, z: 0 } } },
+      { flags: ["F", "G"], spawn: { red: { x: -84, z: 0 }, blue: { x: -146, z: 0 } } },
     ],
-    pool: { perSoldier: 2, perPhase: 1 },
+    // Three phases deep: with one respawn a man per phase the attack ran out
+    // of men short of Souville in all 8 audits.
+    pool: { perSoldier: 2, perPhase: 2 },
     clock: { start: 240, perPhase: 180 },
     defenderRespawn: 10,
     // The barrage walks quicker here: Thiaumont lies 60 m out.
