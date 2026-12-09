@@ -1,0 +1,16 @@
+// One side of a simulated co-op match (tools/coop-sim.ts): everything the
+// Worker's room or one player's page runs. tools/coop-sim.mjs bundles this
+// file once, and the driver imports that bundle once per participant under a
+// different query string, so the server and each page get their own copy of
+// every module, maps included, as separate machines would. (Sharing one map
+// object, a page would find each crater already dug by the server and skip it.)
+export { battlePerformance } from "../src/battle-performance";
+export { battlefields } from "../src/battlefields";
+export { Game, TestCollision, botCommand, idle } from "../src/simulation";
+export { standToSeconds } from "../src/stand-to";
+export { CoopClient, applyCoopDestruction, applyCoopSnapshot } from "../src/coop/client";
+export { loadCoopMap } from "../src/coop/maps";
+export {
+  allCopies, coopMapIds, coopProtocol, coopSeats, coopSetup, coopTickRate, encodeState, readClientMessage, wireEvents,
+} from "../src/coop/protocol";
+export { CoopRoom } from "../src/coop/room";

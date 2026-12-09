@@ -1,0 +1,411 @@
+// Simulated online co-op match: the CPU side of a real co-op round, headless.
+//
+// One CoopRoom plays the Worker (same 30 Hz timer, at most 4 catch-up steps,
+// the same per-seat snapshot strings), and up to four real CoopClients play
+// the pages, each over its own lagged, jittery, in-order link. The players'
+// hands are bot brains: each page's input is botCommand for its soldier,
+// worked out off the clock so it costs nobody anything.
+//
+// Time is simulated, CPU is not. Every step, publish, input and page frame is
+// timed for real (hrtime), and the server's time also moves the simulated
+// clock: a 40 ms tick holds back that tick's snapshot (and any input waiting
+// behind it) by 40 ms, exactly as one Durable Object would. So the latency
+// the pages measure includes the room's own CPU on this machine. There is no
+// renderer and no GPU: page numbers are the network side of a frame only
+// (snapshot parse, copies, apply, playout, prediction), not drawing.
+//
+//   node tools/coop-sim.mjs --maps spring-offensive [--seconds 120] [--rtt 40,90,140,220]
+//   (builds this file and tools/coop-sim-side.ts; see that file for why two)
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { deflateRawSync } from "node:zlib";
+
+type Side = typeof import("./coop-sim-side");
+type Seat = 0 | 1 | 2 | 3;
+
+const args = process.argv.slice(2);
+const flag = (name: string, fallback?: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : fallback;
+};
+const sideUrl = flag("side")!;
+const mapId = flag("map", "fort-vaux")!;
+const seconds = flag("seconds") ? Number(flag("seconds")) : undefined;
+const out = flag("out", "playtest-artifacts/coop-sim")!;
+// Each player's round trip in ms; the link adds jitter on top.
+const rtts = flag("rtt", "40,90,140,220")!.split(",").map(Number);
+const players = Math.min(4, Number(flag("players", String(rtts.length))));
+const fps = Number(flag("fps", "60"));
+const seed = Number(flag("seed", "1"));
+const tanks = flag("tanks", "on") !== "off";
+
+// Wall-clock CPU time, untouched by the simulated performance.now below.
+const hr = () => Number(process.hrtime.bigint()) / 1e6;
+let clock = 1000;
+const realPerformanceNow = performance.now.bind(performance);
+performance.now = () => clock;
+// Pages arm watchdog timers; the simulated clock never waits on them.
+const timers = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+
+let random = seed >>> 0;
+const rand = () => {
+  random = (random + 0x6d2b79f5) >>> 0;
+  let t = random;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+// ---- the event queue (a binary heap on time, then order of scheduling) ----
+type Event = { at: number; n: number; run: () => void };
+const heap: Event[] = [];
+let scheduled = 0;
+const before = (a: Event, b: Event) => a.at < b.at || (a.at === b.at && a.n < b.n);
+function schedule(at: number, run: () => void) {
+  const e = { at, n: scheduled++, run };
+  heap.push(e);
+  for (let i = heap.length - 1; i > 0;) {
+    const parent = (i - 1) >> 1;
+    if (!before(heap[i], heap[parent])) break;
+    [heap[i], heap[parent]] = [heap[parent], heap[i]];
+    i = parent;
+  }
+}
+function next() {
+  const top = heap[0], last = heap.pop()!;
+  if (heap.length) {
+    heap[0] = last;
+    for (let i = 0; ;) {
+      const l = 2 * i + 1, r = l + 1;
+      let m = i;
+      if (l < heap.length && before(heap[l], heap[m])) m = l;
+      if (r < heap.length && before(heap[r], heap[m])) m = r;
+      if (m === i) break;
+      [heap[i], heap[m]] = [heap[m], heap[i]];
+      i = m;
+    }
+  }
+  return top;
+}
+
+// ---- one network link: each-way delay, jitter, in order (TCP) ----
+class Link {
+  private last = 0;
+  constructor(readonly oneWayMs: number) {}
+  // Mostly a few ms of jitter, now and then a spike, as home connections do.
+  arrival(now: number) {
+    const jitter = -Math.log(1 - rand()) * this.oneWayMs * .08 + (rand() < .01 ? rand() * 120 : 0);
+    return this.last = Math.max(this.last, now + this.oneWayMs + jitter);
+  }
+}
+
+// ---- the page's socket ----
+class SimSocket {
+  static OPEN = 1;
+  static last?: SimSocket;
+  readyState = 1;
+  bufferedAmount = 0;
+  onSend?: (text: string) => void;
+  private listeners = new Map<string, ((event: { data?: string }) => void)[]>();
+  constructor() { SimSocket.last = this; }
+  addEventListener(type: string, listener: (event: { data?: string }) => void) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  emit(type: string, data?: string) { for (const listener of this.listeners.get(type) ?? []) listener({ data }); }
+  send(text: string) { this.onSend?.(text); }
+  close() { this.readyState = 3; }
+}
+
+// ---- measurements ----
+class Samples {
+  values: number[] = [];
+  add(v: number) { this.values.push(v); }
+  summary(digits = 2) {
+    const v = [...this.values].sort((a, b) => a - b), n = v.length;
+    const at = (p: number) => n ? v[Math.min(n - 1, Math.ceil(n * p) - 1)] : 0;
+    const round = (x: number) => Number(x.toFixed(digits));
+    return { count: n, mean: round(n ? v.reduce((a, b) => a + b, 0) / n : 0), p50: round(at(.5)), p95: round(at(.95)),
+      p99: round(at(.99)), max: round(n ? v[n - 1] : 0) };
+  }
+  over(limit: number) { return this.values.filter(v => v > limit).length; }
+}
+
+const importSide = (name: string) => import(`${sideUrl}?${name}`) as Promise<Side>;
+const server = await importSide("server");
+const {
+  CoopRoom, coopSetup, coopSeats, coopTickRate, encodeState, wireEvents, allCopies, readClientMessage, battlePerformance,
+} = server;
+if (!server.coopMapIds.includes(mapId as never)) throw Error(`Unknown co-op map ${mapId}; one of ${server.coopMapIds.join(", ")}`);
+const setup = coopSetup(mapId as Parameters<typeof coopSetup>[0], tanks, false);
+const serverMap = await server.loadCoopMap(setup.map);
+const kits = coopSeats.map(seat => seat < players ? "rifleman" as const : null);
+// A real round: the match intro's stand-to, then the map's full length,
+// unless --seconds asks for a short test round (as the Worker's test rooms do).
+const standTo = seconds === undefined ? server.standToSeconds(serverMap) * coopTickRate : 0;
+const room = new CoopRoom(kits, seconds, setup, serverMap, standTo);
+const tickMs = 1000 / coopTickRate;
+
+// The room's own CPU breakdown, timed on the real clock.
+(battlePerformance as unknown as { clock: () => number }).clock = realPerformanceNow;
+battlePerformance.reset();
+
+// ---- pages ----
+type Page = {
+  seat: Seat; side: Side; client: InstanceType<Side["CoopClient"]>; game: InstanceType<Side["Game"]>;
+  socket: SimSocket; up: Link; down: Link; first: boolean; ping?: number;
+  receiveMs: Samples; applyMs: Samples; frameMs: Samples; inputMs: Samples;
+  latency: Samples; jitter: Samples; buffer: Samples; sampledAt: number; silentMax: number; resyncs: number; shown: number; inputs: number;
+};
+const pages: Page[] = [];
+for (let seat = 0 as Seat; seat < players; seat = (seat + 1) as Seat) {
+  const side = await importSide(`page${seat}`);
+  const map = await side.loadCoopMap(setup.map);
+  const game = new side.Game(new side.TestCollision(map), true, room.game.duration, 12345, undefined,
+    { map, humanPlayerIds: [...coopSeats.slice(0, players)], teamSize: room.game.teamSize, tanks: setup.tanks, rain: setup.rain, humanTeam: setup.side });
+  game.localPlayerId = seat;
+  (globalThis as { WebSocket?: unknown }).WebSocket = SimSocket;
+  const rtt = rtts[seat] ?? rtts[rtts.length - 1];
+  const page = { seat, side, game, up: new Link(rtt / 2), down: new Link(rtt / 2), first: true,
+    receiveMs: new Samples(), applyMs: new Samples(), frameMs: new Samples(), inputMs: new Samples(),
+    latency: new Samples(), jitter: new Samples(), buffer: new Samples(), sampledAt: 0, silentMax: 0, resyncs: 0, shown: 0, inputs: 0 } as Omit<Page, "client" | "socket"> as Page;
+  page.client = new side.CoopClient(new URL(`wss://sim.test/coop/sim-${seat}`), "rifleman", {
+    waiting() {}, rematch() {}, reconnecting() {},
+    error(message: string) { throw new Error(`Page ${seat}: ${message}`); },
+    state({ state, local, events, history }) {
+      const start = hr();
+      side.applyCoopSnapshot(game, state, local);
+      const changes = events.flatMap(e => e.type === "destruction" ? [e.change] : []);
+      if (!side.applyCoopDestruction(game, history ? [...history, ...changes] : changes) || game.map.destruction!.revision < state.world) page.resyncs++;
+      game.events = events;
+      page.applyMs.add(hr() - start);
+      page.shown++;
+    },
+  }, map, setup);
+  page.socket = SimSocket.last!;
+  page.socket.onSend = text => {
+    const at = page.up.arrival(clock);
+    schedule(at, () => serverInput(page, text));
+  };
+  page.socket.emit("message", JSON.stringify({ type: "waiting", seat, token: `sim-${seat}`, ack: 0 }));
+  pages.push(page);
+}
+globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+
+// ---- the server: one thread, busy while it works ----
+let busyUntil = 0, startedAt = clock;
+const stepMs = new Samples(), publishMs = new Samples(), inputMs = new Samples(), timerMs = new Samples();
+const bodyBytes = new Samples(), seatBytes = new Samples(), deflatedBytes = new Samples(), events = new Samples();
+let historyBytes = 0, caughtUp = 0, owedMax = 0, serverCpu = 0, publishes = 0;
+const slowTicks: { tick: number; ms: number }[] = [];
+
+function serverInput(page: Page, text: string) {
+  const start = Math.max(clock, busyUntil);
+  clock = start;
+  const t0 = hr();
+  const input = readClientMessage(text);
+  if (input?.type === "input") {
+    if (input.ping !== undefined) page.ping = input.ping;
+    if (room.game.phase === "playing" && input.round === 1) room.input(page.seat, input, clock);
+  }
+  const ms = hr() - t0;
+  inputMs.add(ms);
+  busyUntil = start + ms;
+}
+
+function publish(sentAt: number) {
+  const t0 = hr();
+  const { snapshot, wire } = room.publishSnapshot();
+  const evs = room.takeEvents();
+  const pings = coopSeats.map(seat => pages[seat]?.ping ?? null);
+  const connected = coopSeats.map(seat => seat < players);
+  const body = '{"type":"state","round":1,"state":' + encodeState(wire) +
+    ',"events":' + JSON.stringify(wireEvents(evs)) + ',"connected":' + JSON.stringify(connected) + ',"pings":' + JSON.stringify(pings);
+  const messages = pages.map(page => {
+    let history = "";
+    if (page.first) {
+      history = ',"history":' + room.historyJson() + ',"copies":' + encodeState(allCopies(snapshot));
+      page.first = false;
+      historyBytes += history.length;
+    }
+    return body + history + ',"local":' + JSON.stringify(room.localSnapshot(page.seat)) + ',"ack":' + room.ack(page.seat) + '}';
+  });
+  const ms = hr() - t0;
+  publishMs.add(ms);
+  bodyBytes.add(body.length);
+  events.add(evs.length);
+  for (const m of messages) seatBytes.add(m.length);
+  // permessage-deflate on the real socket; one message a second is enough
+  // to follow the compressed size (each compressed alone: an upper bound).
+  if (publishes++ % (coopTickRate / 2) === 0) deflatedBytes.add(deflateRawSync(messages[messages.length - 1]).length);
+  pages.forEach((page, i) => {
+    const at = page.down.arrival(sentAt + ms);
+    schedule(at, () => {
+      clock = at;
+      const r0 = hr();
+      page.socket.emit("message", messages[i]);
+      page.receiveMs.add(hr() - r0);
+    });
+  });
+  return ms;
+}
+
+// The Worker's setInterval: steps owed since the round began, at most four a call.
+function serverTimer(due: number) {
+  const start = Math.max(due, busyUntil);
+  clock = start;
+  const t0 = hr();
+  let work = 0;
+  const owed = Math.floor((start - startedAt) * coopTickRate / 1000) - room.game.tick;
+  const steps = Math.max(0, Math.min(4, owed));
+  if (steps > 1) caughtUp++;
+  owedMax = Math.max(owedMax, owed - steps);
+  for (let i = 0; i < steps && room.game.phase !== "ended"; i++) {
+    clock = start + work;
+    battlePerformance.enabled = true;
+    const s0 = hr();
+    room.step(clock);
+    const ms = hr() - s0;
+    serverCpu += ms;
+    // Each step is a "frame" lasting exactly its own CPU time, so the slow
+    // frames list holds the slow ticks with the stages that filled them.
+    battlePerformance.frame(serverCpu, room.game.tick, false);
+    battlePerformance.enabled = false;
+    stepMs.add(ms);
+    if (ms > tickMs) slowTicks.push({ tick: room.game.tick, ms: Number(ms.toFixed(1)) });
+    work += ms;
+    if (room.updateDue()) work += publish(start + work);
+  }
+  timerMs.add(hr() - t0);
+  busyUntil = start + work;
+  if (room.game.phase !== "ended") {
+    // setInterval keeps its rhythm; a call it missed while busy runs once, late.
+    const nextDue = due + tickMs;
+    schedule(Math.max(nextDue, busyUntil), () => serverTimer(nextDue));
+  }
+}
+
+// ---- each page: frames at --fps, an input every simulation step (30 Hz) ----
+const pilots = new Map<Seat, ReturnType<Side["botCommand"]>>();
+function frame(page: Page, at: number, accumulator: number) {
+  clock = at;
+  const { client, game, seat } = page;
+  accumulator += 1000 / fps;
+  let t0 = hr();
+  while (accumulator >= tickMs) {
+    accumulator -= tickMs;
+    // The player's hands: a bot brain on the server's copy of their soldier,
+    // worked out off the clock. A stand-in for a person, so it costs nothing.
+    const soldier = room.game.players[seat];
+    const pause = hr();
+    const command = soldier.hp > 0 ? server.botCommand(room.game, soldier) : server.idle();
+    pilots.set(seat, command);
+    t0 += hr() - pause;
+    const i0 = hr();
+    client.input({ ...command, firstPerson: true }, undefined, game.localPlayer);
+    page.inputMs.add(hr() - i0);
+    page.inputs++;
+  }
+  const alpha = client.alpha(clock);
+  const command = pilots.get(seat);
+  client.predict(game, command?.yaw ?? 0, command?.pitch ?? 0, true, accumulator / tickMs, clock);
+  void alpha;
+  page.frameMs.add(hr() - t0);
+  const c = client.connection(clock);
+  page.silentMax = Math.max(page.silentMax, Number.isFinite(c.silentMs) ? c.silentMs : 0);
+  if (clock - page.sampledAt >= 1000 && room.game.phase === "playing") {
+    page.sampledAt = clock;
+    if (c.latencyMs !== undefined) page.latency.add(c.latencyMs);
+    page.jitter.add(c.jitterMs);
+    page.buffer.add(c.bufferMs);
+  }
+  if (room.game.phase !== "ended") schedule(at + 1000 / fps, () => frame(page, at + 1000 / fps, accumulator));
+}
+
+// ---- run ----
+const wallStart = hr();
+publish(clock);
+schedule(clock + tickMs, () => serverTimer(startedAt + tickMs));
+pages.forEach((page, i) => schedule(clock + i * 3.1, () => frame(page, clock + i * 3.1, 0)));
+let lastReport = 0;
+while (heap.length) {
+  const e = next();
+  clock = Math.max(clock, e.at);
+  e.run();
+  if (hr() - lastReport > 10_000) {
+    lastReport = hr();
+    console.error(`${mapId}: tick ${room.game.tick} / ${room.game.duration}, ${((hr() - wallStart) / 1000).toFixed(0)} s`);
+  }
+}
+const wallSeconds = (hr() - wallStart) / 1000;
+globalThis.setTimeout = timers.setTimeout;
+globalThis.clearTimeout = timers.clearTimeout;
+
+// ---- results ----
+const perf = battlePerformance.summary();
+const stages = Object.entries(perf.stages as Record<string, { totalMs: number; count: number; maxMs: number; p99Ms: number }>)
+  .sort((a, b) => b[1].totalMs - a[1].totalMs).slice(0, 12)
+  .map(([name, s]) => ({ name, totalMs: Math.round(s.totalMs), share: Number((s.totalMs / Math.max(1, serverCpu)).toFixed(3)), maxMs: Number(s.maxMs.toFixed(1)), p99Ms: s.p99Ms }));
+const ticks = stepMs.values.length, simulatedSeconds = ticks / coopTickRate;
+const counts = coopSeats.map(seat => room.inputCounts(seat));
+const result = {
+  version: 1,
+  map: mapId,
+  setup,
+  teamSize: room.game.teamSize,
+  players,
+  rtts: rtts.slice(0, players),
+  seconds: Number(simulatedSeconds.toFixed(1)),
+  standToSeconds: standTo / coopTickRate,
+  phase: room.game.phase,
+  winner: room.game.winner,
+  scores: room.game.scores,
+  wallSeconds: Number(wallSeconds.toFixed(1)),
+  node: process.version,
+  server: {
+    tickMs: stepMs.summary(),
+    ticksOverBudget: stepMs.over(tickMs),
+    ticksOver50: stepMs.over(50),
+    publishMs: publishMs.summary(),
+    inputMs: inputMs.summary(3),
+    // Share of one core the room needs to keep up, from step + publish time.
+    load: Number(((stepMs.values.reduce((a, b) => a + b, 0) + publishMs.values.reduce((a, b) => a + b, 0)) / 1000 / Math.max(1, simulatedSeconds)).toFixed(3)),
+    timerCallsCatchingUp: caughtUp,
+    ticksOwedMax: owedMax,
+    snapshotBytes: bodyBytes.summary(0),
+    seatMessageBytes: seatBytes.summary(0),
+    deflatedBytes: deflatedBytes.summary(0),
+    eventsPerSnapshot: events.summary(1),
+    historyBytes,
+    destructionChanges: room.history.length,
+    stages,
+    slowTicks: slowTicks.sort((a, b) => b.ms - a.ms).slice(0, 20),
+    slowTickPhases: (perf.slowFrames as { tick: number; frameMs: number; phases: Record<string, number> }[]).slice(0, 8).map(f => ({
+      tick: f.tick, ms: Number(f.frameMs.toFixed(1)),
+      phases: Object.fromEntries(Object.entries(f.phases).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => [k, Number(v.toFixed(1))])),
+    })),
+  },
+  pages: pages.map(page => ({
+    seat: page.seat,
+    rttMs: page.up.oneWayMs * 2,
+    latencyMs: page.latency.summary(0),
+    jitterMs: page.jitter.summary(0),
+    bufferMs: page.buffer.summary(0),
+    silentMaxMs: Math.round(page.silentMax),
+    receiveMs: page.receiveMs.summary(3),
+    applyMs: page.applyMs.summary(3),
+    frameMs: page.frameMs.summary(3),
+    inputMs: page.inputMs.summary(3),
+    snapshotsShown: page.shown,
+    inputsSent: page.inputs,
+    inputsArrived: counts[page.seat].arrived,
+    inputsFolded: counts[page.seat].folded,
+    resyncs: page.resyncs,
+  })),
+};
+mkdirSync(out, { recursive: true });
+writeFileSync(join(out, `${mapId}.json`), JSON.stringify(result, null, 2));
+const s = result.server;
+console.log(`${mapId}: ${result.seconds} s in ${result.wallSeconds} s · tick mean ${s.tickMs.mean} p95 ${s.tickMs.p95} p99 ${s.tickMs.p99} max ${s.tickMs.max} ms · ` +
+  `${s.ticksOverBudget} over 33 ms · load ${(s.load * 100).toFixed(0)}% · snapshot ${(s.snapshotBytes.mean / 1024).toFixed(1)} KB · ` +
+  `latency ${result.pages.map(p => p.latencyMs.p50).join("/")} ms`);

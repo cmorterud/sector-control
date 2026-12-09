@@ -1,0 +1,153 @@
+name: Co-op simulated match (nightly)
+
+# Plays a simulated online co-op round on every battlefield and records the
+# CPU side of it (tools/coop-sim.ts): the Worker's room on its 30 Hz timer,
+# four real co-op pages over lagged links (40, 90, 140 and 220 ms round
+# trips), bot brains on the controls. The room's tick times, snapshot sizes,
+# each page's snapshot handling and the input-to-confirm latency go into the
+# run summary, with a trend against earlier nights. No GPU and no drawing:
+# `npm run profile` covers players' frames, the weekly "Co-op profile (live)"
+# the real network and Cloudflare.
+#
+# The trend lives in the coop-sim-history artifact: each night on main takes
+# the newest one, adds its rows and saves it again (artifacts last 90 days,
+# so the chain carries on as long as a night runs within that). Nothing is
+# deployed or committed. A pull request that changes the tooling plays one
+# short Fort Vaux round as a smoke test.
+
+run-name: >-
+  ${{ github.event_name == 'schedule' && 'Nightly simulated co-op' ||
+      github.event_name == 'pull_request' && 'Simulated co-op smoke test' ||
+      format('Simulated co-op · {0}', inputs.maps) }}
+
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+    inputs:
+      maps:
+        description: Battlefields, comma separated, or all
+        default: all
+      seconds:
+        description: Seconds to play (blank = a full round with the intro, as players get)
+        default: ""
+      cpu-profile:
+        description: Also save a V8 CPU profile per map (open in Chrome DevTools > Performance)
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - '.github/workflows/coop-sim.yml'
+      - 'tools/coop-sim*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      maps: ${{ steps.maps.outputs.maps }}
+    steps:
+      - id: maps
+        env:
+          MAPS: ${{ github.event_name == 'pull_request' && 'fort-vaux' || inputs.maps || 'all' }}
+        run: |
+          if [ "$MAPS" = all ]; then
+            MAPS=fort-vaux,zeppelin,trenches,night-raid,village,verdun,spring-offensive,gallipoli,headland
+          fi
+          echo "maps=$(jq -cn --arg m "$MAPS" '$m | split(",") | map(gsub("^ +| +$"; ""))')" >> "$GITHUB_OUTPUT"
+
+  match:
+    needs: plan
+    name: Match (${{ matrix.map }})
+    runs-on: ubuntu-latest
+    # A full Spring Offensive round takes about 6 minutes of CPU.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        map: ${{ fromJson(needs.plan.outputs.maps) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Play the round
+        env:
+          MAP: ${{ matrix.map }}
+          SECONDS_TO_PLAY: ${{ github.event_name == 'pull_request' && '30' || inputs.seconds }}
+          CPU_PROFILE: ${{ inputs.cpu-profile && '--cpu-prof' || '' }}
+        run: |
+          node tools/coop-sim.mjs --maps "$MAP" --out playtest-artifacts/coop-sim \
+            ${SECONDS_TO_PLAY:+--seconds "$SECONDS_TO_PLAY"} $CPU_PROFILE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coop-sim-${{ matrix.map }}
+          path: |
+            playtest-artifacts/coop-sim/*.json
+            playtest-artifacts/coop-sim/*.cpuprofile
+          retention-days: 30
+
+  report:
+    needs: match
+    if: always() && needs.match.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coop-sim-*
+          path: playtest-artifacts/coop-sim
+          merge-multiple: true
+      # Only scheduled nights carry the trend (full rounds on main); other runs show it without adding to it.
+      - name: Find the last night's history
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=coop-sim-history&per_page=30" \
+            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "main")][0].workflow_run.id // empty')
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: steps.last.outputs.run != ''
+        with:
+          name: coop-sim-history
+          path: playtest-artifacts/history
+          run-id: ${{ steps.last.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Summarize
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          mkdir -p playtest-artifacts/history
+          node tools/coop-sim-report.mjs playtest-artifacts/coop-sim \
+            --history playtest-artifacts/history/history.jsonl --sha "${SHA:0:7}" >/dev/null
+          cat playtest-artifacts/coop-sim/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'schedule'
+        with:
+          name: coop-sim-history
+          path: playtest-artifacts/history/history.jsonl
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coop-sim-report
+          path: playtest-artifacts/coop-sim/summary.md
+          retention-days: 30
