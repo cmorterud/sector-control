@@ -9,7 +9,8 @@ describe("Ypres dressing (polish E4)", () => {
   it("lays duckboard tracks over the open ground of Ypres only", () => {
     const tracks = duckboardTracks(trenchMap);
     expect(tracks.length).toBeGreaterThan(60);
-    expect(duckboardTracks(verdunMap)).toEqual([]);
+    // Verdun's corduroy roads share the mesh: logs only, no slats.
+    expect(duckboardTracks(verdunMap).every((t) => t.boxes.every((b) => b.h === 0.14))).toBe(true);
     const top = trenchMap.terrain!.bankHeight!;
     for (const s of tracks) {
       // Never down in a trench, on a flag or at a spawn.
