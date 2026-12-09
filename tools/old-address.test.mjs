@@ -9,6 +9,13 @@ import {forwardURL, forwardPage, writeOldAddress} from './old-address.mjs';
 const site = 'https://bellummagnum.com/';
 const at = href => new URL(href);
 
+// The forward page's one inline script, cut out by position rather than a regex.
+const inlineScript = page => {
+  const open = page.indexOf('<script');
+  const start = page.indexOf('>', open) + 1;
+  return page.slice(start, page.toLowerCase().indexOf('</script', start));
+};
+
 test('old links forward to the same page, query and hash on the new address', () => {
   assert.equal(forwardURL(at('https://codymorterud.com/sector-control/'), site), 'https://bellummagnum.com/');
   assert.equal(forwardURL(at('https://codymorterud.com/sector-control'), site), 'https://bellummagnum.com/');
@@ -24,7 +31,7 @@ test('the page forwards in the browser and carries the marker the pipeline looks
   const page = forwardPage(site, 'Bellum Magnum');
   assert.match(page, /bellum-magnum-forward/);
   assert.match(page, /noindex/);
-  const script = page.match(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/i)[1];
+  const script = inlineScript(page);
   let target;
   const location = Object.assign(at('https://codymorterud.com/sector-control/?coop=room1'), {replace: url => { target = url; }});
   vm.runInNewContext(script, {location, URL});
@@ -37,7 +44,7 @@ test('the page forwards in the browser and carries the marker the pipeline looks
 test('the page hands the game storage over in the hash, unless the link has its own hash', () => {
   const page = forwardPage(site, 'Bellum Magnum');
   assert.match(page, /bellum-magnum-carry/);
-  const script = page.match(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/i)[1];
+  const script = inlineScript(page);
   const data = new Map([['sector-control-career', '{"battles":3}'], ['elsewhere', 'x']]);
   const localStorage = {get length() { return data.size; }, key: i => [...data.keys()][i] ?? null, getItem: k => data.get(k) ?? null};
   const run = href => {
