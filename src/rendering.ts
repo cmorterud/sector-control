@@ -38,6 +38,7 @@ import { GasView } from "./gas-view";
 import { maskProgress } from "./gas";
 import { maskKindFor } from "./gas-mask-look";
 import { craterPonds, noMansLandDebris, wireBeltGeometry, type WireCache } from "./no-mans-land";
+import { clearOfMebus, germanConcrete, germanLineBoxes } from "./german-line";
 import { dugoutBoxes, dugouts, paradosBags, revetmentPixels, scalingLadders, revetmentStyle, signboards, trenchProps, type RevetmentStyle } from "./trench-dressing";
 import { brokenDuckboard, damagedRevetment, panelSeed, wreckedRevetment } from "./revetment-damage";
 import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdropScenery, distantFlares, distantFlashes, flarePosition, flareTicks } from "./backdrop";
@@ -1859,9 +1860,12 @@ export class Renderer implements CollisionWorld {
       root,
     );
     // Intact trench revetments on refreshed maps show their faction finish.
-    const style = object.lining && this.map.backdrop && object.stage === 0 ? revetmentStyle(Number(object.id.split("-")[1]), b.x, factionFor(this.map, "blue")) : "timber";
+    const style = object.lining && this.map.backdrop && object.stage === 0 ? revetmentStyle(Number(object.id.split("-")[1]), b.x, factionFor(this.map, "blue"), germanConcrete(this.map)) : "timber";
     if (style !== "timber") panel.render!.material = this.revetmentMaterial(style);
-    if (b.kind === "wood" && style !== "sandbag") {
+    if (style === "concrete") {
+      // A poured slab needs no posts; a thin coping cap marks its top.
+      this.cube("concrete coping", b.x, base + h - 0.03, b.z, b.w + 0.08, 0.08, b.d, "#7f7c74", false, root);
+    } else if (b.kind === "wood" && style !== "sandbag") {
       const wear = [...object.id].reduce((n, c) => n + c.charCodeAt(0), 0);
       for (const dz of [-b.d / 2 + 0.08, b.d / 2 - 0.08]) {
         const postHeight = object.lining
@@ -1933,7 +1937,7 @@ export class Renderer implements CollisionWorld {
     this.batchGroup = this.worldBatch(this.coverBatch, b.x, b.z);
     const root = this.joint(object.id, this.mapRoot);
     const floorSide = baseGroundHeight(b.x - 0.3, b.z, this.map) < baseGroundHeight(b.x + 0.3, b.z, this.map) ? -1 : 1;
-    const style = this.map.backdrop ? revetmentStyle(Number(object.id.split("-")[1]), b.x, factionFor(this.map, "blue")) : "timber";
+    const style = this.map.backdrop ? revetmentStyle(Number(object.id.split("-")[1]), b.x, factionFor(this.map, "blue"), germanConcrete(this.map)) : "timber";
     const footX = b.x + floorSide * (b.w / 2 + 0.3);
     const panel = { x: b.x, z: b.z, w: b.w, d: b.d, h: b.h, base: b.baseY ?? 0, floorSide, style, seed: panelSeed(object.id),
       floor: groundHeight(footX, b.z, this.map) } as const;
@@ -2907,7 +2911,7 @@ export class Renderer implements CollisionWorld {
   private buildTrenchDressing() {
     const device = this.app.graphicsDevice, root = this.joint("trench dressing", this.mapRoot);
     const props = trenchProps(this.map, brazierSites(this.map));
-    const solids = backdropBoxMesh([...paradosBags(this.map), ...props.boxes, ...scalingLadders(this.map), ...dugouts(this.map).flatMap(dugoutBoxes), ...gallipoliDressingBoxes(this.map)]);
+    const solids = backdropBoxMesh([...paradosBags(this.map).filter(clearOfMebus(this.map)), ...props.boxes, ...scalingLadders(this.map), ...dugouts(this.map).flatMap(dugoutBoxes), ...gallipoliDressingBoxes(this.map), ...germanLineBoxes(this.map)]);
     const shapes = new pc.Mesh(device);
     if (solids.indices.length) {
       shapes.setPositions(solids.positions);

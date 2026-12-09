@@ -27,6 +27,8 @@ interface Env extends BoardEnv, WarOfficeEnv, AccessEnv, LobbyEnv {
   // Local test rooms only: seconds of doing nothing before a bot takes over
   // (default 90; the warning comes at two thirds of it).
   COOP_TEST_IDLE_SECONDS?: string;
+  // Local test rooms only: how long the rematch lobby stays open (default 60 s).
+  COOP_TEST_REMATCH_SECONDS?: string;
 }
 // name: the room's own name, kept on each socket so a room woken from
 // hibernation still knows it (only open squads keep one); listed: this
@@ -400,6 +402,14 @@ export class FortVauxRoom extends DurableObject<Env> {
       if (player.returnBy !== undefined && now >= player.returnBy) this.release(player.claim.seat);
   }
 
+  // A slow test machine reloading a big battlefield's briefing mid-lobby can
+  // take most of a minute, so local test rooms may hold the lobby longer.
+  private rematchTimeout() {
+    const seconds = Number(this.env.COOP_TEST_REMATCH_SECONDS);
+    if (this.env.COOP_ORIGIN || !Number.isInteger(seconds) || seconds < 10 || seconds > 600) return rematchTimeoutMs;
+    return seconds * 1000;
+  }
+
   private idleLimits() {
     const seconds = Number(this.env.COOP_TEST_IDLE_SECONDS);
     if (this.env.COOP_ORIGIN || !Number.isInteger(seconds) || seconds < 6 || seconds > 900)
@@ -537,7 +547,7 @@ export class FortVauxRoom extends DurableObject<Env> {
             this.timer = undefined;
             this.sendTally();
             console.log(JSON.stringify({ coopRoom: this.status(), roundEnded: summarizeWindows(this.recent), totals: this.totals }));
-            this.rematchUntil = Date.now() + rematchTimeoutMs;
+            this.rematchUntil = Date.now() + this.rematchTimeout();
             this.publishRematch();
             this.scheduleRematchExpiry();
             break;

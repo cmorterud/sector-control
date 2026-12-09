@@ -28,7 +28,7 @@ const hash = (n: number) => {
   return s - Math.floor(s);
 };
 export const revetmentTints: Record<RevetmentStyle, string> = {
-  timber: "#6a553b", corrugated: "#6f6a60", sandbag: "#7d6f52", wicker: "#7a5c38",
+  timber: "#6a553b", corrugated: "#6f6a60", sandbag: "#7d6f52", wicker: "#7a5c38", concrete: "#8a877f",
 };
 const sand = "#9a8a66", burst = "#5f5541", earth = "#5c4c38", post = "#493d2f", splinter = "#8a7553";
 

@@ -46,7 +46,7 @@ export function trenchStretches(map: MapDefinition): TrenchStretch[] {
 
 const bank = (map: MapDefinition) => map.terrain?.bankHeight ?? 0;
 // The rear wall is intact (no junction or bay opening) over this stretch of z.
-const rearWallIntact = (map: MapDefinition, s: TrenchStretch, z: number, reach = 0.6) =>
+export const rearWallIntact = (map: MapDefinition, s: TrenchStretch, z: number, reach = 0.6) =>
   [-reach, 0, reach].every((dz) => groundHeight(s.floorX + s.rear * (s.half + 1.1), z + dz, map) > bank(map) - 0.05) &&
   [-reach, 0, reach].every((dz) => groundHeight(s.floorX + s.rear * (s.half - 0.3), z + dz, map) < 0.12);
 
@@ -69,12 +69,14 @@ export function paradosBags(map: MapDefinition): BackdropBox[] {
   return lift(map, bags);
 }
 
-export type RevetmentStyle = "timber" | "corrugated" | "sandbag" | "wicker";
+export type RevetmentStyle = "timber" | "corrugated" | "sandbag" | "wicker" | "concrete";
 // Whole walls share one finish: British stretches mix timber, corrugated iron
 // and sandbags; French ones are mostly woven hurdles (clayonnage) with some
 // timber and iron; German stretches use neat timber and woven wicker hurdles.
-export function revetmentStyle(wallIndex: number, x: number, blue: FactionId = "british"): RevetmentStyle {
-  if (x >= 0) return (["timber", "wicker"] as const)[wallIndex % 2];
+// In Flanders in 1917 (`concrete`, Ypres) the German line was half poured
+// concrete: slab walls between timber-framed stretches.
+export function revetmentStyle(wallIndex: number, x: number, blue: FactionId = "british", concrete = false): RevetmentStyle {
+  if (x >= 0) return concrete ? (["concrete", "timber", "concrete", "wicker"] as const)[wallIndex % 4] : (["timber", "wicker"] as const)[wallIndex % 2];
   return blue === "french"
     ? (["wicker", "timber", "wicker", "corrugated"] as const)[wallIndex % 4]
     : (["timber", "corrugated", "sandbag"] as const)[wallIndex % 3];
@@ -87,7 +89,13 @@ export function revetmentPixels(style: Exclude<RevetmentStyle, "timber">) {
     for (let x = 0; x < width; x++) {
       const u = x / width, v = y / height, grain = hash(x * 3.1 + y * 17.3) * 0.12;
       let c: number[];
-      if (style === "corrugated") {
+      if (style === "concrete") {
+        // Poured slab: the formwork boards leave faint horizontal seams, tie
+        // holes in rows, and rain streaks run down from the top.
+        const seam = (v * 4) % 1 < 0.04, tie = Math.hypot(((u * 4) % 1) - 0.5, ((v * 2) % 1) - 0.5) < 0.035;
+        const streak = hash(Math.floor(x / 3) * 5.3) * (1 - v) * 0.5, tone = 128 - streak * 30 + hash(Math.floor(x / 9) * 7.1 + Math.floor(y / 7) * 2.9) * 14;
+        c = tie ? [62, 60, 56] : seam ? [104, 101, 94] : [tone, tone - 3, tone - 9];
+      } else if (style === "corrugated") {
         const rib = 0.5 + 0.5 * Math.cos(u * Math.PI * 2 * 9), rust = hash(Math.floor(x / 6) * 9.7 + Math.floor(y / 5) * 3.3);
         c = [92 + rib * 46 + rust * 30, 88 + rib * 38 + rust * 8, 80 + rib * 32 - rust * 12];
       } else if (style === "wicker") {

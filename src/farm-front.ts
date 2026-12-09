@@ -30,7 +30,9 @@ export function buildFarmFront(map:MapDefinition):{parts:Box[];farm:FarmFront} {
   for(const [group,ax,cz] of [['west',-55,-49],['east',55,43]] as const){
     const cx=widen(ax);
     for(let i=0;i<7;i++)place(`${group}-crate-${i}`,cx+(i%3)*2.1-2.2,cz+Math.floor(i/3)*2.4,1.1,.9,.65+(i%2)*.13,'wood','crate');
-    place(`${group}-cart`,cx+2,cz-4,2.8,1.5,.85,'wood','cart');
+    // On the deeper Ypres the German dump is served by the field railway
+    // (src/german-line.ts): carts stay a British sight.
+    if(!(map.layoutRear && cx>0))place(`${group}-cart`,cx+2,cz-4,2.8,1.5,.85,'wood','cart');
     for(let i=0;i<6;i++)place(`${group}-orchard-${i}`,cx-8+(i%3)*4.2,cz-8+Math.floor(i/3)*4.6,.45,.45,2.9+(i%3)*.45,'tree');
   }
   // Broken farm boundaries offer crouched pauses without screening standing fire.
@@ -43,7 +45,7 @@ export function buildFarmFront(map:MapDefinition):{parts:Box[];farm:FarmFront} {
       place(`${group}-rail-${i}`,cx,z+1.15,.14,2.05,.13,'wood','fence',.48);
     }
     for(let i=0;i<3;i++)place(`${group}-stone-${i}`,cx+2.4+i*2.5,cz+4,1.6,.45,.65+(i%2)*.2,'masonry');
-    place(`${group}-cart`,cx-2.5,cz-5.5,2.8,1.5,.82,'wood','cart');
+    if(!(map.layoutRear && cx>0))place(`${group}-cart`,cx-2.5,cz-5.5,2.8,1.5,.82,'wood','cart');
   }
   // Low, discontinuous garden walls make the existing farmhouse read as a place.
   const house=map.landmarks?.find(l=>l.kind==='farmhouse');

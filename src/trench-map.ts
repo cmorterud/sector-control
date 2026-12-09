@@ -1,4 +1,5 @@
 import {buildFarmFront,farmDrainage} from "./farm-front";
+import { feldbahnWagons } from "./german-line";
 import { buildLandmarks } from "./landmarks";
 import { buildTrenchBanks } from "./trench-banks";
 import { vegetationFor } from "./vegetation";
@@ -597,6 +598,8 @@ export function buildTrenchMap(gap: number, rear = 0): MapDefinition {
   const farmLayout = buildFarmFront(trenchMap);
   trenchMap.farmland = farmLayout.farm;
   trenchMap.boxes.push(...farmLayout.parts);
+  // The German field railway's wagons (src/german-line.ts) on the deeper Ypres.
+  trenchMap.boxes.push(...feldbahnWagons(trenchMap));
   if (field) {
     // Ponds in every bowl that holds water, scattered litter across the
     // whole field, then the stumps, old wire and derelict hulls on top.

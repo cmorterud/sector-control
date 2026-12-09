@@ -56,7 +56,9 @@ async function waitFor(label, check, timeout = 20_000) {
       const result = await check();
       if (result) return result;
     } catch (error) {
-      if (!/context was destroyed|Cannot find context|Cannot find default execution context|Inspected target navigated or closed/.test(String(error))) throw error;
+      // A page part way through loading (a reload, or a new round's
+      // document) has no review hook yet: like a destroyed context, try again.
+      if (!/context was destroyed|Cannot find context|Cannot find default execution context|Inspected target navigated or closed|sectorCoopReview is not a function/.test(String(error))) throw error;
     }
     await delay(100);
   }
@@ -157,6 +159,9 @@ try {
     "--var", `COOP_TEST_RETURN_SECONDS:${returnSeconds}`,
     // Players here wait on each other for long stretches; idle detection has unit tests.
     "--var", `COOP_TEST_IDLE_SECONDS:${process.env.COOP_TEST_IDLE_SECONDS ?? 600}`,
+    // Ypres's briefing reload during the rematch lobby can take most of the
+    // real 60 s window on a CI runner.
+    "--var", `COOP_TEST_REMATCH_SECONDS:${process.env.COOP_TEST_REMATCH_SECONDS ?? 150}`,
   ]);
   // Fort Vaux also seats a third and fourth player in the running rematch.
   const dropIn = mapId === "fort-vaux";
