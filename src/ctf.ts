@@ -27,6 +27,8 @@ export const ctfRules = {
   overtimeTicks: 2 * 60 * 30,
   // Bots: orders are reassigned twice a second.
   orderTicks: 15,
+  // Teammates this close to a carrier drop what they are doing to escort him.
+  escortRange: 40,
 };
 
 export interface CtfPoint extends Vec {
@@ -143,6 +145,8 @@ export interface CtfRole {
   kind: CtfRoleKind;
   flag?: string;
   carrier?: number;
+  // An escort's place around its carrier (escortSlots).
+  slot?: number;
 }
 export interface CtfState {
   flags: CtfFlag[];
@@ -151,8 +155,6 @@ export interface CtfState {
   takes: Record<Team, number>;
   // Bot orders, by soldier id.
   roles: Record<number, CtfRole>;
-  // Bots that carried a flag draw their primary again once it is gone.
-  rearm: number[];
 }
 export type CtfAction = "take" | "pickup" | "drop" | "return" | "capture" | "restock" | "overtime";
 export interface CtfEvent {
@@ -182,7 +184,6 @@ export function createCtf(map: MapDefinition): CtfState | undefined {
     overtime: false,
     takes: { blue: 0, red: 0 },
     roles: {},
-    rearm: [],
   };
 }
 
@@ -220,6 +221,9 @@ function take(g: Game, f: CtfFlag, p: Soldier, action: "take" | "pickup") {
   f.carrier = p.id;
   f.at = null;
   p.protectedUntil = Math.min(p.protectedUntil, g.tick);
+  // Both hands go to the staff: a reload or a throw under way is abandoned.
+  p.reloadAt = 0;
+  if (p.throwAction && !p.throwAction.released) { p.throwAction = null; p.throwUntil = g.tick; }
   if (action === "take") g.ctf!.takes[p.team]++;
   g.emit({ type: "flag", action, team: f.team, flag: f.id, actor: p.id, at: { x: from.x, z: from.z } });
 }
@@ -286,28 +290,27 @@ export function advanceCtf(g: Game) {
     g.duration = g.tick + ctfRules.overtimeTicks;
     g.emit({ type: "flag", action: "overtime", team: "blue", flag: "" });
   }
-  for (let i = ctf.rearm.length - 1; i >= 0; i--) {
-    const p = g.players[ctf.rearm[i]];
-    if (!carriedFlag(g, p) && (p.hp <= 0 || p.equippedSlot === "primary")) ctf.rearm.splice(i, 1);
-  }
   if (g.tick % ctfRules.orderTicks === 0) for (const team of ["blue", "red"] as const) orderTeam(g, team);
 }
 
 // The carrier's restrictions, applied to whatever the player or bot asked for:
-// a flag in one hand leaves the pistol, no sprint, no frags, no mounting a gun
-// or shouldering a flame kit. Mantling and hopping stay, since the trenches
-// cannot be crossed without them. Bots that carried draw their rifle again.
+// the flag takes both hands, so no weapon can be fired, aimed, reloaded or
+// swung, nothing is thrown, no gun is mounted and no flame kit shouldered.
+// The carrier's own weapon stays slung across the back. No sprint either, and
+// no lying flat with a staff that size. Mantling and hopping stay, since the
+// trenches cannot be crossed without them.
+export function disarmCarrier(c: Command) {
+  c.fire = c.aim = c.reload = c.melee = false;
+  c.grenade = c.smoke = false;
+  c.sprint = false;
+  c.prone = false;
+  c.interact = false;
+  c.deployGun = false;
+  c.equip = undefined;
+}
 export function ctfCommand(g: Game, p: Soldier, c: Command) {
-  if (!g.ctf) return;
-  if (carriedFlag(g, p)) {
-    c.sprint = false;
-    c.grenade = false;
-    c.interact = false;
-    c.deployGun = false;
-    if (c.equip === "primary") c.equip = undefined;
-    if (p.equippedSlot !== "sidearm" && p.inventory) c.equip = "sidearm";
-    if (!g.humanPlayerIds.includes(p.id) && !g.ctf.rearm.includes(p.id)) g.ctf.rearm.push(p.id);
-  } else if (g.ctf.rearm.includes(p.id) && p.equippedSlot === "sidearm" && p.loadout !== "emplacement" && p.loadout !== "mortar") c.equip = "primary";
+  if (!g.ctf || !carriedFlag(g, p)) return;
+  disarmCarrier(c);
 }
 
 // Bots with an order to move keep moving in a fight. An ordinary bot that
@@ -343,7 +346,15 @@ function pressOn(g: Game, p: Soldier, c: Command) {
   if (direct && dist(p, goal) < 1) return;
   // A lapse of attention mid-fight ("Scanning") doesn't stop a party either.
   const scanning = p.mode === "Scanning";
-  if (direct || scanning || p.mode === "Engage" || p.mode === "Reposition") {
+  // The carrier cannot fight: both hands are on the staff. He walks for home
+  // and leaves the shooting to his escort.
+  if (role.kind === "carry") {
+    c.aim = c.fire = c.reload = false;
+    c.grenade = c.smoke = false;
+    p.mode = "Carrying the flag";
+  }
+  const carrying = role.kind === "carry";
+  if (direct || carrying || scanning || p.mode === "Engage" || p.mode === "Reposition") {
     if (scanning) c.sprint = true;
     const d = Math.max(0.1, dist(p, next));
     c.x = (next.x - p.x) / d;
@@ -354,7 +365,8 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     const enemy = c.aim && p.target >= 0 ? g.players.find((q) => q.id === p.target && q.hp > 0) : undefined;
     if (enemy && behind(p, enemy, c)) c.aim = c.fire = false;
     if (!c.aim) c.yaw = Math.atan2(c.x, -c.z);
-    if (!scanning) p.mode = c.aim ? "Engage" : "Crossing";
+    if (carrying) p.mode = "Carrying the flag";
+    else if (!scanning) p.mode = c.aim ? "Engage" : "Crossing";
     // Wedged against a wall with no climb out (a farm ruin's corner): side
     // step along it for a moment, then walk straight on again.
     let step = sidestep.get(p);
@@ -381,8 +393,9 @@ function pressOn(g: Game, p: Soldier, c: Command) {
       break;
     }
   }
+  if (role.kind === "escort") return screenCarrier(g, p, c, role);
   const front = frontLine(g, p.team);
-  if (front === undefined || (role.kind !== "raid" && role.kind !== "carry")) return;
+  if (front === undefined || role.kind !== "raid") return;
   const side = p.team === "blue" ? -1 : 1;
   // At the jump-off: in or just in front of our own front trench, heading across.
   const jumpOff = side * (p.x - front) < 3 && side * (p.x - front) > -9 && side * (goal.x - p.x) < -12;
@@ -398,6 +411,27 @@ function pressOn(g: Game, p: Soldier, c: Command) {
   c.pitch = 0.38;
   p.mode = "Screening the raid";
 }
+// An escort walking a carrier home across open ground screens him: smoke
+// thrown between the carrier and the enemy's line, when none is there yet.
+function screenCarrier(g: Game, p: Soldier, c: Command, role: CtfRole) {
+  const carrier = role.carrier !== undefined ? g.players[role.carrier] : undefined;
+  if (!carrier || carrier.hp <= 0 || dist(p, carrier) > 14) return;
+  const own = frontLine(g, p.team), enemy = frontLine(g, other(p.team));
+  if (own === undefined || enemy === undefined) return;
+  // Only out in no man's land, short of our own line by more than a few metres.
+  const side = own < enemy ? 1 : -1;
+  if (side * (carrier.x - own) < 4 || side * (enemy - carrier.x) < 0) return;
+  if (p.smokes <= 0 || g.tick < p.botSmokeReadyAt || g.tick < p.nextGrenade || p.reloadAt || p.hop || p.fall || p.mantle) return;
+  const aim = { x: carrier.x + side * 9, z: carrier.z };
+  const screened = g.smokeClouds.some((s) => s.expiresAt - g.tick > 150 && dist(s, aim) < 10) ||
+    g.grenades.some((s) => s.kind === "smoke" && dist(s, aim) < 10);
+  if (screened) return;
+  c.smoke = true;
+  c.grenade = c.fire = c.aim = false;
+  c.yaw = Math.atan2(aim.x - p.x, -(aim.z - p.z));
+  c.pitch = 0.3;
+  p.mode = "Screening the carrier";
+}
 const fronts = new WeakMap<MapDefinition, Partial<Record<Team, number>>>();
 function frontLine(g: Game, team: Team) {
   let known = fronts.get(g.map);
@@ -410,6 +444,9 @@ function frontLine(g: Game, team: Team) {
 }
 
 // --- Bot orders -------------------------------------------------------------
+// Escort places around a carrier: metres ahead (toward his drop point) and to
+// his right. The point man first, then the flanks, then the rear.
+export const escortSlots: [number, number][] = [[5, 0], [2, -4], [2, 4], [-4, 0], [5, -3]];
 // Bots know only public flag state: which flags are home, dropped where, or
 // on whose back (the carried flag stands out above the trench line).
 function nearestFree(free: Soldier[], at: Vec, n: number, range = Infinity) {
@@ -448,8 +485,12 @@ function orderTeam(g: Game, team: Team) {
     give(nearestFree(free, g.players[f.carrier!], 4), { kind: "intercept", flag: f.id, carrier: f.carrier! });
   for (const f of ctf.flags.filter((f) => f.state === "dropped"))
     give(nearestFree(free, f.at!, 3), { kind: f.team === team ? "return" : "recover", flag: f.id });
+  // Our carrier, bot or player, has no weapon in hand: the nearest close up
+  // round him and fight for him the whole way home.
   for (const f of ctf.flags.filter((f) => f.state === "carried" && f.team === enemy))
-    give(nearestFree(free, g.players[f.carrier!], 4, 30), { kind: "escort", flag: f.id, carrier: f.carrier! });
+    nearestFree(free, g.players[f.carrier!], escortSlots.length, ctfRules.escortRange).forEach((q, slot) => {
+      ctf.roles[q.id] = { kind: "escort", flag: f.id, carrier: f.carrier!, slot };
+    });
   const stocked = ctf.flags.filter((f) => f.team === enemy && f.state === "home");
   // Parties trickling at three points one by one are shot down in the open:
   // they all hit one point together, and every 40 s move on to the next, so
@@ -483,10 +524,15 @@ export function ctfGoal(g: Game, p: Soldier): Vec | undefined {
   if (role.kind === "intercept" || role.kind === "escort") {
     if (f.state !== "carried") return undefined;
     const q = g.players[f.carrier!];
-    // Escorts walk a little ahead of the carrier, toward home.
+    // Escorts close up round the carrier in a diamond facing home: the
+    // point clears the way, two flank him and one covers the rear.
     if (role.kind === "escort") {
       const home = ctf.drops[q.team], d = Math.max(1, dist(q, home));
-      return { x: q.x + ((home.x - q.x) / d) * 4, z: q.z + ((home.z - q.z) / d) * 4 };
+      const ax = (home.x - q.x) / d, az = (home.z - q.z) / d;
+      const [ahead, right] = escortSlots[(role.slot ?? 0) % escortSlots.length];
+      // Within the last few metres the drop point itself is the place to be.
+      const reach = Math.min(1, d / 6);
+      return { x: q.x + (ax * ahead - az * right) * reach, z: q.z + (az * ahead + ax * right) * reach };
     }
     return { x: q.x, z: q.z };
   }

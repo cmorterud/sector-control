@@ -1194,6 +1194,8 @@ a.armory-link:hover { background: #3f5856; }
 .ctf-label.dropped { animation: blink 0.7s infinite alternate; }
 .ctf-label.drop { padding: 1px 5px; border: 1px solid currentColor; background: #142323a8; font-size: 10px; letter-spacing: .1em; }
 .ctf-carrying { color: #f1d283; font-weight: 650; }
+/* The flag takes both hands: nothing to aim. */
+#ui.flag-carrier #reticle, #ui.flag-carrier #spread-ring { visibility: hidden; }
 #ui.flag-carrier::before {
   content: "";
   position: fixed;

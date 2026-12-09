@@ -73,6 +73,7 @@ import { bayonetMount, weaponDesign } from "./weapon-design";
 import { flagCloth, flagColor, flagRingColor, lockedRingColor, type FlagState } from "./flag";
 import { hue, shownTeam, viewerOf } from "./team-colors";
 import { CtfMarkers } from "./ctf-render";
+import { bodyGrip, gripPoint, staffRotation, viewGrip } from "./flag-carry";
 import { factionFor, factions, scoped, type FactionId } from "./loadouts";
 import { factionGrenade, grenadeLook } from "./grenade-look";
 import { periscopeLift, periscopeRaised, periscopeRules } from "./periscope";
@@ -294,6 +295,8 @@ type SoldierRig = {
   arms: { shoulder: pc.Entity; elbow: pc.Entity }[];
   rifle: pc.Entity;
   supportHand: pc.Entity;
+  // Where the left hand sits on the weapon while it is borrowed (a flag staff).
+  supportRest?: { at: pc.Vec3; rotation: pc.Quat };
   bolt: pc.Entity;
   magazine: pc.Entity;
   reloadMagazine: pc.Entity;
@@ -349,7 +352,9 @@ type FallingTree = {
 type FirstPersonRig = Pick<SoldierRig,
   "arms" | "rifle" | "supportHand" | "bolt" | "magazine" | "reloadMagazine"
 > & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose;
-  carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 }; weight?: ViewWeight; supportRest?: { at: pc.Vec3; rotation: pc.Quat } };
+  carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 }; weight?: ViewWeight; supportRest?: { at: pc.Vec3; rotation: pc.Quat };
+  // Holding a flag staff this frame, and its sway (src/flag-carry.ts).
+  flagStaff?: boolean; flagBob?: [number, number] };
 // Where a clip reload holds the rifle in the first-person view, as offsets
 // from the hip position (metres) and angles (degrees) while the hands work.
 // Degrees the planted hands tip down from the line of sight.
@@ -440,6 +445,9 @@ export class Renderer implements CollisionWorld {
   rings: pc.Entity[] = [];
   // Capture the flag's stands, drop points and flags, in their own module.
   private ctfMarkers = new CtfMarkers(this);
+  // Built lazily: renderer tests make bare renderers without field initialisers.
+  private carrierIds?: Set<number>;
+  private get flagCarriers() { return this.carrierIds ??= new Set<number>(); }
   private objectiveTerrainRevision = -1;
   effects: { e: pc.Entity; life: number }[] = [];
   private fallingTrees: FallingTree[] = [];
@@ -5146,6 +5154,12 @@ export class Renderer implements CollisionWorld {
     if (!rig) return;
     rig.root.enabled = firstPersonView(p, true);
     if (!rig.root.enabled) { rig.pullback = 0; rig.grenade.enabled = false; return; }
+    rig.flagStaff = false;
+    if (this.flagCarriers.has(p.id) && p.hp > 0 && !p.downed) {
+      if (rig.supportRest) { rig.supportHand.setLocalPosition(rig.supportRest.at); rig.supportHand.setLocalRotation(rig.supportRest.rotation); rig.supportRest = undefined; }
+      this.drawFlagHands(rig, p, tick);
+      return;
+    }
     if (p.mantle) { this.drawMantleHands(rig, p, tick); return; }
     if (rig.supportRest) {
       rig.supportHand.setLocalPosition(rig.supportRest.at);
@@ -5295,6 +5309,61 @@ export class Renderer implements CollisionWorld {
   // Climbing out or vaulting in first person: the rifle swings down out of
   // view and both hands come up to plant on the ledge either side of the eye,
   // take the weight, and let go as the body goes over.
+  // Capture the flag: both hands on the staff (src/flag-carry.ts), the
+  // carrier's own weapon slung across his back. The left hand is the one
+  // built on the weapon: it is borrowed for the staff and given back at the
+  // next pose.
+  private poseFlagCarry(rig: SoldierRig) {
+    rig.rifle.setLocalPosition(0.05, 0.28, 0.24);
+    rig.rifle.setLocalEulerAngles(72, 0, 28);
+    const hands = bodyGrip.hands.map((up) => new pc.Vec3(...gripPoint(bodyGrip, up)));
+    this.poseArm(rig, 0, hands[0], supportUpperLength, supportForearmLength);
+    this.poseArm(rig, 1, hands[1], armLengths.upper, armLengths.forearm);
+    this.gripStaff(rig, rig.upper.getRotation().clone().mul(staffRotation(bodyGrip.along)));
+  }
+  private gripStaff(rig: Pick<SoldierRig, "arms" | "supportHand" | "supportRest">, staff: pc.Quat) {
+    rig.supportRest ??= { at: rig.supportHand.getLocalPosition().clone(), rotation: rig.supportHand.getLocalRotation().clone() };
+    rig.supportHand.setPosition(rig.arms[0].elbow.getWorldTransform().transformPoint(new pc.Vec3(0, -armLengths.forearm, 0)));
+    // The hand meshes are built in the weapon's frame, fingers round its
+    // length (-z): turn that length onto the staff.
+    const fist = staff.clone().mul(new pc.Quat().setFromEulerAngles(90, 0, 0));
+    rig.supportHand.setRotation(fist);
+    const right = rig.arms[1].elbow.findByName("hand") as pc.Entity | null;
+    if (right?.tags.has("hand-side:right")) right.setRotation(fist);
+  }
+  /** A flag carrier's upper-body frame, while his full model is drawn (src/ctf-render.ts). */
+  flagStaffFrame(id: number): pc.Mat4 | undefined {
+    const rig = this.soldiers[id];
+    if (!rig || rig.standIn || !rig.alive || !this.flagCarriers.has(id)) return undefined;
+    return rig.upper.getWorldTransform();
+  }
+  /** The first-person frame, while the local carrier sees his own staff. */
+  viewStaffFrame(): pc.Mat4 | undefined {
+    const rig = this.firstPersonRig;
+    return rig?.root.enabled && rig.flagStaff ? rig.root.getWorldTransform() : undefined;
+  }
+  private drawFlagHands(rig: FirstPersonRig, p: Soldier, tick: number) {
+    rig.grenade.enabled = false;
+    rig.pullback = 0;
+    // Out of view, not scaled away (keeps the meshes in their batches).
+    rig.rifle.setLocalPosition(0, -4, 0);
+    const source = this.soldiers[this.localPlayerId];
+    // The staff sways with the walk.
+    const bob = Math.sin(source.phase) * source.motion * 0.012, dip = (Math.cos(source.phase * 2) - 1) * source.motion * 0.006;
+    rig.flagStaff = true;
+    rig.flagBob = [bob, dip];
+    for (let i = 0; i < 2; i++) {
+      rig.arms[i].shoulder.setLocalPosition(...viewGrip.shoulders![i]);
+      const [x, y, z] = gripPoint(viewGrip, viewGrip.hands[i]);
+      this.poseArm(rig, i, new pc.Vec3(x + bob, y + dip, z), armLengths.upper, armLengths.forearm);
+    }
+    this.gripStaff(rig, rig.root.getRotation().clone().mul(staffRotation(viewGrip.along)));
+    if (rig.rightHand?.tags.has("hand-side:right") && rig.handPose !== "grip") {
+      rig.handPose = "grip";
+      rig.rightHand.render!.meshInstances[0].mesh = this.modelMesh(`hand-right-view-grip`, () => gripHandGeometry("right", "view", "grip"));
+    }
+    void p; void tick;
+  }
   private drawMantleHands(rig: FirstPersonRig, p: Soldier, tick: number) {
     const m = p.mantle!, t = mantleProgress(m, tick), up = m.to.y > m.from.y;
     rig.grenade.enabled = false;
@@ -7223,6 +7292,10 @@ export class Renderer implements CollisionWorld {
     const eye = this.camera.getPosition(), look = this.camera.forward, zoomed = this.camera.camera!.fov < 45;
     const gestureFor = (p: Soldier, tick: number) => coopGesture(p, tick, salutes?.[p.id], rallies?.[p.id]);
     this.distantSoldiers?.begin();
+    // Flag carriers (src/flag-carry.ts): always drawn in full, holding the staff.
+    const carriers = this.flagCarriers;
+    carriers.clear();
+    for (const f of g.ctf?.flags ?? []) if (f.state === "carried" && f.carrier !== null) carriers.add(f.carrier);
     this.gaitFlood = g.rain ? floodAt(this.drawTick(g, alpha) + 1 - g.rainSince) : undefined;
     for (const soldier of g.players) {
       let p = soldier.id === g.localPlayerId ? predicted ?? soldier : soldier;
@@ -7276,7 +7349,7 @@ export class Renderer implements CollisionWorld {
       // Far enough away, a living soldier is drawn as a stand-in and its
       // jointed model is hidden and left alone (src/soldier-standins.ts).
       const standKey = `${p.team}|${kit}`;
-      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined && !p.downed && !p.tending && !p.carrying && !p.prone
+      if (!gesture && this.distantSoldiers && p.id !== this.localPlayerId && p.hp > 0 && rig.alive && !p.unarmed && p.mountedGun === undefined && !p.downed && !p.tending && !p.carrying && !p.prone && !carriers.has(p.id)
         && standInDue(Math.hypot(x - eye.x, y + 1 - eye.y, z - eye.z), !!rig.standIn, zoomed, this.standInDistance)) {
         if (!this.distantSoldiers.has(standKey)) this.bakeStandIn(p, standKey);
         if (!rig.standIn) {
@@ -7314,6 +7387,11 @@ export class Renderer implements CollisionWorld {
         if (placed.yaw !== yaw) { e.setEulerAngles(0, yaw, 0); placed.yaw = yaw; }
       }
       if (!pose) continue;
+      if (rig.supportRest) {
+        rig.supportHand.setLocalPosition(rig.supportRest.at);
+        rig.supportHand.setLocalRotation(rig.supportRest.rotation);
+        rig.supportRest = undefined;
+      }
       const owed = rig.owedSeconds;
       rig.owedSeconds = 0;
       if (p.hp > 0) {
@@ -7326,6 +7404,7 @@ export class Renderer implements CollisionWorld {
         this.animateSoldier(visible, x, z, owed, tick, gesture);
         const grounded = (visible.downed || visible.tending || visible.carrying || proneAmount(visible, tick) > 0) ? this.poseCasualtyCare(g, visible, rig, tick, owed) : false;
         showRifle(rig, p.mountedGun === undefined && !grounded);
+        if (carriers.has(p.id) && !visible.downed) this.poseFlagCarry(rig);
         this.applyModelDetail(p,rig);
         this.poseGasMask(rig, maskProgress(p, tick));
       } else {
@@ -7513,6 +7592,8 @@ export class Renderer implements CollisionWorld {
     this.drawFirstPerson(visualWeapon(p,this.drawTick(g, alpha)), this.drawTick(g, alpha), dt, gestureFor(p, this.drawTick(g, alpha)));
     if (this.firstPersonRig && ((scoped(p) && sighted(p,g.tick,true)) || periscopeRaised(p))) this.firstPersonRig.root.enabled = false;
     if (this.firstPersonRig && (overview || gun || crewed)) this.firstPersonRig.root.enabled = false;
+    if (this.firstPersonRig && this.filmCamera && !overview) this.firstPersonRig.root.enabled = false;
+    this.ctfMarkers.placeView(g, this.viewStaffFrame(), this.firstPersonRig?.flagBob);
     const film = overview ? null : this.filmCamera;
     if (film) {
       this.camera.camera!.projection = pc.PROJECTION_PERSPECTIVE;

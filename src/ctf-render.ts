@@ -1,21 +1,24 @@
 // Capture the flag in the world: a stand at each pickup point, a signboard at
 // each team's drop point, and the flags themselves, on their stands, lying
-// where a carrier fell, or on a short staff strapped to a carrier's back.
+// where a carrier fell, or held high in both of a carrier's hands.
 // Presentation only; flag state comes from Game.ctf.
 import * as pc from "playcanvas";
 import { flagColor, flagRingColor } from "./flag";
 import { groundHeight } from "./map";
 import { firstPersonView } from "./player-view";
 import { ctfRules, type CtfFlag } from "./ctf";
+import { bodyClothYaw, bodyGrip, carriedFlagScale, carriedStaffThickness, staffRotation, viewClothYaw, viewGrip, type StaffGrip } from "./flag-carry";
 import type { Game, Team } from "./simulation";
 import { hue } from "./team-colors";
 import type { Renderer } from "./rendering";
 
-// Staff and stand sizes, in metres. The carried staff rises about 0.8 m over
-// the carrier's head, so a raider is picked out above a trench parapet.
+// Staff and stand sizes, in metres. Carried, the flag is scaled up
+// (carriedFlagScale): its staff rises well over a metre above the carrier's
+// head, so a raider is picked out above a trench parapet.
 const staff = 1.75, standTop = 1.05, segments = 28;
 
 interface FlagModel { banner: pc.Entity; ring: pc.Entity[]; state: string }
+const staffThickness = 0.05;
 
 export class CtfMarkers {
   private root?: pc.Entity;
@@ -74,7 +77,7 @@ export class CtfMarkers {
   private banner(team: Team, g: Game) {
     const r = this.renderer, banner = new pc.Entity("ctf flag");
     this.root!.addChild(banner);
-    r.cube("ctf flag staff", 0, staff / 2, 0, 0.05, staff, 0.05, "#a39a82", false, banner);
+    r.cube("ctf flag staff", 0, staff / 2, 0, staffThickness, staff, staffThickness, "#a39a82", false, banner);
     // It ripples in the map's wind (src/wind.ts) but keeps its set: a carried
     // flag turns with its carrier.
     const mesh = r.flagMesh(0.85, 0.52, 30);
@@ -105,6 +108,7 @@ export class CtfMarkers {
 
   private place(g: Game, f: CtfFlag, banner: pc.Entity, overview: boolean) {
     if (f.state === "restocking") { banner.enabled = false; return; }
+    if (f.state !== "carried") this.scale(banner, 1, staffThickness);
     if (f.state === "home") {
       banner.enabled = true;
       banner.setPosition(f.home.x, f.home.y + standTop, f.home.z);
@@ -119,16 +123,40 @@ export class CtfMarkers {
       banner.setEulerAngles(62, (f.id.charCodeAt(0) * 47) % 360, 0);
       return;
     }
-    const p = g.players[f.carrier!], body = this.renderer.people[p.id];
-    // Your own back is out of view in first person; the HUD says you carry it.
-    banner.enabled = !!body && p.hp > 0 && !(p.id === 0 && firstPersonView(p) && !overview);
-    if (!banner.enabled) return;
-    const at = body.getPosition(), ahead = body.forward, right = body.right;
-    // Strapped across the back: 0.26 m behind the spine, a little to one side,
-    // leaning back.
-    const back = 0.26, side = 0.12;
-    banner.setPosition(at.x - ahead.x * back + right.x * side, at.y + 0.85, at.z - ahead.z * back + right.z * side);
-    banner.setEulerAngles(0, (-p.yaw * 180) / Math.PI, 0);
-    banner.rotateLocal(12, 0, 0);
+    // Held in both hands in front of the carrier (src/flag-carry.ts). Your
+    // own is drawn from the first-person view's frame instead (placeView).
+    const p = g.players[f.carrier!];
+    const frame = p.hp > 0 && !(p.id === g.localPlayerId && firstPersonView(p) && !overview) ? this.renderer.flagStaffFrame(p.id) : undefined;
+    banner.enabled = !!frame;
+    if (frame) this.hold(banner, frame, bodyGrip, bodyClothYaw);
+  }
+
+  // The flag on its staff in a carrier's grip: the frame's transform, then
+  // the staff's foot, lean and the cloth's set, scaled up to carrying size.
+  private hold(banner: pc.Entity, frame: pc.Mat4, grip: StaffGrip, clothYaw: number, bob?: readonly [number, number]) {
+    const foot = frame.transformPoint(new pc.Vec3(grip.foot[0] + (bob?.[0] ?? 0), grip.foot[1] + (bob?.[1] ?? 0), grip.foot[2]));
+    const turn = new pc.Quat().setFromMat4(frame);
+    banner.setPosition(foot);
+    banner.setRotation(turn.mul(staffRotation(grip.along)).mul(new pc.Quat().setFromEulerAngles(0, clothYaw, 0)));
+    this.scale(banner, carriedFlagScale, staffThickness * carriedStaffThickness);
+  }
+  private scale(banner: pc.Entity, by: number, thickness: number) {
+    if (banner.getLocalScale().x === by) return;
+    banner.setLocalScale(by, by, by);
+    const pole = banner.findByName("ctf flag staff") as pc.Entity | null;
+    const size = pole?.getLocalScale();
+    if (pole && size) pole.setLocalScale(thickness, size.y, thickness);
+  }
+
+  // The local carrier's own flag in first person: frame is the view's, or
+  // undefined when the view shows no staff.
+  placeView(g: Game, frame: pc.Mat4 | undefined, bob?: readonly [number, number]) {
+    const ctf = g.ctf;
+    if (!ctf || !this.root || !frame) return;
+    const f = ctf.flags.find((q) => q.state === "carried" && q.carrier === g.localPlayerId);
+    const banner = f && this.models.get(f.id)?.banner;
+    if (!banner) return;
+    banner.enabled = true;
+    this.hold(banner, frame, viewGrip, viewClothYaw, bob);
   }
 }

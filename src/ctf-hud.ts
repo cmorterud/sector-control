@@ -35,7 +35,7 @@ export function modeChoice(map: MapDefinition, mode: GameMode, query: URLSearchP
 }
 
 export function ctfBrief(g: Pick<Game, "map">) {
-  return `Cross no-man's land, take an enemy flag from any of its three pickup points and carry it back to your own drop point in the support trench. Each capture scores one; first to ${ctfRules.captureLimit} wins, or the higher score after eight minutes. Tied at full time, the next capture wins. A carrier walks and fights with the pistol: no sprint and no grenades, but you can still mantle. The flag falls where its carrier dies. Touch your own dropped flag to return it, or it goes home after ${ctfRules.returnTicks / 30} seconds; a teammate can pick up a dropped enemy flag. An emptied pickup point restocks ${ctfRules.restockTicks / 30} seconds after a capture. With two minutes left, or once a side has four captures, each side gets a limited pool of reinforcements; a side with nobody standing and none left loses. ${escape(teamName(g, "blue"))} flags are A–C, ${escape(teamName(g, "red"))} flags D–F.`;
+  return `Cross no-man's land, take an enemy flag from any of its three pickup points and carry it back to your own drop point in the support trench. Each capture scores one; first to ${ctfRules.captureLimit} wins, or the higher score after eight minutes. Tied at full time, the next capture wins. A carrier holds the flag high in both hands and cannot fire, throw or sprint, so stay close to your own carriers and escort them home; you can still mantle with it. The flag falls where its carrier dies. Touch your own dropped flag to return it, or it goes home after ${ctfRules.returnTicks / 30} seconds; a teammate can pick up a dropped enemy flag. An emptied pickup point restocks ${ctfRules.restockTicks / 30} seconds after a capture. With two minutes left, or once a side has four captures, each side gets a limited pool of reinforcements; a side with nobody standing and none left loses. ${escape(teamName(g, "blue"))} flags are A–C, ${escape(teamName(g, "red"))} flags D–F.`;
 }
 
 // The flag strip under the score: each side's three flags and what became of them.
@@ -85,7 +85,7 @@ export function ctfPrompt(g: Game, p: Soldier) {
   const carried = carriedFlag(g, p);
   if (carried) {
     const drop = g.ctf!.drops[p.team];
-    return `<small class="ctf-carrying">YOU HAVE FLAG ${carried.id} · TAKE IT TO YOUR DROP POINT · ${Math.round(dist(p, drop))}m</small><small>PISTOL ONLY · NO SPRINT</small>`;
+    return `<small class="ctf-carrying">YOU HAVE FLAG ${carried.id} · TAKE IT TO YOUR DROP POINT · ${Math.round(dist(p, drop))}m</small><small>BOTH HANDS ON THE FLAG · NO WEAPON · NO SPRINT</small>`;
   }
   const own = g.ctf!.flags.find((f) => f.team === p.team && f.state === "dropped" && dist(p, f.at!) < 12);
   if (own) return `<small>YOUR FLAG ${own.id} IS DOWN · TOUCH IT TO RETURN IT</small>`;
