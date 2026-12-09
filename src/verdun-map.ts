@@ -236,7 +236,8 @@ export const fleuryRuins=(()=>{
   if(Math.hypot(x-flag.x,z-flag.z)<8+Math.max(w,d)/2)return false;
   if(terrain.shellScars!.some(c=>Math.hypot(c.x-x,c.z-z)<Math.min(c.radiusX,c.radiusZ)*.8+Math.max(w,d)/4))return false;
   if([...terrain.rectangles,...terrain.ramps].some(q=>Math.abs(q.x-x)<(q.w+w)/2+2.5&&Math.abs(q.z-z)<(q.d+d)/2+2.5))return false;
-  if(vegetation.some(t=>t.kind==="tree"&&Math.abs(t.x-x)<(t.w+w)/2+1&&Math.abs(t.z-z)<(t.d+d)/2+1))return false;
+  // Clear of trunks and brush alike, so rebuilding the woods round the ruins lays them out the same.
+  if(vegetation.some(t=>Math.abs(t.x-x)<(t.w+w)/2+1&&Math.abs(t.z-z)<(t.d+d)/2+1))return false;
   return boxes.every(b=>Math.abs(b.x-x)>=(b.w+w)/2+1.2||Math.abs(b.z-z)>=(b.d+d)/2+1.2||placed.includes(b));
  };
  const piece=(id:string,x:number,z:number,w:number,d:number,h:number,kind:Box["kind"])=>{
@@ -342,8 +343,9 @@ export const verdunOffensiveMap: MapDefinition = {
       { flags: ["F", "G"], spawn: { red: { x: -84, z: 0 }, blue: { x: -146, z: 0 } } },
     ],
     // Three phases deep: with one respawn a man per phase the attack ran out
-    // of men short of Souville in all 8 audits.
-    pool: { perSoldier: 2, perPhase: 2 },
+    // of men short of Souville in all 8 audits; with two, once the living
+    // Souville woods gave it cover, it took Souville in 4 of 4.
+    pool: { perSoldier: 2, perPhase: 1.5 },
     clock: { start: 240, perPhase: 180 },
     defenderRespawn: 10,
     // The barrage walks quicker here: Thiaumont lies 60 m out.
