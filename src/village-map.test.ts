@@ -32,7 +32,9 @@ it("offers 50v50 domination with WW1 weapons and clear spawning/flag footing", (
   const g = scene(true);
   expect(g.players).toHaveLength(100);
   expect(g.scoring).toBe("domination");
-  expect(g.players.filter((p) => p.weapon === "machineGun")).toHaveLength(8);
+  // August 1914: no light machine guns yet; the Maxims are emplacement kit.
+  expect(g.players.filter((p) => p.weapon === "machineGun")).toHaveLength(0);
+  expect(g.players.filter((p) => p.loadout === "emplacement").length).toBeGreaterThan(0);
   for (const p of g.players) expect(blocked(p.x, p.z, 0.6, g.map)).toBe(false);
   for (const flag of [...g.sectors, ...villageOffensiveMap.sectors])
     expect(blocked(flag.x, flag.z, 0.5, g.map), flag.name).toBe(false);

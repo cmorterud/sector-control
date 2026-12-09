@@ -247,6 +247,10 @@ export interface MapDefinition {
   gas?: false;
   // No flame kits at the trench ends.
   flamethrower?: false;
+  // A battle of August 1914, before the war dug in: soldiers in caps and the
+  // Pickelhaube, no light machine guns or trench mortars, and the Maxim on
+  // its tripod or sled (src/soldier-kit.ts, src/loadouts.ts).
+  era?: 1914;
   fort?: FortLayout;
   // A battlefield in the air. There is no ground: every height query off the
   // decks returns `floor`, far below, and a soldier who falls past `fallLimit`

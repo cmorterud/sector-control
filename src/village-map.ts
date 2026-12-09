@@ -146,7 +146,7 @@ export const villageMap: MapDefinition = {
   playArea: { width: playWidth, depth: playDepth }, boundary: { warningTicks: 5 * 30, wireDepth: 3 }, backdrop: true,
   canal: villageCanal,
   // 1914: no gas yet, and no flame-throwers on the canal.
-  gas: false, flamethrower: false,
+  gas: false, flamethrower: false, era: 1914,
   scoring: "domination",
   spawn: { blue: { x: -150, z: 2 }, red: { x: 136, z: 0 } },
   // Domination: seven flags end to end, the slag heap and station in the
@@ -306,8 +306,8 @@ export const villageOffensiveMap: MapDefinition = {
       { flags: ["G", "H"], spawn: { red: { x: 2, z: 4 }, blue: { x: -116, z: 2 } } },
     ],
     pool: { perSoldier: 2.2, perPhase: 1.1 },
-    clock: { start: 270, perPhase: 180 },
-    defenderRespawn: 14,
+    clock: { start: 270, perPhase: 240 },
+    defenderRespawn: 16,
     zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 } },
     breakIn: true,
     // Domination and capture the flag play the seven flags end to end.

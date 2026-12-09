@@ -4306,7 +4306,7 @@ export class Renderer implements CollisionWorld {
     const helmetTint = faction.helmet;
     const brodie = p.faction === "british" && refined;
     // Hats and the kabalak are kit parts (src/soldier-kit.ts), not a shaped helmet.
-    const hat = wearsHat(p.faction);
+    const hat = wearsHat(p.faction, this.map.era);
     if (hat) { /* drawn with the faction kit below */ }
     else if (brodie) part("helmet", 0, .79, -.008, .47, .19, .5, helmetTint, upper, "helmet");
     else part("helmet", 0, refined?.845:.83, 0, refined?.41:.375, refined?.28:.2, refined?.47:.395, helmetTint, upper, "helmet");
@@ -4350,7 +4350,7 @@ export class Renderer implements CollisionWorld {
       for(let i=0;i<5;i++)part("coat button",p.faction==="french"?.045:0,.09+i*.073,-.185,.017,.017,.009,"#515345",upper,"disc");
       part("belt buckle",0,.025,-.201,.085,.057,.022,"#767867",upper,"pouch");
       const back = p.weapon === "flamethrower" ? [] : backKit(p.faction as KitFaction, shirt);
-      for (const kit of [...factionKit(p.faction as KitFaction, shirt, helmetTint, look), ...uniformParts(p.faction as KitFaction, shirt, look), ...back, ...faceParts(look, p.faction)]) {
+      for (const kit of [...factionKit(p.faction as KitFaction, shirt, helmetTint, look, this.map.era), ...uniformParts(p.faction as KitFaction, shirt, look), ...back, ...faceParts(look, p.faction)]) {
         const e = part(kit.name, ...kit.at, ...kit.size, kit.tint, kit.parent === "hips" ? hips : upper, kit.shape, Math.max(...kit.size) < .13);
         if (kit.rotation) e.setLocalEulerAngles(...kit.rotation);
         if (kit.small) e.tags.add("far-omit");

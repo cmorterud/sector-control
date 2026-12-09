@@ -2,10 +2,10 @@ import { angleDelta } from "./awareness";
 import { bodyBlocked, supportHeight } from "./map";
 import { viewDirection } from "./player-view";
 import type { Command, Game, Soldier, Team, V3 } from "./simulation";
-import { weaponStats } from "./weapon-stats";
 import { weaponProfile } from "./weapons";
 import { coolBarrel, type BarrelHeat } from "./weapon-heat";
 import { mortarFor, mortarRules } from "./mortar-stats";
+import { emplacedGunName, type FactionId } from "./loadouts";
 
 export const emplacementRules = {
   setupTicks: 45,
@@ -51,10 +51,9 @@ export const setsUpKit = (p: Pick<Soldier, "loadout">) => p.loadout === "emplace
 export const kitOwns = (p: Pick<Soldier, "loadout">, gun: Pick<Emplacement, "mortar">) =>
   p.loadout === (gun.mortar ? "mortar" : "emplacement");
 
-export function emplacementWeapon(p: Pick<Soldier, "faction" | "loadout">) {
+export function emplacementWeapon(p: Pick<Soldier, "faction" | "loadout">, era?: 1914) {
   if (p.loadout === "mortar") return mortarFor(p.faction).name;
-  return weaponStats.find(w => w.role === "emplaced" && w.faction === p.faction)?.name ??
-    weaponStats.find(w => w.id === "vickers")!.name;
+  return emplacedGunName(p.faction as FactionId | undefined, era);
 }
 
 export function mountedGun(g: Game, p: Soldier) {
@@ -138,7 +137,7 @@ export function emplacementCommand(g: Game, p: Soldier, c: Command, interactPres
   if (c.deployGun) {
     const placement = placementFor(g, p, c.yaw);
     if (placement.valid) {
-      const weaponId = emplacementWeapon(p), mortar = p.loadout === "mortar";
+      const weaponId = emplacementWeapon(p, g.map.era), mortar = p.loadout === "mortar";
       const { at, seat, baseYaw } = placement;
       const packed = p.packedEmplacement;
       g.emplacements.set(p.id, {

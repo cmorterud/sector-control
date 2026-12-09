@@ -81,9 +81,19 @@ export function rosterLoadout(index:number, size:number, kind:WeaponKind, tanks 
 }
 // What a map issues its riflemen: the service rifle, Industrial's semi-automatic
 // trainer, or a carbine for fighting inside a fort.
-export type Kit = "service" | "industrial" | "carbine";
-export const kitFor = (map: { id: string; fort?: unknown; sky?: unknown }): Kit =>
-  map.id === "industrial" ? "industrial" : map.fort || map.sky ? "carbine" : "service";
+// "1914": the service rifle, but no light machine gun (MapDefinition.era).
+export type Kit = "service" | "industrial" | "carbine" | "1914";
+export const kitFor = (map: { id: string; fort?: unknown; sky?: unknown; era?: 1914 }): Kit =>
+  map.id === "industrial" ? "industrial" : map.fort || map.sky ? "carbine" : map.era === 1914 ? "1914" : "service";
+// In August 1914 neither army had a light machine gun: the Lewis gun and the
+// MG 08/15 came in 1915-16. Machine guns were Maxims, two to a battalion.
+export const lightMachineGuns = (map: { era?: 1914 }, faction: FactionId) => map.era !== 1914 && !!factions[faction].support;
+// The emplaced gun a side sets up: the BEF of 1914 still had the Maxim, which
+// the Vickers was replacing.
+export function emplacedGunName(faction: FactionId | undefined, era?: 1914) {
+  if (era === 1914 && faction === "british") return weaponStats.find(w => w.id === "maxim-303")!.name;
+  return weaponStats.find(w => w.role === "emplaced" && w.faction === faction)?.name ?? weaponStats.find(w => w.id === "vickers")!.name;
+}
 export const riflemanWeapon = (faction: FactionId, kit: Kit) =>
   (kit === "carbine" && factions[faction].carbine) || factions[faction].rifle;
 export function equipLoadout(p: Soldier, loadout: Loadout, kit: Kit = "service") {
@@ -100,7 +110,7 @@ export function equipLoadout(p: Soldier, loadout: Loadout, kit: Kit = "service")
   const periscope = loadout === "periscope" ? f.periscope ?? f.scoped : undefined;
   // An army without a light machine gun (Gallipoli, 1915) sends Support out
   // with the service rifle.
-  const gunner = loadout === "support" && !!f.support;
+  const gunner = loadout === "support" && !!f.support && kit !== "1914";
   p.inventory = {
     primary: make(gunner ? "machineGun" : industrial && loadout === "rifleman" ? "rifle" : "serviceRifle", gunner ? f.support! : loadout === "marksman" ? f.scoped : periscope ?? antiTank ?? riflemanWeapon(p.faction ?? "british", kit)),
     sidearm: make("pistol", f.pistol),

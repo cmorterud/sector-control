@@ -31,7 +31,7 @@ import { createWeaponDrops, dropOnDeath, advanceWeaponDrops, pickUpWeapon, wakeW
 import { createFlames, pickupFlame, canDropEmptyFlame, dropFlame, advanceFlames, fireFlame, evadeFlame, type FlameState } from "./flamethrower";
 import { grenadeLook } from "./grenade-look";
 import { advancePeriscope, breakMirror, mirrorOnPath, periscopeEye, periscopeLift, periscopeRaised, periscopeRules, type PeriscopeState } from "./periscope";
-import { equipLoadout, kitFor, loadoutIds, switchWeapon, factionFor, factions, rosterLoadout, type FactionId, type Loadout, type WeaponSlot, type WeaponState } from "./loadouts";
+import { equipLoadout, kitFor, lightMachineGuns, loadoutIds, switchWeapon, factionFor, factions, rosterLoadout, type FactionId, type Loadout, type WeaponSlot, type WeaponState } from "./loadouts";
 import {
   planVillageMove,
   villageSpawn,
@@ -1403,7 +1403,7 @@ export class Game {
           this.humanPlayerIds.includes(i),
           this.map.id !== "industrial",
           // An army without a light machine gun gives those slots to riflemen.
-          !!factions[factionFor(this.map, team)].support,
+          lightMachineGuns(this.map, factionFor(this.map, team)),
         ),
         team,
         teamIndex: i % this.teamSize,
