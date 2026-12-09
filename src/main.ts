@@ -2508,6 +2508,7 @@ try {
   // Normal play never installs this bridge or changes its frame loop.
   const reviewScripts=new Map<number,(tick:number,soldier:Soldier)=>Partial<Command>>();
   if(renderReview)Object.assign(window,{sectorRenderReview:{
+    playArea:()=>map.playArea??{width:map.width,depth:map.depth},
     state:()=>({frames:reviewFrames,tick:started?game.tick:0,paused,...(started?{teamSize:game.teamSize,player:{x:game.localPlayer.x,z:game.localPlayer.z,crouched:game.localPlayer.crouched,firstPerson:preferredFirstPerson,ammo:game.localPlayer.ammo,hp:game.localPlayer.hp,assists:game.localPlayer.assists},combat:{marker:combatFeedback.marker(game),view:renderer.deathView,report:game.localPlayer.lastDeath,fov:renderer.camera.camera!.fov}}:{}),...(training&&started?{training:{id:training.id,loadout:game.localPlayer.loadout,faction:game.localPlayer.faction,free:training.free,collapses:renderer.soldierStats.collapses}}:{})}),
     emplacement: () => ({
       count: game.emplacements.size,
@@ -2916,7 +2917,9 @@ try {
       // Verdun: across the boundary wire behind Blue's spawn, and a walk out through it;
       // north out of the woods past the wire; west to the village, east to the fort's
       // ridge; and south along the continuing front.
-      const verdunDetails:Record<string,[number,number,number,number]>={"boundary-wire":[-99,22,-108,32],"boundary-walk":[-100,6,-116,6],
+      // Authored on the 208 m field; they step back with the west edge (verdunRear since PR 359).
+      const verdunBack=map.playArea?map.playArea.width/2-104:0;
+      const verdunDetails:Record<string,[number,number,number,number]>={"boundary-wire":[-99-verdunBack,22,-108-verdunBack,32],"boundary-walk":[-100-verdunBack,6,-116-verdunBack,6],
         "dead-zone-woods":[-52,-57,-58,-96],"west-horizon":[-97,30,-186,46],"east-horizon":[97,-36,222,-46],"south-front":[58,56,68,140],
         // Through the woods to Chapitre Wood (B), across Thiaumont (C), and along Blue's front trench.
         "woods":[-36,-53,-54,-36],"relay":[-15,5,0,0],"front-trench":[-67,-28,-67,-48],

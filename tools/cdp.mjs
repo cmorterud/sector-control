@@ -26,13 +26,15 @@ export class CDP {
     this.listeners.set(method, list);
   }
 
-  send(method, params = {}) {
+  // Most calls answer in well under a minute. A screenshot waits for a fresh
+  // software-rendered frame, which on the biggest maps can take longer.
+  send(method, params = {}, timeout = 60_000) {
     return new Promise((resolve, reject) => {
       const id = ++this.sequence;
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(Error("CDP timeout: " + method));
-      }, 60_000);
+      }, timeout);
       this.pending.set(id, { resolve, reject, timer });
       this.socket.send(JSON.stringify({ id, method, params }));
     });
