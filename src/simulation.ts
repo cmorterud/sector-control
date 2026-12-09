@@ -1741,11 +1741,26 @@ export class Game {
     });
   }
   private advance(playerIds: readonly number[], commandFor: (id: number) => Command | undefined) {
+    this.stepping = true;
+    try { this.advanceTick(playerIds, commandFor); } finally { this.stepping = false; }
+  }
+  private advanceTick(playerIds: readonly number[], commandFor: (id: number) => Command | undefined) {
     observeTactics(this, this.events);
     observeCharges(this, this.events);
     this.events = [];
     if (this.phase !== "playing") return;
     this.tick++;
+    // Last tick's craters settle (src/destruction.ts deformExplosion).
+    if (this.settling.length) {
+      const start = battlePerformance.begin();
+      const settling = this.settling;
+      this.settling = [];
+      for (const { actor, settle } of settling) {
+        const change = settle();
+        if (change) this.applyDestruction(actor, change);
+      }
+      battlePerformance.end("explosionSettle", start);
+    }
     if (this.tick <= this.standTo) {
       // Standing to: the players may look about; nothing else moves.
       for (const id of playerIds) {
@@ -2960,7 +2975,7 @@ export class Game {
     const deformStart = battlePerformance.begin();
     const change = deformExplosion(this.map, at, profile, (a, b) =>
       this.collision.ray(a, b),
-    );
+    this.stepping ? (settle) => this.settling.push({ actor, settle }) : undefined);
     battlePerformance.end("explosionDeform", deformStart);
     const applyStart = battlePerformance.begin();
     if (change) this.applyDestruction(actor, change);
@@ -2990,6 +3005,10 @@ export class Game {
       this.damage(p, collapseDamage, -1, null, { kind: "collapse", weapon: "Falling masonry", from: { ...change.at } });
     }
   }
+  // Craters carved this tick that settle next tick.
+  private settling: { actor: number; settle: () => DestructionChange | null }[] = [];
+  // Inside a tick: a blast set off from outside one (tools, tests) settles at once.
+  private stepping = false;
   private applyDestruction(actor: number, change: DestructionChange) {
     igniteFromChange(this.fires, this.map, change, this.tick);
     if (change.geometry === false) {
@@ -3016,10 +3035,13 @@ export class Game {
     checkEmplacementSupport(this);
     for (const p of this.players) {
       let previous: Vec = p;
-      const affected = !bounds || p.path.some(point => {
+      // A crater settling (src/destruction.ts) only eases the bowl the blast
+      // just cut, and that blast already sent the soldiers over it to plan
+      // again: a second time a tick later held them up twice per shell.
+      const affected = change.kind !== "settle" && (!bounds || p.path.some(point => {
         const touches = navigationSegmentTouches(previous, point, bounds);
         previous = point; return touches;
-      });
+      }));
       if (affected) {
         p.path = [];
         p.nextThink = this.tick + (p.id % 30);
