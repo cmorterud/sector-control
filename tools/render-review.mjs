@@ -85,7 +85,7 @@ const showUi=async()=>{uiHidden=false;await client.evaluate(`document.querySelec
 async function screenshot(name,clean=false){
  const toggle=clean&&!uiHidden;
  if(toggle)await hideUi();
- try{const png=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,fromSurface:true}),bytes=Buffer.from(png.data,'base64');await writeFile(join(out,name+'.png'),bytes);if(clean){const image=overviewColors(bytes);report.overviewImage=image;if(image.quantizedColors<8)throw Error('Blank or flat rendered overview');}}
+ try{const png=await client.send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false,fromSurface:true},180_000),bytes=Buffer.from(png.data,'base64');await writeFile(join(out,name+'.png'),bytes);if(clean){const image=overviewColors(bytes);report.overviewImage=image;if(image.quantizedColors<8)throw Error('Blank or flat rendered overview');}}
  finally{if(toggle)await showUi();}
 }
 try {
@@ -239,9 +239,10 @@ try {
  if(!visualOnly&&ground&&(map==='trenches'||map==='verdun')) {
   // Walk out through the boundary wire: the warning must appear and count down,
   // and staying out must end in the boundary salvo rather than a soldier's kill.
-  // The west wire starts at the play area's edge: x -104 at Verdun, -128 at Ypres
-  // (256 m front to back with its German rear since 2026-12-08, layoutRear 24).
-  const edge=map==='trenches'?-128:-104;
+  // The west wire starts at the play area's edge, read from the loaded map:
+  // Ypres -128 (layoutRear 24, PR 343), Verdun -152 (verdunRear 48, PR 359).
+  const edge=await client.evaluate(`-window.sectorRenderReview.playArea().width/2`);
+  if(!(edge<-100))throw Error('Unexpected play area edge '+edge);
   report.boundary=await client.evaluate(`(()=>{
    const review=window.sectorRenderReview;
    const send=(type,code)=>window.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true}));
