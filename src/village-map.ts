@@ -3,6 +3,7 @@ import { buildTrenchBanks } from "./trench-banks";
 import { buildTrenchElevation } from "./terrain-relief";
 import { addVillageOutdoors } from "./village-outdoors";
 import { addTerraces } from "./village-terraces";
+import { addNimyLandmarks } from "./nimy-landmarks";
 import { buildKitHouse, type KitPlacement, type KitPlan } from "./house-kit";
 import { bakery, barn, cottage, farmhouse, manor, schoolhouse, townHall, villageInn } from "./house-kit-plans";
 
@@ -268,6 +269,12 @@ for (let z = -84; z <= 84; z += 12) {
   vegetation.push({ id: `tree-nimy-towpath-${z}`, x, z, w: 0.55, d: 0.55, h: 7.5, kind: "tree", treeStyle: "sparse", baseY: groundHeight(x, z, villageMap) });
 }
 addVillageOutdoors(villageMap);
+// A landmark for every objective (src/nimy-landmarks.ts).
+addNimyLandmarks(villageMap, add, {
+  ...villageSites, canalWidth: villageCanal.width, bed: villageCanal.bed,
+  railCrossing: villageCanal.crossings.find((c) => c.id === "railway-bridge")!,
+  lockCrossing: villageCanal.crossings.find((c) => c.id === "lock")!,
+});
 // The brick terraces along the cross streets, clear of every flag and post.
 export const villageTerraces = addTerraces(villageMap, [...allSites, ...villageMap.ctfLayout!.pickups,
   villageMap.ctfLayout!.drops.blue, villageMap.ctfLayout!.drops.red]);

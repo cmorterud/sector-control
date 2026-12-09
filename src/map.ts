@@ -56,7 +56,7 @@ export type Box = Vec & {
     gableSlope?: number;
     ridge?: number;
     eave?: -1 | 1;
-    feature?: "bookcase" | "desk" | "table" | "chair" | "bed" | "oven" | "hearth" | "counter" | "stall" | "cupboard" | "workbench" | "bell" | "clock" | "barricade";
+    feature?: "bookcase" | "desk" | "table" | "chair" | "bed" | "oven" | "hearth" | "counter" | "stall" | "cupboard" | "workbench" | "bell" | "clock" | "barricade" | "tricolour";
     // A steep slate mansard slope standing in for the top story's facade.
     mansard?: boolean;
     // Palette name when it differs from the building id (kit buildings).
