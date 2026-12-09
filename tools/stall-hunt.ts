@@ -15,7 +15,7 @@ import { coopNavigationChecks, coopNavigationSteps } from "../src/coop/room";
 import { HitHistory } from "../src/lag-compensation";
 import { Game, TestCollision, botCommand, idle, prepareNavigation } from "../src/simulation";
 import { supportsRain } from "../src/weather";
-import { supportsTanks } from "../src/tanks";
+import { supportsTanks, warmTankRoutes } from "../src/tanks";
 
 const args = process.argv.slice(2);
 const flag = (name: string, fallback?: string) => {
@@ -44,6 +44,8 @@ if (coop) {
   g.hitHistory = new HitHistory();
 }
 prepareNavigation(g.map);
+// As the co-op room and the solo page do while the map loads.
+warmTankRoutes(g);
 
 const session = new Session();
 session.connect();
