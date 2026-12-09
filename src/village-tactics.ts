@@ -14,6 +14,22 @@ import { buildingUnsafe, squadAnchor, squadContact, squadFeatures } from "./squa
 import { villageRoad } from "./ground-surface";
 import { botSmokeAvailable, smokeRules } from "./smoke";
 import type { Command, Game, Soldier, V3 } from "./simulation";
+import { searchWork } from "./navigation-search";
+import { battlePerformance } from "./battle-performance";
+
+// A new post costs up to ten route searches. When a flag falls, a whole side
+// wants a new post in the same tick, and those searches ran 100-450 ms in one
+// tick (2026-12-09). Once this many graph nodes have gone on new posts in a
+// tick (about 25 ms), a soldier who already has a post keeps it a tick longer
+// and asks again next tick; a soldier with none still plans at once.
+export const villageReplanRules = { nodesPerTick: 3000, maxWaitTicks: 6 };
+const replanWork = new WeakMap<Game, { tick: number; nodes: number }>();
+const waitingSince = new WeakMap<Soldier, number>();
+function replanSpent(g: Game) {
+  let work = replanWork.get(g);
+  if (!work || work.tick !== g.tick) replanWork.set(g, work = { tick: g.tick, nodes: 0 });
+  return work;
+}
 
 export interface VillagePlan {
   objective: number;
@@ -206,14 +222,19 @@ export function planVillageMove(
     ((old.goal.y !== undefined ? bodyBlocked(old.goal.x,old.goal.z,old.goal.y,.65,g.map) || Math.abs(supportHeight(old.goal.x,old.goal.z,g.map,old.goal.y+.02)-old.goal.y)>.1 : blocked(old.goal.x, old.goal.z, 0.65, g.map)) ||
       (old.revision !== g.map.destruction!.revision &&
         old.cover > villageCover(g, p, old.goal) + 0.1));
-  if (
-    !old ||
-    old.objective !== p.objective ||
-    old.until <= g.tick ||
-    stalled ||
-    unsafe ||
-    invalid
-  ) {
+  const due = !old || old.objective !== p.objective || old.until <= g.tick || stalled || unsafe || invalid;
+  const work = replanSpent(g);
+  // Waited its longest: plans now whatever the budget says, so a soldier is
+  // never put off for good by a run of busy ticks.
+  const waiting = waitingSince.get(p);
+  const deferred = due && !!old && work.nodes >= villageReplanRules.nodesPerTick &&
+    (waiting === undefined || g.tick - waiting < villageReplanRules.maxWaitTicks);
+  if (deferred) {
+    if (waiting === undefined) waitingSince.set(p, g.tick);
+    battlePerformance.count("villageReplansDeferred");
+  } else waitingSince.delete(p);
+  const searched = searchWork.expanded;
+  if (due && !deferred) {
     if (invalid) catalogs.get(g.map)?.delete(`${p.team}:${p.objective}`);
     const flag = g.sectors[p.objective];
     const allies = g.players.filter(
@@ -379,6 +400,7 @@ export function planVillageMove(
       p.villagePlan = null;
       p.path = route(p, flag);
     }
+    work.nodes += searchWork.expanded - searched;
   } else if (old) {
     old.revision = g.map.destruction!.revision;
     // Aboard an airship, drop a lane waypoint as soon as it is passed: a bot

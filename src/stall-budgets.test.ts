@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { cloudExposure, cloudPatches, gasCost, gasPoolRules, gasShellOffsets, type GasCloud } from "./gas";
 import { dist, playArea, type Vec } from "./map";
 import { Game, TestCollision } from "./simulation";
+import { continueTankPlan, planTankRoute, routeRules, startTankPlan } from "./tank-routes";
 import { verdunMap } from "./verdun-map";
 
 // Server stalls (2026-12-09): each test pins a fix that keeps one tick's work
@@ -52,4 +53,91 @@ test("shells that strike in the same tick burst one a tick, each where it struck
   // All of them within a few ticks of the first, near where each was aimed.
   expect(bursts.at(-1)!.tick - bursts[0].tick).toBeLessThanOrEqual(targets.length);
   for (const b of bursts) expect(Math.min(...targets.map(t => Math.hypot(t.x - b.x, t.z - b.z)))).toBeLessThan(15);
+});
+
+test("a tank plan spread over ticks finds the same route and keeps each tick within its hull-check budget", () => {
+  // A wall across the field with one gap, and a slope the hull can't take
+  // in a band past it: a long search that opens thousands of steps.
+  const fits = (x: number, z: number) => !((Math.abs(x) < 1.5 && Math.abs(z - 40) > 6) || (x > 20 && x < 30 && z < 10));
+  let calls = 0;
+  const counted = (x: number, z: number) => (calls++, fits(x, z));
+  const from = { x: -60, z: -30 }, goal = { x: 60, z: 50 };
+  const whole = planTankRoute({}, from, goal, 100, fits);
+  // A small budget so this short search spans ticks (the game's is routeRules.checksPerTick).
+  const owner = {}, plan = startTankPlan(from, goal, 100), budget = 400;
+  expect(routeRules.checksPerTick).toBeGreaterThan(budget);
+  let route, ticks = 0;
+  for (; !(route = continueTankPlan(owner, plan, 100, counted, budget)); ticks++) {
+    // One node's eight steps of four checks each may run past the budget.
+    expect(calls).toBeLessThanOrEqual(budget + 32 + 4);
+    calls = 0;
+  }
+  expect(ticks).toBeGreaterThan(2);
+  expect(route).toEqual(whole);
+  expect(whole.complete).toBe(true);
+});
+
+test("when a whole side wants new posts in one tick, some wait a few ticks for a new post", async () => {
+  const { battlefields, battleModes } = await import("./battlefields");
+  const { battlePerformance } = await import("./battle-performance");
+  const { villageReplanRules } = await import("./village-tactics");
+  const { prepareNavigation, botCommand, idle } = await import("./simulation");
+  const map = battleModes(battlefields.find(m => m.id === "spring-offensive")!).find(m => m.id === "domination")!.map;
+  const burst = (budget: number) => {
+    const was = villageReplanRules.nodesPerTick;
+    villageReplanRules.nodesPerTick = budget;
+    battlePerformance.enabled = true;
+    battlePerformance.reset();
+    try {
+      const g = new Game(new TestCollision(map), true, 480 * 30, 12345, { difficulty: "regular" }, { map, humanPlayerIds: [], teamSize: 32 });
+      prepareNavigation(g.map);
+      while (g.tick < 900) g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
+      // A flag falls: every soldier with a post is sent on to the far flag at once.
+      const far = g.sectors.length - 1, sent = g.players.filter(p => p.villagePlan && p.hp > 0);
+      for (const p of sent) { p.villagePlan!.until = g.tick + 1; p.objective = far; }
+      const start = g.tick;
+      while (g.tick < start + villageReplanRules.maxWaitTicks * 2 + 4) g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
+      const replanned = sent.filter(p => p.hp > 0 && p.objective === far && p.villagePlan?.objective === far).length;
+      return { replanned, deferred: battlePerformance.summary().counters.villageReplansDeferred ?? 0 };
+    } finally {
+      villageReplanRules.nodesPerTick = was;
+      battlePerformance.enabled = false;
+    }
+  };
+  // A small budget so this burst runs into it; the game's (3,000 nodes)
+  // catches the 5,000-30,000-node bursts seen in full rounds.
+  const free = burst(Infinity), held = burst(400);
+  expect(free.deferred).toBe(0);
+  expect(held.deferred).toBeGreaterThan(0);
+  // Bots' own orders send some elsewhere; as many find a post as without the budget, give or take.
+  expect(held.replanned).toBeGreaterThanOrEqual(free.replanned - 3);
+}, 120_000);
+
+test("a tank's first route is warmed in the respawn wait, so the plan it makes on arrival finds its checks cached", async () => {
+  const { springOffensiveMap } = await import("./spring-offensive-map");
+  const { activeTank, advanceTanks, damageTank, tankFits, tankObjective, tankRules } = await import("./tanks");
+  const map = springOffensiveMap;
+  const g = new Game(new TestCollision(map), true, 30 * 600, 7, undefined, { map, ambientArtillery: false, tanks: true });
+  advanceTanks(g);
+  const first = activeTank(g, "blue")!;
+  damageTank(g, first, tankRules.hp, -1, null);
+  // Spawn sooner than the 90 s wait, so the test steps only the warm-up.
+  g.tanks.nextSpawn.blue = g.tick + routeRules.warmTicks + 2;
+  let spawned;
+  for (let i = 0; i < routeRules.warmTicks + 3 && !(spawned = activeTank(g, "blue")); i++) {
+    g.tick++;
+    advanceTanks(g);
+  }
+  expect(spawned).toBeDefined();
+  const t = spawned!, goal = tankObjective(g, "blue", t)!;
+  const freshChecks = (owner: object) => {
+    let n = 0;
+    const route = continueTankPlan(owner, startTankPlan(t, goal, g.tick, tankRules.standoff - 1), g.tick, (x, z, yaw) => (n++, tankFits(g, t, x, z, yaw, 0.5)))!;
+    return { n, route };
+  };
+  const cold = freshChecks({}), warm = freshChecks(g.tanks);
+  expect(cold.n).toBeGreaterThan(800);
+  // Only the route's smoothing (never cached) and a few steps near the hull.
+  expect(warm.n).toBeLessThan(cold.n / 4);
+  expect(warm.route).toEqual(cold.route);
 });
