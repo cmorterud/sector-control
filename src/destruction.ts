@@ -141,6 +141,35 @@ export function destructibles(state: DestructionState) {
   }
   return lists;
 }
+// The objects whose footprint (a pitched roof's reaching further along x)
+// comes within `reach` of `at` horizontally, and maybe a few more, in the
+// order of destructibles().all. A shell used to test every object on the map.
+const destructibleCellSize = 8;
+const destructibleCells = new WeakMap<Destructible[], { index: Map<Destructible, number>; cells: Map<number, Destructible[]> }>();
+const destructibleCellKey = (x: number, z: number) => (x + 32768) * 65536 + (z + 32768);
+export function destructiblesNear(state: DestructionState, at: { x: number; z: number }, reach: number): Destructible[] {
+  const { all } = destructibles(state), size = destructibleCellSize;
+  let grid = destructibleCells.get(all);
+  if (!grid) {
+    grid = { index: new Map(), cells: new Map() };
+    all.forEach((object, i) => {
+      grid!.index.set(object, i);
+      const box = object.original, pitch = box.architecture?.roofPitch ?? 0;
+      const halfX = (box.w / 2) * Math.abs(Math.cos(pitch)) + (box.h / 2) * Math.abs(Math.sin(pitch)) + 0.01, halfZ = box.d / 2 + 0.01;
+      for (let x = Math.floor((box.x - halfX) / size); x <= Math.floor((box.x + halfX) / size); x++)
+        for (let z = Math.floor((box.z - halfZ) / size); z <= Math.floor((box.z + halfZ) / size); z++) {
+          const key = destructibleCellKey(x, z), list = grid!.cells.get(key);
+          if (list) list.push(object); else grid!.cells.set(key, [object]);
+        }
+    });
+    destructibleCells.set(all, grid);
+  }
+  const found = new Set<Destructible>();
+  for (let x = Math.floor((at.x - reach) / size); x <= Math.floor((at.x + reach) / size); x++)
+    for (let z = Math.floor((at.z - reach) / size); z <= Math.floor((at.z + reach) / size); z++)
+      for (const object of grid.cells.get(destructibleCellKey(x, z)) ?? []) found.add(object);
+  return [...found].sort((a, b) => grid!.index.get(a)! - grid!.index.get(b)!);
+}
 export function addDestructible(state: DestructionState, object: Destructible) {
   state.objects[object.id] = object;
   destructibleLists.delete(state.objects);
@@ -297,7 +326,7 @@ export function deformExplosion(
   const maximumStructuralReach = Math.max(profile.structuralRadius,
     profile.kind === "artillery-ambient" ? artilleryExplosionProfile.structuralRadius : 0);
   // Evaluate all cover against the world as it stood before this explosion.
-  for (const object of destructibles(state).all) {
+  for (const object of destructiblesNear(state, at, maximumStructuralReach)) {
     if (object.stage === 2) continue;
     if (profile.kind === "flame" && !["wood", "tree", "brush", "log"].includes(object.original.kind)) continue;
     const box = object.original,
@@ -453,6 +482,10 @@ export function deformExplosion(
       }
   let wallSamples = 0, wallX = 0, wallZ = 0;
   if (r > 0 && profile.bankDepth && map.terrain) {
+    // A ray's first contact lies between the blast and its sample, inside
+    // this square: only boxes over it can be the roof or screen it struck.
+    const over = map.boxes.filter((b) =>
+      Math.abs(at.x - b.x) <= b.w / 2 + 0.04 + r && Math.abs(at.z - b.z) <= b.d / 2 + 0.04 + r);
     for (
       let x = Math.ceil((at.x - r) / terrainResolution);
       x <= Math.floor((at.x + r) / terrainResolution);
@@ -477,7 +510,7 @@ export function deformExplosion(
         const hit = { x: at.x + (wx - at.x) * f, z: at.z + (wz - at.z) * f };
         // First contact must be exposed earth (or its recessed lining), not a roof/screen.
         if (
-          map.boxes.some(
+          over.some(
             (b) =>
               Math.abs(hit.x - b.x) <= b.w / 2 + 0.04 &&
               Math.abs(hit.z - b.z) <= b.d / 2 + 0.04 &&
@@ -1094,6 +1127,8 @@ function replayCover(map: MapDefinition, change: DestructionChange, bounds?: [nu
     const box = map.boxes.find((b) => b.id === id);
     const h = box && object.stage === 1 && !object.original.architecture ? shape.h * 0.6 : shape.h;
     Object.assign(object.original, shape);
+    // Its footprint moved: the cells of destructiblesNear are stale.
+    destructibleLists.delete(map.destruction!.objects);
     if (box) Object.assign(box, shape, { h });
   }
 }
