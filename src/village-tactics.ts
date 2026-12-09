@@ -5,6 +5,7 @@ import {
   dist,
   groundHeight,
   walkSegment,
+  walkWork,
   type Vec,
   type MapDefinition,
 } from "./map";
@@ -22,7 +23,14 @@ import { battlePerformance } from "./battle-performance";
 // tick (2026-12-09). Once this many graph nodes have gone on new posts in a
 // tick (about 25 ms), a soldier who already has a post keeps it a tick longer
 // and asks again next tick; a soldier with none still plans at once.
-export const villageReplanRules = { nodesPerTick: 3000, maxWaitTicks: 6 };
+// Walk checks count too, five ground samples to a node. Finding the nearest
+// route node to a post in a fresh shell hole, where no node can be walked to
+// from it, takes some 13,000 samples (25-48 ms); a soldier whose shortlist
+// held several such posts spent 100 ms in one replan. Past the budget, one
+// who has a post stops looking and carries on next tick: the answers it
+// found are remembered, so it picks up where it stopped.
+export const villageReplanRules = { nodesPerTick: 3000, samplesPerNode: 5, maxWaitTicks: 6 };
+const replanCost = () => searchWork.expanded + walkWork.samples / villageReplanRules.samplesPerNode;
 const replanWork = new WeakMap<Game, { tick: number; nodes: number }>();
 const waitingSince = new WeakMap<Soldier, number>();
 function replanSpent(g: Game) {
@@ -228,13 +236,14 @@ export function planVillageMove(
   // Waited its longest: plans now whatever the budget says, so a soldier is
   // never put off for good by a run of busy ticks.
   const waiting = waitingSince.get(p);
-  const deferred = due && !!old && work.nodes >= villageReplanRules.nodesPerTick &&
-    (waiting === undefined || g.tick - waiting < villageReplanRules.maxWaitTicks);
+  const mayWait = !!old && (waiting === undefined || g.tick - waiting < villageReplanRules.maxWaitTicks);
+  const deferred = due && mayWait && work.nodes >= villageReplanRules.nodesPerTick;
   if (deferred) {
     if (waiting === undefined) waitingSince.set(p, g.tick);
     battlePerformance.count("villageReplansDeferred");
   } else waitingSince.delete(p);
-  const searched = searchWork.expanded;
+  const searched = replanCost();
+  let stopped = false;
   if (due && !deferred) {
     if (invalid) catalogs.get(g.map)?.delete(`${p.team}:${p.objective}`);
     const flag = g.sectors[p.objective];
@@ -348,6 +357,7 @@ export function planVillageMove(
     // Reachability matters more than a cover score. Only a bounded shortlist
     // needs full A*: the shared catalog uses cheap footprint/height checks.
     for (const { at } of candidates.slice(0, 10)) {
+      if (mayWait && work.nodes + replanCost() - searched >= villageReplanRules.nodesPerTick) { stopped = true; break; }
       if (at.y !== undefined ? bodyBlocked(at.x,at.z,at.y,.65,g.map) : blocked(at.x, at.z, 0.65, g.map)) continue;
       if (
         capture &&
@@ -360,7 +370,10 @@ export function planVillageMove(
       path = candidateRoute;
       break;
     }
-    if (chosen) {
+    if (stopped) {
+      waitingSince.set(p, waiting ?? g.tick);
+      battlePerformance.count("villageReplansDeferred");
+    } else if (chosen) {
       p.villagePlan = {
         objective: p.objective,
         goal: { x: chosen.x, z: chosen.z, ...(chosen.y===undefined ? {} : {y:chosen.y}) },
@@ -401,8 +414,9 @@ export function planVillageMove(
       p.villagePlan = null;
       p.path = route(p, flag);
     }
-    work.nodes += searchWork.expanded - searched;
-  } else if (old) {
+    work.nodes += replanCost() - searched;
+  }
+  if (old && (!due || deferred || stopped)) {
     old.revision = g.map.destruction!.revision;
     // Aboard an airship, drop a lane waypoint as soon as it is passed: a bot
     // that reached the gallery by another stair must not walk back to it.
