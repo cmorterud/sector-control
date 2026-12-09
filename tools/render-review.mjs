@@ -235,9 +235,10 @@ try {
  if(!visualOnly&&ground&&(map==='trenches'||map==='verdun')) {
   // Walk out through the boundary wire: the warning must appear and count down,
   // and staying out must end in the boundary salvo rather than a soldier's kill.
-  // The west wire starts at the play area's edge: x -104 at Verdun, -128 at Ypres
-  // (256 m front to back with its German rear since 2026-12-08, layoutRear 24).
-  const edge=map==='trenches'?-128:-104;
+  // The west wire starts at the play area's edge: x -152 at Verdun (304 m
+  // front to back since 2026-12-09, verdunRear 48), -128 at Ypres (256 m with
+  // its German rear since 2026-12-08, layoutRear 24).
+  const edge=map==='trenches'?-128:-152;
   report.boundary=await client.evaluate(`(()=>{
    const review=window.sectorRenderReview;
    const send=(type,code)=>window.dispatchEvent(new KeyboardEvent(type,{code,bubbles:true}));
