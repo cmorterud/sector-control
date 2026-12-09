@@ -43,6 +43,11 @@ const shellGravity = 10;
 // The pull on a shell over its last drop (for presentation that follows it).
 export const shellDrop = { gravity: shellGravity };
 export const artilleryRules = {
+  // High-explosive shells that burst in one tick; the rest land a tick later
+  // where they struck. Each burst digs a crater and breaks cover (15-55 ms
+  // on Spring Offensive), and a bombardment landing six in one tick stalled
+  // the server 100-300 ms (2026-12-09). A tick is 33 ms: nobody sees it.
+  burstsPerTick: 1,
   initialDelay: 10 * 30,
   cooldown: 30 * 30,
   warning: 4 * 30,
@@ -95,6 +100,9 @@ export interface ArtilleryShell extends V3 {
   boundary?: boolean;
   // A zero-hour bombardment or creeping barrage shell (src/zero-hour.ts).
   barrage?: "bombard" | "creep" | "box";
+  // Struck last tick and held there (artilleryRules.burstsPerTick): it bursts
+  // where it is before anything else moves it.
+  held?: true;
   id: number;
   mission: number;
   actor: number;
@@ -440,21 +448,23 @@ export function advanceArtillery(g: Game) {
     }
   }
   const active: ArtilleryShell[] = [];
+  let bursts = 0;
   for (const shell of g.artillery.shells) {
     if (shell.bornAt === g.tick) {
       active.push(shell);
       continue;
     }
     const from = { x: shell.x, y: shell.y, z: shell.z };
-    const to = {
+    const held = shell.held;
+    const to = held ? from : {
       x: shell.x + shell.vx / 30,
       y: shell.y + shell.vy / 30 - shellGravity / (2 * 30 * 30),
       z: shell.z + shell.vz / 30,
     };
-    shell.vy -= shellGravity / 30;
-    let fraction = g.collision.ray(from, to);
+    if (!held) shell.vy -= shellGravity / 30;
+    let fraction = held ? 0 : g.collision.ray(from, to);
     // Ground crossing fallback handles short native-ray contact tolerances.
-    if (to.y <= groundHeight(to.x, to.z, g.map) + 0.025) {
+    if (!held && to.y <= groundHeight(to.x, to.z, g.map) + 0.025) {
       let low = 0,
         high = 1;
       for (let i = 0; i < 12; i++) {
@@ -476,6 +486,12 @@ export function advanceArtillery(g: Game) {
       g.tick - shell.bornAt >= 90
     ) {
       const at = { x: shell.x, y: shell.y + 0.025, z: shell.z };
+      if (shell.gas === undefined && bursts >= artilleryRules.burstsPerTick) {
+        // Held where it struck; it bursts there next tick.
+        shell.held = true;
+        active.push(shell);
+        continue;
+      }
       if (shell.gas !== undefined) {
         // A small bursting charge cracks the case open: no blast, a jet of gas.
         g.gas.clouds.find((c) => c.id === shell.gas)?.bursts?.push({ x: at.x, y: at.y, z: at.z, tick: g.tick });
@@ -489,6 +505,7 @@ export function advanceArtillery(g: Game) {
         : shell.ambient
           ? ambientArtilleryExplosionProfile
           : shellProfileFor(g.map, shell.team);
+      bursts++;
       const hits = g.explode(
         at,
         shell.actor,

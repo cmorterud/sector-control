@@ -71,6 +71,10 @@ function pop() {
 }
 const popped = { node: -1, score: 0, seq: 0 };
 
+// Nodes every search has expanded, ever: callers that share a per-tick budget
+// of route searching read it before and after (src/village-tactics.ts).
+export const searchWork = { expanded: 0 };
+
 // The node indices from start to goal, or undefined when the goal cannot be
 // reached. `extra` is an optional non-negative cost added to each edge.
 export function searchGraph(
@@ -102,6 +106,7 @@ export function searchGraph(
       return route.reverse();
     }
     sequence[u] = -1;
+    searchWork.expanded++;
     const from = nodes[u], out = edges[u];
     for (let k = 0; k < out.length; k++) {
       const v = out[k];
