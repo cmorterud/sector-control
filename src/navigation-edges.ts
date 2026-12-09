@@ -1,10 +1,25 @@
 import { dist, type Vec } from "./map";
 export type NavigationBounds = {minX:number;maxX:number;minZ:number;maxZ:number};
-// recount: the check's ground did not change, but the old, wider
-// invalidation would have re-run it. It still counts as one check of the
-// rebuild (see invalidate), without walking the segment again.
-type Check = NavigationBounds & {pass:boolean;recount?:true};
-type Row = {point:Vec;targets?:string[];checks:Map<string,Check>};
+// A retained walk check is a small number, not an object: bit 1 = the walk
+// passed; bit 2 = recount: the check's ground did not change, but the old,
+// wider invalidation would have re-run it. It still counts as one check of
+// the rebuild (see invalidate), without walking the segment again. Its box is
+// worked out from its two ends when needed: a Spring Offensive round keeps
+// some hundreds of thousands of checks, and as objects with four boxed
+// numbers each they were a third of the server's heap (2026-12-09).
+const passed=1,recounted=2;
+type Row = {point:Vec;targets?:string[];checks:Map<string,number>};
+// A node's key is its position, `${x},${z}` or `${x},${z},${y}` (the same
+// numbers back: JavaScript prints a number so it reads back exactly), so a
+// check whose far end is no longer a node still has a box.
+function keyPoint(key:string):Vec {
+  const a=key.indexOf(","),b=key.indexOf(",",a+1);
+  return {x:Number(key.slice(0,a)),z:Number(b<0?key.slice(a+1):key.slice(a+1,b))};
+}
+// The box a walk from a to b looked at: both ends plus 0.61 m.
+function checkOverlaps(a:Vec,b:Vec,box:NavigationBounds) {
+  return Math.min(a.x,b.x)-.61<=box.maxX && Math.max(a.x,b.x)+.61>=box.minX && Math.min(a.z,b.z)-.61<=box.maxZ && Math.max(a.z,b.z)+.61>=box.minZ;
+}
 // Retain directed walk checks AND completed adjacency rows. A local blast only
 // invalidates intersecting checks; adding/removing a node invalidates nearby
 // neighbor lists. Input and bucket iteration order stay identical to a rebuild.
@@ -32,14 +47,13 @@ export class NavigationEdges {
   // matches invalidating all of `recount`, while only `bounds` costs walks:
   // a graph published even a few ticks sooner changes seeded battles.
   invalidate(bounds?:NavigationBounds,recount?:NavigationBounds) {
-    const overlaps=(check:Check,b:NavigationBounds)=>check.minX<=b.maxX && check.maxX>=b.minX && check.minZ<=b.maxZ && check.maxZ>=b.minZ;
     if(!bounds){for(const row of this.rows.values()){row.checks.clear();row.targets=undefined;}return;}
     for(const row of this.rowsNear(recount ? {minX:Math.min(bounds.minX,recount.minX),maxX:Math.max(bounds.maxX,recount.maxX),
       minZ:Math.min(bounds.minZ,recount.minZ),maxZ:Math.max(bounds.maxZ,recount.maxZ)} : bounds)) {
       for(const [key,check] of row.checks){
-        if(overlaps(check,bounds)){row.checks.delete(key);row.targets=undefined;}
-        // A new object: clones share Check objects with the pristine graph.
-        else if(recount && !check.recount && overlaps(check,recount)){row.checks.set(key,{...check,recount:true});row.targets=undefined;}
+        const b=this.points.get(key)??keyPoint(key);
+        if(checkOverlaps(row.point,b,bounds)){row.checks.delete(key);row.targets=undefined;}
+        else if(recount && !(check&recounted) && checkOverlaps(row.point,b,recount)){row.checks.set(key,check|recounted);row.targets=undefined;}
       }
     }
   }
@@ -62,7 +76,7 @@ export class NavigationEdges {
   *retained():Generator<{a:Vec;b:Vec;pass:boolean}> {
     for(const row of this.rows.values())for(const [key,check] of row.checks){
       const b=this.points.get(key);
-      if(b)yield {a:row.point,b,pass:check.pass};
+      if(b)yield {a:row.point,b,pass:!!(check&passed)};
     }
   }
   build(nodes:Vec[],keys:string[],step:number,walk:(a:Vec,b:Vec)=>boolean) {
@@ -140,17 +154,17 @@ export class NavigationEdges {
       for(let x=cx-1;x<=cx+1;x++)for(let z=cz-1;z<=cz+1;z++)for(const j of getBuckets().get(`${x},${z}`)??[]){
         const b=nodes[j];if(j===i || dist(a,b)>step*1.45)continue;
         let check=row.checks.get(keys[j]);
-        if(check?.recount){
-          check={pass:check.pass,minX:check.minX,maxX:check.maxX,minZ:check.minZ,maxZ:check.maxZ};
+        if(check!==undefined && check&recounted){
+          check&=passed;
           row.checks.set(keys[j],check);
           yield true;
         }
-        else if(!check){
-          check={pass:walk(a,b),minX:Math.min(a.x,b.x)-.61,maxX:Math.max(a.x,b.x)+.61,minZ:Math.min(a.z,b.z)-.61,maxZ:Math.max(a.z,b.z)+.61};
+        else if(check===undefined){
+          check=walk(a,b)?passed:0;
           row.checks.set(keys[j],check);
           yield true;
         }
-        if(check.pass)result.push(j);
+        if(check&passed)result.push(j);
       }
       row.targets=result.map(j=>keys[j]);edges[i]=result;
     }
