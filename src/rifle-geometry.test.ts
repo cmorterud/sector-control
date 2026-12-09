@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { detailedRifleParts, detailedBoltParts, rifleGeometry, rifleSurfacePixels, type RifleShape } from "./rifle-geometry";
+import { detailedRifleParts, detailedBoltParts, rifleGeometry, type RifleShape } from "./rifle-geometry";
+import { weaponSurfaceMaps } from "./weapon-surfaces";
+const rifleSurfacePixels = (kind: "walnut" | "steel", size: number) => weaponSurfaceMaps(kind, size).diffuse;
 
 const shapes: RifleShape[] = ["stock", "handguard", "steel", "barrel", "band", "guard", "hood", "sling", "buttplate", "screw", "knob", "shroud", "notch", "pin", "slot", "crescent", "berthierStock", "gewehrStock"];
 
@@ -31,7 +33,8 @@ it("provides roughly four times the previous service-rifle triangles while shari
   const triangles = fixed + detailedRifleParts.reduce((sum, p) => sum + rifleGeometry(p.shape).indices.length / 3, 0)
     + detailedBoltParts.reduce((sum, p) => sum + rifleGeometry(p.shape).indices.length / 3, 0);
   expect(triangles).toBeGreaterThanOrEqual(4444 * 3.8);
-  expect(triangles).toBeLessThanOrEqual(4444 * 4.4);
+  // View blocks are rounded boxes (machined edges), a few hundred triangles each.
+  expect(triangles).toBeLessThanOrEqual(4444 * 4.8);
   expect(shapes.length).toBeLessThanOrEqual(18); // One shared curved magazine mesh added.
 });
 

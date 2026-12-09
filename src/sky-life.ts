@@ -1,5 +1,6 @@
 import { groundHeight, type MapDefinition } from "./map";
 import { trenchStretches, type TrenchStretch } from "./trench-dressing";
+import { raidFighters } from "./zeppelin-raid";
 
 // Life above and below the fighting (polish E7): aircraft passing over the
 // line, crows that feed on the field and lift off when shells land or men
@@ -107,6 +108,8 @@ export function aircraftPass(map: Pick<MapDefinition, "id" | "width" | "depth">,
 // Every aircraft in the sky at `seconds` of match time.
 export function aircraftAt(map: Pick<MapDefinition, "id" | "width" | "depth">, seconds: number, out: Aircraft[] = []) {
   out.length = 0;
+  // Round the Zeppelin, French scouts make firing passes at the airship.
+  if (map.id === "zeppelin") return raidFighters(seconds, out);
   const plan = mapAircraft[map.id];
   if (!plan) return out;
   const latest = Math.floor((seconds - plan.first) / plan.every) + 1;

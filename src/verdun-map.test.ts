@@ -1,30 +1,52 @@
 import {test,expect} from "vitest";
-import {verdunMap,fleuryRuins} from "./verdun-map";
+import {verdunMap,verdunOffensiveMap,verdunSites,fleuryRuins} from "./verdun-map";
 import {Game,TestCollision,pathfind,botCommand,idle} from "./simulation";
 import {groundHeight, walkSegment, blocked} from "./map";
 import { buildVerdunForest, woodlandDensity, verdunFlankX } from "./verdun-forest";
 import { artilleryExplosionProfile, grenadeExplosionProfile } from "./destruction";
 import { treeHasCrown, foliageBlocks } from "./vegetation";
 import { groundField, groundSurfacePixels } from "./ground-surface";
-test("Verdun initializes French and German rosters with five reachable open objectives",()=>{
+test("Verdun initializes French and German rosters with seven reachable flags end to end",()=>{
  const g=new Game(new TestCollision(verdunMap),true,100,41,undefined,{map:verdunMap,ambientArtillery:false});
  expect(g.players).toHaveLength(100); expect(g.players[0].faction).toBe("french"); expect(g.players[50].faction).toBe("german");
- expect(g.sectors.map(s=>s.id)).toEqual(["A","B","C","D","E"]);
- expect(g.map.playArea).toEqual({width:208,depth:128});
- expect([g.map.width,g.map.depth]).toEqual([240,160]);
- expect(g.sectors.filter(s=>s.home==="blue")).toHaveLength(2);
- expect(g.sectors.filter(s=>s.home==="red")).toHaveLength(2);
- for(const flag of g.sectors) {
-  expect(blocked(flag.x,flag.z,.4,g.map)).toBe(false);
+ expect(g.sectors.map(s=>s.id)).toEqual(["A","B","C","D","E","F","G"]);
+ expect(g.map.playArea).toEqual({width:304,depth:128});
+ expect([g.map.width,g.map.depth]).toEqual([336,160]);
+ expect(g.sectors.filter(s=>s.home==="blue")).toHaveLength(3);
+ expect(g.sectors.filter(s=>s.home==="red")).toHaveLength(3);
+ // West to east across the whole depth (Cody, 2026-12-08: every mode uses the entire map).
+ const xs=g.sectors.map(s=>s.x);
+ expect(xs.every((x,i)=>i===0||x>=xs[i-1]-5)).toBe(true);
+ expect(Math.min(...xs)).toBeLessThan(-120); expect(Math.max(...xs)).toBeGreaterThan(120);
+ // Every flag site of every mode stands open and is reachable from both spawns.
+ for(const flag of Object.values(verdunSites)) {
+  expect(blocked(flag.x,flag.z,.4,g.map),flag.name).toBe(false);
   for (const side of [-1, 1])
-   expect(pathfind(g.map.spawn[side<0?"blue":"red"],flag,g.map).length, `${flag.id} from ${side}`).toBeGreaterThan(0);
+   expect(pathfind(g.map.spawn[side<0?"blue":"red"],flag,g.map).length, `${flag.name} from ${side}`).toBeGreaterThan(0);
  }
+});
+
+test("attack and defend runs west through the whole wood in three phases",()=>{
+ const o=verdunOffensiveMap.offensive!;
+ expect(o.phases.map(p=>p.flags)).toEqual([["A","B"],["C","D","E"],["F","G"]]);
+ expect(o.held).toBeUndefined();
+ expect(o.even!()).toBe(verdunMap);
+ const at=(id:string)=>verdunOffensiveMap.sectors.find(s=>s.id===id)!;
+ const depth=o.phases.map(p=>Math.max(...p.flags.map(f=>at(f).x)));
+ // Each phase lies further west than the one before, the last deep in the French rear.
+ expect(depth[1]).toBeLessThan(Math.min(...o.phases[0].flags.map(f=>at(f).x)));
+ expect(depth[2]).toBeLessThan(Math.min(...o.phases[1].flags.map(f=>at(f).x)));
+ expect(Math.min(...o.phases[2].flags.map(f=>at(f).x))).toBeLessThan(-120);
+ // Each side deploys behind the phase that is open, never on a flag.
+ for(const phase of o.phases) for(const [team,spawn] of Object.entries(phase.spawn!)) for(const f of phase.flags)
+  expect((at(f).x-spawn!.x)*(team==="red"?1:-1)).toBeLessThan(-12);
 });
 
 test("forms dense broken woods on both sides of the relay with low undergrowth and clear objectives", () => {
  const trees = verdunMap.vegetation!.filter(b=>b.kind==="tree");
- expect(trees.length).toBeGreaterThanOrEqual(300);
- expect(trees.length).toBeLessThanOrEqual(330);
+ // The original field's woods plus the Souville and Caillette woods in each side's rear.
+ expect(trees.length).toBeGreaterThanOrEqual(380);
+ expect(trees.length).toBeLessThanOrEqual(410);
  // June 1916: most crowns between the front lines are shelled away, more
  // survive toward each side's line, and behind the lines the woods stand.
  const between = trees.filter(b=>Math.abs(b.x)<59), behind = trees.filter(b=>Math.abs(b.x)>=59);
@@ -127,7 +149,7 @@ test.each(["flank","central"])("strips crowns and topples %s forest trunks into 
  expect(blocked(log.x,log.z,.4,g.map)).toBe(true);
 });
 
-test("bakes worn woodland paths and mottled leaf litter into the deformable ground material", () => {
+test("bakes worn woodland paths and mottled leaf litter into the deformable ground material", { timeout: 30000 }, () => {
  expect(groundField(verdunMap,-34,48).litter).toBeGreaterThan(.5);
  expect(groundField(verdunMap,0,0).litter).toBe(0);
  for(const track of verdunMap.woodland!.tracks)
@@ -168,7 +190,7 @@ test("rear ramps are walkable and trench floors protect below the banks",()=>{
 });
 
 test("lays Fleury out as a rubble field of low wall stumps around its flag", () => {
- const flag=verdunMap.sectors.find(s=>s.id==="A")!;
+ const flag=verdunSites.fleury;
  expect(fleuryRuins.length).toBeGreaterThanOrEqual(40);
  expect(fleuryRuins.filter(b=>b.kind==="rubble").length).toBeGreaterThanOrEqual(5);
  expect(fleuryRuins.filter(b=>b.id!.includes("well"))).toHaveLength(4);

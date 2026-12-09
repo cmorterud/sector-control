@@ -137,7 +137,7 @@ test.each(serviceRifles)("mounts the %s bayonet on its own muzzle", (weaponId) =
   expect(top).toBeGreaterThan(Math.max(...barrel.map(([, y]) => y)));
   // The blade's root ends inside the guard, so its blunt end never shows.
   expect(Math.abs(blade.at[2] + blade.size[1] / 2 - guard.at[2])).toBeLessThan(guard.size[2] / 2);
-  const root = crossSection({ name: "bayonet blade", shape: "stock", ...blade, tint: "steel", rotation: [90, 0, 0] }, guard.at[2] - guard.size[2] / 2);
+  const root = crossSection({ name: "bayonet blade", shape: "blade", ...blade, tint: "steel", rotation: [90, 0, 0] }, guard.at[2] - guard.size[2] / 2);
   expect(root.length).toBeGreaterThan(0);
   expect(bottom).toBeLessThan(Math.min(...root.map(([, y]) => y)));
   // The blade rides directly under the barrel instead of hanging well below it.

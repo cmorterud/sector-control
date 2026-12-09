@@ -4,14 +4,19 @@ import {modelScene} from '../tools/model-scene';
 import {gripHandGeometry} from './hand-geometry';
 import {characterGeometry,type CharacterShape} from './character-geometry';
 import {modelSurfaceAtlas,modelSurfaces,modelUV} from './model-surfaces';
-import {rifleGeometry,rifleSurfaceMaps} from './rifle-geometry';
+import {rifleGeometry} from './rifle-geometry';
+import {weaponSurfaceMaps as rifleSurfaceMaps} from './weapon-surfaces';
 import {idle} from './simulation';
 import {armLengths,weaponProfiles} from './weapons';
 
 test('sculpted uniforms, boots, faces, helmets and mirrored hands have finite UVs, unit normals and bounded meshes',()=>{
- for(const shape of ['coat','coatHem','sleeve','trouser','boot','face','adrian','stahlhelm','pouch'] as CharacterShape[]){
+ // Sculpted head and helmet shells are merged into the near torso mesh only,
+ // so they may cost more than the batched limb shapes.
+ const budget:Partial<Record<CharacterShape,number>>={sculptHead:800,adrian:1000,stahlhelm:1000,brodie:1000,puttee:400,ankleBoot:300,nose:150};
+ for(const shape of ['coat','coatHem','sleeve','trouser','boot','face','adrian','stahlhelm','brodie','pouch','sculptHead','puttee','ankleBoot','nose'] as CharacterShape[]){
   const mesh=characterGeometry(shape,16);expect(mesh.positions.every(Number.isFinite)).toBe(true);
-  expect(mesh.uvs.length).toBe(mesh.positions.length/3*2);expect(mesh.indices.length/3).toBeLessThan(400);
+  expect(mesh.uvs.length).toBe(mesh.positions.length/3*2);expect(mesh.indices.length/3).toBeLessThan(budget[shape]??400);
+  expect(mesh.positions.every(v=>Math.abs(v)<=.6)).toBe(true);
   for(let i=0;i<mesh.normals.length;i+=3)expect(Math.hypot(...mesh.normals.slice(i,i+3))).toBeCloseTo(1);
  }
  for(const side of ['left','right'] as const){
@@ -48,7 +53,8 @@ test.each(['french','german'] as const)('%s coat stays joined at the waist witho
 });
 
 test('material atlas isolates cloth, skin, leather and metal tiles; rifle reflectance follows grain',()=>{
- const atlas=modelSurfaceAtlas();expect(atlas).toEqual(modelSurfaceAtlas());
+ const atlas=modelSurfaceAtlas(),again=modelSurfaceAtlas();
+ for(const channel of ['diffuse','normal','gloss'] as const)expect(Buffer.from(atlas[channel]).equals(Buffer.from(again[channel]))).toBe(true);
  for(const tile of modelSurfaces){const [u,v]=modelUV(.5,.5,tile);expect(u).toBeGreaterThan(0);expect(u).toBeLessThan(1);expect(v).toBeGreaterThan(0);expect(v).toBeLessThan(1);}
  expect(atlas.normal.length).toBe(atlas.diffuse.length);expect(atlas.gloss).not.toEqual(atlas.diffuse);
  expect(rifleSurfaceMaps('walnut').gloss).not.toEqual(rifleSurfaceMaps('steel').gloss);
@@ -64,8 +70,9 @@ test.each(['french','german'] as const)('%s actual rig retains material UVs thro
   expect(rig.upper.render.batchGroupId).toBe(-1);
   expect(rig.rifle.findByName('flush stock screw')).toBeNull();
   r.createFirstPersonRig();const view=r.firstPersonRig;
-  expect(view.rifle.findByName('flush stock screw')).toBeTruthy();
-  const worldStock=rig.rifle.findByName('wooden stock').render.meshInstances[0].mesh,viewStock=view.rifle.findByName('wooden stock').render.meshInstances[0].mesh;
+  // The view weapon's rigid pieces are merged per material; they keep their names as tags.
+  expect(view.rifle.findByTag('part:flush stock screw').length).toBeGreaterThan(0);
+  const worldStock=rig.rifle.findByName('wooden stock').render.meshInstances[0].mesh,viewStock=(view.rifle.findByTag('part:wooden stock')[0] as pc.Entity).render!.meshInstances[0].mesh!;
   const count=(m:pc.Mesh)=>{const a:number[]=[];m.getIndices(a);return a.length/3;};
   expect(count(viewStock)).toBeGreaterThan(count(worldStock)*2);
   for(const loading of [false,true])for(const crouched of [false,true]){

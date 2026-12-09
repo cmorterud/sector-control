@@ -12,12 +12,13 @@ const sweep = (id: string, from: number, to: number, step = 1) => {
 };
 
 describe("aircraft", () => {
-  test("every daylight front gets passes; night, the fort and the Zeppelin get none", () => {
-    for (const id of ["trenches", "spring-offensive", "verdun", "gallipoli", "village", "headland", "training"])
+  test("every daylight front gets passes, the Zeppelin French scouts; night and the fort get none", () => {
+    for (const id of ["trenches", "spring-offensive", "verdun", "gallipoli", "village", "headland", "training", "zeppelin"])
       expect(sweep(id, 0, 600).length, id).toBeGreaterThan(20);
+    expect(new Set(sweep("zeppelin", 0, 600).map((a) => a.type.marking))).toEqual(new Set(["cocarde"]));
     for (const id of ["night-raid", "fort-vaux", "zeppelin"]) {
       expect(mapAircraft[id as keyof typeof mapAircraft]).toBeUndefined();
-      expect(sweep(id, 0, 600, 5)).toEqual([]);
+      if (id !== "zeppelin") expect(sweep(id, 0, 600, 5)).toEqual([]);
     }
   });
   test("nothing flies over Spring Offensive until the fog has mostly lifted", () => {
@@ -39,7 +40,7 @@ describe("aircraft", () => {
     expect(aircraftAt(map("trenches"), 333.3)).toEqual(aircraftAt(map("trenches"), 333.3));
   });
   test("passes come and go across the field, never more than a few at once", () => {
-    for (const id of Object.keys(mapAircraft)) {
+    for (const id of [...Object.keys(mapAircraft), "zeppelin"]) {
       let most = 0;
       for (let t = 0; t < 1800; t += 1) most = Math.max(most, aircraftAt(map(id), t).length);
       expect(most, id).toBeLessThanOrEqual(skyLifeCaps.aircraft);

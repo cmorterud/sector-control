@@ -12,7 +12,10 @@ import { coopGesture, type CoopGesture } from "./coop/salute";
 import type { Snapshot } from "./coop/protocol";
 import { publicAsset } from "./public-assets";
 import { architectureGeometry, architectureKey, type ArchitectureSurface } from "./architecture-geometry";
-import { hullSkin, ringBands } from "./zeppelin-geometry";
+import { longitudinals, lowerSkin, ringBands, tailSurfaces, upperSkin, type MeshData as ZeppelinMesh } from "./zeppelin-geometry";
+import { ZeppelinRaidView } from "./zeppelin-raid-view";
+import { zeppelinInterior } from "./zeppelin-interior";
+import { fallRules, raidFlak, raidRounds, sisterFireSites, type RaidRound } from "./zeppelin-raid";
 import { hullRadius } from "./zeppelin-map";
 import { qualityProfiles, type Quality } from "./graphics-quality";
 import { lookFor, type MapLook } from "./map-look";
@@ -46,6 +49,7 @@ import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
 import {movementWeight,advanceMovementWeight,type MovementWeight} from "./movement-weight";
 import {footRules,footCycle,gaitFrequency,updateFootContact,strideDip,advanceStandTurn,type FootContact,type StandTurn} from "./foot-placement";
+import {gaitBody,gaitLean,footRoll,advanceCarry,carryOffset,type Carry} from "./locomotion-pose";
 import {gripHandGeometry, type HandPose} from "./hand-geometry";
 import {viewCuffParts} from "./soldier-kit";
 import {ResolvedDepthCameraFrame} from "./camera-frame-depth";
@@ -63,6 +67,7 @@ import { droppedKitBoxes, droppedKitFor, settledPieces, settledRules, type Dropp
 import { rearFigures, rearPose, rearRules, rearVisible, type RearFigure } from "./rear-figures";
 import { deathImpulse, deathStyle, deathStyleRules, deathStyleTicks, type DeathCause, type DeathStyle } from "./death-style";
 import { idleFidget, idleRules, wallBeside } from "./idle-life";
+import { gripShift, type GripShift } from "./grip-shift";
 import { mantleKind, mantlePose } from "./mantle-pose";
 import { hitFlinch, markPlacement, woundedPosture, type WoundMark } from "./hit-reaction";
 import { bearerPose, downedPose, rescuerPose, stretcherHeight } from "./downed-pose";
@@ -83,9 +88,11 @@ import { finish, runSliced, type SliceOptions, type Work } from "./sliced-work";
 import { meleePose } from "./melee";
 import { meleeBody, parryFlinch } from "./melee-pose";
 import { characterGeometry, type CharacterShape } from "./character-geometry";
+import { kitOccluders, kitShade, shadedFigureShapes } from "./figure-geometry";
 import { RagdollPhysics, type Ragdoll, type RagdollPart } from "./ragdoll";
-import { anzacDress, factionKit, faceParts, isKitFaction, looksFor, soldierLookFor, wearsHat, type KitFaction } from "./soldier-kit";
-import { detailedRifleParts, detailedBoltParts, boltGrip, rifleGeometry, rifleSurfaceMaps, rifleTextureSize, type RifleShape } from "./rifle-geometry";
+import { anzacDress, backKit, bodyFit, collarTint, factionKit, shadeHex, uniformParts, faceParts, headPivot, headScale, putteeTint, isKitFaction, looksFor, soldierLookFor, wearsHat, type KitFaction } from "./soldier-kit";
+import { detailedRifleParts, detailedBoltParts, boltGrip, rifleGeometry, type RifleShape } from "./rifle-geometry";
+import { weaponSurfaceMaps, weaponSurfaceSize, weaponLooks, type WeaponSurface } from "./weapon-surfaces";
 import { armLengths, weaponMount, boltMotion } from "./weapons";
 import {
   groundSurfacePixelsWork,
@@ -234,6 +241,15 @@ function showRifle(rig: { rifle: pc.Entity }, shown: boolean) {
 }
 // Scratch for leg IK, reused for every soldier each frame (no garbage per leg).
 const footResults:(ReturnType<typeof updateFootContact>)[]=[null,null];
+const noRoll={pitch:0,raise:0,back:0};
+const carryGrip=new pc.Vec3(),carryTrigger=new pc.Vec3(),carryPull=new pc.Vec3();
+const carryTurn=new pc.Quat(),carryStep=new pc.Quat(),carryAxis=new pc.Quat();
+// The carry's turn in the rifle's own frame: yaw, then pitch, then roll.
+function carryRotation(held:{pitch:number;yaw:number;roll:number},out:pc.Quat){
+  out.setFromAxisAngle(pc.Vec3.UP,held.yaw);
+  out.mul(carryAxis.setFromAxisAngle(pc.Vec3.RIGHT,held.pitch));
+  return out.mul(carryAxis.setFromAxisAngle(pc.Vec3.BACK,held.roll));
+}
 const legInverse=new pc.Mat4(),legTarget=new pc.Vec3(),legDirection=new pc.Vec3(),legBend=new pc.Vec3(),legScratch=new pc.Vec3(),legKnee=new pc.Vec3();
 const legUpper=new pc.Quat(),legLower=new pc.Quat(),legInvert=new pc.Quat(),legFoot=new pc.Quat();
 const supportUpperLength = armLengths.upper;
@@ -270,6 +286,8 @@ type SoldierRig = {
   heading?: number;
   turnLean?: number;
   still?: boolean;
+  // Rifle carried at the low ready or the port while moving (src/locomotion-pose.ts).
+  carry?: Carry;
   // The ground under the boots (src/ground-gait.ts): last sample and where it
   // was taken, and the eased wade/mud/slope shape the gait is using.
   ground?: GroundGait & { x: number; z: number };
@@ -297,6 +315,8 @@ type SoldierRig = {
   supportHand: pc.Entity;
   // Where the left hand sits on the weapon while it is borrowed (a flag staff).
   supportRest?: { at: pc.Vec3; rotation: pc.Quat };
+  // Tick the weapon has been held still since (src/grip-shift.ts).
+  gripSince?: number;
   bolt: pc.Entity;
   magazine: pc.Entity;
   reloadMagazine: pc.Entity;
@@ -354,7 +374,9 @@ type FirstPersonRig = Pick<SoldierRig,
 > & { root: pc.Entity; grenade: pc.Entity; explosive: pc.Entity; smoke: pc.Entity; pullback: number; ads?: number; heatGlow: pc.Entity; rightHand?: pc.Entity; handPose?: HandPose;
   carriedClip?: ClipParts; seatedClip?: ClipParts & { root: pc.Entity; at: pc.Vec3 }; weight?: ViewWeight; supportRest?: { at: pc.Vec3; rotation: pc.Quat };
   // Holding a flag staff this frame, and its sway (src/flag-carry.ts).
-  flagStaff?: boolean; flagBob?: [number, number] };
+  flagStaff?: boolean; flagBob?: [number, number];
+  // Tick the weapon has been held still since (src/grip-shift.ts).
+  gripSince?: number };
 // Where a clip reload holds the rifle in the first-person view, as offsets
 // from the hip position (metres) and angles (degrees) while the hands work.
 // Degrees the planted hands tip down from the line of sight.
@@ -390,6 +412,15 @@ export class Renderer implements CollisionWorld {
   private battleFxView?: BattleFx;
   // The last draw tick whose flak bursts were drawn (src/flak.ts).
   private flakSeen = -1;
+  // The Zeppelin's turning propellers, the raid's sky and its tracer rounds.
+  private zeppelinProps: pc.Entity[] = [];
+  private zeppelinExhausts: { x: number; y: number; z: number }[] = [];
+  private exhaustAt = 0;
+  private zeppelinRaid?: ZeppelinRaidView;
+  private raidRoundsBuffer: RaidRound[] = [];
+  private raidFlakSeen = -1;
+  private raidBurstShown = false;
+  private raidFireSites: ReturnType<typeof sisterFireSites> = [];
   private battleFxKey = "";
   // Aircraft, crows and rats (src/sky-life.ts); ?skyLife=0 turns them off.
   private skyLifeView?: SkyLifeView;
@@ -1141,6 +1172,9 @@ export class Renderer implements CollisionWorld {
     this.fortLamps = [];
     this.heatView?.destroy();
     this.heatView = undefined;
+    this.zeppelinRaid?.destroy();
+    this.zeppelinRaid = undefined;
+    this.zeppelinProps = [];
     this.groundScatter?.destroy();
     this.groundScatter = undefined;
     this.mapRoot.destroy();
@@ -2131,10 +2165,11 @@ export class Renderer implements CollisionWorld {
   private zeppelinSurface(e: pc.Entity, b: Box) {
     const id = b.id!.replace(/^zep-(bow-)?/, "");
     const [surface, tint]: [ArchitectureSurface, string] = id.startsWith("hull-")
-      ? (b.baseY ?? 0) >= 2.7 ? ["fabric", "#e0d5bb"] : (b.baseY ?? 0) >= -0.5 ? ["fabric", "#bfb59c"] : ["iron", "#6f746d"]
+      ? (b.baseY ?? 0) >= 2.7 ? ["fabric", "#cdb88f"] : (b.baseY ?? 0) >= -0.5 ? ["fabric", "#9d8f72"] : ["iron", "#6f746d"]
       : b.walkable ? ["floorboards", "#a58d6c"]
       : id.startsWith("rail-") || id.startsWith("car-") ? ["iron", "#454a47"]
-      : /tank|valve|vent/.test(id) ? ["plaster", "#aeb3ab"]
+      : /tank|valve|vent/.test(id) ? ["iron", "#b4b9b1"]
+      : id.includes("-wall-") || id.includes("divider") || id.includes("roof") ? ["iron", "#8f948c"]
       : ["plaster", "#aaa595"];
     this.fortStone(e, b.w, b.h, b.d, tint, surface);
     // Fuel tanks are aluminium drums standing in the keel.
@@ -2152,40 +2187,71 @@ export class Renderer implements CollisionWorld {
   private buildZeppelin() {
     const layout = this.map.zeppelin!, { axis } = layout.hull, previous = this.batchGroup, parent = this.mapRoot;
     this.batchGroup = this.mapBatch;
-    const shell = (name: string, key: string, build: () => ReturnType<typeof hullSkin>, surface: ArchitectureSurface, tint: string) => {
+    const shell = (name: string, key: string, build: () => ZeppelinMesh, surface: ArchitectureSurface, tint: string) => {
       const e = this.cube(name, 0, 0, 0, 1, 1, 1, tint, false, parent);
       e.render!.meshInstances = [new pc.MeshInstance(this.modelMesh(key, build), this.surfaceMaterial(surface, tint), e)];
     };
-    shell("airship skin", "zeppelin:skin", () => hullSkin(layout), "fabric", "#b9bab1");
-    shell("airship ring bands", "zeppelin:rings", () => ringBands(layout), "iron", "#8c8e86");
+    // The 1917 height climbers' paint: clear-doped linen along the top,
+    // black dope over the sides and underside against the searchlights.
+    shell("airship skin, clear doped", "zeppelin:skin-top", () => upperSkin(layout), "fabric", "#c3c2b8");
+    shell("airship skin, black doped", "zeppelin:skin-under", () => lowerSkin(layout), "fabric", "#232425");
+    shell("airship ring bands", "zeppelin:rings", () => ringBands(layout), "iron", "#7d7f78");
+    shell("airship longitudinals", "zeppelin:longitudinals", () => longitudinals(layout), "fabric", "#8e8d85");
+    // Cruciform tail: fixed fins, with the rudders and elevators behind
+    // them doped dark.
+    shell("tail fins", "zeppelin:fins", () => tailSurfaces(layout).fins, "fabric", "#b4b2a8");
+    shell("rudders and elevators", "zeppelin:controls", () => tailSurfaces(layout).controls, "fabric", "#2c2e30");
     const part = (name: string, x: number, y: number, z: number, w: number, h: number, d: number, tint: string) =>
       this.cube(name, x, y, z, w, h, d, tint, false, parent);
-    // Cruciform tail: fixed fins with darker rudders and elevators behind.
-    const finX = -67.5, finR = hullRadius(finX);
-    part("upper fin", finX, axis + finR + 2, 0, 12, 5, 0.3, "#a9aaa2");
-    part("lower fin", finX, axis - finR - 2, 0, 12, 5, 0.3, "#a9aaa2");
-    for (const s of [-1, 1]) part("tail plane", finX, axis, s * (finR + 2), 12, 0.3, 5, "#a9aaa2");
-    part("upper rudder", -74.4, axis + finR + 2.2, 0, 2.2, 4.4, 0.24, "#8f9089");
-    part("lower rudder", -74.4, axis - finR - 2.2, 0, 2.2, 4.4, 0.24, "#8f9089");
-    for (const s of [-1, 1]) part("elevator", -74.4, axis, s * (finR + 2.2), 2.2, 0.24, 4.4, "#8f9089");
+    // Propellers turn (drawZeppelinRaid), so they stay out of the batch:
+    // a hub with four blades on a pivot about the thrust line (x).
+    this.zeppelinProps = [];
+    const propeller = (x: number, y: number, z: number) => {
+      const batched = this.batchGroup;
+      this.batchGroup = previous;
+      const pivot = new pc.Entity("propeller");
+      pivot.setLocalPosition(x, y, z);
+      parent.addChild(pivot);
+      this.cube("propeller hub", 0, 0, 0, 0.35, 0.35, 0.35, "#2f3230", false, pivot);
+      for (const a of [0, 90]) {
+        const blade = this.cube("propeller blade", -0.05, 0, 0, 0.08, 3.6, 0.26, "#5a4632", false, pivot);
+        blade.setLocalEulerAngles(a, 0, 0);
+      }
+      // A faint disc where the blades blur.
+      const disc = this.cube("propeller blur", -0.06, 0, 0, 0.01, 3.6, 3.6, "#3a3028", false, pivot);
+      disc.render!.material = this.zeppelinBlur();
+      disc.render!.castShadows = false;
+      this.zeppelinProps.push(pivot);
+      this.batchGroup = batched;
+    };
     // Gondolas on struts under the hull: the control car forward, an engine car aft.
     const bottom = (x: number) => axis - hullRadius(x);
     const gondola = (x: number, length: number, name: string) => {
       const top = bottom(x) - 0.75;
-      part(name, x, top - 1.1, 0, length, 2.2, 2.8, "#5d6059");
-      part(`${name} windows`, x, top - 0.8, 0, length - 0.6, 0.5, 2.84, "#27343b");
+      part(name, x, top - 1.1, 0, length, 2.2, 2.8, "#4f524d");
+      part(`${name} keel`, x, top - 2.3, 0, length - 1.2, 0.3, 1.6, "#3b3e3a");
+      part(`${name} roof`, x, top + 0.05, 0, length - 0.4, 0.15, 2.4, "#3b3e3a");
       for (const dx of [-length / 2 + 0.8, length / 2 - 0.8]) for (const z of [-1, 1])
         part(`${name} strut`, x + dx, (top + bottom(x + dx)) / 2, z, 0.12, bottom(x + dx) - top + 0.1, 0.12, "#3d413e");
       return top - 1.1;
     };
+    // The control car: a long glazed cabin, lit warm inside, with the
+    // window frames picked out and a rounded glazed nose.
     gondola(51, 9, "control car");
-    part("control car nose", 56.2, bottom(51) - 1.85, 0, 1.4, 1.7, 2.2, "#5d6059");
+    const carTop = bottom(51) - 0.75;
+    for (const z of [-1.43, 1.43]) {
+      const glass = part("control car windows", 51.4, carTop - 0.85, z, 8.0, 0.75, 0.04, "#ffd59a");
+      glass.render!.material = this.zeppelinGlow("#e8b678");
+      for (let dx = -3.6; dx <= 4.4; dx += 0.8) part("window frame", 51.4 + dx, carTop - 0.85, z * 1.005, 0.06, 0.8, 0.05, "#2d302d");
+    }
+    part("control car nose", 56.1, bottom(51) - 1.85, 0, 1.2, 2.0, 2.4, "#4f524d");
+    const nose = part("control car nose glazing", 56.75, bottom(51) - 1.6, 0, 0.06, 0.75, 2.0, "#ffd59a");
+    nose.render!.material = this.zeppelinGlow("#e8b678");
+    part("control car gun", 47, bottom(51) - 1.2, 1.7, 1.3, 0.1, 0.1, "#1f2120");
+    part("trail rope", 45, bottom(51) - 6, 0, 0.05, 9, 0.05, "#4a3f30");
     const aft = gondola(-51, 7, "aft engine car");
-    const propeller = (x: number, y: number, z: number) => {
-      part("propeller hub", x, y, z, 0.3, 0.3, 0.3, "#2f3230");
-      part("propeller blade", x - 0.05, y, z, 0.07, 3.4, 0.24, "#5a4632");
-      part("propeller blade", x - 0.05, y, z, 0.07, 0.24, 3.4, "#5a4632");
-    };
+    // Radiators either side of each engine car.
+    for (const z of [-1.5, 1.5]) part("radiator", -49, aft + 0.2, z, 1.2, 0.9, 0.12, "#2a2c2a");
     propeller(-55, aft, 0);
     // Rails are bars on posts.
     for (const b of this.map.boxes) {
@@ -2221,14 +2287,84 @@ export class Renderer implements CollisionWorld {
     };
     for (const x of [-46.25, -38.75, -21.25, -13.75, 13.75, 21.25, 38.75, 46.25]) { lamp(x, keel + 2.6, 0); lamp(x + 1.25, gallery + 2.4, x > 0 ? -1.4 : 1.4); }
     for (const x of [-30, 0, 30]) for (const z of [-3.5, 3.5]) lamp(x + z, 9.4, z);
+    // Inside the hull (src/zeppelin-interior.ts): gas cells bulging between
+    // the frames, the keel's girders, pipes, netting, bombs and bomb doors.
+    const inside = zeppelinInterior(), struts = backdropBoxMesh(inside.boxes), device = this.app.graphicsDevice;
+    for (const [name, m] of [["airship girders and fittings", { positions: struts.positions, normals: struts.normals, colors: struts.colors, indices: struts.indices }],
+      ["airship gas cells and bombs", { positions: new Float32Array(inside.curved.positions), normals: new Float32Array(inside.curved.normals), colors: new Float32Array(inside.curved.colors), indices: new Uint32Array(inside.curved.indices) }]] as const) {
+      const mesh = new pc.Mesh(device);
+      mesh.setPositions(m.positions);
+      mesh.setNormals(m.normals);
+      mesh.setColors(m.colors);
+      mesh.setIndices(m.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      const e = this.joint(name, parent), instance = new pc.MeshInstance(mesh, this.paintedMaterial(), e);
+      e.addComponent("render", { meshInstances: [instance], castShadows: true, receiveShadows: true });
+    }
+    this.zeppelinExhausts = [];
     // Each walkable engine car carries its engine and propeller at its after end.
     for (const c of layout.engineCars) {
       const z = (c.z0 + c.z1) / 2, side = Math.sign(z), inner = side > 0 ? c.z0 : c.z1;
-      part("engine", c.x0 - 0.75, 1.1, z, 1.5, 1.6, 1.9, "#4c504b");
+      // A six-cylinder Maybach: crankcase, a row of cylinders with their
+      // exhaust manifold and stack, and the radiator ahead of it.
+      part("engine", c.x0 - 0.75, 0.75, z, 1.5, 0.9, 1.5, "#4c504b");
+      for (let k = 0; k < 6; k++) part("engine cylinder", c.x0 - 1.35 + k * 0.24, 1.45, z, 0.18, 0.55, 0.42, "#5d625c");
+      part("exhaust manifold", c.x0 - 0.75, 1.55, z + side * 0.32, 1.5, 0.1, 0.1, "#3a2a20");
+      part("exhaust stack", c.x0 - 0.05, 2.0, z + side * 0.32, 0.12, 0.9, 0.12, "#3a2a20");
+      part("engine radiator", c.x1 + 0.1, 1.3, z, 0.15, 1.1, 1.6, "#2b2d2b");
+      this.zeppelinExhausts.push({ x: c.x0 - 0.05, y: 2.5, z: z + side * 0.32 });
       propeller(c.x0 - 1.65, 1.1, z);
       for (const x of [c.x0 + 0.5, c.x1 - 0.5]) part("engine car strut", x, 3.6, inner + side * 0.15, 0.12, 2.1, 0.12, "#3d413e");
     }
     this.batchGroup = previous;
+  }
+  // The raid round the Zeppelin (src/zeppelin-raid.ts): propellers turning,
+  // sister ships, cloud streaming past, the French scouts' tracer, Archie
+  // all match and L 44 going down in flames.
+  private drawZeppelinRaid(g: Game, alpha: number, dt: number) {
+    if (!this.app.graphicsDevice) return;
+    const start = battlePerformance.begin(), tick = this.drawTick(g, alpha) + 1, seconds = tick / 30;
+    for (const [i, prop] of this.zeppelinProps.entries()) prop.setLocalEulerAngles((seconds * 1400 + i * 37) % 360, 0, 0);
+    const view = (this.zeppelinRaid ??= new ZeppelinRaidView(this.app, this.mapRoot, this.map.zeppelin!, this.look));
+    const eye = this.camera.getPosition();
+    view.draw(seconds, eye, this.camera.right, this.camera.up);
+    const core = this.battle().core;
+    // Engine exhaust streams aft on the ship's way, a puff every 0.15 s.
+    this.exhaustAt += dt;
+    if (this.exhaustAt > 0.15) {
+      this.exhaustAt = 0;
+      for (const [i, at] of this.zeppelinExhausts.entries()) core.exhaust(at, { x: -14, y: 0, z: 0 }, 0.45, tick * 13 + i);
+    }
+    for (const r of raidRounds(seconds, this.raidRoundsBuffer))
+      core.streaks.push({ x: r.x, y: r.y, z: r.z, dx: r.dx, dy: r.dy, dz: r.dz, length: 14, kind: "tracer", width: 0.08 });
+    if (tick < this.raidFlakSeen) this.raidFlakSeen = -1;
+    if (g.standTo > 0) for (const b of raidFlak(this.raidFlakSeen + 1e-6, tick, g.standTo)) core.flak(b, b.seed);
+    this.raidFlakSeen = tick;
+    const l44 = view.sisterPoses.find((p) => p.name === "L 44");
+    if (l44) {
+      const burning = seconds >= fallRules.hit;
+      if (burning && !this.raidBurstShown && seconds < fallRules.hit + 2) {
+        const stern = sisterFireSites({ ...l44, fire: 0.05 })[0];
+        if (stern) core.skyBurst(stern, 4417);
+      }
+      this.raidBurstShown = burning;
+      for (const f of sisterFireSites(l44, this.raidFireSites)) core.skyFire(4400 + f.id, f, f.heat, dt);
+    }
+    battlePerformance.end("zeppelinRaid", start);
+  }
+  private zeppelinGlow(hex: string) {
+    const key = `zeppelin glow ${hex}`;
+    let glow = this.materials.get(key);
+    if (!glow) { glow = new pc.StandardMaterial(); glow.useLighting = false; glow.emissive = color(hex); glow.update(); this.materials.set(key, glow); }
+    return glow;
+  }
+  private zeppelinBlur() {
+    let blur = this.materials.get("zeppelin propeller blur");
+    if (!blur) {
+      blur = new pc.StandardMaterial(); blur.diffuse = color("#3a3028"); blur.opacity = 0.18; blur.blendType = pc.BLEND_NORMAL; blur.depthWrite = false; blur.cull = pc.CULLFACE_NONE; blur.update();
+      this.materials.set("zeppelin propeller blur", blur);
+    }
+    return blur;
   }
   private buildFort() {
     const fort = this.map.fort!;
@@ -3940,7 +4076,10 @@ export class Renderer implements CollisionWorld {
         this.modelMesh(meshKey,()=>{
           const data=characterGeometry(shape,surface?(detail==="near"?(coarse?8:16):6):10);
           if(surface)data.uvs=data.uvs.flatMap((_,i,a)=>i%2?[]:modelUV(a[i],a[i+1],surface));
-          return data;
+          // Baked shade (eye sockets, helmet insides) for the merged torso
+          // mesh only: batched limbs keep one vertex format.
+          const colors=shadedFigureShapes.has(shape)&&data.shade?data.shade.flatMap(v=>[v,v,v,1]):undefined;
+          return {...data,colors};
         });
       }
       entity.render.meshInstances=[new pc.MeshInstance(this.kitMeshes.get(`${key}-near`)!,surface?this.modelMaterial(tint):this.material(tint),entity)];
@@ -3948,45 +4087,63 @@ export class Renderer implements CollisionWorld {
     }
     return entity;
   }
+  // Weapon materials (src/weapon-surfaces.ts): oiled walnut, blued steel,
+  // bare worn steel, and "dark" (the blued maps, blacker and duller). One
+  // material per tint, shared by every weapon in the view and the world.
+  private weaponMaterial(tint: string, base: string) {
+    const materialKey = `rifle-material-${tint}`;
+    const material = new pc.StandardMaterial();
+    material.diffuse = color(base);
+    const look = weaponLooks[tint] ?? weaponLooks.steel;
+    material.gloss = look.gloss;
+    material.specular = color(look.specular);
+    if (this.app.graphicsDevice) {
+      const kind: WeaponSurface = tint === "walnut" ? "walnut" : tint === "edge" || tint === "brass" ? "edge" : "steel";
+      let maps = this.weaponMaps.get(kind);
+      if (!maps) {
+        const data = weaponSurfaceMaps(kind);
+        maps = {} as Record<"diffuse" | "normal" | "gloss", pc.Texture>;
+        for (const channel of ["diffuse", "normal", "gloss"] as const) {
+          const texture = new pc.Texture(this.app.graphicsDevice, {
+            name: `weapon ${kind} ${channel}`, width: weaponSurfaceSize, height: weaponSurfaceSize,
+            format: channel === "diffuse" ? pc.PIXELFORMAT_SRGBA8 : pc.PIXELFORMAT_RGBA8, mipmaps: true,
+            minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR,
+            addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT, anisotropy: 4,
+          });
+          (texture.lock() as Uint8Array).set(data[channel]); texture.unlock();
+          this.textures.set(`weapon-${kind}-${channel}`, texture);
+          maps[channel] = texture;
+        }
+        this.weaponMaps.set(kind, maps);
+      }
+      material.diffuseMap = maps.diffuse; material.normalMap = maps.normal; material.glossMap = maps.gloss;
+      material.glossMapChannel = "r"; material.bumpiness = look.bump;
+      const [r, g, b] = look.tint ?? [1, 1, 1];
+      material.diffuse = new pc.Color(look.shade * r, look.shade * g, look.shade * b);
+    }
+    material.update(); this.materials.set(materialKey, material);
+    this.weaponTints.set(material, color(base));
+    return material;
+  }
+  // The flat colour each weapon material stands for where a mesh is baked
+  // into vertex colours (casualties, distant stand-ins).
+  private weaponTintMap?: Map<pc.Material, pc.Color>;
+  private get weaponTints() { return this.weaponTintMap ??= new Map(); }
+  private weaponMapCache?: Map<WeaponSurface, Record<"diffuse" | "normal" | "gloss", pc.Texture>>;
+  private get weaponMaps() { return this.weaponMapCache ??= new Map(); }
   private riflePart(
     name: string, x: number, y: number, z: number,
     w: number, h: number, d: number, tint: string,
     parent: pc.Entity, shape: RifleShape,
   ) {
-    const base = tint === "walnut" ? "#715037" : tint === "edge" ? "#858d85" : tint === "dark" ? "#151b1c" : "#353c3a";
+    const base = tint === "walnut" ? "#5e3b22" : tint === "edge" ? "#6f716e" : tint === "dark" ? "#131517" : tint === "brass" ? "#a07a3c" : "#2c2f33";
     const entity = this.cube(name, x, y, z, w, h, d, base, false, parent);
     if (!this.app.graphicsDevice || !entity.render) return entity;
     this.modelMesh(`rifle-${shape}-world`,()=>rifleGeometry(shape,"world"));
     entity.tags.add(`rifle-shape:${shape}`,`rifle-tint:${tint}`);
     const materialKey = `rifle-material-${tint}`;
     let material = this.materials.get(materialKey);
-    if (!material) {
-      material = new pc.StandardMaterial();
-      material.diffuse = color(base);
-      material.gloss = tint === "walnut" ? 0.38 : tint === "dark" ? 0.12 : 0.6;
-      // Moderate steel specular: the sky's reflection reads as blued metal, not chrome.
-      material.specular = color(tint === "walnut" ? "#514439" : tint === "dark" ? "#1e2323" : "#56605e");
-      if (tint === "walnut" || tint === "steel") {
-        const kind = tint === "walnut" ? "walnut" : "steel";
-        const maps=rifleSurfaceMaps(kind);
-        for(const channel of ["diffuse","normal","gloss"] as const){
-          const texture = new pc.Texture(this.app.graphicsDevice, {
-            name: `rifle ${kind} ${channel}`, width: rifleTextureSize, height: rifleTextureSize,
-            format: pc.PIXELFORMAT_RGBA8, mipmaps: true,
-            minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR, magFilter: pc.FILTER_LINEAR,
-            addressU: pc.ADDRESS_REPEAT, addressV: pc.ADDRESS_REPEAT,
-          });
-          (texture.lock() as Uint8Array).set(maps[channel]);texture.unlock();
-          this.textures.set(`${materialKey}-${channel}`,texture);
-          if(channel==="diffuse")material.diffuseMap=texture;
-          else if(channel==="normal")material.normalMap=texture;
-          else material.glossMap=texture;
-        }
-        material.bumpiness=.4;material.glossMapChannel="r";
-        material.diffuse = new pc.Color(1, 1, 1);
-      }
-      material.update(); this.materials.set(materialKey, material);
-    }
+    if (!material) material = this.weaponMaterial(tint, base);
     entity.render.meshInstances = [new pc.MeshInstance(this.kitMeshes.get(`rifle-${shape}-world`)!, material, entity)];
     return entity;
   }
@@ -4036,13 +4193,24 @@ export class Renderer implements CollisionWorld {
       shape: CharacterShape = "soft",
       coarse = false,
     ) => {
-      const shaped:Record<string,CharacterShape>={torso:"coat","upper arm":"sleeve",forearm:"sleeve",thigh:"trouser",shin:"trouser",boot:"boot",head:"face",backpack:"pouch","ammunition pouch":"pouch",helmet:p.faction==="french"?"adrian":p.faction==="british"?"brodie":"stahlhelm"};
+      const shaped:Record<string,CharacterShape>={torso:"coat","upper arm":"sleeve",forearm:"sleeve",thigh:"trouser",shin:"trouser",boot:"ankleBoot",puttee:"puttee",head:"sculptHead",backpack:"pouch","ammunition pouch":"pouch",helmet:p.faction==="french"?"adrian":p.faction==="british"?"brodie":"stahlhelm"};
+      // The head and all it wears (helmet, hat, face, gas mask) are drawn at
+      // life size: the whole group shrinks about the middle of the head.
+      if (headParents.has(parent) && y > .55) {
+        x *= headScale; y = headPivot + (y - headPivot) * headScale; z *= headScale;
+        w *= headScale; h *= headScale; d *= headScale;
+      }
       return this.organic(name,x,y,z,w,h,d,c,parent,refined?(shaped[name]??shape):shape,refined?modelSurfaceFor(name):undefined,coarse);
     };
-    part("pelvis", 0, -0.015, 0, 0.43, 0.24, 0.3, trousers, hips);
-    part("torso", 0, 0.25, 0, 0.55, 0.55, 0.34, shirt, upper, "tunic");
+    const headParents = new Set<pc.Entity>([upper]);
+    // Life-size limbs for the national armies (src/soldier-kit.ts bodyFit);
+    // the training figures keep their chunkier pattern.
+    const fit = bodyFit(refined);
+    part("pelvis", 0, -0.015, 0, ...fit.pelvis, trousers, hips);
+    part("torso", 0, 0.25, 0, ...fit.torso, shirt, upper, "tunic");
     if(!refined)part("vest", 0, 0.27, -0.166, 0.39, 0.34, 0.035, equipment, upper, "tunic");
-    part(
+    // The national armies carry their own back kit (soldier-kit.ts backKit).
+    if (!refined) part(
       "backpack",
       0,
       0.27,
@@ -4054,11 +4222,15 @@ export class Renderer implements CollisionWorld {
       upper,
       "tunic",
     );
-    part("neck", 0, 0.53, 0, 0.13, 0.17, 0.14, skin, upper, "limb");
+    // The throat sits in the shadow of the chin.
+    part("neck", 0, refined ? .535 : 0.53, refined ? .005 : 0, ...fit.neck, refined ? shadeHex(skin, .86) : skin, upper, "limb");
     part("head", 0, 0.66, -0.005, 0.255, 0.32, 0.27, skin, upper, "head");
     if(!refined)part("nose", 0, 0.665, -0.145, 0.043, 0.067, 0.075, skin, upper);
     if(!refined)part("chin", 0, 0.55, -0.075, 0.14, 0.075, 0.12, skin, upper);
     for (const side of [-1, 1]) {
+      // Life-size armies: a flatter ear set close to the head; the eyes are
+      // face kit (soldier-kit.ts faceParts).
+      if (refined) { part("ear", side * .126, .668, .012, .026, .075, .052, skin, upper).setLocalEulerAngles(0, side * -14, 0); continue; }
       part("ear", side * 0.131, 0.665, 0, 0.045, 0.085, 0.06, skin, upper);
       part(
         "eye",
@@ -4077,8 +4249,8 @@ export class Renderer implements CollisionWorld {
     // Hats and the kabalak are kit parts (src/soldier-kit.ts), not a shaped helmet.
     const hat = wearsHat(p.faction);
     if (hat) { /* drawn with the faction kit below */ }
-    else if (brodie) part("helmet", 0, .815, -.008, .34, .155, .36, helmetTint, upper, "helmet");
-    else part("helmet", 0, refined?.86:.83, 0, refined?.4:.375, refined?.265:.2, refined?.46:.395, helmetTint, upper, "helmet");
+    else if (brodie) part("helmet", 0, .79, -.008, .47, .19, .5, helmetTint, upper, "helmet");
+    else part("helmet", 0, refined?.845:.83, 0, refined?.41:.375, refined?.28:.2, refined?.47:.395, helmetTint, upper, "helmet");
     if(!refined)part(
       "helmet brim",
       0,
@@ -4106,15 +4278,20 @@ export class Renderer implements CollisionWorld {
     if (p.faction === "french") part("Adrian helmet crest", 0, .91, 0, .04, .08, .33, helmetTint, upper);
     if(refined){
       for(const side of [-1,1]){
-        if (p.faction !== "ottoman") part("chin strap",side*.12,.635,-.018,.016,.21,.017,leather,upper,"limb").setLocalEulerAngles(0,0,side*13);
-        part("turned coat collar",side*.075,.47,-.12,.095,.13,.045,shirt,upper,"pouch").setLocalEulerAngles(0,0,side*24);
+        // (No chin straps: most men wore them up over the brim, and hanging
+        // down the cheeks they read as rods at any distance.)
+        // The tunic's turned-down collar points, either side of the throat.
+        part("turned coat collar",side*.05,.478,-.122,.07,.075,.026,shirt,upper,"pouch").setLocalEulerAngles(-18,side*-20,side*30);
       }
+      // The collar stands round the neck, the national dye for its facing.
+      part("collar",0,.49,.005,.165,.075,.155,collarTint(p.faction as KitFaction, shirt),upper,"limb");
       // A single short hem overlaps the waist. Separate thigh-shaped panels
       // stayed vertical during the gait and looked like extra dangling legs.
       part("coat hem",0,.015,0,.51,p.faction==="french"?.18:p.faction==="british"?.12:.14,.34,shirt,hips,"coatHem");
       for(let i=0;i<5;i++)part("coat button",p.faction==="french"?.045:0,.09+i*.073,-.185,.017,.017,.009,"#515345",upper,"disc");
       part("belt buckle",0,.025,-.201,.085,.057,.022,"#767867",upper,"pouch");
-      for (const kit of [...factionKit(p.faction as KitFaction, shirt, helmetTint, look), ...faceParts(look, p.faction)]) {
+      const back = p.weapon === "flamethrower" ? [] : backKit(p.faction as KitFaction, shirt);
+      for (const kit of [...factionKit(p.faction as KitFaction, shirt, helmetTint, look), ...uniformParts(p.faction as KitFaction, shirt, look), ...back, ...faceParts(look, p.faction)]) {
         const e = part(kit.name, ...kit.at, ...kit.size, kit.tint, kit.parent === "hips" ? hips : upper, kit.shape, Math.max(...kit.size) < .13);
         if (kit.rotation) e.setLocalEulerAngles(...kit.rotation);
         if (kit.small) e.tags.add("far-omit");
@@ -4148,6 +4325,7 @@ export class Renderer implements CollisionWorld {
         "tunic",
       );
     }
+    if (!refined) {
     part("pack flap", 0, 0.405, 0.29, 0.29, 0.1, 0.04, "#8a8166", upper);
     const blanket = part(
       "rolled blanket",
@@ -4162,19 +4340,21 @@ export class Renderer implements CollisionWorld {
       "limb",
     );
     blanket.setLocalEulerAngles(0, 0, 90);
+    }
     // ANZAC shirt sleeves are rolled above the elbow, and some men wear shorts.
     const anzac = p.faction === "anzac" && refined, shorts = anzac && anzacDress(look).shorts;
     const mud = mudLook(this.map), mudPatches: NonNullable<SoldierRig["mudPatches"]> = [];
     const legs = [-1, 1].map((side) => {
       const hip = this.joint("hip", hips, side * 0.145);
-      part("thigh", 0, shorts ? -0.15 : -0.21, 0, 0.225, shorts ? 0.32 : 0.46, 0.25, trousers, hip, "limb");
-      if (shorts) part("bare knee", 0, -0.35, 0, 0.17, 0.16, 0.19, skin, hip, "limb");
+      part("thigh", 0, shorts ? -0.15 : -0.21, 0, fit.thigh[0], shorts ? 0.32 : 0.46, fit.thigh[1], trousers, hip, "limb");
+      if (shorts) part("bare knee", 0, -0.35, 0, fit.knee[0] * .92, 0.16, fit.knee[2] * .95, skin, hip, "limb");
       const knee = this.joint("knee", hip, 0, -0.42);
-      part("knee joint", 0, 0, 0, 0.185, 0.18, 0.2, shorts ? skin : trousers, knee);
-      part("shin", 0, -0.185, 0, 0.17, 0.4, 0.2, shorts ? skin : trousers, knee, "limb");
-      part("puttee", 0, -0.23, 0, 0.19, 0.29, 0.215, "#77715a", knee, "limb");
+      part("knee joint", 0, 0, 0, ...fit.knee, shorts ? skin : trousers, knee, "soft", refined);
+      part("shin", 0, -0.185, 0, fit.shin[0], 0.4, fit.shin[1], shorts ? skin : trousers, knee, "limb");
+      // Puttees (refined armies) are wound from the trouser cloth's own dye.
+      part("puttee", 0, refined ? -.245 : -0.23, 0, ...fit.puttee, refined ? putteeTint(p.faction as KitFaction, trousers) : "#77715a", knee, "limb");
       const ankle = this.joint("ankle", knee, 0, -0.4);
-      part("boot", 0, -0.04, -0.065, 0.205, 0.145, 0.32, leather, ankle);
+      part("boot", 0, refined ? -.02 : -0.04, refined ? -.05 : -0.065, ...fit.boot, leather, ankle);
       if (mud) {
         // Shin: boot top to knee. Thigh: its lower half (kneeling, wading).
         for (const [parent, bottom, height, w, d, thigh] of [[knee, -0.4, 0.4, 0.21, 0.235, false], [hip, -0.42, 0.24, 0.245, 0.27, true]] as const) {
@@ -4196,15 +4376,15 @@ export class Renderer implements CollisionWorld {
         0.41,
         support ? -0.12 : 0,
       );
-      part("shoulder cap", 0, 0, 0, 0.195, 0.18, 0.21, shirt, shoulder);
+      part("shoulder cap", 0, refined ? .01 : 0, 0, ...fit.shoulder, shirt, shoulder);
       part(
         "upper arm",
         0,
         -armLengths.upper / 2,
         0,
-        0.18,
+        fit.upperArm[0],
         armLengths.upper + 0.045,
-        0.2,
+        fit.upperArm[1],
         shirt,
         shoulder,
         "limb",
@@ -4214,24 +4394,22 @@ export class Renderer implements CollisionWorld {
         0,
         -0.12,
         0,
-        0.185,
-        0.065,
-        0.205,
+        ...fit.armband,
         this.shownTeam(p) === "blue" ? "#428fae" : "#b45e4c",
         shoulder,
         "disc",
       );
       const elbow = this.joint("elbow", shoulder, 0, -armLengths.upper);
-      if (anzac) part("rolled sleeve", 0, -armLengths.upper + 0.035, 0, 0.2, 0.075, 0.22, shirt, shoulder, "pouch");
-      part("elbow joint", 0, 0, 0, 0.15, 0.145, 0.17, anzac ? skin : shirt, elbow);
+      if (anzac) part("rolled sleeve", 0, -armLengths.upper + 0.035, 0, fit.upperArm[0] * 1.1, 0.075, fit.upperArm[1] * 1.1, shirt, shoulder, "pouch");
+      part("elbow joint", 0, 0, 0, ...fit.elbow, anzac ? skin : shirt, elbow, "soft", refined);
       part(
         "forearm",
         0,
         -armLengths.forearm / 2,
         0,
-        anzac ? 0.13 : 0.145,
+        fit.forearm[0] * (anzac ? .88 : 1),
         armLengths.forearm + 0.04,
-        anzac ? 0.15 : 0.17,
+        fit.forearm[1] * (anzac ? .88 : 1),
         anzac ? skin : shirt,
         elbow,
         "limb",
@@ -4251,7 +4429,7 @@ export class Renderer implements CollisionWorld {
           elbow,
         );
       if(!p.unarmed && !support && refined)this.gripHand("hand",elbow,"right").setLocalPosition(0,-armLengths.forearm,0);
-      if(refined && !anzac)part("sleeve cuff",0,-armLengths.forearm+.024,0,.15,.07,.17,shirt,elbow,"pouch");
+      if(refined && !anzac)part("sleeve cuff",0,-armLengths.forearm+.03,0,fit.forearm[0]*1.08,.065,fit.forearm[1]*1.08,shirt,elbow,"pouch");
       return { shoulder, elbow };
     });
     const heldGrenade = this.joint("held grenade", arms[1].elbow, 0, -armLengths.forearm - .055, -.025);
@@ -4270,6 +4448,7 @@ export class Renderer implements CollisionWorld {
     // own, scaled away while it is not worn, so masking never rebuilds the
     // soldier's batched kit.
     const gasMask = this.joint("gas mask", upper), maskKind = maskKindFor(p.faction, p.team);
+    headParents.add(gasMask);
     if (maskKind === "sbr") {
       // Small box respirator: khaki rubberised facepiece, glass eyepieces, the
       // corrugated hose down to the box's haversack worn high on the chest.
@@ -4355,6 +4534,8 @@ export class Renderer implements CollisionWorld {
     const skin = refined ? looksFor(p.faction as KitFaction)[look].skin : "#bba185";
     const part = (name: string, x: number, y: number, z: number, w: number, h: number, d: number, c: string, parent: pc.Entity, shape: CharacterShape = "soft", coarse = false) =>
       this.organic(name, x, y, z, w, h, d, c, parent, shape, refined ? modelSurfaceFor(name) : undefined, coarse);
+    // The new weapon starts from the shoulder, as one built with it would.
+    rig.carry = undefined;
     const shown = rifleShown(rig), rifleScale = rig.rifle.getLocalScale().clone();
     const position = rig.rifle.getLocalPosition().clone(), rotation = rig.rifle.getLocalRotation().clone();
     const reloadScale = rig.reloadMagazine.getLocalScale().clone(), magazineScale = rig.magazine.getLocalScale().clone();
@@ -4402,9 +4583,25 @@ export class Renderer implements CollisionWorld {
         if(spec.rotation)piece.setLocalEulerAngles(...spec.rotation);
       }
     } else if (p.weapon === "flamethrower") {
-      part("flame lance",0,.025,-.22,.045,.66,.045,"#5d665d",rifle,"limb").setLocalEulerAngles(90,0,0);
-      part("flame nozzle",0,.025,-.55,.085,.12,.085,"#454a41",rifle,"limb").setLocalEulerAngles(90,0,0);
-      part("flame grip",0,-.08,.05,.07,.19,.08,"#4e4030",rifle);
+      // The Wex lance: a steel tube with the fuel valve at the back, a wooden
+      // grip under it and another forward, the igniter box under the nozzle
+      // and the armoured hose running back from the valve to the tanks.
+      const lance=(name:string,x:number,y:number,z:number,w:number,h:number,d:number,tint:string,shape:RifleShape,rotation?:[number,number,number])=>{
+        const e=this.riflePart(name,x,y,z,w,h,d,tint,rifle,shape);if(rotation)e.setLocalEulerAngles(...rotation);return e;};
+      lance("flame lance",0,.025,-.24,.034,.62,.034,"steel","barrel",[90,0,0]);
+      lance("flame lance sleeve",0,.025,-.04,.046,.2,.046,"steel","shroud",[90,0,0]);
+      lance("flame nozzle",0,.025,-.565,.052,.07,.052,"edge","barrel",[90,0,0]);
+      lance("flame nozzle collar",0,.025,-.52,.06,.02,.06,"steel","shroud",[90,0,0]);
+      lance("flame igniter box",0,-.022,-.5,.036,.04,.075,"dark","slot");
+      lance("flame igniter wire",.014,-.008,-.32,.006,.34,.006,"brass","pin",[90,0,0]);
+      lance("flame valve body",0,.03,.09,.055,.065,.1,"steel","slot");
+      lance("flame valve wheel",.04,.05,.09,.06,.01,.06,"edge","sling",[0,90,0]);
+      lance("flame valve stem",.025,.05,.09,.012,.03,.012,"steel","pin",[0,0,90]);
+      lance("flame grip",0,-.08,.05,.042,.18,.062,"walnut","handguard",[-8,0,0]);
+      lance("flame trigger lever",0,-.03,-.005,.01,.07,.016,"steel","slot",[-30,0,0]);
+      lance("flame fore grip",0,-.035,-.22,.04,.1,.05,"walnut","handguard");
+      lance("flame hose",0,-.055,.24,.034,.3,.034,"dark","shroud",[60,0,0]);
+      for(let i=0;i<5;i++)lance("flame hose ring",0,-.012-i*.022,.15+i*.04,.04,.008,.04,"steel","shroud",[60,0,0]);
       for(const side of [-1,1]) part("fuel cylinder",side*.12,.25,.29,.18,.52,.18,"#535d42",upper,"limb");
       part("fuel hose",.21,.05,.14,.035,.3,.035,"#3b3930",upper,"limb");
     } else if (p.weapon === "pistol") {
@@ -4523,13 +4720,15 @@ export class Renderer implements CollisionWorld {
     this.cube("front sight", 0, sightHeight - 0.02,
       design?.front ?? (service ? -0.65 : gunner ? -0.72 : p.weapon === "pistol" ? -0.35 : -0.54),
       0.008, 0.04, 0.018, "#202724", false, rifle);
+    // A pistol's notch is cut in a slim frame: narrower ears and bridge.
+    const notch = p.weapon === "pistol" ? .55 : 1;
     for (const side of [-1, 1]) {
-      const ear = this.cube("rear sight ear", side * 0.018, sightHeight - 0.0125,
+      const ear = this.cube("rear sight ear", side * 0.018 * notch, sightHeight - 0.0125,
         design?.rear ?? (service ? -0.13 : 0.08), 0.008, 0.025, 0.025, "#202724", false, rifle);
       if (service && ear.render) ear.removeComponent("render");
     }
     const bridge = this.cube("rear sight bridge", 0, sightHeight - 0.0315,
-      design?.rear ?? (service ? -0.13 : 0.08), 0.044, 0.014, 0.025, "#202724", false, rifle);
+      design?.rear ?? (service ? -0.13 : 0.08), 0.044 * notch, 0.014, 0.025, "#202724", false, rifle);
     if (service && bridge.render) bridge.removeComponent("render");
     if(design && service) {
       this.riflePart("V-notch rear sight",0,.1005,design.rear,.075,.035,.04,"steel",rifle,"notch");
@@ -4538,9 +4737,9 @@ export class Renderer implements CollisionWorld {
     if (service) {
       // Mounted at this rifle's own muzzle, wherever that is.
       const mount = bayonetMount(design?.muzzle ?? -0.7);
-      part("bayonet blade", ...mount.blade.at, ...mount.blade.size, "#aeb6ad", rifle, "stock")
+      this.riflePart("bayonet blade", ...mount.blade.at, ...mount.blade.size, "edge", rifle, "blade")
         .setLocalEulerAngles(90, 0, 0);
-      this.cube("bayonet guard", ...mount.guard.at, ...mount.guard.size, "#565d53", false, rifle);
+      this.riflePart("bayonet guard", ...mount.guard.at, ...mount.guard.size, "steel", rifle, "slot");
     }
     if (!design && service && p.faction === "british") part("SMLE box magazine", 0, -.11, .03, .09, .12, .16, "#414945", rifle);
     if (!design && service && p.faction === "french") part("Berthier extended magazine", 0, -.12, .04, .075, .15, .13, "#424a46", rifle);
@@ -4714,7 +4913,9 @@ export class Renderer implements CollisionWorld {
   // a bone the batch must carry, a transform to refresh every frame and a box
   // to bound. Identical sets of parts share one mesh. `keep` lists the entities
   // the animation moves on their own.
-  private mergeRigidParts(root: pc.Entity, keep: Set<pc.GraphNode>) {
+  // `view`: the first-person weapon, which is in no batch; merging its rigid
+  // pieces per material keeps the detailed view weapon to a few draw calls.
+  private mergeRigidParts(root: pc.Entity, keep: Set<pc.GraphNode>, view = false) {
     if (!this.app.graphicsDevice) return;
     const joints: pc.Entity[] = [];
     root.forEach((node) => { joints.push(node as pc.Entity); });
@@ -4723,7 +4924,7 @@ export class Renderer implements CollisionWorld {
       for (const child of joint.children as pc.Entity[]) {
         const render = child.render;
         if (!render || !child.enabled || child.children.length || keep.has(child) || child.name === "Luger toggle front link" || child.name === "head"
-          || !this.isActorBatch(render.batchGroupId) || render.meshInstances.length !== 1 || !render.meshInstances[0].mesh) continue;
+          || (!view && !this.isActorBatch(render.batchGroupId)) || render.meshInstances.length !== 1 || !render.meshInstances[0].mesh) continue;
         const material = render.meshInstances[0].material;
         if (!material) continue;
         groups.set(material, [...(groups.get(material) ?? []), child]);
@@ -4755,6 +4956,8 @@ export class Renderer implements CollisionWorld {
         joint.addChild(merged);
         merged.addComponent("render", { meshInstances: [new pc.MeshInstance(mesh, material, merged)], batchGroupId: first.batchGroupId,
           castShadows: first.castShadows, receiveShadows: first.receiveShadows });
+        // The view weapon's merged pieces still answer to their names.
+        if (view) merged.tags.add(...parts.map((part) => `part:${part.name}`));
         for (const part of parts) part.destroy();
       }
     }
@@ -4799,21 +5002,25 @@ export class Renderer implements CollisionWorld {
       if(this.kitMeshes.has(meshKey))continue;
       const positions:number[]=[],normals:number[]=[],indices:number[]=[],colors:number[]=[],uvs:number[]=[];
       const basis=upper.getWorldTransform().clone().invert();
-      for(const e of parts){
-        if(detail==="far"&&e.tags.has("far-omit"))continue;
+      const kept=parts.filter(e=>!(detail==="far"&&e.tags.has("far-omit")));
+      const occluders=textured?kitOccluders(kept.map(e=>new pc.Mat4().mul2(basis,e.getWorldTransform()))):undefined;
+      for(const [index,e] of kept.entries()){
         const matrix=new pc.Mat4().mul2(basis,e.getWorldTransform()),normalMatrix=matrix.clone().invert().transpose();
         const tag=e.tags.list().find(t=>t.startsWith(`model-${detail}:`));
         for(const instance of e.render!.meshInstances){
           const mesh=tag?this.kitMeshes.get(tag.slice(`model-${detail}:`.length)):instance.mesh;
           if(!mesh)continue;
-          const points:number[]=[],ns:number[]=[],is:number[]=[],sourceUV:number[]=[];
-          mesh.getPositions(points);mesh.getNormals(ns);mesh.getIndices(is);mesh.getUvs(0,sourceUV);
+          const points:number[]=[],ns:number[]=[],is:number[]=[],sourceUV:number[]=[],baked:number[]=[];
+          mesh.getPositions(points);mesh.getNormals(ns);mesh.getIndices(is);mesh.getUvs(0,sourceUV);mesh.getColors(baked);
           // Alpha weights the rain's sheen (wetKit): steel helmets shine most.
           const base=positions.length/3,tint=(instance.material as pc.StandardMaterial).diffuse,wet=/helmet|crest|cape|groundsheet/i.test(e.name)?1:/head|face|hand|ear|nose|neck/i.test(e.name)?.3:.62;
           for(let i=0;i<points.length;i+=3){
             const v=matrix.transformPoint(new pc.Vec3(points[i],points[i+1],points[i+2]));positions.push(v.x,v.y,v.z);
             const n=normalMatrix.transformVector(new pc.Vec3(ns[i],ns[i+1],ns[i+2])).normalize();normals.push(n.x,n.y,n.z);
-            colors.push(tint.r**2.2,tint.g**2.2,tint.b**2.2,wet);
+            // Baked light: the shape's own creases times where other kit
+            // crowds it (under pouches, the collar, the helmet's brim).
+            const shade=(baked[i/3*4]??1)*(occluders?kitShade(occluders,index,v.x,v.y,v.z,n.x,n.y,n.z):1);
+            colors.push(tint.r**2.2*shade,tint.g**2.2*shade,tint.b**2.2*shade,wet);
             uvs.push(sourceUV[i/3*2]??modelUV(.5,.5,"solid")[0],sourceUV[i/3*2+1]??modelUV(.5,.5,"solid")[1]);
           }
           indices.push(...is.map(i=>i+base));
@@ -4879,15 +5086,20 @@ export class Renderer implements CollisionWorld {
       pc.Vec3.DOWN,
       hand.sub(elbow).normalize(),
     );
+    // At full weight set the joints outright: pc.Quat.slerp averages two
+    // nearly equal rotations (or keeps the first), so a hand that moves a
+    // little each frame would trail its grip by up to a millimetre.
+    const bent = upper.clone().invert().mul(forearm);
+    if (weight >= 1) {
+      arm.shoulder.setLocalRotation(upper);
+      arm.elbow.setLocalRotation(bent);
+      return;
+    }
     arm.shoulder.setLocalRotation(
       new pc.Quat().slerp(arm.shoulder.getLocalRotation(), upper, weight),
     );
     arm.elbow.setLocalRotation(
-      new pc.Quat().slerp(
-        arm.elbow.getLocalRotation(),
-        upper.clone().invert().mul(forearm),
-        weight,
-      ),
+      new pc.Quat().slerp(arm.elbow.getLocalRotation(), bent, weight),
     );
   }
   private alignGripHand(rig:Pick<SoldierRig,"arms"|"rifle"|"bolt">,p:Soldier,tick:number) {
@@ -4934,6 +5146,40 @@ export class Renderer implements CollisionWorld {
         const swing = Math.sin(pose.phase) * standInRules.swing * .55 * pose.walking;
         this.distantSoldiers.add(key, pose.x, groundHeight(pose.x, pose.z, this.map), pose.z, -pose.yaw * 180 / Math.PI, swing, 0, crouchRules.drop);
       }
+    }
+  }
+  // Apply a grip shift (src/grip-shift.ts) to a rig, first person or third:
+  // the weapon hefted and rolled about its bore, the support hand lifted off
+  // the wood, slid along it and turned round it. The hand's rest is kept in
+  // supportRest and put back at the start of the next frame.
+  private shiftGrip(rig: Pick<SoldierRig, "rifle" | "supportHand" | "supportRest">, grip: GripShift) {
+    if (grip.roll || grip.heft) {
+      const at = rig.rifle.getLocalPosition();
+      rig.rifle.setLocalPosition(at.x, at.y + grip.heft, at.z);
+      rig.rifle.rotateLocal(0, 0, grip.roll);
+    }
+    if (grip.lift || grip.slide || grip.turn) {
+      rig.supportRest ??= { at: rig.supportHand.getLocalPosition().clone(), rotation: rig.supportHand.getLocalRotation().clone() };
+      const rest = rig.supportRest;
+      rig.supportHand.setLocalPosition(rest.at.x, rest.at.y + grip.lift, rest.at.z + grip.slide);
+      rig.supportHand.setLocalRotation(new pc.Quat().setFromEulerAngles(0, 0, grip.turn).mul(rest.rotation));
+    }
+  }
+  // Third person: the same shifts on a soldier holding his weapon still,
+  // at ease or aiming. Only standing still (the carry while moving is the
+  // gait's), never during a fidget, reload, throw or other handling.
+  private poseGripShift(p: Soldier, rig: SoldierRig, tick: number, free: boolean, aiming: boolean) {
+    const fidgeting = rig.idleSince !== undefined && idleFidget(p.id, (tick - rig.idleSince) / 30) !== null;
+    const still = free && rig.alive && rig.motion < .05 && !p.mantle && !p.hop && !p.fall && !p.melee && p.throwUntil <= tick
+      && p.mountedGun === undefined && p.tank === undefined && !p.downed && tick - p.lastShotAt > 30 && rifleShown(rig);
+    if (!still || rig.gripSince === undefined) rig.gripSince = tick;
+    const grip = !fidgeting && still ? gripShift(p.id, (tick - rig.gripSince) / 30, aiming) : null;
+    if (!grip) return;
+    this.shiftGrip(rig, grip);
+    if (grip.drop) {
+      const trigger = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0, -.03, .14]) as [number, number, number]));
+      trigger.add(rig.rifle.getLocalRotation().transformVector(new pc.Vec3(0, -grip.drop, grip.drop * .6)));
+      this.poseArm(rig, 1, trigger, armLengths.upper, armLengths.forearm);
     }
   }
   // A soldier at ease fidgets now and then, and a bot waiting beside a
@@ -5034,6 +5280,24 @@ export class Renderer implements CollisionWorld {
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm, pose.right);
     }
   }
+  // A carried rifle is drawn in toward the shoulders until both hands reach
+  // their grips, whatever its length and wherever its forend grip sits.
+  private keepCarryInReach(rig: SoldierRig, trigger?: readonly number[]) {
+    const reach = supportUpperLength + supportForearmLength - .012;
+    for (let pass = 0; pass < 2; pass++) {
+      const local = rig.rifle.getLocalTransform();
+      const grip = local.transformPoint(rig.supportHand.getLocalPosition(), carryGrip);
+      const shoulder = rig.arms[0].shoulder.getLocalPosition();
+      let over = grip.distance(shoulder) - reach, from = shoulder;
+      const hand = local.transformPoint(carryTrigger.set(trigger?.[0] ?? 0, trigger?.[1] ?? -.03, trigger?.[2] ?? .14), carryTrigger);
+      const right = rig.arms[1].shoulder.getLocalPosition(), overRight = hand.distance(right) - (armLengths.upper + armLengths.forearm - .012);
+      let point = grip;
+      if (overRight > over) { over = overRight; from = right; point = hand; }
+      if (over <= 0) return;
+      const pull = carryPull.copy(from).sub(point).normalize().mulScalar(over + .002), at = rig.rifle.getLocalPosition();
+      rig.rifle.setLocalPosition(at.x + pull.x, at.y + pull.y, at.z + pull.z);
+    }
+  }
   private attachSupportArm(rig: SoldierRig) {
     const hand = rig.rifle
       .getLocalTransform()
@@ -5079,9 +5343,19 @@ export class Renderer implements CollisionWorld {
       explosive.addChild(ball);
       this.cube("held bomb fuse", 0, 0.075, 0, 0.025, 0.03, 0.025, bomb.fuse, false, explosive);
     } else {
-      this.riflePart("held grenade shell", 0, 0.015, 0, 0.11, 0.14, 0.11, "dark", explosive, "knob");
-      this.cube("held grenade lever", 0.025, 0.08, 0, 0.018, 0.08, 0.025, "#868c75", false, explosive, 15);
-      this.riflePart("held grenade pin", -0.01, 0.09, 0, 0.035, 0.035, 0.012, "edge", explosive, "hood");
+      // A cast-iron segmented bomb: the body cut into a grid of squares, a
+      // base plug, the striker lever down its side and the ring of the pin.
+      this.riflePart("held grenade shell", 0, 0.015, 0, 0.1, 0.13, 0.1, "dark", explosive, "knob");
+      for (const y of [-0.025, 0.015, 0.055])
+        this.riflePart("held grenade groove", 0, y, 0, 0.1 * Math.sqrt(1 - (y - 0.015) ** 2 / 0.0042), 0.006, 0.1 * Math.sqrt(1 - (y - 0.015) ** 2 / 0.0042), "steel", explosive, "shroud");
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 4;
+        this.riflePart("held grenade rib", 0, 0.015, 0, 0.103, 0.125, 0.006, "steel", explosive, "knob").setLocalEulerAngles(0, a * 180 / Math.PI, 0);
+      }
+      this.riflePart("held grenade base plug", 0, -0.052, 0, 0.04, 0.014, 0.04, "edge", explosive, "shroud");
+      this.riflePart("held grenade striker top", 0, 0.08, 0, 0.032, 0.02, 0.032, "steel", explosive, "shroud");
+      this.riflePart("held grenade lever", 0.042, 0.04, 0, 0.012, 0.09, 0.022, "steel", explosive, "slot").setLocalEulerAngles(0, 0, 12);
+      this.riflePart("held grenade pin", -0.012, 0.085, 0, 0.032, 0.032, 0.008, "edge", explosive, "hood");
     }
     this.riflePart("held smoke canister", 0, 0.025, 0, 0.085, 0.16, 0.085, "edge", smoke, "shroud");
     this.cube("held smoke cap", 0, 0.115, 0, 0.05, 0.025, 0.05, "#414d29", false, smoke);
@@ -5131,6 +5405,10 @@ export class Renderer implements CollisionWorld {
       if(e.render){e.render.meshInstances[0].mesh=this.modelMesh(`rifle-${spec.shape}-view`,()=>rifleGeometry(spec.shape,"view"));
         e.render.batchGroupId=-1;e.render.castShadows=false;}
     }
+    // One mesh per material for everything that never moves on the weapon.
+    const keepView = new Set<pc.GraphNode>([rifle.findByName("left hand grip"), rifle.findByName("bolt"), rifle.findByName("weapon magazine"), seated]
+      .filter((n): n is pc.GraphNode => !!n));
+    this.mergeRigidParts(rifle, keepView, true);
     // The last hand's breadth of barrel, which glows when it gets hot.
     const heatGlow = this.heatGlow(rifle, (source.design?.muzzle ?? -0.7) + 0.07, 0.042, 0.14);
     this.firstPersonRig = {
@@ -5249,9 +5527,16 @@ export class Renderer implements CollisionWorld {
     rig.arms[0].shoulder.setLocalPosition(-0.22, -0.3, -0.12 + rig.pullback);
     // A throw or a raised fist leaves the rifle: that arm stays out of a wall's pull-back.
     rig.arms[1].shoulder.setLocalPosition(0.24, -0.3, -0.1 + (throwing ? 0 : rig.pullback * (1 - lift)));
+    // Now and then a hand loosens and settles again (src/grip-shift.ts).
+    const gripStill = source.motion < .05 && !loading && !throwing && !melee && !charge.ready && !change.active && !lift
+      && tick - p.lastShotAt > 30 && !boltMotion(p, tick) && p.weapon !== "flamethrower";
+    if (!gripStill || rig.gripSince === undefined) rig.gripSince = tick;
+    const grip = gripShift(p.id, (tick - rig.gripSince) / 30, rig.ads > .5);
+    if (grip) this.shiftGrip(rig, grip);
     const left = rig.rifle.getLocalTransform().transformPoint(rig.supportHand.getLocalPosition());
     this.poseArm(rig, 0, left, armLengths.upper, armLengths.forearm);
     let right = rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
+    if (grip) right.add(rig.rifle.getLocalRotation().transformVector(new pc.Vec3(0, -grip.drop, grip.drop * .6)));
     if (loading || boltMotion(p, tick)) {
       // Reuse the actual clip/bolt hand path in the new weapon's coordinate space.
       const hand = source.arms[1].elbow.getWorldTransform()
@@ -5516,10 +5801,14 @@ export class Renderer implements CollisionWorld {
     let low=0;for(const r of footResults)if(r)low=Math.min(low,r.contact.y-footRules.sole-rootY);
     rig.body.setLocalPosition(position.x,position.y-rig.strideDip-.02*rig.sprint*rig.motion+Math.max(-.08,low*.35),position.z);
     const inverse=legInverse.copy(rig.hips.getWorldTransform()).invert();
+    // Heel strike, roll to the toe and toe off, and a runner's heel kick
+    // (src/locomotion-pose.ts), on top of the planted contact.
+    const rolling=rig.motion>=.06&&!rig.still,travelX=Math.sin(p.yaw)*rig.forward+Math.cos(p.yaw)*rig.sideways,travelZ=-Math.cos(p.yaw)*rig.forward+Math.sin(p.yaw)*rig.sideways;
     for(let i=0;i<2;i++){
       const result=footResults[i];if(!result)continue;
       const leg=rig.legs[i],hip=leg.hip.getLocalPosition();
-      const target=inverse.transformPoint(legTarget.set(result.contact.x,result.contact.y,result.contact.z),legTarget);
+      const roll=rolling?footRoll(rig.phase+i*Math.PI,rig.motion,rig.sprint,rig.crouch,rig.style.cadence*shape.cadence,shape.wade,shape.mud):noRoll;
+      const target=inverse.transformPoint(legTarget.set(result.contact.x-travelX*roll.back,result.contact.y+roll.raise,result.contact.z-travelZ*roll.back),legTarget);
       const direction=legDirection.copy(target).sub(hip),distance=Math.max(.06,Math.min(direction.length(),footRules.thigh+footRules.calf-.0005));direction.normalize();
       const bend=legBend.set(0,0,-1);bend.sub(legScratch.copy(direction).mulScalar(bend.dot(direction))).normalize();
       const along=(footRules.thigh**2-footRules.calf**2+distance**2)/(2*distance),height=Math.sqrt(Math.max(0,footRules.thigh**2-along**2));
@@ -5528,7 +5817,7 @@ export class Renderer implements CollisionWorld {
       const end=legScratch.copy(hip).add(direction.mulScalar(distance));
       const lower=legLower.setFromDirections(pc.Vec3.DOWN,end.sub(knee).normalize());
       leg.hip.setLocalRotation(upper);leg.knee.setLocalRotation(legInvert.copy(upper).invert().mul(lower));
-      const foot=legFoot.setFromEulerAngles(result.pitch*180/Math.PI,-result.contact.yaw*180/Math.PI,result.roll*180/Math.PI);
+      const foot=legFoot.setFromEulerAngles(result.pitch*180/Math.PI+roll.pitch,-result.contact.yaw*180/Math.PI,result.roll*180/Math.PI);
       leg.ankle.setLocalRotation(legInvert.copy(leg.knee.getRotation()).invert().mul(foot));
     }
   }
@@ -5604,12 +5893,15 @@ export class Renderer implements CollisionWorld {
     const stride = Math.sin(rig.phase) * rig.motion;
     const kick = recoilPulse(p, tick + 1);
     const ready = p.command.aim || p.command.fire || p.reloadAt > 0;
+    // Pelvis rise and fall, side to side over the standing leg, the free
+    // hip's drop and the pelvis swinging with the legs (src/locomotion-pose.ts).
+    const gb = gaitBody(rig.phase, rig.motion, rig.sprint, rig.crouch, cadence);
     rig.body.setLocalPosition(
-      -weight.side.value*.003,
+      -weight.side.value*.003 + gb.sway,
       0.94 -
         crouchDrop -
         (p.duckUntil > tick && !p.crouched ? 0.09 : 0) +
-        (Math.cos(rig.phase * 2) - 1) * 0.022 * rig.motion,
+        gb.bob,
       weight.forward.value*.003,
     );
     // A runner banks into a curve like a cyclist, by the turn's sideways pull
@@ -5623,8 +5915,10 @@ export class Renderer implements CollisionWorld {
     // A wader rolls from hip to hip with each heavy step and leans into the
     // water; on a slope the body leans into the climb or back off the drop.
     const wadeRoll = Math.sin(rig.phase) * 3.5 * shape.wade * rig.motion;
+    // Leaning into the run, harder at a sprint; a start pitches the body
+    // forward into it and a hard stop throws it back over the braking feet.
     rig.body.setLocalEulerAngles(
-      -forward * rig.motion * (2 + 8 * rig.sprint) - 8 * rig.crouch + weight.forward.value
+      gaitLean(forward, rig.motion, rig.sprint, rig.crouch, weight.forward.value / .35) - 8 * rig.crouch
         + shape.lean * (.35 + .65 * Math.min(1, rig.motion * 2)) * (1 - .6 * rig.crouch),
       0,
       -sideways * rig.motion * 4 + weight.side.value + weight.turn.value*.15 - rig.turnLean + wadeRoll,
@@ -5636,7 +5930,7 @@ export class Renderer implements CollisionWorld {
     const standTwist = Math.atan2(Math.sin(rig.standTurn.legYaw - p.yaw), Math.cos(rig.standTurn.legYaw - p.yaw));
     const hipsYaw = -Math.atan2(sideways, Math.abs(forward) + 0.001) * 40 * rig.motion + weight.turn.value*1.5 - standTwist * 180 / Math.PI;
     rig.facing = p.yaw - hipsYaw * Math.PI / 180;
-    rig.hips.setLocalEulerAngles(0, hipsYaw, 0);
+    rig.hips.setLocalEulerAngles(0, hipsYaw + gb.hipYaw, gb.roll);
     // The torso takes part of the aim pitch, so a soldier firing uphill leans
     // back and one firing down into a trench bends over it. The rifle keeps the
     // exact aim; the lean eases out for reloads, throws, melee and climbing.
@@ -5652,10 +5946,12 @@ export class Renderer implements CollisionWorld {
       (ready ? 0.25 : 1.6) *
       (1 - rig.motion);
     rig.upper.setLocalPosition(0, 0.08 + breath * 0.003 * (1 - rig.motion), 0);
+    // The chest turns against the pelvis and stays level over the hip drop;
+    // with the rifle up it holds steadier on the aim.
     rig.upper.setLocalEulerAngles(
-      lean - kick * 2 * (feelFor(p)?.shoulder ?? 1) + breath * 0.35 * (1 - rig.motion),
-      stride * (ready ? 1.5 : 4) * rig.style.sway + idleTurn + weight.turn.value*.3,
-      -stride * 1.5 * rig.style.sway,
+      lean - kick * 2 * (feelFor(p)?.shoulder ?? 1) + breath * 0.35 * (1 - rig.motion) + gb.chestPitch,
+      gb.chestYaw * (ready ? .3 : 1) * rig.style.sway + idleTurn + weight.turn.value*.3,
+      gb.chestRoll * rig.style.sway,
     );
     for (let i = 0; i < rig.legs.length; i++) {
       const phase = rig.phase + i * Math.PI;
@@ -5699,19 +5995,25 @@ export class Renderer implements CollisionWorld {
     rig.arms[1].elbow.setLocalEulerAngles(25 + rig.sprint * 10, 0, 0);
     // Wading, the rifle is carried up out of the water.
     const carryHigh = shape.wade * (ready ? 0 : 1) * Math.min(1, rig.motion * 3);
+    // Off the aim, a rifle rides at the low ready on the move and at the port
+    // across the chest at a sprint; it comes up to the shoulder to fire.
+    const longGun = p.weapon === "serviceRifle" || p.weapon === "rifle";
+    const carry = advanceCarry(rig.carry ??= { low: 0, port: 0 }, ready || tick - p.lastShotAt < 45 || !!p.melee || p.mountedGun !== undefined || !rig.alive, rig.motion, rig.sprint, longGun, dt);
+    const held = carryOffset(carry, rig.phase, rig.motion, rig.crouch), sprintDrop = longGun ? 0 : rig.sprint;
     rig.rifle.setLocalPosition(
-      weaponMount.x,
-      weaponMount.y - rig.sprint * 0.08 + rifleHeight(this.map) - 1.45 + .1 * carryHigh,
-      weaponMount.z + kick * 0.09 * (feelFor(p)?.shoulder ?? 1),
+      weaponMount.x + held.x,
+      weaponMount.y - sprintDrop * 0.08 + rifleHeight(this.map) - 1.45 + .1 * carryHigh + held.y,
+      weaponMount.z + kick * 0.09 * (feelFor(p)?.shoulder ?? 1) + held.z,
     );
     rig.rifle.setLocalEulerAngles(
-      -rig.sprint * 20 +
+      -sprintDrop * 20 +
         stride * 2 +
-        (weaponAim(p).pitch * 180) / Math.PI - lean +
+        ((weaponAim(p).pitch * 180) / Math.PI - lean) * (1 - carry.low - carry.port) +
         kick * 5 * (feelFor(p)?.shoulder ?? 1),
       (p.recoilYaw * 180) / Math.PI,
       p.reloadAt ? 12 : 0,
     );
+    if (carry.low + carry.port > .001) rig.rifle.setLocalRotation(carryTurn.copy(rig.rifle.getLocalRotation()).mul(carryRotation(held, carryStep)));
     const landing = Math.max(0, Math.min(1, 1 - (tick - p.landedAt) / 7));
     if (p.hop || p.fall || landing > 0) {
       const flight = p.hop
@@ -5750,7 +6052,8 @@ export class Renderer implements CollisionWorld {
       }
     }
     if (p.mantle) this.poseMantle(rig, p.mantle, tick);
-    if (this.map.terrain && !p.mantle) {
+    if (carry.low + carry.port > .01) this.keepCarryInReach(rig, design?.trigger);
+    if ((this.map.terrain || carry.low + carry.port > .01) && !p.mantle) {
       const trigger = rig.rifle
         .getLocalTransform()
         .transformPoint(new pc.Vec3(...(weaponDesign(p)?.trigger ?? [0,-.03,.14]) as [number,number,number]));
@@ -6014,6 +6317,7 @@ export class Renderer implements CollisionWorld {
       this.poseArm(rig, 1, hand, armLengths.upper, armLengths.forearm);
     }
     this.poseIdleLife(p, rig, tick, dt, !ready && !reloading && !loading && !cycling && !gesture && !raisedBy && !change.active && !wounded?.weight);
+    if (distance < 40) this.poseGripShift(p, rig, tick, !reloading && !loading && !cycling && !gesture && !raisedBy && !change.active && !wounded?.weight, !!ready);
     this.plantFeet(p,rig,dt,tick,distance>=2);
     this.attachSupportArm(rig);
     if (raisedBy > 0.01) this.poseArm(rig, 0, rig.rifle.getLocalTransform().transformPoint(new pc.Vec3(0, -0.62, -0.02)), supportUpperLength, supportForearmLength);
@@ -6308,7 +6612,7 @@ export class Renderer implements CollisionWorld {
         const mesh = (farTag && this.kitMeshes.get(farTag.slice("model-far:".length))) || instance.mesh;
         if (!mesh || !material) continue;
         const tile = material === walnut ? "walnut" : material === steel ? "steel" : "solid";
-        const tint = material === walnut ? color("#715037") : material === steel ? color("#353c3a") : material.diffuse ?? new pc.Color(0.4, 0.4, 0.35);
+        const tint = this.weaponTints.get(material) ?? material.diffuse ?? new pc.Color(0.4, 0.4, 0.35);
         parts.push({ mesh, world: entity.getWorldTransform(), tint, atlased: !!atlas && material.diffuseMap === atlas, tile: (u, v) => modelUV(u, v, tile), piece });
       }
     }
@@ -6362,8 +6666,7 @@ export class Renderer implements CollisionWorld {
         let tint =
           (instance.material as pc.StandardMaterial).diffuse ??
           new pc.Color(0.4, 0.4, 0.35);
-        if (instance.material === this.materials.get("rifle-material-walnut")) tint = color("#715037");
-        if (instance.material === this.materials.get("rifle-material-steel")) tint = color("#353c3a");
+        tint = this.weaponTints.get(instance.material as pc.StandardMaterial) ?? tint;
         // Per-vertex work only: one army's kit is merged several times at
         // deployment (once per face), so nothing here allocates or searches.
         const material=instance.material as pc.StandardMaterial,atlas=this.textures?.get("model-atlas-diffuse");
@@ -6781,14 +7084,22 @@ export class Renderer implements CollisionWorld {
       this.cube("wooden base", 0, 0.05, 0.02, 0.46, 0.1, 0.5, wood, false, root);
       for (const x of [-0.17, 0.17]) this.cube("base batten", x, 0.105, 0.02, 0.06, 0.02, 0.52, "#54402b", false, root);
     } else {
-      this.cube("baseplate", 0, 0.03, 0.02, german ? 0.42 : 0.56, 0.05, german ? 0.36 : 0.46, plate, false, root);
-      this.cube("baseplate rib", 0, 0.065, 0.02, 0.06, 0.025, german ? 0.34 : 0.44, steel, false, root);
+      this.riflePart("baseplate", 0, 0.03, 0.02, german ? 0.42 : 0.56, 0.05, german ? 0.36 : 0.46, "steel", root, "slot");
+      this.riflePart("baseplate rib", 0, 0.065, 0.02, 0.06, 0.025, german ? 0.34 : 0.44, "edge", root, "slot");
     }
     const yaw = this.joint("traverse", root, 0, 0.07, 0);
     const barrel = this.joint("elevation", yaw);
     const slide = this.joint("recoiling tube", barrel);
     const length = german ? 0.62 : french ? 0.78 : garland ? 0.5 : 1.05, bore = german ? 0.07 : french ? 0.1 : garland ? 0.085 : 0.095;
+    // Steel parts take the weapon materials (blued steel, worn edges, the
+    // black bore); anything painted keeps its flat colour.
+    const metal: Record<string, string> = { [steel]: "steel", [plate]: "steel", [dark]: "dark" };
     const cylinder = (label: string, y: number, diameter: number, height: number, color: string) => {
+      if (metal[color]) {
+        const part = this.riflePart(label, 0, y, 0, diameter, height, diameter, metal[color], slide, "shroud");
+        if (part.render) part.render.castShadows = true;
+        return part;
+      }
       const part = this.joint(label, slide, 0, y, 0);
       part.addComponent("render", { type: "cylinder", material: this.material(color), castShadows: true, receiveShadows: true });
       part.setLocalScale(diameter, height, diameter);
@@ -7665,6 +7976,7 @@ export class Renderer implements CollisionWorld {
       for (const b of flakBursts(this.flakSeen + 1e-6, tick, g.standTo)) this.battle().core.flak(b, b.seed);
       this.flakSeen = tick;
     }
+    if (this.map.zeppelin && !overview) this.drawZeppelinRaid(g, alpha, dt);
     if (this.battleFxView) {
       const wind = this.wind, pace = 0.4 + 2.2 * driftSpeed(wind.strength);
       this.battleFxView.draw(dt, this.camera.getPosition(), this.camera.right, this.camera.up, { x: wind.dir.x * pace, z: wind.dir.z * pace });

@@ -11,7 +11,7 @@ import {farmPropParts} from "./farm-props";
 
 test("Broken Relay has four walkable shallow dogleg approaches and no high firing platform",()=>{
  const g=new Game(new TestCollision(verdunMap),false,1000,41,undefined,{map:verdunMap,ambientArtillery:false});
- const flag=g.sectors.find(s=>s.id==="C")!;
+ const flag=g.sectors.find(s=>s.name==="Thiaumont")!;
  expect(flag.name).toBe("Thiaumont");expect(flag.home).toBeUndefined();
  const paths=g.map.terrain!.branchRoutes!;expect(paths).toHaveLength(4);
  for(const route of paths){
@@ -33,7 +33,7 @@ test("Broken Relay has four walkable shallow dogleg approaches and no high firin
 
 test.each(["blue","red"] as const)("%s can capture and score the middle flag from the clearing",team=>{
  const g=new Game(new TestCollision(verdunMap),false,1000,41,undefined,{map:verdunMap,ambientArtillery:false});
- const flag=g.sectors.find(s=>s.id==="C")!,p=g.players[0];
+ const flag=g.sectors.find(s=>s.name==="Thiaumont")!,p=g.players[0];
  Object.assign(p,{team,x:flag.x,z:flag.z,y:groundHeight(flag.x,flag.z,g.map),protectedUntil:0});
  expect(flagContains(g,p,flag)).toBe(true);
  for(let i=0;i<dominationRules.captureTicks+dominationRules.scoreInterval+2;i++)g.step(idle());

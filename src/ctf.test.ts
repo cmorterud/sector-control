@@ -83,9 +83,12 @@ describe("capture the flag layout", () => {
         expect(drop).toMatchObject(layout.drops[team]);
         // Down in a trench, out of sight of the enemy line.
         expect(groundHeight(drop.x, drop.z, g.map)).toBeLessThan(0.1);
-        // Verdun's drop lies behind every pickup point, deeper in its own base;
-        // Ypres's is in the front trench with them (see the test below).
-        if (map === verdunMap) for (const f of points) expect(side * (drop.x - f.home.x)).toBeGreaterThan(8);
+        // Verdun's drop is its front trench's centre bay: two pickups stand in
+        // front of it and one deep in the rear wood behind it (2026-12-09).
+        if (map === verdunMap) {
+          expect(points.filter((f) => side * (f.home.x - drop.x) < -8)).toHaveLength(2);
+          expect(points.filter((f) => side * (f.home.x - drop.x) > 60)).toHaveLength(1);
+        }
         // Defenders can reach every pickup point from their spawn through their own lines.
         for (const f of points) expect(pathfind(g.map.spawn[team], f.home, g.map).length).toBeGreaterThan(0);
       }

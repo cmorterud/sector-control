@@ -20,7 +20,8 @@ import { classicTrenchMap as trenchMap } from "./classic-trench-map";
 import { eyeHeightOf } from "./crouch";
 import { weaponAim } from "./recoil";
 import { viewDirection } from "./player-view";
-import { boltGrip, rifleGeometry, rifleTextureSize, type RifleShape } from "./rifle-geometry";
+import { boltGrip, rifleGeometry, type RifleShape } from "./rifle-geometry";
+import { weaponSurfaceSize } from "./weapon-surfaces";
 import { weaponDesign } from "./weapon-design";
 import { viewMuzzle } from "./player-view";
 import { updateAimMotion } from "./weapon-handling";
@@ -186,7 +187,7 @@ it("uploads real wood pixels and shares detailed rifle buffers/materials between
   expect(indices.length).toBe(rifleGeometry("stock","world").indices.length);
   const material = first.material as StandardMaterial, texture = material.diffuseMap!;
   const pixels = texture.lock({ mode: TEXTURELOCK_READ }) as Uint8Array;
-  expect(pixels.length).toBe(rifleTextureSize ** 2 * 4);
+  expect(pixels.length).toBe(weaponSurfaceSize ** 2 * 4);
   expect(pixels[3]).toBe(255); expect(new Set(pixels.filter((_, i) => i % 4 === 0)).size).toBeGreaterThan(16);
   texture.unlock();
   first.destroy(); second.destroy(); mesh.destroy(); texture.destroy(); material.destroy(); device.destroy();
@@ -399,7 +400,8 @@ it("exposes the helmet and rifle while keeping the torso below the firing-step p
           ys.push(e.getWorldTransform().transformPoint(new Vec3(x, y, z)).y);
     return { min: Math.min(...ys), max: Math.max(...ys) };
   };
-  for (const name of ["torso", "web belt", "backpack", "pelvis"])
+  // The national armies carry their own back kit (a British haversack here).
+  for (const name of ["torso", "web belt", nodes.has("backpack") ? "backpack" : "haversack", "pelvis"])
     expect(bounds(name).max).toBeLessThan(2.4);
   expect(bounds("helmet").max).toBeGreaterThan(2.65);
   expect(bounds("barrel").min).toBeGreaterThan(2.4);
@@ -439,7 +441,9 @@ it("crouches with bent knees and planted boots, keeps the support hand attached,
   p.crouched = false;
   for (let i = 0; i < 75; i++)
     r.animateSoldier(p, p.x, p.z, 1 / 60, 140 + i / 2);
-  expect(helmet.getPosition().y).toBeGreaterThan(2.65);
+  // The life-size head (soldier-kit.ts headScale) puts the helmet's middle
+  // a little lower; its crown still clears the parapet by a hand's width.
+  expect(helmet.getPosition().y).toBeGreaterThan(2.6);
 });
 
 it("kicks the barrel and shoulder back while keeping the support wrist on the grip throughout recovery", () => {
@@ -453,9 +457,11 @@ it("kicks the barrel and shoulder back while keeping the support wrist on the gr
   );
   const p = game.players[0];
   game.tick = 100;
+  // Shouldered on the aim (an idle soldier lets the muzzle rest low).
+  p.command = { ...idle(), aim: true };
   const r = rigFor(p),
     rig = r.soldiers[0];
-  r.animateSoldier(p, p.x, p.z, 1 / 60, 99);
+  for (let i = 0; i < 30; i++) r.animateSoldier(p, p.x, p.z, 1 / 60, 99);
   const rest = rig.rifle.getLocalPosition().clone();
   const restDirection = rig.rifle.forward.clone();
   r.animateSoldier(p, p.x, p.z, 1 / 60, 159);
@@ -478,7 +484,7 @@ it("kicks the barrel and shoulder back while keeping the support wrist on the gr
       expect(rig.rifle.forward.y).toBeGreaterThan(restDirection.y + 0.04);
     }
   }
-  for (let i = 0; i < 60; i++) game.step(idle());
+  for (let i = 0; i < 60; i++) game.step({ ...idle(), aim: true });
   r.animateSoldier(p, p.x, p.z, 1 / 60, game.tick - 1);
   expect(rig.rifle.getLocalPosition().z).toBeCloseTo(rest.z, 4);
   expect(rig.rifle.forward.y).toBeCloseTo(futureIdle.y, 4);
@@ -572,12 +578,12 @@ it("varies cadence and idle upper-body motion without moving planted boots or si
   );
   expect(p).toEqual(before);
   for (const name of [
-    "helmet brim",
+    "helmet",
     "web belt",
     "ammunition pouch",
     "webbing strap",
-    "pack flap",
-    "rolled blanket",
+    "haversack",
+    "groundsheet roll",
   ])
     expect(a.people[0].findByName(name)).toBeTruthy();
 });

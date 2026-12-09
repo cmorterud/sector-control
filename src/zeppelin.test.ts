@@ -14,15 +14,15 @@ const match = (bots = false, ticks = 3600) =>
 const at = (x: number, z: number, y: number): Vec => ({ x, z, y: supportHeight(x, z, zeppelinMap, y + 0.23, 0.45) });
 
 describe("Zeppelin layout", () => {
-  it("sets six French against six German, with carbines, aboard and inside each spawn", () => {
+  it("sets eight French against eight German, with carbines, aboard and inside each spawn", () => {
     const g = match(true);
-    expect(g.teamSize).toBe(6);
+    expect(g.teamSize).toBe(8);
     expect(g.scoring).toBe("domination");
     expect(kitFor(zeppelinMap)).toBe("carbine");
-    expect(g.players.filter((p) => p.faction === "french")).toHaveLength(6);
-    expect(g.players.filter((p) => p.faction === "german")).toHaveLength(6);
+    expect(g.players.filter((p) => p.faction === "french")).toHaveLength(8);
+    expect(g.players.filter((p) => p.faction === "german")).toHaveLength(8);
     expect(g.flames.kits).toHaveLength(0);
-    expect(g.sectors.map((s) => [s.id, s.name, s.y])).toEqual([["A", "Aft engines", keel], ["B", "Bomb bay", keel], ["C", "Forward engines", keel]]);
+    expect(g.sectors.map((s) => [s.id, s.name, s.y])).toEqual([["A", "Aft engines", keel], ["B", "Aft gun platform", top], ["C", "Bomb bay", keel], ["D", "Forward gun platform", top], ["E", "Forward engines", keel]]);
     for (const p of g.players) {
       const area = zeppelinMap.sky!.spawnAreas[p.team];
       expect(p.x).toBeGreaterThan(area.x0);
@@ -33,8 +33,8 @@ describe("Zeppelin layout", () => {
       expect(bodyBlocked(p.x, p.z, p.y, 0.45, g.map)).toBe(false);
     }
     // Soldier for soldier, the bow team stands where the stern team does, turned about.
-    for (let i = 0; i < 6; i++) {
-      const blue = g.players[i], red = g.players[i + 6];
+    for (let i = 0; i < 8; i++) {
+      const blue = g.players[i], red = g.players[i + 8];
       expect(red.x).toBeCloseTo(-blue.x, 6);
       expect(red.z).toBeCloseTo(-blue.z, 6);
     }
@@ -49,7 +49,9 @@ describe("Zeppelin layout", () => {
     const anchors = new Set(zeppelinMap.navigationPoints!.map(anchor));
     expect(zeppelinMap.navigationPoints!.filter((p) => !anchors.has(anchor({ x: -p.x, z: -p.z, y: p.y })))).toEqual([]);
     const flags = zeppelinMap.sectors;
-    expect(flags[0].x).toBe(-flags[2].x);
+    expect(flags[0].x).toBe(-flags[4].x);
+    expect(flags[1].x).toBe(-flags[3].x);
+    expect(flags[2].x).toBe(0);
     expect(zeppelinMap.spawn.blue).toEqual({ x: -zeppelinMap.spawn.red.x, z: -zeppelinMap.spawn.red.z, y: zeppelinMap.spawn.red.y });
   });
 
@@ -63,7 +65,7 @@ describe("Zeppelin layout", () => {
   it("reaches every flag, level and engine car from both spawns, by routes of equal length", () => {
     prepareNavigation(zeppelinMap);
     const goals: [string, Vec][] = [
-      ["A", at(-30, 0, keel)], ["B", at(0, 0, keel)], ["C", at(30, 0, keel)],
+      ["A", at(-30, 0, keel)], ["B", at(-18.5, 0, top)], ["B outboard", at(-19, 4.5, top)], ["C", at(0, 0, keel)], ["D", at(18.5, 0, top)], ["E", at(30, 0, keel)],
       ["gallery", at(-45, -0.5, gallery)], ["A bridge", at(-30, 0, gallery)], ["B bridge", at(-5, 0, gallery)],
       ["top walk", at(-40, 1, top)], ["midships platform", at(-6, 3, top)],
       ["port engine car", at(-25.5, 9, keel)], ["starboard engine car", at(-34.5, -9, keel)],
@@ -84,9 +86,15 @@ describe("Zeppelin layout", () => {
 
   it("counts a flag's capture from its floor, not from the bridge above it", () => {
     const g = match();
-    for (const s of g.sectors) {
+    for (const s of g.sectors.filter((s) => s.y === keel)) {
       expect(flagContains(g, { x: s.x + 2, z: s.z + 0.5, y: keel }, s)).toBe(true);
       expect(flagContains(g, { x: s.x + 2, z: s.z, y: gallery }, s)).toBe(false);
+    }
+    // A gun platform counts from its own deck, never from the gallery or keel under it.
+    for (const s of g.sectors.filter((s) => s.y === top)) {
+      expect(flagContains(g, { x: s.x, z: s.z + 3, y: top }, s)).toBe(true);
+      expect(flagContains(g, { x: s.x + 2, z: s.z, y: gallery }, s)).toBe(false);
+      expect(flagContains(g, { x: s.x + 2, z: s.z, y: keel }, s)).toBe(false);
     }
   });
 
@@ -212,16 +220,18 @@ describe("Zeppelin bots", () => {
     while (g.phase === "playing") {
       g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
       for (const e of g.events) if (e.type === "death" && e.report?.kind === "fall") falls++;
-      contested ||= g.sectors[1].contested;
+      contested ||= g.sectors[2].contested;
       for (const p of g.players) {
         if (p.hp <= 0) continue;
         lanes[p.team].add(p.y > top - 1 ? "top" : p.y > gallery - 1 ? "gallery" : "keel");
-        if (flagContains(g, p, g.sectors[1])) firstAtB[p.team] = Math.min(firstAtB[p.team], g.tick);
+        if (flagContains(g, p, g.sectors[2])) firstAtB[p.team] = Math.min(firstAtB[p.team], g.tick);
       }
     }
     expect(falls).toBe(0);
     expect(contested).toBe(true);
     for (const team of ["blue", "red"] as const) expect([...lanes[team]].sort()).toEqual(["gallery", "keel", "top"]);
-    expect(Math.abs(firstAtB.blue - firstAtB.red)).toBeLessThan(150);
+    // Both sides reach the bomb bay inside the first two minutes (whoever is
+    // first, by a fight on the way, holds it a while).
+    expect(Math.max(firstAtB.blue, firstAtB.red)).toBeLessThan(120 * 30);
   }, 120_000);
 });

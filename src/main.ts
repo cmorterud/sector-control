@@ -46,7 +46,7 @@ import { ambientArtilleryExplosionProfile, artilleryExplosionProfile, grenadeExp
 import { battlePerformance } from "./battle-performance";
 import { canDropEmptyFlame, flameRules, nearestFlame } from "./flamethrower";
 import { nearestDrop } from "./weapon-drops";
-import { equipLoadout, switchWeapon, factionOverride, factions, factionFor, kitFor, loadoutIds, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot } from "./loadouts";
+import { equipLoadout, switchWeapon, factionOverride, factions, factionFor, kitFor, loadoutIds, parseFactionOverride, riflemanWeapon, scoped, type Loadout, type WeaponSlot, type FactionId } from "./loadouts";
 import { battlefieldCard, battlefieldInfo } from "./battlefield-info";
 import { LoadoutPicker } from "./loadout-picker";
 import { weaponPicture } from "./kit-render";
@@ -2600,6 +2600,22 @@ try {
       yaw=heading;pitch=tilt;renderer.remember(game);advanceReview(6);
       return {x:p.x,z:p.z,y:p.y};
     },
+    // Arm the player (first person) with one army's kit to look at the view
+    // weapon: `loadout`, the slot in hand, aimed or at the hip, and `idle`
+    // seconds already stood still (for the grip shifts). "flame" hands the
+    // flame kit over instead.
+    arms:(faction:FactionId,loadout:Loadout|"flame"="rifleman",slot:WeaponSlot="primary",aimed=false,idleTicks=6,tilt=-0.05)=>{
+      reviewManual=true;keys.clear();triggerDown=fire=false;aim=aimed;preferredFirstPerson=true;
+      const p=game.localPlayer;p.faction=faction;
+      equipLoadout(p,loadout==="flame"?"rifleman":loadout,kitFor(map));
+      if(loadout==="flame"&&p.inventory){p.inventory.primary={kind:"flamethrower",id:"Wex-inspired flame kit",ammo:100,reserve:0,nextShot:0,lastShotAt:-1000};p.weapon="flamethrower";p.weaponId=p.inventory.primary.id;p.ammo=100;}
+      else if(p.equippedSlot!==slot){p.throwUntil=0;p.melee=null;switchWeapon(p,slot,game.tick);p.weaponChange=undefined;}
+      Object.assign(p,{vx:0,vz:0,pitch:tilt,protectedUntil:Infinity,crouched:false,aimSince:aimed?game.tick-60:-1});
+      yaw=p.yaw;pitch=tilt;
+      game.commandOverride=(_,q)=>q.id===p.id?{...idle(),firstPerson:true,yaw,pitch:tilt,aim:aimed}:{...idle(),yaw:q.yaw};
+      renderer.remember(game);advanceReview(idleTicks);
+      return {weapon:p.weaponId,kind:p.weapon,slot:p.equippedSlot};
+    },
     // Drive one soldier by a script of the review tick (others stand idle and
     // face where they are), to film gait and turns from the player's view.
     // `also` keeps soldiers already driven, to film several at once.
@@ -2885,7 +2901,8 @@ try {
       // Across the boundary wire behind Blue's spawn, and up Blue's front line to its trench block.
       // "no-mans-land" looks from the centre over a crater pond to Blue's wire belt.
       // Authored on the old 45 m layout; layoutOf carries them to Ypres's wider one.
-      const {widen:wideX}=layoutOf(map),trenchDetails:Record<string,[number,number,number,number]>=Object.fromEntries(Object.entries({"boundary-wire":[-76,30,-84,42],"trench-block":[-28,70,-28,88],"boundary-walk":[-76,22,-92,22],"no-mans-land":[-3,-25,-12,-17],"flooded-crater":[-12,29,-7,34]}).map(([k,[x,z,tx,tz]])=>[k,[wideX(x),z,wideX(tx),tz]]));
+      // The boundary views also step back over Ypres's rear (map.layoutRear), where the west wire now stands.
+      const {widen:wideX}=layoutOf(map),rearX=map.layoutRear??0,trenchDetails:Record<string,[number,number,number,number]>=Object.fromEntries(Object.entries({"boundary-wire":[-76,30,-84,42],"trench-block":[-28,70,-28,88],"boundary-walk":[-76,22,-92,22],"no-mans-land":[-3,-25,-12,-17],"flooded-crater":[-12,29,-7,34]}).map(([k,[x,z,tx,tz]])=>{const back=k.startsWith("boundary-")?rearX:0;return[k,[wideX(x)-back,z,wideX(tx)-back,tz]];}));
       // Along a rear trench to its first dugout, and in front of the first signboard.
       const dressed=map.backdrop&&!!map.terrain?.trenchLines?.length,dugout=dressed?dugouts(map)[0]:undefined,sign=dressed?signboards(map)[0]:undefined;
       // From the trench floor behind a Blue firing step, east toward the parapet
@@ -3010,7 +3027,7 @@ try {
       : ctfMode
       ? `Capture the flag across the trench lines. Raid any of the enemy's three flags, carry it back to your support trench and defend your own. ${teamSize} soldiers per team · first to ${ctfRules.captureLimit} captures or eight minutes.${map.night ? " After dark you see about fifteen meters." : ""}`
       : map.id === "verdun"
-      ? `Verdun, 23 June 1916. Under a phosgene barrage, Imperial Germany pushes through the shattered woods from Fort Douaumont toward Fleury; France holds the line in front of Fort Souville. Capture the ruined Thiaumont crossroads between the trench systems. ${teamSize} soldiers per team · five-flag domination.`
+      ? `Verdun, 23 June 1916. Under a phosgene barrage, Imperial Germany pushes west through the shattered woods from Fort Douaumont toward Fort Souville. ${map.offensive ? `Germany storms the French forward positions (the Thiaumont work and the Quatre Cheminées shelter), then the Fleury battle zone (the village, the Poudrière and Chapitre Wood), then the Souville rear (the Sainte-Fine crossroads and the fort's glacis). ${teamSize} soldiers per team · attack and defend in three phases · Germany attacks against the clock.` : `Seven flags through the whole wood, from the glacis of Fort Souville in the French rear, through Fleury, Chapitre Wood and the Thiaumont work, to Caillette Wood in the German rear. ${teamSize} soldiers per team · seven-flag domination · first to 300 or eight minutes.`}`
       : map.id === "spring-offensive"
       ? `21 March 1918. Imperial Germany comes out of the morning fog against Britain's defence in depth. ${map.offensive ? `Germany storms the forward zone's redoubts (the chalk quarry, the Hill Redoubt and the sunken lane), then the battle zone (the brickworks, the ruined village and the windmill crossroads), then the rear zone behind the switch line (the keep, brigade HQ and the railhead). ${teamSize} soldiers per team · attack and defend in three phases · Germany attacks against the clock.` : `Nine flags across the whole depth of the field: Britain's rear zone (the keep, brigade HQ and the railhead), the battle zone (the brickworks, the ruined village and the windmill crossroads) and the forward redoubts in front of the German jump-off trench (the chalk quarry, the Hill Redoubt and the sunken lane). ${teamSize} soldiers per team · nine-flag domination · first to 300 or eight minutes.`}`
       : map.id === "gallipoli"

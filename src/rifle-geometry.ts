@@ -4,9 +4,8 @@ import { BoxGeometry } from "playcanvas";
 type MeshData = ReturnType<typeof characterGeometry> & { uvs: number[] };
 type Ring = [number, number, number, number?];
 export type RifleShape = "stock" | "handguard" | "steel" | "barrel" |
-  "band" | "guard" | "hood" | "sling" | "buttplate" | "screw" | "knob" | "shroud" | "notch" | "pin" | "slot" | "crescent" | "berthierStock" | "gewehrStock";
+  "band" | "guard" | "hood" | "sling" | "buttplate" | "screw" | "knob" | "shroud" | "notch" | "pin" | "slot" | "crescent" | "berthierStock" | "gewehrStock" | "blade";
 
-export const rifleTextureSize = 256;
 const limitedSlope = (a: number, b: number) => a * b <= 0 ? 0 : Math.sign(a) * Math.min(Math.abs(a), Math.abs(b));
 function refineProfile(profile: Ring[]): Ring[] {
   const result: Ring[] = [];
@@ -90,6 +89,37 @@ function loopMesh(segments: number, tubeSides: number, thickness: number, refine
   return { positions, normals, indices, uvs };
 }
 
+// A unit box whose edges and corners are rounded over `bevel` of each axis
+// (in the box's own unit space, so a long part's bevel stretches with it),
+// `steps` facets per rounded edge. Machined steel catches the light along a
+// radiused edge instead of showing a hard, flat-shaded corner.
+export function roundedBox(bevel: number, steps: number): MeshData {
+  const result: MeshData = { positions: [], normals: [], indices: [], uvs: [] };
+  const inner = .5 - bevel, grid: number[] = [];
+  for (let k = 0; k <= steps; k++) grid.push(-inner - bevel * Math.cos(k / steps * Math.PI / 2));
+  for (let k = steps; k >= 0; k--) grid.push(inner + bevel * Math.cos(k / steps * Math.PI / 2));
+  const count = grid.length;
+  for (let n = 0; n < 3; n++) for (const sign of [-1, 1]) {
+    const a = (n + 1) % 3, b = (n + 2) % 3, base = result.positions.length / 3;
+    for (let i = 0; i < count; i++) for (let j = 0; j < count; j++) {
+      const p = [0, 0, 0]; p[n] = sign * .5; p[a] = grid[i]; p[b] = grid[j];
+      const core = p.map(v => Math.max(-inner, Math.min(inner, v)));
+      const d = p.map((v, k) => v - core[k]), len = Math.hypot(d[0], d[1], d[2]);
+      const nrm = d.map(v => v / len);
+      result.positions.push(...core.map((c, k) => c + nrm[k] * bevel));
+      result.normals.push(...nrm);
+      result.uvs.push(p[a] + .5, p[b] + .5);
+    }
+    for (let i = 1; i < count; i++) for (let j = 1; j < count; j++) {
+      const p = base + i * count + j, q = p - count;
+      // Wound so every face points out of the box.
+      if (sign < 0) result.indices.push(q - 1, q, p, q - 1, p, p - 1);
+      else result.indices.push(q - 1, p, q, q - 1, p - 1, p);
+    }
+  }
+  return result;
+}
+
 export function rifleGeometry(shape: RifleShape, detail:"view"|"world"|"far"="view"): MeshData {
   const lathe=(p:Ring[],s:number,c=true)=>latheMesh(p,detail==="far"?Math.max(6,s/2):s,c,detail==="view");
   const loop=(s:number,t:number,r:number)=>loopMesh(detail==="far"?Math.max(8,s/2):s,t,r,detail==="view");
@@ -125,6 +155,7 @@ export function rifleGeometry(shape: RifleShape, detail:"view"|"world"|"far"="vi
     }
     return result;
   }
+  if (shape === "slot" && detail === "view") return roundedBox(.14, 3);
   if (shape === "slot") {
     const box = new BoxGeometry();
     return { positions: box.positions, normals: box.normals, indices: box.indices, uvs: box.uvs };
@@ -187,6 +218,11 @@ export function rifleGeometry(shape: RifleShape, detail:"view"|"world"|"far"="vi
     }
     return mesh;
   }
+  // A bayonet blade: a lens-section blade, thin across, narrowing to the point at -y.
+  if (shape === "blade") return lathe([
+    [-0.5, 0.02, 0.02, 0.3], [-0.47, 0.3, 0.32, 0.12], [-0.4, 0.45, 0.48, 0.02], [-0.2, 0.5, 0.5],
+    [0.44, 0.5, 0.5], [0.5, 0.5, 0.5],
+  ], 6);
   if (shape === "handguard") return lathe([
     [-0.5, 0.30, 0.30], [-0.44, 0.45, 0.43], [0, 0.50, 0.50],
     [0.44, 0.45, 0.43], [0.5, 0.30, 0.30],
@@ -243,34 +279,3 @@ export const detailedBoltParts: RiflePart[] = [
   { name: "bolt knob", shape: "knob", at: [boltGrip.x, boltGrip.y, boltGrip.z], size: [0.045, 0.045, 0.045], tint: "steel" },
   { name: "bolt shroud", shape: "shroud", at: [-0.05, 0.005, 0.095], size: [0.06, 0.07, 0.06], tint: "steel", rotation: [90, 0, 0] },
 ];
-
-// Deterministic close-up materials; no photos or simulation RNG are consumed.
-export function rifleSurfacePixels(kind: "walnut" | "steel", size = rifleTextureSize) {
-  const pixels = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-    const hash = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-    const noise = hash - Math.floor(hash);
-    const u = x / size * Math.PI * 2, v = y / size * Math.PI * 2;
-    const grain = Math.sin(u * 25 + Math.sin(v * 2) * 1.8 + Math.sin(u * 5 + v) * 0.7);
-    const fine = Math.sin(u * 91 + Math.sin(v * 3));
-    const shade = kind === "walnut" ? 0.84 + grain * 0.09 + fine * 0.025 + noise * 0.05 : 0.92 + noise * 0.06 + Math.sin(y * 1.9) * 0.02;
-    const base = kind === "walnut" ? [126, 77, 41] : [82, 89, 87];
-    pixels.set([...base.map(c => Math.round(c * shade)), 255], (y * size + x) * 4);
-  }
-  return pixels;
-}
-
-// Close-view reflectance follows the grain/machining rather than a uniform gloss.
-export function rifleSurfaceMaps(kind:"walnut"|"steel",size=rifleTextureSize) {
-  const diffuse=rifleSurfacePixels(kind,size),normal=new Uint8Array(diffuse.length),gloss=new Uint8Array(diffuse.length);
-  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-    const at=(y*size+x)*4,u=x/size,v=y/size,wood=kind==="walnut";
-    const grain=Math.sin(u*157+Math.sin(v*6.28)*3),edge=Math.exp(-(Math.min(u,1-u)**2)*900);
-    const wear=wood?1: .78+edge*.18;
-    for(let c=0;c<3;c++)diffuse[at+c]=Math.round(diffuse[at+c]*wear);
-    normal.set([Math.round(128+grain*(wood?10:2)),Math.round(128+Math.sin(y*1.9)*(wood?2:4)),255,255],at);
-    const value=wood?68+grain*11:90+edge*70+Math.sin(y*1.9)*7;
-    gloss.set([value,value,value,255],at);
-  }
-  return {diffuse,normal,gloss};
-}

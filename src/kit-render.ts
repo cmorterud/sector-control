@@ -8,7 +8,7 @@ import { weaponDesign } from "./weapon-design";
 import type { WeaponKind } from "./weapons";
 
 type V = [number, number, number];
-const tints: Record<string, V> = { walnut: [128, 78, 42], dark: [30, 35, 37], edge: [150, 160, 152], steel: [78, 88, 86] };
+const tints: Record<string, V> = { walnut: [94, 59, 34], dark: [19, 21, 23], edge: [111, 113, 110], steel: [44, 47, 51], brass: [160, 122, 60] };
 
 function rotate([x, y, z]: V, angles: V): V {
   for (let axis = 0; axis < 3; axis++) {

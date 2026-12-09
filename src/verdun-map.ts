@@ -6,10 +6,15 @@ import { buildVerdunForest, verdunWoodland, verdunFlankX, woodlandDensity } from
 // Fleury and Thiaumont, 23 June 1916: the German push toward Fort Souville under
 // the first big phosgene barrage. The flags carry the names of real positions in
 // the sector, but the ground is authored for play rather than surveyed.
-// The fought-over 208 x 128 m area sits inside a 16 m dead zone: a barbed-wire
+// The fought-over 304 x 128 m area sits inside a 16 m dead zone: a barbed-wire
 // belt marks its edge, and soldiers who stay past it are shelled. Terrain patches
 // are 8 m and start at whole multiples of 8, so both half extents stay multiples of 8.
-const playWidth = 208, playDepth = 128, deadZone = 16, bankHeight = 2.4;
+// The two trench systems and Thiaumont between them were authored first on a
+// 208 m field; verdunRear metres of woodland were then added behind each side
+// (2026-12-09), so the attack runs on through Fleury to Fort Souville's
+// approaches and every mode is fought over the whole depth.
+export const verdunRear = 48;
+const playWidth = 208 + verdunRear * 2, playDepth = 128, deadZone = 16, bankHeight = 2.4;
 const width = playWidth + deadZone * 2, depth = playDepth + deadZone * 2;
 const heights = new Float32Array(width * depth).fill(bankHeight);
 const terrain: NonNullable<MapDefinition["terrain"]> = {
@@ -83,32 +88,44 @@ for(const r of terrain.rectangles) for(let row=0;row<depth;row++) for(let col=0;
 
 // Overlapping drumfire craters laid over no man's land after the spaced scars.
 export const verdunCraterRules={drumfire:44};
+// Every place a flag stands in some mode, by landmark id. The first five are
+// the original field's (box.landmark keeps those letters); the rest stand in
+// the depth added behind each side. Flags take their letters per mode, west
+// to east in domination and in the order of the attack's phases.
+type Site=NonNullable<MapDefinition["landmarks"]>[number];
+export const verdunSites={
+ fleury:{id:"A",name:"Fleury",kind:"farmhouse",x:-45,z:25,radius:8},
+ chapitre:{id:"B",name:"Chapitre Wood",kind:"woodland",x:-42,z:-31,radius:10},
+ thiaumont:{id:"C",name:"Thiaumont",kind:"relay",x:0,z:0,radius:12},
+ dame:{id:"D",name:"Dame Ravine",kind:"gunpit",x:44,z:-17,radius:8},
+ hardaumont:{id:"E",name:"Hardaumont Work",kind:"bunker",x:49,z:29,radius:9},
+ cheminees:{id:"H",name:"Quatre Cheminées",kind:"bunker",x:-14,z:-40,radius:8},
+ poudriere:{id:"I",name:"The Poudrière",kind:"bunker",x:-47,z:-6,radius:8},
+ steFine:{id:"J",name:"Chapelle Sainte-Fine",kind:"farmhouse",x:-114,z:18,radius:8},
+ souville:{id:"K",name:"Souville glacis",kind:"bunker",x:-130,z:-26,radius:9},
+ caillette:{id:"L",name:"Caillette Wood",kind:"woodland",x:130,z:26,radius:9},
+} satisfies Record<string,Site>;
+const flag=(site:keyof typeof verdunSites,id:string,home?:"blue"|"red")=>{const l=verdunSites[site];return {id,name:l.name,x:l.x,z:l.z,...(home?{home}:{})};};
+const allSites:Site[]=Object.values(verdunSites);
 export const verdunMap:MapDefinition={
  id:"verdun", name:"Verdun sector",width,depth,navSpacing:4,scoring:"domination",
  playArea:{width:playWidth,depth:playDepth}, boundary:{warningTicks:5*30,wireDepth:3}, backdrop:true,
  navigationPoints:[],
- spawn:{blue:{x:-93,z:0},red:{x:93,z:0}}, boxes,vegetation,terrain,woodland:verdunWoodland,
+ spawn:{blue:{x:-93-verdunRear,z:0},red:{x:93+verdunRear,z:0}}, boxes,vegetation,terrain,woodland:verdunWoodland,
+ // Domination and capture the flag: seven flags end to end, from the glacis
+ // of Fort Souville in the French rear to Caillette Wood in the German.
  sectors:[
-  {id:"A",name:"Fleury",x:-45,z:25,home:"blue"},
-  {id:"B",name:"Chapitre Wood",x:-42,z:-31,home:"blue"},
-  {id:"C",name:"Thiaumont",x:0,z:0},
-  {id:"D",name:"Dame Ravine",x:44,z:-17,home:"red"},
-  {id:"E",name:"Hardaumont Work",x:49,z:29,home:"red"},
+  flag("souville","A","blue"), flag("fleury","B","blue"), flag("chapitre","C","blue"), flag("thiaumont","D"),
+  flag("dame","E","red"), flag("hardaumont","F","red"), flag("caillette","G","red"),
  ],
- landmarks:[
-  {id:"A",name:"Fleury",kind:"farmhouse",x:-45,z:25,radius:8},
-  {id:"B",name:"Chapitre Wood",kind:"woodland",x:-42,z:-31,radius:10},
-  {id:"C",name:"Thiaumont",kind:"relay",x:0,z:0,radius:12},
-  {id:"D",name:"Dame Ravine",kind:"gunpit",x:44,z:-17,radius:8},
-  {id:"E",name:"Hardaumont Work",kind:"bunker",x:49,z:29,radius:9},
- ],
+ landmarks:allSites.map(l=>({...l})),
 };
 const add=(id:string,x:number,z:number,w:number,d:number,h:number,kind:Box["kind"]="masonry")=>{
  const b:Box={id,x,z,w,d,h,kind};boxes.push(b);return b;
 };
 // Open tops and broken ends permit entry from several directions.
-for(const flag of verdunMap.sectors.filter(s=>s.id!=="C")) {
- const heavy=flag.id==="E";
+for(const flag of allSites.filter(s=>s.id!=="C")) {
+ const heavy=flag.id==="E"||flag.id==="K";
  add(`${flag.id}-west`,flag.x-5,flag.z-1,.65,5,heavy?2:1.2,heavy?"concrete":"masonry");
  add(`${flag.id}-north`,flag.x-1.5,flag.z-5,7,.65,heavy?1.5:1);
  add(`${flag.id}-east`,flag.x+5,flag.z+2,.65,5,1.1,"sandbag");
@@ -141,7 +158,7 @@ for (const side of [-1,1]) for (const z of [-14,14])
 // Low broken cover anchors the exposed central route between the tree belts.
 for(let i=0;i<12;i++) {
  const x=verdunFlankX(-33+(i%6)*12),z=-5+Math.floor(i/6)*14+(i%2)*3;
- if(Math.hypot(x-44,z+17)<7)continue;
+ if(allSites.some(f=>Math.hypot(x-f.x,z-f.z)<7))continue;
  add(`verdun-central-${i}`,x,z,2.3,.8,.75,i%3?"sandbag":"log");
 }
 for(let i=0;i<17;i++) terrain.shellScars!.push({x:verdunFlankX(-31+(i%6)*12+(i%2)*2),z:-23+Math.floor(i/6)*19,radiusX:2.6+(i%3)*.5,radiusZ:2.3+(i%4)*.3,depth:.65+(i%3)*.18,rotation:i*.7,irregularity:.13,phase:i*1.4});
@@ -157,7 +174,7 @@ for (const [x,z] of [[-24,-3],[24,3],[-23,21],[24,-23],[0,-21],[3,22]])
    const px=x+Math.cos(a*Math.PI/6)*(r+1.5)*f,pz=z+Math.sin(a*Math.PI/6)*(r+1.5)*f;
    if(woodlandDensity(verdunWoodland,px,pz)>0)return false;
   }
-  if(verdunMap.sectors.some(f=>Math.hypot(f.x-x,f.z-z)<r+8))return false;
+  if(allSites.some(f=>Math.hypot(f.x-x,f.z-z)<r+8))return false;
   if(boxes.some(b=>Math.abs(b.x-x)<b.w/2+r+1.5&&Math.abs(b.z-z)<b.d/2+r+1.5))return false;
   if([...terrain.rectangles,...terrain.ramps].some(q=>Math.abs(q.x-x)<q.w/2+r+3&&Math.abs(q.z-z)<q.d/2+r+3))return false;
   return terrain.shellScars!.every(s=>Math.hypot(s.x-x,s.z-z)>Math.max(s.radiusX,s.radiusZ)+r-.8);
@@ -181,7 +198,7 @@ for (const [x,z] of [[-24,-3],[24,3],[-23,21],[24,-23],[0,-21],[3,22]])
    const px=x+Math.cos(a*Math.PI/4)*r,pz=z+Math.sin(a*Math.PI/4)*r;
    if(woodlandDensity(verdunWoodland,px,pz)>=.25)return false;
   }
-  if(verdunMap.sectors.some(f=>Math.hypot(f.x-x,f.z-z)<r+8))return false;
+  if(allSites.some(f=>Math.hypot(f.x-x,f.z-z)<r+8))return false;
   if(boxes.some(b=>Math.abs(b.x-x)<b.w/2+r+1.2&&Math.abs(b.z-z)<b.d/2+r+1.2))return false;
   if([...terrain.rectangles,...terrain.ramps].some(q=>Math.abs(q.x-x)<q.w/2+r+3&&Math.abs(q.z-z)<q.d/2+r+3))return false;
   return terrain.shellScars!.every(s=>Math.hypot(s.x-x,s.z-z)>Math.max(s.radiusX,s.radiusZ)*.6+r*.6);
@@ -213,7 +230,7 @@ boxes.push(...forest.filter(b=>b.kind!=="tree" && b.kind!=="brush"));
 // ring stands at the old crossroads. Nothing goes within 8 m of the flag, near
 // a sap, ramp, trench or shell scar, or on other cover, so every approach stays open.
 export const fleuryRuins=(()=>{
- const flag=verdunMap.sectors.find(s=>s.id==="A")!,placed:Box[]=[];
+ const flag=verdunSites.fleury,placed:Box[]=[];
  const hash=(n:number)=>{const v=Math.sin(n*127.1+311.7)*43758.5453;return v-Math.floor(v);};
  const free=(x:number,z:number,w:number,d:number)=>{
   if(Math.hypot(x-flag.x,z-flag.z)<8+Math.max(w,d)/2)return false;
@@ -279,7 +296,7 @@ for (const line of terrain.trenchLines!) {
    // The two picket rows and the coil between them, 1 m apart.
    if ([...boxes, ...vegetation].some(b => b.kind !== "brush" && Math.abs(b.z - z) < 2 + b.d / 2 &&
      [-1, 0, 1].some(row => Math.abs(b.x - (x + row)) < b.w / 2 + 0.35))) continue;
-   if (verdunMap.sectors.some(f => Math.hypot(f.x - x, f.z - z) < 9)) continue;
+   if (allSites.some(f => Math.hypot(f.x - x, f.z - z) < 9)) continue;
    let lowest = Infinity;
    for (let dx = -2; dx <= 2; dx += 1) for (let dz = -2.5; dz <= 2.5; dz += 1) lowest = Math.min(lowest, groundHeight(x + dx, z + dz, verdunMap));
    if (lowest < bankHeight - 1.2) continue;
@@ -293,33 +310,49 @@ verdunMap.wireBelts = wireBelts;
 verdunMap.noMansLand = { width: 112, scarPonds: true };
 
 // Fine local waypoints connect narrow ruin entrances to the coarse field graph.
-for(const flag of verdunMap.sectors) for(let x=-8;x<=8;x+=2) for(let z=-8;z<=8;z+=2) verdunMap.navigationPoints!.push({x:flag.x+x,z:flag.z+z});
+for(const flag of allSites) for(let x=-8;x<=8;x+=2) for(let z=-8;z<=8;z+=2) verdunMap.navigationPoints!.push({x:flag.x+x,z:flag.z+z});
 
 for(const r of terrain.branchRoutes!) for(const point of r.points) verdunMap.navigationPoints!.push({...point});
 for(const r of terrain.ramps.filter(r=>r.low===1.5))
  for(const x of [r.x-r.w/2,r.x,r.x+r.w/2]) verdunMap.navigationPoints!.push({x,z:r.z});
 
 // Verdun as it opens by default: attack and defend (?mode=domination for the
-// five flags, ?mode=ctf for the raids). Fleury, 23 June 1916: Germany comes
-// out of its trenches after a drumfire of phosgene and high explosive, takes
-// the Thiaumont work in the middle and then pushes on into Fleury and
-// Chapitre Wood, its own Dame Ravine and Hardaumont Work held behind the
-// start line. Germany forms up in its support trench and may file up to the
-// front trench before the whistle; after Thiaumont falls it comes up behind
-// it on open ground.
+// seven flags end to end, ?mode=ctf for the raids). Fleury, 23 June 1916:
+// Germany comes out of its trenches after a drumfire of phosgene and high
+// explosive and fights west through the whole wood in three phases: the
+// French forward positions at the Thiaumont work and the Quatre Cheminées
+// shelter; the Fleury battle zone (the village, the Poudrière magazine and
+// Chapitre Wood) in front of the French trenches; then the Souville rear,
+// the Sainte-Fine crossroads and the glacis of Fort Souville. Germany forms up
+// in its support trench and may file up to the front trench before the
+// whistle; as each phase falls it comes up into the ground just won and France
+// falls back behind the next.
 export const verdunOffensiveMap: MapDefinition = {
   ...verdunMap,
+  sectors: [
+    flag("thiaumont", "A", "blue"), flag("cheminees", "B", "blue"),
+    flag("fleury", "C", "blue"), flag("poudriere", "D", "blue"), flag("chapitre", "E", "blue"),
+    flag("steFine", "F", "blue"), flag("souville", "G", "blue"),
+  ],
   offensive: {
     attacker: "red",
     phases: [
-      { flags: ["C"], spawn: { red: { x: 63, z: 0 } } },
-      { flags: ["A", "B"], spawn: { red: { x: 14, z: 0 } } },
+      { flags: ["A", "B"], spawn: { red: { x: 63, z: 0 }, blue: { x: -86, z: 0 } } },
+      { flags: ["C", "D", "E"], spawn: { red: { x: 14, z: 0 }, blue: { x: -100, z: 0 } } },
+      { flags: ["F", "G"], spawn: { red: { x: -84, z: 0 }, blue: { x: -146, z: 0 } } },
     ],
-    held: ["D", "E"],
-    pool: { perSoldier: 2, perPhase: 1 },
+    // Three phases deep: with one respawn a man per phase the attack ran out
+    // of men short of Souville in all 8 audits.
+    pool: { perSoldier: 2, perPhase: 2 },
     clock: { start: 240, perPhase: 180 },
     defenderRespawn: 10,
     // The barrage walks quicker here: Thiaumont lies 60 m out.
     zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 } },
+    // A phase falls once either flag of it is taken: bots massed on the
+    // Thiaumont work and never went for the shelter in the woods beside it,
+    // so taken one by one the first phase fell in 1 of 4 audits.
+    breakIn: true,
+    // Domination and capture the flag play the seven flags end to end.
+    even: () => verdunMap,
   },
 };

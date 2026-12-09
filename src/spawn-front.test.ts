@@ -56,11 +56,12 @@ it("starts every side on the outdoor maps in a line along its whole front, not o
 }, 120000);
 
 it("spawns in the side's own reserve trench where one runs near its spawn, not on open ground", () => {
-  // Ypres (day and night) and Verdun each have a reserve line behind the
-  // front; Gallipoli's lines are far from either spawn, and the village front
-  // keeps its line among the houses.
+  // Ypres (day and night) has a reserve line behind the front; Gallipoli's
+  // lines are far from either spawn, Verdun's sides form up in the woods well
+  // behind their trenches (2026-12-09), and the village front keeps its line
+  // among the houses.
   expect(spawnFront(villageMap, "blue").trenches).toBeUndefined();
-  for (const map of [trenchMap, nightRaidMap, verdunMap]) {
+  for (const map of [trenchMap, nightRaidMap]) {
     const g = game(map);
     for (const team of ["blue", "red"] as const) {
       const front = spawnFront(map, team);
