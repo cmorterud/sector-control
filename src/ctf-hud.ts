@@ -43,17 +43,28 @@ export function ctfStrip(g: Game) {
   const ctf = g.ctf!;
   const tag = ctf.overtime
     ? `<span class="mode-tag">OVERTIME<small>NEXT CAPTURE WINS</small></span>`
-    : `<span class="mode-tag">CAPTURE THE FLAG<small>FIRST TO ${g.scoreLimit}</small></span>`;
+    : `<span class="mode-tag ctf-mode"><b>⚑</b> CAPTURE THE FLAG<small>FIRST TO ${g.scoreLimit} CAPTURES</small></span>`;
   const chip = (f: CtfFlag) => {
     const note =
       f.state === "carried" ? "⚑" : f.state === "dropped" ? seconds(ctfRules.returnTicks - (g.tick - f.since)) + "s" :
       f.state === "restocking" ? seconds(ctfRules.restockTicks - (g.tick - f.since)) + "s" : "";
     const title = `${f.id} · ${teamName(g, f.team)} flag · ${f.state === "home" ? "on its stand" : f.state === "carried" ? "carried" : f.state === "dropped" ? "dropped, returning" : "restocking"}`;
-    return `<span class="sector ctf-flag ${hue(g, f.team)} ${f.state}" title="${escape(title)}">${f.id}<small>${note || "&nbsp;"}</small></span>`;
+    return `<span class="sector ctf-flag ${hue(g, f.team)} ${f.state}" title="${escape(title)}">${f.id}<small>${note || "⚑"}</small></span>`;
   };
   const side = (team: Team) => ctf.flags.filter((f) => f.team === team).map(chip).join("");
   const [own, enemy] = ownThenEnemy(g);
   return `${side(own)}${tag}${side(enemy)}`;
+}
+
+// Label heights over the ground: above the top of a flag on its stand, and of
+// one held high by a carrier (src/flag-carry.ts).
+export const flagLabelHeight = { home: 5.2, carried: 3.9 };
+
+// A line under the "deploying" card on every deploy: which mode this is and
+// what to do in it, coloured as the flags are.
+export function ctfDeployLine(g: Game) {
+  const own = hue(g, g.localPlayer.team), enemy = own === "blue" ? "red" : "blue";
+  return `<em class="mode-line"><b>⚑ CAPTURE THE FLAG</b> Take a <i class="${enemy}">⚑ ${enemy === "red" ? "red" : "blue"} flag</i>, carry it to your <i class="${own}">DROP</i> point · Guard your <i class="${own}">⚑ ${own === "blue" ? "blue" : "red"} flags</i> · First to ${g.scoreLimit ?? ctfRules.captureLimit}</em>`;
 }
 
 // Screen labels: stands with a flag on them, your drop point, every carrier and
@@ -70,9 +81,12 @@ export function ctfLabels(g: Game, project: (p: V3) => { x: number; y: number; z
   for (const f of ctf.flags) {
     const at = flagPosition(g, f);
     if (!at) continue;
-    if (f.state === "home") out.push(label(at, 3.2, hue(g, f.team), f.id, `Flag ${f.id}`));
-    else if (f.state === "dropped") out.push(label(at, 1.6, `${hue(g, f.team)} dropped`, `⚑ ${f.id} · ${seconds(ctfRules.returnTicks - (g.tick - f.since))}s`, `Dropped flag ${f.id}`));
-    else if (f.carrier !== viewer.id) out.push(label(at, 2.9, `${hue(g, f.team)} carried`, `⚑ ${f.id}`, `Flag ${f.id} carrier`));
+    // Each label says what the flag asks of the viewer: take theirs, guard
+    // ours, stop the man running off with ours, escort the man bringing theirs.
+    const ours = f.team === viewer.team;
+    if (f.state === "home") out.push(label(at, flagLabelHeight.home, `${hue(g, f.team)} home`, `${ours ? "GUARD" : "TAKE"} <b>⚑ ${f.id}</b>`, `${ours ? "Your" : "Enemy"} flag ${f.id}`));
+    else if (f.state === "dropped") out.push(label(at, 1.6, `${hue(g, f.team)} dropped`, `${ours ? "RETURN" : "PICK UP"} <b>⚑ ${f.id}</b> · ${seconds(ctfRules.returnTicks - (g.tick - f.since))}s`, `Dropped flag ${f.id}`));
+    else if (f.carrier !== viewer.id) out.push(label(at, flagLabelHeight.carried, `${hue(g, f.team)} carried`, `${ours ? "STOP" : "ESCORT"} <b>⚑ ${f.id}</b>`, `Flag ${f.id} carrier`));
   }
   const drop = ctf.drops[viewer.team];
   out.push(label(drop, 3.4, `${hue(g, viewer.team)} drop`, "DROP", "Your drop point"));

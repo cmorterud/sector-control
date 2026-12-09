@@ -27,6 +27,9 @@ const unit = (x: number, y: number, z: number): V => {
 // The carried flag is the stand's flag scaled up: about 2.8 m of staff and a
 // 1.4 by 0.8 m cloth.
 export const carriedFlagScale = 1.6;
+// On its stand it is bigger still, a standard on a 3.5 m staff with a 1.7 by
+// 1 m cloth, picked out from the far side of no man's land.
+export const homeFlagScale = 2;
 
 // On a soldier, in the upper body's frame (x right, y up, -z forward): the
 // staff stands just right of centre in front of the belt, leaning a little

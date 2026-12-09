@@ -390,7 +390,11 @@ describe("capture the flag presentation", () => {
     expect(ctfStrip(g)).toMatch(/ctf-flag red carried[^>]*>E/);
     // Everyone but the carrier sees a label over him; the viewer sees his drop point.
     const labels = ctfLabels(g, (v) => ({ x: v.x, y: v.z, z: 1 }), g.players[0]);
-    expect(labels).toContain("⚑ E");
+    // Their flag on a comrade's back: escort him. Theirs on a stand: take it; ours: guard it.
+    expect(labels).toContain("ESCORT <b>⚑ E</b>");
+    expect(ctfLabels(g, (v) => ({ x: v.x, y: v.z, z: 1 }), g.players.find((q) => q.team === "red")!)).toContain("STOP <b>⚑ E</b>");
+    expect(labels).toContain("TAKE <b>⚑ D</b>");
+    expect(labels).toContain("GUARD <b>⚑ A</b>");
     expect(labels).toContain("DROP");
     const drop = g.ctf!.drops.blue;
     place(g, 1, drop.x, drop.z);
