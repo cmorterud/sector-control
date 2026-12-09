@@ -23,10 +23,12 @@ export const routeRules = {
   // Fresh hull checks a plan may make in one tick before it goes on next
   // tick. Most plans finish inside it; the long searches that stalled the
   // server for 250-580 ms are spread out. A check (34 ground samples under
-  // the tracks and the obstacle tests) measured 25 µs in a co-op round, so
-  // this still lets about 75 ms through (2026-12-09); 800 (~20 ms) changed
-  // the seeded Ypres CTF bot-progress round, so it waits on that.
-  checksPerTick: 3000,
+  // the tracks and the obstacle tests) measured 20-25 µs, so this is about
+  // 25-30 ms (2026-12-09). It was 3000 (~75 ms). Lower caps only reshuffle
+  // the seeded rounds: over seven Ypres CTF seeds 3000 and 800 each had a
+  // flag taken inside 160 s in three or four, but 800 and 1000 missed the
+  // one bot-progress plays (12345), where 1200 takes it at 133 s.
+  checksPerTick: 1200,
   // A plan still going after this long starts again from where the tank is.
   planTicks: 10 * 30,
   // A fresh tank's first route is warmed over the last ticks of the respawn
