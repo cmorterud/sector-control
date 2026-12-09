@@ -117,7 +117,7 @@ import { dugouts, signboards } from "./trench-dressing";
 import { lightAt } from "./night";
 import { flareRules } from "./flares";
 import { carriedFlag, ctfMap, ctfRules, supportsCtf } from "./ctf";
-import { CtfAnnouncer, ctfBrief, ctfLabels, ctfPrompt, ctfStrip, modeChoice, type GameMode } from "./ctf-hud";
+import { CtfAnnouncer, ctfBrief, ctfDeployLine, ctfLabels, ctfPrompt, ctfStrip, modeChoice, type GameMode } from "./ctf-hud";
 import { gasAgent, gasMap, masked } from "./gas";
 import { artilleryTargetReason, requestArtillery } from "./artillery";
 import { GasAudio, GasOverlay, GasScreen, gasNotice, gasStatus } from "./gas-ui";
@@ -1796,7 +1796,7 @@ function hud(now: number) {
   root.classList.toggle("hud-frontline", frontLine);
   root.classList.toggle("dead",p.hp<=0);
   staged.combat=playing?combatFeedback.html(game,renderer.deathView?.yaw??weaponAim(p).yaw,p.hp<=0?deploymentChoice(p):"",p.hp<=0&&lives.length?casualtyNote(lives.at(-1)!,game.map):""):"";
-  const identityText = playing && !tacticalMap.open && p.hp > 0 && lives.length > 0 && game.tick < identityNoticeUntil ? deployNotice(lives.at(-1)!) : "";
+  const identityText = playing && !tacticalMap.open && p.hp > 0 && lives.length > 0 && game.tick < identityNoticeUntil ? deployNotice(lives.at(-1)!) + (game.ctf ? ctfDeployLine(game) : "") : "";
   if (identityText !== displayedIdentity) identityNotice.innerHTML = displayedIdentity = identityText;
   // Through a scope or periscope the kill feed stays (players asked to see
   // their kills land); the stylesheet hides the minimap there instead.
@@ -2665,6 +2665,18 @@ try {
     // Capture the flag: carriers holding their flags. "first": the player
     // carries flag E in first person. "third": two Blue carriers and a Red
     // one a few metres in front of the player, and a fourth far off (`far` m).
+    // Capture the flag: the player stands `distance` m from a flag's stand,
+    // looking at it (`side` metres off the line from the stand to the map's centre).
+    ctfLook:(id:string,distance=12,side=0,tilt=0.05)=>{
+      const f=game.ctf?.flags.find(q=>q.id===id);if(!f)throw Error("No such flag");
+      const dx=-f.home.x,dz=-f.home.z,l=Math.hypot(dx,dz)||1,x=f.home.x+dx/l*distance-dz/l*side,z=f.home.z+dz/l*distance+dx/l*side;
+      const heading=Math.atan2(f.home.x-x,-(f.home.z-z));
+      reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;
+      game.commandOverride=(_,q)=>q.id===game.localPlayerId?{...idle(),firstPerson:true,yaw:heading,pitch:tilt}:{...idle(),yaw:q.yaw};
+      const p=game.localPlayer;Object.assign(p,{x,z,y:groundHeight(x,z,game.map),vx:0,vz:0,yaw:heading,pitch:tilt,protectedUntil:Infinity});
+      yaw=heading;pitch=tilt;renderer.remember(game);advanceReview(6);
+      return {x,z,flag:f.home};
+    },
     ctfCarry:(view:"first"|"third"="third",far=45,walk=false)=>{
       if(!game.ctf)throw Error("Not a capture the flag match");
       reviewManual=true;keys.clear();triggerDown=fire=aim=false;preferredFirstPerson=true;

@@ -1190,7 +1190,17 @@ a.armory-link:hover { background: #3f5856; }
   pointer-events: none;
 }
 .ctf-announcer:empty { display: none; }
-.ctf-label.carried { font-size: 15px; }
+/* Flags on the screen: a boxed chip in the flag's colour saying what to do. */
+.ctf-label { padding: 2px 6px; border: 1px solid currentColor; background: #142323b8; font-size: 11px; letter-spacing: .08em; line-height: 1.25; }
+.ctf-label b { font-size: 14px; letter-spacing: 0; }
+.ctf-label small { display: block; }
+.ctf-label.carried { font-size: 12px; border-width: 2px; }
+.ctf-label.carried b { font-size: 16px; }
+.mode-tag.ctf-mode { font-size: 13px; letter-spacing: .06em; border-bottom: 2px solid #e9c46a; }
+.mode-tag.ctf-mode b { color: #e9c46a; font-size: 15px; }
+.identity-notice .mode-line { display: block; margin-top: 6px; padding-top: 6px; border-top: 1px solid #b8925a66; font-style: normal; font-size: 12px; letter-spacing: .04em; color: #efe3c8; }
+.identity-notice .mode-line b { display: block; margin-bottom: 2px; font-size: 15px; letter-spacing: .14em; color: #e9c46a; }
+.identity-notice .mode-line i { font-style: normal; font-weight: 650; }
 .ctf-label.dropped { animation: blink 0.7s infinite alternate; }
 .ctf-label.drop { padding: 1px 5px; border: 1px solid currentColor; background: #142323a8; font-size: 10px; letter-spacing: .1em; }
 .ctf-carrying { color: #f1d283; font-weight: 650; }

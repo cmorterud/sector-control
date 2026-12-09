@@ -7,14 +7,14 @@ import { flagColor, flagRingColor } from "./flag";
 import { groundHeight } from "./map";
 import { firstPersonView } from "./player-view";
 import { ctfRules, type CtfFlag } from "./ctf";
-import { bodyClothYaw, bodyGrip, carriedFlagScale, carriedStaffThickness, staffRotation, viewClothYaw, viewGrip, type StaffGrip } from "./flag-carry";
+import { bodyClothYaw, bodyGrip, carriedFlagScale, carriedStaffThickness, homeFlagScale, staffRotation, viewClothYaw, viewGrip, type StaffGrip } from "./flag-carry";
 import type { Game, Team } from "./simulation";
 import { hue } from "./team-colors";
 import type { Renderer } from "./rendering";
 
-// Staff and stand sizes, in metres. Carried, the flag is scaled up
-// (carriedFlagScale): its staff rises well over a metre above the carrier's
-// head, so a raider is picked out above a trench parapet.
+// Staff and stand sizes, in metres, before the flag is scaled up
+// (carriedFlagScale): carried, its staff rises well over a metre above the
+// carrier's head, so a raider is picked out above a trench parapet.
 const staff = 1.75, standTop = 1.05, segments = 28;
 
 interface FlagModel { banner: pc.Entity; ring: pc.Entity[]; state: string }
@@ -108,12 +108,15 @@ export class CtfMarkers {
 
   private place(g: Game, f: CtfFlag, banner: pc.Entity, overview: boolean) {
     if (f.state === "restocking") { banner.enabled = false; return; }
-    if (f.state !== "carried") this.scale(banner, 1, staffThickness);
+    // Big everywhere: a standard on its stand (its top about 4.5 m up), and
+    // on the ground the size a carrier holds it.
+    this.scale(banner, f.state === "home" ? homeFlagScale : carriedFlagScale, staffThickness * carriedStaffThickness);
     if (f.state === "home") {
       banner.enabled = true;
       banner.setPosition(f.home.x, f.home.y + standTop, f.home.z);
-      // The cloth flies back toward its own lines.
-      banner.setEulerAngles(0, f.team === "blue" ? 180 : 0, 0);
+      // The cloth flies along the line, square on to both sides: raiders
+      // coming across no man's land see its face, not its edge.
+      banner.setEulerAngles(0, f.team === "blue" ? 90 : -90, 0);
       return;
     }
     if (f.state === "dropped" && f.at) {
