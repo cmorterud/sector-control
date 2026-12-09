@@ -460,6 +460,28 @@ function authoredMapHeight(
 function localBaseHeight(x: number, z: number, map: MapDefinition): number {
   return authoredMapHeight(x, z, map) - authoredTerrainCut(x, z, map);
 }
+// localBaseHeight at a cut-grid vertex (ix, iz: quarter metres), remembered.
+// The authored ground never changes in a battle, yet every ground sample in a
+// cratered cell (walks, tank hull checks, shell rays) and every crater's
+// carve asked for its four corners afresh. Kept in 64x64-vertex blocks per
+// terrain, filled as asked; a terrain edited in place (ramps added, as tests
+// do) starts afresh. Per map: authored height depends on its width and depth.
+const vertexBlock = 64;
+const vertexBases = new WeakMap<MapDefinition, { terrain: object; ramps: number; heights: unknown; blocks: Map<number, Float64Array> }>();
+export function vertexBaseHeight(ix: number, iz: number, map: MapDefinition): number {
+  const terrain = map.terrain;
+  if (!terrain) return localBaseHeight(ix * terrainResolution, iz * terrainResolution, map);
+  let cache = vertexBases.get(map);
+  if (!cache || cache.terrain !== terrain || cache.ramps !== terrain.ramps.length || cache.heights !== terrain.heights)
+    vertexBases.set(map, cache = { terrain, ramps: terrain.ramps.length, heights: terrain.heights, blocks: new Map() });
+  const bx = Math.floor(ix / vertexBlock), bz = Math.floor(iz / vertexBlock), key = (bx + 4096) * 8192 + bz + 4096;
+  let block = cache.blocks.get(key);
+  if (!block) cache.blocks.set(key, block = new Float64Array(vertexBlock * vertexBlock).fill(NaN));
+  const at = (ix - bx * vertexBlock) * vertexBlock + (iz - bz * vertexBlock);
+  let value = block[at];
+  if (value !== value) block[at] = value = localBaseHeight(ix * terrainResolution, iz * terrainResolution, map);
+  return value;
+}
 export function baseGroundHeight(
   x: number,
   z: number,
@@ -653,10 +675,10 @@ function sampleTerrainCuts(
       x1 = (ix + 1) * terrainResolution,
       z0 = iz * terrainResolution,
       z1 = (iz + 1) * terrainResolution;
-    const base0 = localBaseHeight(x0, z0, runtimeMap),
-      base1 = localBaseHeight(x1, z0, runtimeMap),
-      base2 = localBaseHeight(x0, z1, runtimeMap),
-      base3 = localBaseHeight(x1, z1, runtimeMap);
+    const base0 = vertexBaseHeight(ix, iz, runtimeMap),
+      base1 = vertexBaseHeight(ix + 1, iz, runtimeMap),
+      base2 = vertexBaseHeight(ix, iz + 1, runtimeMap),
+      base3 = vertexBaseHeight(ix + 1, iz + 1, runtimeMap);
     const low = Math.min(base0, base1, base2, base3);
     if (Math.max(base0, base1, base2, base3) - low > 0.3) {
       // A partly cut bank can still stand above its neighboring floor/ramp.
