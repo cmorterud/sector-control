@@ -1,4 +1,5 @@
-import { dist, groundHeight, playArea, type Box, type MapDefinition, type Vec } from "./map";
+import { dist, groundHeight, hillHeight, playArea, type Box, type MapDefinition, type Vec } from "./map";
+import { verdunRelief } from "./verdun-relief";
 import { verdunLandmarkClearings } from "./verdun-landmarks";
 
 export interface Woodland {
@@ -52,6 +53,8 @@ export const verdunWoodland: Woodland = {
     ...originalWoodland.tracks.map(t => ({...t,points:t.points.map(p => ({...p,x:verdunFlankX(p.x)}))})),
     {width:2.2,points:[{x:-31,z:-9},{x:-20,z:-9},{x:-10,z:-3},{x:0,z:0},{x:10,z:-3},{x:20,z:-10},{x:31,z:-10}]},
     {width:2,points:[{x:-31,z:9},{x:-20,z:9},{x:-10,z:3},{x:0,z:0},{x:10,z:3},{x:20,z:9},{x:31,z:9}]},
+    // The corduroy roads through each side's rear woods (src/verdun-relief.ts).
+    ...verdunRelief.corduroy.map(points => ({ width: verdunRelief.corduroyWidth + 0.6, points })),
   ],
 };
 
@@ -127,7 +130,7 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
     // Full footprint plus walking clearance, including the inside of long logs.
     for (let x = b.x - b.w / 2 - .75; x <= b.x + b.w / 2 + .751; x += .4)
       for (let z = b.z - b.d / 2 - .75; z <= b.z + b.d / 2 + .751; z += .4)
-        levels.push(groundHeight(x, z, map));
+        levels.push(groundHeight(x, z, map) - hillHeight(x, z, map));
     if (Math.min(...levels) < 1.5 || Math.max(...levels) - Math.min(...levels) > .65) return false;
     b.baseY = groundHeight(b.x, b.z, map) - .025;
     parts.push(b);

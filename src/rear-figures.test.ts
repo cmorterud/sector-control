@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { groundHeight, industrialMap } from "./map";
+import { groundHeight, hillHeight, industrialMap } from "./map";
 import { rearFigures, rearPose, rearRules, rearVisible } from "./rear-figures";
 import { springOffensiveMap } from "./spring-offensive-map";
 import { trenchMap } from "./trench-map";
@@ -16,7 +16,7 @@ test("trench maps get rear sentries on their own firing steps and a ration party
       for (const s of sentries) {
         // On a firing step, or on a trench floor below the bank.
         if (map.terrain!.firingPositions?.length) expect(map.terrain!.firingPositions.some((p) => p.team === team && p.x === s.at.x && p.z === s.at.z)).toBe(true);
-        else expect(groundHeight(s.at.x, s.at.z, map)).toBeLessThan(map.terrain!.bankHeight - 1);
+        else expect(groundHeight(s.at.x, s.at.z, map) - hillHeight(s.at.x, s.at.z, map)).toBeLessThan(map.terrain!.bankHeight - 1);
         // Rear-most: nearer its own spawn than the enemy's.
         const own = map.spawn[team], enemy = map.spawn[team === "blue" ? "red" : "blue"];
         expect(Math.hypot(s.at.x - own.x, s.at.z - own.z)).toBeLessThan(Math.hypot(s.at.x - enemy.x, s.at.z - enemy.z));
