@@ -45,8 +45,10 @@ function launch(name, command, args) {
 }
 
 // Waiting for a briefing means a full battlefield build: on a shared CI runner,
-// with the other browser playing, that can take well over 20 s.
-const briefingLoad = 45_000;
+// with the other browser playing, that can take well over 20 s. Ypres since its
+// deeper rear and German line (PRs 343-347) has gone past 45 s on a guest
+// reload: the page was ready moments after the old limit ran out.
+const briefingLoad = 90_000;
 async function waitFor(label, check, timeout = 20_000) {
   const until = Date.now() + timeout;
   while (Date.now() < until) {
