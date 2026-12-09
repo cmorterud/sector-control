@@ -14,6 +14,8 @@ export function forestVoice(kind: SoundKind) {
     case "distantGun": return { length:1.5, frequency:520, attack:.004, rate:.66, band:false };
     case "wireSnag": return { length:.17, frequency:3100, attack:.002, rate:.92, band:true };
     case "crow": return { length:.75, frequency:1150, attack:.012, rate:.8, band:true };
+    // A blackbird or wren: a run of high, gliding notes (shaped in battle-audio).
+    case "birdsong": return { length:1.5, frequency:3600, attack:.004, rate:.95, band:true };
     default: return undefined;
   }
 }
