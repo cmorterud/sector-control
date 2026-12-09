@@ -18,6 +18,7 @@
 //   (builds this file and tools/coop-sim-side.ts; see that file for why two)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PerformanceObserver } from "node:perf_hooks";
 import { deflateRawSync } from "node:zlib";
 
 type Side = typeof import("./coop-sim-side");
@@ -197,7 +198,7 @@ let busyUntil = 0, startedAt = clock;
 const stepMs = new Samples(), publishMs = new Samples(), inputMs = new Samples(), timerMs = new Samples();
 const bodyBytes = new Samples(), seatBytes = new Samples(), deflatedBytes = new Samples(), events = new Samples();
 let historyBytes = 0, caughtUp = 0, owedMax = 0, serverCpu = 0, publishes = 0;
-const slowTicks: { tick: number; ms: number }[] = [];
+const slowTicks: { tick: number; ms: number; at: number }[] = [];
 
 function serverInput(page: Page, text: string) {
   const start = Math.max(clock, busyUntil);
@@ -272,7 +273,7 @@ function serverTimer(due: number) {
     battlePerformance.frame(serverCpu, room.game.tick, false);
     battlePerformance.enabled = false;
     stepMs.add(ms);
-    if (ms > tickMs) slowTicks.push({ tick: room.game.tick, ms: Number(ms.toFixed(1)) });
+    if (ms > tickMs) slowTicks.push({ tick: room.game.tick, ms: Number(ms.toFixed(1)), at: Number(s0.toFixed(3)) });
     work += ms;
     if (room.updateDue()) work += publish(start + work);
   }
@@ -322,6 +323,16 @@ function frame(page: Page, at: number, accumulator: number) {
   if (room.game.phase !== "ended") schedule(at + 1000 / fps, () => frame(page, at + 1000 / fps, accumulator));
 }
 
+// Garbage collection pauses stop every participant at once here (one heap),
+// so a slow tick that is really a pause should be told apart from game work.
+const gcPauses: { at: number; ms: number; kind: number }[] = [];
+const timelineToHr = hr() - realPerformanceNow();
+const gcObserver = new PerformanceObserver(list => {
+  for (const e of list.getEntries()) gcPauses.push({ at: e.startTime + timelineToHr, ms: e.duration, kind: (e as { detail?: { kind?: number } }).detail?.kind ?? 0 });
+});
+gcObserver.observe({ entryTypes: ["gc"] });
+let heapPeak = 0;
+
 // ---- run ----
 const wallStart = hr();
 publish(clock);
@@ -332,12 +343,15 @@ while (heap.length) {
   const e = next();
   clock = Math.max(clock, e.at);
   e.run();
+  if (scheduled % 5000 === 0) heapPeak = Math.max(heapPeak, process.memoryUsage().heapUsed);
   if (hr() - lastReport > 10_000) {
     lastReport = hr();
     console.error(`${mapId}: tick ${room.game.tick} / ${room.game.duration}, ${((hr() - wallStart) / 1000).toFixed(0)} s`);
   }
 }
 const wallSeconds = (hr() - wallStart) / 1000;
+await new Promise(resolve => timers.setTimeout(resolve, 50));
+gcObserver.disconnect();
 globalThis.setTimeout = timers.setTimeout;
 globalThis.clearTimeout = timers.clearTimeout;
 
@@ -379,7 +393,12 @@ const result = {
     historyBytes,
     destructionChanges: room.history.length,
     stages,
-    slowTicks: slowTicks.sort((a, b) => b.ms - a.ms).slice(0, 20),
+    // A slow tick's share spent in garbage collection (all of this process's heap).
+    gc: {
+      pauses: gcPauses.length, totalMs: Math.round(gcPauses.reduce((n, p) => n + p.ms, 0)),
+      maxMs: Number(Math.max(0, ...gcPauses.map(p => p.ms)).toFixed(1)), heapPeakMB: Math.round(heapPeak / 2 ** 20),
+    },
+    slowTicks: slowTicks.map(t => ({ ...t, gcMs: Number(gcPauses.filter(p => p.at < t.at + t.ms && p.at + p.ms > t.at).reduce((n, p) => n + p.ms, 0).toFixed(1)) })).sort((a, b) => b.ms - a.ms).slice(0, 20),
     slowTickPhases: (perf.slowFrames as { tick: number; frameMs: number; phases: Record<string, number> }[]).slice(0, 8).map(f => ({
       tick: f.tick, ms: Number(f.frameMs.toFixed(1)),
       phases: Object.fromEntries(Object.entries(f.phases).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => [k, Number(v.toFixed(1))])),
