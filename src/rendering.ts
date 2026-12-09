@@ -14,6 +14,7 @@ import { publicAsset } from "./public-assets";
 import { architectureGeometry, architectureKey, type ArchitectureSurface } from "./architecture-geometry";
 import { longitudinals, lowerSkin, ringBands, tailSurfaces, upperSkin, type MeshData as ZeppelinMesh } from "./zeppelin-geometry";
 import { ZeppelinRaidView } from "./zeppelin-raid-view";
+import { zeppelinInterior } from "./zeppelin-interior";
 import { fallRules, raidFlak, raidRounds, sisterFireSites, type RaidRound } from "./zeppelin-raid";
 import { hullRadius } from "./zeppelin-map";
 import { qualityProfiles, type Quality } from "./graphics-quality";
@@ -394,6 +395,8 @@ export class Renderer implements CollisionWorld {
   private flakSeen = -1;
   // The Zeppelin's turning propellers, the raid's sky and its tracer rounds.
   private zeppelinProps: pc.Entity[] = [];
+  private zeppelinExhausts: { x: number; y: number; z: number }[] = [];
+  private exhaustAt = 0;
   private zeppelinRaid?: ZeppelinRaidView;
   private raidRoundsBuffer: RaidRound[] = [];
   private raidFlakSeen = -1;
@@ -2143,10 +2146,11 @@ export class Renderer implements CollisionWorld {
   private zeppelinSurface(e: pc.Entity, b: Box) {
     const id = b.id!.replace(/^zep-(bow-)?/, "");
     const [surface, tint]: [ArchitectureSurface, string] = id.startsWith("hull-")
-      ? (b.baseY ?? 0) >= 2.7 ? ["fabric", "#e0d5bb"] : (b.baseY ?? 0) >= -0.5 ? ["fabric", "#bfb59c"] : ["iron", "#6f746d"]
+      ? (b.baseY ?? 0) >= 2.7 ? ["fabric", "#cdb88f"] : (b.baseY ?? 0) >= -0.5 ? ["fabric", "#9d8f72"] : ["iron", "#6f746d"]
       : b.walkable ? ["floorboards", "#a58d6c"]
       : id.startsWith("rail-") || id.startsWith("car-") ? ["iron", "#454a47"]
-      : /tank|valve|vent/.test(id) ? ["plaster", "#aeb3ab"]
+      : /tank|valve|vent/.test(id) ? ["iron", "#b4b9b1"]
+      : id.includes("-wall-") || id.includes("divider") || id.includes("roof") ? ["iron", "#8f948c"]
       : ["plaster", "#aaa595"];
     this.fortStone(e, b.w, b.h, b.d, tint, surface);
     // Fuel tanks are aluminium drums standing in the keel.
@@ -2264,10 +2268,32 @@ export class Renderer implements CollisionWorld {
     };
     for (const x of [-46.25, -38.75, -21.25, -13.75, 13.75, 21.25, 38.75, 46.25]) { lamp(x, keel + 2.6, 0); lamp(x + 1.25, gallery + 2.4, x > 0 ? -1.4 : 1.4); }
     for (const x of [-30, 0, 30]) for (const z of [-3.5, 3.5]) lamp(x + z, 9.4, z);
+    // Inside the hull (src/zeppelin-interior.ts): gas cells bulging between
+    // the frames, the keel's girders, pipes, netting, bombs and bomb doors.
+    const inside = zeppelinInterior(), struts = backdropBoxMesh(inside.boxes), device = this.app.graphicsDevice;
+    for (const [name, m] of [["airship girders and fittings", { positions: struts.positions, normals: struts.normals, colors: struts.colors, indices: struts.indices }],
+      ["airship gas cells and bombs", { positions: new Float32Array(inside.curved.positions), normals: new Float32Array(inside.curved.normals), colors: new Float32Array(inside.curved.colors), indices: new Uint32Array(inside.curved.indices) }]] as const) {
+      const mesh = new pc.Mesh(device);
+      mesh.setPositions(m.positions);
+      mesh.setNormals(m.normals);
+      mesh.setColors(m.colors);
+      mesh.setIndices(m.indices);
+      mesh.update(pc.PRIMITIVE_TRIANGLES);
+      const e = this.joint(name, parent), instance = new pc.MeshInstance(mesh, this.paintedMaterial(), e);
+      e.addComponent("render", { meshInstances: [instance], castShadows: true, receiveShadows: true });
+    }
+    this.zeppelinExhausts = [];
     // Each walkable engine car carries its engine and propeller at its after end.
     for (const c of layout.engineCars) {
       const z = (c.z0 + c.z1) / 2, side = Math.sign(z), inner = side > 0 ? c.z0 : c.z1;
-      part("engine", c.x0 - 0.75, 1.1, z, 1.5, 1.6, 1.9, "#4c504b");
+      // A six-cylinder Maybach: crankcase, a row of cylinders with their
+      // exhaust manifold and stack, and the radiator ahead of it.
+      part("engine", c.x0 - 0.75, 0.75, z, 1.5, 0.9, 1.5, "#4c504b");
+      for (let k = 0; k < 6; k++) part("engine cylinder", c.x0 - 1.35 + k * 0.24, 1.45, z, 0.18, 0.55, 0.42, "#5d625c");
+      part("exhaust manifold", c.x0 - 0.75, 1.55, z + side * 0.32, 1.5, 0.1, 0.1, "#3a2a20");
+      part("exhaust stack", c.x0 - 0.05, 2.0, z + side * 0.32, 0.12, 0.9, 0.12, "#3a2a20");
+      part("engine radiator", c.x1 + 0.1, 1.3, z, 0.15, 1.1, 1.6, "#2b2d2b");
+      this.zeppelinExhausts.push({ x: c.x0 - 0.05, y: 2.5, z: z + side * 0.32 });
       propeller(c.x0 - 1.65, 1.1, z);
       for (const x of [c.x0 + 0.5, c.x1 - 0.5]) part("engine car strut", x, 3.6, inner + side * 0.15, 0.12, 2.1, 0.12, "#3d413e");
     }
@@ -2284,6 +2310,12 @@ export class Renderer implements CollisionWorld {
     const eye = this.camera.getPosition();
     view.draw(seconds, eye, this.camera.right, this.camera.up);
     const core = this.battle().core;
+    // Engine exhaust streams aft on the ship's way, a puff every 0.15 s.
+    this.exhaustAt += dt;
+    if (this.exhaustAt > 0.15) {
+      this.exhaustAt = 0;
+      for (const [i, at] of this.zeppelinExhausts.entries()) core.exhaust(at, { x: -14, y: 0, z: 0 }, 0.45, tick * 13 + i);
+    }
     for (const r of raidRounds(seconds, this.raidRoundsBuffer))
       core.streaks.push({ x: r.x, y: r.y, z: r.z, dx: r.dx, dy: r.dy, dz: r.dz, length: 14, kind: "tracer", width: 0.08 });
     if (tick < this.raidFlakSeen) this.raidFlakSeen = -1;
