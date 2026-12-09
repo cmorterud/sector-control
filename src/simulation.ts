@@ -3314,6 +3314,7 @@ const componentCache = new WeakMap<object, Int32Array>();
 // chose it (its candidates, and the nudged starts beside a wall), so a blast
 // elsewhere keeps it: only answers whose checks the blast's cells touch go.
 type ClosestFound = { at: Vec; i: number | undefined; revision?: number; minX: number; maxX: number; minZ: number; maxZ: number };
+const closestMemoSize = 4096;
 const closestMemo = new WeakMap<object, { revision: number; found: Map<string, ClosestFound> }>();
 function closestNode(nodes: Vec[], p: Vec, map: MapDefinition): ClosestFound {
   const box: ClosestFound = { at: { x: p.x, z: p.z, ...(p.y === undefined ? {} : { y: p.y }) }, i: undefined, minX: p.x - .4, maxX: p.x + .4, minZ: p.z - .4, maxZ: p.z + .4 };
@@ -3394,14 +3395,23 @@ export function pathfind(
   // remember each point's nearest reachable node for this graph and revision.
   let memo = closestMemo.get(available);
   const revision = map.destruction?.revision ?? 0;
-  if (!memo || memo.revision !== revision || memo.found.size > 4096) closestMemo.set(available, memo = { revision, found: new Map() });
+  if (!memo || memo.revision !== revision) closestMemo.set(available, memo = { revision, found: new Map() });
   const closest = (p: Vec) => {
     const key = p.x.toFixed(2) + "," + p.z.toFixed(2) + "," + (p.y === undefined ? "" : p.y.toFixed(2));
-    const known = memo!.found.get(key);
-    if (known) return known.i;
+    const answers = memo!.found;
+    const known = answers.get(key);
+    // Least recently used first: a soldier stuck where no node can be reached
+    // asks about the same spot every few ticks, and that answer is the dearest
+    // (some 13,000 ground samples). Clearing everything at a size cap, with
+    // a hundred soldiers' positions pouring in, lost it every few seconds.
+    if (known) { answers.delete(key); answers.set(key, known); return known.i; }
+    if (answers.size >= closestMemoSize) {
+      let drop = closestMemoSize / 4;
+      for (const old of answers.keys()) { answers.delete(old); if (--drop <= 0) break; }
+    }
     const found = closestNode(nodes, p, map);
     found.revision = revision;
-    memo!.found.set(key, found);
+    answers.set(key, found);
     return found.i;
   };
   const start = closest(a),
