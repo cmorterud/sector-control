@@ -69,7 +69,17 @@ function steel(u: number, v: number, bare: boolean): Texel {
   return { height: lines * .25 - scratch * .8 - rub * .1, color, gloss };
 }
 
+// The maps are pure functions of kind and size and cost ~0.3 s each to draw,
+// so every renderer (each map load, each test scene) shares one copy.
+// Callers only read the arrays (they are copied into GPU textures).
+const drawn = new Map<string, ReturnType<typeof drawWeaponSurface>>();
 export function weaponSurfaceMaps(kind: WeaponSurface, size = weaponSurfaceSize) {
+  const key = `${kind}:${size}`;
+  let maps = drawn.get(key);
+  if (!maps) drawn.set(key, maps = drawWeaponSurface(kind, size));
+  return maps;
+}
+function drawWeaponSurface(kind: WeaponSurface, size: number) {
   const heights = new Float32Array(size * size);
   const diffuse = new Uint8Array(size * size * 4), normal = new Uint8Array(diffuse.length), gloss = new Uint8Array(diffuse.length);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
