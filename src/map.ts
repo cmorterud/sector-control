@@ -265,6 +265,12 @@ export interface MapDefinition {
   // Closed outline of the playable land. Ground beyond it is sea: authored
   // below the land and closed to movement, navigation and deployment.
   coast?: Vec[];
+  // A canal across the field (src/village-map.ts, the Mons–Condé canal at
+  // Nimy): `width` metres of water along `points`, its bed `bed` and surface
+  // `water` metres above the map's zero. The water is closed to movement and
+  // navigation except across the crossings (bridges and lock gates), where
+  // the ground is left at bank height.
+  canal?: Canal;
   // The fought-over rectangle, centred like the map. The terrain may extend
   // past it as a dead zone that bots never use and humans are shelled in.
   playArea?: { width: number; depth: number };
@@ -749,10 +755,49 @@ export function coastDistance(x: number, z: number, map: MapDefinition): number 
   if (col < 0 || row < 0 || col >= field.columns || row >= field.rows) return -Infinity;
   return field.values[row * field.columns + col];
 }
-// The rectangular map edge and, where authored, the coastline.
+export interface Canal {
+  points: Vec[];
+  width: number;
+  bed: number;
+  water: number;
+  crossings: (Vec & { id: string; w: number; d: number })[];
+}
+const canalFields = new WeakMap<Canal, { columns: number; rows: number; values: Float32Array }>();
+// How far a point lies inside the canal's water, in metres: positive over the
+// water (its distance from the nearer bank), negative on land. Crossings
+// count as land. Baked once at half-metre resolution like the coast.
+export function canalDepthInto(x: number, z: number, map: Pick<MapDefinition, "canal" | "width" | "depth">): number {
+  const canal = map.canal;
+  if (!canal) return -Infinity;
+  let field = canalFields.get(canal);
+  if (!field) {
+    const columns = map.width * 2, rows = map.depth * 2, values = new Float32Array(columns * rows), half = canal.width / 2;
+    for (let row = 0; row < rows; row++) for (let col = 0; col < columns; col++) {
+      const px = -map.width / 2 + (col + 0.5) / 2, pz = -map.depth / 2 + (row + 0.5) / 2;
+      let nearest = Infinity;
+      for (let i = 1; i < canal.points.length; i++) {
+        const a = canal.points[i - 1], b = canal.points[i], dx = b.x - a.x, dz = b.z - a.z;
+        const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (pz - a.z) * dz) / (dx * dx + dz * dz || 1)));
+        nearest = Math.min(nearest, Math.hypot(px - a.x - dx * t, pz - a.z - dz * t));
+      }
+      let inside = half - nearest;
+      for (const c of canal.crossings) {
+        const gap = Math.max(Math.abs(px - c.x) - c.w / 2, Math.abs(pz - c.z) - c.d / 2);
+        if (gap < 0) inside = Math.min(inside, gap);
+      }
+      values[row * columns + col] = inside;
+    }
+    canalFields.set(canal, (field = { columns, rows, values }));
+  }
+  const col = Math.floor((x + map.width / 2) * 2), row = Math.floor((z + map.depth / 2) * 2);
+  if (col < 0 || row < 0 || col >= field.columns || row >= field.rows) return -Infinity;
+  return field.values[row * field.columns + col];
+}
+// The rectangular map edge and, where authored, the coastline and canal.
 export function outOfBounds(x: number, z: number, margin: number, map: MapDefinition): boolean {
   return Math.abs(x) > map.width / 2 - margin || Math.abs(z) > map.depth / 2 - margin ||
-    (!!map.coast && coastDistance(x, z, map) < margin);
+    (!!map.coast && coastDistance(x, z, map) < margin) ||
+    (!!map.canal && canalDepthInto(x, z, map) > -margin);
 }
 export const playArea = (map: Pick<MapDefinition, "width" | "depth" | "playArea">) =>
   map.playArea ?? { width: map.width, depth: map.depth };

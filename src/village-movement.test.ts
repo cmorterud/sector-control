@@ -45,7 +45,7 @@ it("keeps a hop airborne over a damaged staircase and leaves a traversable landi
  expect(p.z).toBeLessThan(oldZ-1);
 });
 it("vaults a low brick garden wall and rejects tall walls or a blocked landing",()=>{
- const base={...villageMap,boxes:[{id:"wall",x:0,z:0,w:.45,d:8,h:1.05,baseY:2.4,kind:"masonry" as const}],vegetation:[]};
+ const base={...villageMap,terrain:{...villageMap.terrain!,elevation:undefined,hill:undefined},boxes:[{id:"wall",x:0,z:0,w:.45,d:8,h:1.05,baseY:2.4,kind:"masonry" as const}],vegetation:[]};
  const g=new Game(new TestCollision(base),false,6000,1,undefined,{map:base,ambientArtillery:false}),p=g.players[0];
  Object.assign(p,{x:-.95,z:0,y:2.4,vx:0,vz:0,protectedUntil:Infinity});
  g.step({...idle(),x:1,yaw:Math.PI/2,mantle:true});

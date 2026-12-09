@@ -47,6 +47,7 @@ import { brokenDuckboard, damagedRevetment, panelSeed, wreckedRevetment } from "
 import { backdropBoxMesh, backdropGround, backdropHeight, backdropLife, backdropScenery, distantFlares, distantFlashes, flarePosition, flareTicks } from "./backdrop";
 import { verdunBackdropScenery, verdunDeadZoneTrees } from "./verdun-backdrop";
 import { villageGardenProps } from "./village-outdoors";
+import { canalWaterGeometry } from "./canal-geometry";
 import {movementWeight,advanceMovementWeight,type MovementWeight} from "./movement-weight";
 import {footRules,footCycle,gaitFrequency,updateFootContact,strideDip,advanceStandTurn,type FootContact,type StandTurn} from "./foot-placement";
 import {gaitBody,gaitLean,footRoll,advanceCarry,carryOffset,type Carry} from "./locomotion-pose";
@@ -902,6 +903,7 @@ export class Renderer implements CollisionWorld {
       yield "destructibles";
     }
     if (map.coast) { this.buildCoast(); yield "coast"; }
+    if (map.canal) { this.buildCanal(); yield "canal"; }
     if (map.boundary) { this.buildBoundaryWire(); yield "boundary"; }
     if (map.backdrop) {
       this.buildBackdrop();
@@ -1336,7 +1338,7 @@ export class Renderer implements CollisionWorld {
   }
   private drawEnvironmentEffects(dt: number) {
     const sea=this.coastalSea;
-    if(sea&&this.map.coast) {
+    if(sea&&(this.map.coast||this.map.canal)) {
       sea.time+=Math.min(dt,.1);sea.pending+=dt;
       if(sea.pending>=.1) {
         sea.water.normalMapOffset.set((sea.time*.006)%1,(sea.time*.002)%1);sea.water.update();
@@ -3362,6 +3364,19 @@ export class Renderer implements CollisionWorld {
     const wires = new pc.MeshInstance(strands, this.wireMaterial("#2b2824"), root);
     wires.castShadow = false;
     root.addComponent("render", { meshInstances: [posts, wires] });
+  }
+  // The canal's still water: the coastal water material, ripples drifting.
+  private buildCanal() {
+    if(!this.materials.has("canal water")) {
+      const water=new pc.StandardMaterial();water.diffuse=color("#34473f");water.specular=color("#4f5a56");water.gloss=.55;
+      water.normalMap=this.texture("coastal ripples",256,256,()=>coastalWaterNormals());water.normalMapTiling.set(1,1);water.bumpiness=.18;
+      water.update();this.materials.set("canal water",water);
+    }
+    const water=this.materials.get("canal water")!;
+    this.coastalSea??={water,foam:new pc.StandardMaterial(),time:0,pending:0};
+    const e=this.cube("canal water",0,0,0,1,1,1,"#ffffff",false,this.mapRoot);
+    e.render!.meshInstances=[new pc.MeshInstance(this.modelMesh("canal-"+this.map.id,()=>canalWaterGeometry(this.map)),water,e)];
+    e.render!.castShadows=false;
   }
   private buildCoast() {
     const map=this.map,previous=this.batchGroup,meshes=coastalGeometry(map);

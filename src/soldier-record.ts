@@ -121,7 +121,7 @@ const settings: Record<string, Setting> = {
     },
   },
   village: {
-    place: "Saint-Martin", date: "August 1914",
+    place: "Nimy, Mons", date: "23 August 1914",
     sides: {
       british: {
         division: "3rd Division, BEF",

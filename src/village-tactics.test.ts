@@ -35,11 +35,9 @@ it("spreads deployments along the whole front, each with a route to its side's e
     for (const p of soldiers) {
       expect(blocked(p.x, p.z, 0.5, g.map)).toBe(false);
       expect(p.y).toBeCloseTo(groundHeight(p.x, p.z, g.map));
-      const routes = g.map.terrain!.communicationRoutes!.filter(
-        (r) => r.team === p.team,
-      );
+      const homes = g.map.sectors.filter((s) => s.home === p.team);
       expect(
-        pathfind(p, routes[p.teamIndex % 3].entrance, g.map).length,
+        pathfind(p, homes[p.teamIndex % homes.length], g.map).length,
       ).toBeGreaterThan(0);
     }
   }
@@ -109,10 +107,10 @@ it("holds a plan without churn, but chooses a different position when physically
 it("rechecks physical cover after an explosion and drops a destroyed protective position", () => {
   const g = scene(),
     p = g.players[1];
-  p.x = -20;
-  p.z = 18;
+  p.x = -12;
+  p.z = 26;
   p.y = groundHeight(p.x, p.z, g.map);
-  p.objective = 1;
+  p.objective = 3;
   // Find a real low wall / corner post and verify its cover against real world rays.
   plan(g, p);
   const old = p.villagePlan!;
@@ -152,10 +150,10 @@ it("rechecks physical cover after an explosion and drops a destroyed protective 
 it("moves toward cover under distant fire, then crouches behind real low cover when reloading", () => {
   const g = scene(),
     p = g.players[1];
-  p.x = -23;
-  p.z = 5;
+  p.x = -16;
+  p.z = 4;
   p.y = groundHeight(p.x, p.z, g.map);
-  p.objective = 2;
+  p.objective = 3;
   plan(g, p);
   const c = { ...idle(), x: 1, fire: true, aim: true };
   villageSteering(g, p, c, 20);
@@ -163,7 +161,7 @@ it("moves toward cover under distant fire, then crouches behind real low cover w
   expect(c.fire).toBe(false);
   expect(c.aim).toBe(false);
   // Probe points beside the authored low garden walls, not an invented cover flag.
-  const at = { x: -60.9, z: 36 };
+  const at = { x: -4.4, z: 28.75 };
   p.x = at.x;
   p.z = at.z;
   p.y = groundHeight(p.x, p.z, g.map);
@@ -177,7 +175,7 @@ it("moves toward cover under distant fire, then crouches behind real low cover w
 it("does not give hidden enemy positions to the cover planner", () => {
   const g = scene(),
     p = g.players[1],
-    at = { x: -60.9, z: 36 };
+    at = { x: -4.4, z: 28.75 };
   const initial = villageCover(g, p, at, true);
   for (const q of g.players.filter((q) => q.team !== p.team)) {
     q.x = at.x - 4;
@@ -196,17 +194,16 @@ it("does not give hidden enemy positions to the cover planner", () => {
 it("reacts to suppression by replacing an exposed post with cover against a remembered threat", () => {
   const g = scene(),
     p = g.players[1];
-  p.objective = 1;
+  p.objective = 3;
   plan(g, p);
+  // Out on the Rue de Mons, looking down it at the enemy.
   p.x = -12;
-  // The garden at z=18 now has real cover. Keep this fixture on its open
-  // street-facing edge so it still exercises an exposed-to-sheltered move.
-  p.z = 20.5;
+  p.z = 4;
   p.y = groundHeight(p.x, p.z, g.map);
-  p.villagePlan!.goal = { x: -11, z: 20.5 };
+  p.villagePlan!.goal = { x: -11, z: 4 };
   p.villagePlan!.cover = 0;
   p.suppression = 0.5;
-  p.awareness.observed = { x: 20, y: p.y + 1.65, z: 20.5 };
+  p.awareness.observed = { x: 20, y: p.y + 1.65, z: 4 };
   p.awareness.seenAt = g.tick;
   expect(blocked(p.villagePlan!.goal.x,p.villagePlan!.goal.z,.6,g.map)).toBe(false);
   expect(villageCover(g, p, p.villagePlan!.goal, true)).toBe(0);
@@ -235,7 +232,8 @@ it("disperses the opening 100-soldier advance instead of accumulating a dense st
   );
   expect(Math.max(...neighbors)).toBeLessThanOrEqual(8);
   expect(neighbors.filter((n) => n >= 5).length).toBeLessThanOrEqual(10);
-  expect(live.filter((p) => Math.abs(p.x) < 60).length).toBeGreaterThan(75);
+  // Everyone is on the move, well out from the spawn.
+  expect(live.filter((p) => Math.abs(p.x - g.map.spawn[p.team].x) > 20).length).toBeGreaterThan(75);
   expect(
     live.filter((p) => p.villagePlan && p.villagePlan.cover > 0).length,
   ).toBeGreaterThan(25);

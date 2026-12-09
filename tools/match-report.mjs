@@ -22,7 +22,7 @@ const SIDES = {
   "spring-offensive": { blue: "British", red: "German" },
   gallipoli: { blue: "ANZAC", red: "Ottoman" },
   verdun: { blue: "French", red: "German" },
-  village: { blue: "French", red: "German" },
+  village: { blue: "British", red: "German" },
 };
 const side = (map, team) => SIDES[map]?.[team] ?? (team === "blue" ? "Blue" : "Red");
 const BLUE = [47, 111, 214], RED = [208, 74, 58];

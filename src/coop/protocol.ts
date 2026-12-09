@@ -34,7 +34,7 @@ export const roomPattern = /^[A-Za-z0-9_-]{1,64}$/;
 // map's own mode (attack and defend where it plans one, else domination).
 // Names only: src/coop/maps.ts loads the maps themselves.
 export const coopMapNames = {
-  "fort-vaux": "Fort Vaux", zeppelin: "Zeppelin", trenches: "Ypres", "night-raid": "Ypres at night", village: "Village front",
+  "fort-vaux": "Fort Vaux", zeppelin: "Zeppelin", trenches: "Ypres", "night-raid": "Ypres at night", village: "Nimy, Mons 1914",
   verdun: "Verdun sector", "spring-offensive": "Spring Offensive", gallipoli: "Gallipoli", headland: "Lighthouse point",
 } as const;
 export type CoopMapId = keyof typeof coopMapNames;

@@ -6,7 +6,8 @@ import { trenchMap } from "./trench-map";
 import { nightRaidMap } from "./night-map";
 import { classicNightRaidMap } from "./classic-trench-map";
 import { verdunMap } from "./verdun-map";
-import { villageMap } from "./village-map";
+import { villageMap, villageOffensiveMap } from "./village-map";
+import { headlandMap } from "./headland-map";
 import { carriedFlag, ctfLayout, ctfMap, ctfRules, supportsCtf, touching } from "./ctf";
 import { CtfAnnouncer, ctfLabels, ctfPrompt, ctfStrip, modeChoice } from "./ctf-hud";
 import { soldierName } from "./soldier-names";
@@ -47,9 +48,14 @@ function carrying(g = scene()) {
 
 describe("capture the flag layout", () => {
   it("is offered on the trench maps and leaves their domination maps untouched", () => {
-    expect([trenchMap, nightRaidMap, verdunMap].every(supportsCtf)).toBe(true);
-    expect(supportsCtf(villageMap)).toBe(false);
-    expect(ctfMap(villageMap)).toBe(villageMap);
+    expect([trenchMap, nightRaidMap, verdunMap, villageMap, villageOffensiveMap].every(supportsCtf)).toBe(true);
+    expect(supportsCtf(headlandMap)).toBe(false);
+    expect(ctfMap(headlandMap)).toBe(headlandMap);
+    // Mons plays capture the flag on its even layout, a side's flags in its depth.
+    const mons = ctfMap(villageOffensiveMap);
+    expect(mons.offensive).toBeUndefined();
+    expect(mons.sectors.filter((s) => s.home === "blue").every((s) => s.x < -20)).toBe(true);
+    expect(mons.sectors.filter((s) => s.home === "red").every((s) => s.x > 120)).toBe(true);
     expect(trenchMap.scoring).toBe("domination");
     expect(trenchMap.sectors.map((s) => s.id)).toEqual(["A", "B", "C", "D", "E", "F", "G"]);
     const g = new Game(new TestCollision(trenchMap), true, 3000, 12345, undefined, { map: trenchMap, teamSize: 5 });
@@ -420,7 +426,7 @@ describe("capture the flag presentation", () => {
     expect(domination).toContain('href="?map=trenches&view=third&mode=ctf"');
     expect(domination).toMatch(/<span aria-current="page"><strong>Domination/);
     expect(modeChoice(trenchMap, "ctf", new URLSearchParams("map=trenches&mode=ctf"))).toContain('href="?map=trenches"');
-    expect(modeChoice(villageMap, "domination", query)).toBe("");
+    expect(modeChoice(headlandMap, "domination", query)).toBe("");
   });
 });
 

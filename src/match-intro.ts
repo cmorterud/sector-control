@@ -161,7 +161,7 @@ export function introLandmark(map: MapDefinition): IntroStop | null {
   const at = (point: { x: number; y: number; z: number } | null, label: string) =>
     point ? { ...point, y: point.y - 1.5, label, side: "open" as const, note: "LANDMARK" } : null;
   if (map.id === "headland") return at(tallest((id) => id === "headland-lighthouse"), "THE LIGHTHOUSE");
-  if (map.id === "village") return at(tallest((id) => id.startsWith("kit-manor")), "THE MANOR");
+  if (map.id === "village") return at(tallest((id) => id.startsWith("kit-farm")), "NIMY CHURCH");
   if (map.id === "spring-offensive") return at(tallest((id) => id.startsWith("so-church-tower")), "THE CHURCH");
   if (map.id === "industrial") return at(tallest(() => true), "THE WORKS");
   if (map.id === "gallipoli" && map.navalGunfire?.guns.length) {

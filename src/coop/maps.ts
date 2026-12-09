@@ -8,7 +8,7 @@ const loaders: Record<CoopMapId, () => Promise<MapDefinition>> = {
   zeppelin: async () => (await import("../zeppelin-map")).zeppelinMap,
   trenches: async () => (await import("../trench-map")).ypresMap,
   "night-raid": async () => (await import("../night-map")).nightRaidMap,
-  village: async () => (await import("../village-map")).villageMap,
+  village: async () => (await import("../village-map")).villageOffensiveMap,
   verdun: async () => (await import("../verdun-map")).verdunOffensiveMap,
   "spring-offensive": async () => (await import("../spring-offensive-map")).springOffensiveMap,
   gallipoli: async () => (await import("../gallipoli-map")).gallipoliMap,

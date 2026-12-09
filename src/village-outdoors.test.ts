@@ -13,11 +13,10 @@ import {Renderer} from "./rendering";
 const props=villageMap.boxes.filter(b=>b.id?.startsWith("village-outdoor-"));
 const scene=()=>new Game(new TestCollision(villageMap),false,6000,1,undefined,{map:villageMap,ambientArtillery:false});
 it("gives nine buildings distinct outdoor rooms and low destructible cover while preserving roads and doorway approaches",()=>{
-  expect(villageMap.buildings).toHaveLength(9);expect(villageMap.sectors).toHaveLength(5);
-  // Ten yards, plus the two side yards beside the smaller kit manor.
-  expect(villageYards).toHaveLength(12);expect(new Set(villageYards.map(y=>y.name)).size).toBe(12);
-  // Includes the four side-yard props beside the smaller kit manor.
-  expect(props.length).toBeGreaterThanOrEqual(40);expect(props.length).toBeLessThanOrEqual(70);
+  expect(villageMap.buildings).toHaveLength(9);expect(villageMap.sectors).toHaveLength(7);
+  // A forecourt and a back garden for each house; the barns' yards face their west doors.
+  expect(villageYards).toHaveLength(16);expect(new Set(villageYards.map(y=>y.name)).size).toBe(16);
+  expect(props.length).toBeGreaterThanOrEqual(40);expect(props.length).toBeLessThanOrEqual(120);
   expect(villageMap.boxes.length).toBeLessThan(3000);
   expect(new Set(props.map(b=>b.id)).size).toBe(props.length);
   for(const b of props) {
@@ -26,7 +25,7 @@ it("gives nine buildings distinct outdoor rooms and low destructible cover while
     expect(villageMap.buildings!.every(a=>Math.abs(a.x-b.x)>=(a.w+b.w)/2+1.6||Math.abs(a.z-b.z)>=(a.d+b.d)/2+1.6)).toBe(true);
   }
   const trees=villageMap.vegetation!.filter(b=>b.id?.startsWith("tree-village-yard-"));
-  expect(trees.length).toBeGreaterThanOrEqual(8);expect(trees.length).toBeLessThanOrEqual(12);
+  expect(trees.length).toBeGreaterThanOrEqual(6);expect(trees.length).toBeLessThanOrEqual(18);
   expect(trees.every(b=>b.h<=4.2&&b.treeStyle==="sparse")).toBe(true);
   // Four sides of each older building, plus each kit building's real doors.
   const kitDoors=villageMap.buildings!.reduce((n,b)=>n+(b.kit?.entrances.length??0),0);
@@ -67,8 +66,8 @@ it("bounds the geometry of timber, troughs and trestles and removes all visible 
   for(const t of r.textures.values())t.destroy();root.destroy();device.destroy();
 });
 
-it("makes flank and manor crossing cover useful crouched while keeping standing fire lanes open",()=>{
-  const stops=props.filter(b=>b.id!.includes("flank-supply")||b.id!.includes("manor-crossing"));expect(stops).toHaveLength(8);
+it("makes the street stopping places useful crouched while keeping standing fire lanes open",()=>{
+  const stops=props.filter(b=>b.id!.includes("-street-")&&b.h<1&&b.w>b.d);expect(stops.length).toBeGreaterThanOrEqual(8);
   for(const b of stops) {
     const collision=new TestCollision({...villageMap,boxes:[b],vegetation:[]});
     const from={x:b.x-b.w/2-1,z:b.z,y:(b.baseY??0)+.6},to={...from,x:b.x+b.w/2+1};
@@ -78,7 +77,9 @@ it("makes flank and manor crossing cover useful crouched while keeping standing 
 });
 
 it("breaches outdoor cover under a direct blast and removes its movement collision",()=>{
-  for(const style of ["timber","worktable","trough","planter","bench","crate","cart","barrels"] as const) {
+  const styles=(["timber","worktable","trough","planter","bench","crate","cart","barrels"] as const).filter(style=>props.some(b=>b.farmProp===style));
+  expect(styles.length).toBeGreaterThanOrEqual(7);
+  for(const style of styles) {
     const g=scene(),b=props.find(b=>b.farmProp===style)!;
     g.explode({x:b.x+b.w/2+.1,z:b.z,y:(b.baseY??0)+b.h*.5},-1,null,{...(style==="trough"?artilleryExplosionProfile:grenadeExplosionProfile),damage:0,craterRadius:0,terrainReach:0});
     expect(g.map.destruction!.objects[b.id!].stage,style).toBe(2);expect(g.map.boxes.some(p=>p.id===b.id)).toBe(false);
@@ -87,13 +88,18 @@ it("breaches outdoor cover under a direct blast and removes its movement collisi
 
 it("bakes distinct yard surfaces, connects them to the real doors and exposes dirt after excavation",()=>{
   expect(villageYardSurface(industrialMap,0,0)).toEqual({paving:0,gravel:0,garden:0,path:0});
-  expect(villageYardSurface(villageMap,4,-11).paving).toBe(1);
-  expect(villageYardSurface(villageMap,6,-33).gravel).toBe(1);
-  expect(villageYardSurface(villageMap,-8,10.5).garden).toBe(1);
-  expect(groundField(villageMap,6,-33).grass).toBe(0);
-  expect(groundField(villageMap,-8,10.5).garden).toBe(1);
-  expect(villageRoad(villageMap,4,-11)).toBe(1);expect(footSurface({x:4,z:-11},villageMap)).toBe("concrete");
-  const g=scene(),before=groundSurfacePixels(g.map,64),at={x:4,z:-11,y:groundHeight(4,-11,g.map)+.02};
+  const yard=(id:string)=>villageYards.find(y=>y.id===id)!;
+  const paved=yard("manor"),gravel=yard("stable"),garden=yard("farm-rear");
+  const clear=(y:typeof paved)=>{for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){const x=y.x+dx*1.5,z=y.z+dz*1.1;
+    if(villageYardSurface(villageMap,x,z).path===0&&!villageMap.boxes.some(b=>Math.abs(b.x-x)<b.w/2+.5&&Math.abs(b.z-z)<b.d/2+.5))return {x,z};}return {x:y.x,z:y.z};};
+  const p=clear(paved),gr=clear(gravel),ga=clear(garden);
+  expect(villageYardSurface(villageMap,p.x,p.z).paving).toBe(1);
+  expect(villageYardSurface(villageMap,gr.x,gr.z).gravel).toBe(1);
+  expect(villageYardSurface(villageMap,ga.x,ga.z).garden).toBe(1);
+  expect(groundField(villageMap,gr.x,gr.z).grass).toBe(0);
+  expect(groundField(villageMap,ga.x,ga.z).garden).toBe(1);
+  expect(villageRoad(villageMap,p.x,p.z)).toBe(1);expect(footSurface(p,villageMap)).toBe("concrete");
+  const g=scene(),before=groundSurfacePixels(g.map,64),at={x:p.x,z:p.z,y:groundHeight(p.x,p.z,g.map)+.02};
   g.explode(at,-1,null,{...artilleryExplosionProfile,damage:0});
   expect(groundHeight(at.x,at.z,g.map)).toBeLessThan(at.y-.3);
   expect(footSurface(at,g.map)).toBe("mud");
@@ -111,18 +117,18 @@ it("keeps small garden planting bounded and removes planting from fresh craters"
   expect(villageGardenProps(g.map).some(q=>q.x===p.x&&q.z===p.z)).toBe(false);
 });
 
-it("walks actual soldiers from both deployments to all five flags after the outdoor pass",()=>{
+it("walks actual soldiers from both deployments to all seven flags after the outdoor pass",()=>{
   for(const team of ["blue","red"] as const)for(const flag of villageMap.sectors) {
     const g=scene(),p=g.players[0],start=villageMap.spawn[team];
     Object.assign(p,{...start,y:groundHeight(start.x,start.z,g.map),protectedUntil:Infinity});
     const path=pathfind(p,flag,g.map);expect(path.length).toBeGreaterThan(0);let i=0;
-    for(let tick=0;tick<1600&&i<path.length;tick++) {
+    for(let tick=0;tick<3000&&i<path.length;tick++) {
       const next=path[i],dx=next.x-p.x,dz=next.z-p.z,d=Math.hypot(dx,dz);
       if(d<.45&&Math.abs(p.y-(next.y??groundHeight(next.x,next.z,g.map)))<.24){i++;continue;}
       g.step({...idle(),x:dx/Math.max(1,d),z:dz/Math.max(1,d),sprint:true});
     }
     expect(i,`${team} to ${flag.id}`).toBe(path.length);expect(Math.hypot(p.x-flag.x,p.z-flag.z)).toBeLessThan(.6);
-    // Kit capture houses route through side rooms rather than straight in.
-    expect(g.tick/30).toBeLessThan(28);
+    // A brisk walk: no long detours (the far flags lie 230 m from a spawn).
+    expect(g.tick/30).toBeLessThan(Math.hypot(flag.x-start.x,flag.z-start.z)/4+12);
   }
-},60000);
+},120000);
