@@ -26,6 +26,7 @@ import { phaseSpawn } from "./offensive";
 import { spawnLineDistance } from "./spawn-front";
 import { launchShell } from "./artillery";
 import type { Command, Game, Sector, Soldier, Team, V3 } from "./simulation";
+import { formColumns, type ColumnState } from "./grey-columns";
 
 export const zeroHourRules = {
   // The bombardment's band: from this far in front of the first phase's
@@ -89,6 +90,8 @@ export interface ZeroHourState {
   at: number;
   whistled: boolean;
   barrages: Barrage[];
+  // The attack's close-order columns, formed at the whistle (src/grey-columns.ts).
+  columns?: ColumnState;
 }
 
 export type ZeroHourEvent =
@@ -291,6 +294,8 @@ export function advanceZeroHour(g: Game) {
   if (!o || !z || g.phase !== "playing") return;
   if (!z.whistled && g.tick >= z.at) {
     z.whistled = true;
+    const columns = g.map.offensive?.zeroHour?.columns;
+    if (columns) z.columns = formColumns(g, columns.seconds);
     g.emit({ type: "zeroHour", phase: "whistle", team: o.attacker, at: whistlers(g, o.attacker) });
   }
   for (const b of z.barrages) {

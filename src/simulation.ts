@@ -95,6 +95,7 @@ import {
   type ArtilleryEvade,
 } from "./artillery";
 import { advanceZeroHour, createZeroHour, zeroHourBotCommand } from "./zero-hour";
+import { columnBotCommand } from "./grey-columns";
 import { advanceOpeningShelling, createOpeningShelling } from "./opening-shelling";
 import { insideCrushZone, kitCrushZone, kitFall } from "./kit-fall";
 import { hillHeight,
@@ -3543,7 +3544,7 @@ function pickBotCommand(g: Game, p: Soldier): Command {
   if (p.downed) return downedBotCommand(chooseBotCommand(g, p));
   // A bot wedged where its route can't leave from steps off (src/bot-unstick.ts).
   return stretcherBotCommand(g, p, () => chooseBotCommand(g, p)) ?? rescueBotCommand(g, p, () => chooseBotCommand(g, p)) ?? dressBotCommand(g, p) ??
-    unstick(g, p, zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p)))));
+    unstick(g, p, columnBotCommand(g,p,zeroHourBotCommand(g,p,mortarBotCommand(g,p,emplacementBotCommand(g,p,chooseBotCommand(g,p))))));
 }
 // In the canal a bot neither fights nor takes cover: it swims on along its
 // route, or for the nearest landing steps, and climbs out (src/swimming.ts).

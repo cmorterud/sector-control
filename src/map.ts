@@ -207,6 +207,9 @@ export interface OffensivePlan {
     // next phase's flags for this many seconds while the attack forms up,
     // then lift and the whistles blow.
     phaseBombard?: number;
+    // Grey columns (src/grey-columns.ts): for this many seconds after the
+    // whistle the attackers march in close-order columns (Mons, 1914).
+    columns?: { seconds: number };
   };
   // A phase falls once any one of its flags is taken: the attack has broken
   // into the line there and the rest of it is rolled up with it.
