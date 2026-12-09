@@ -63,6 +63,9 @@ export type Box = Vec & {
     style?: string;
     // Width of a half-bay window or door, for its sill, head and surround.
     openingWidth?: number;
+    // A solid terrace front drawn with its windows and door (src/village-terraces.ts):
+    // `bays` windows on each of `stories`, the door in bay `door` downstairs.
+    facade?: { stories: number; bays: number; door?: number; back?: boolean };
   };
   walkable?: boolean;
   // A loaded exterior model drawn in place of the plain box, which remains
