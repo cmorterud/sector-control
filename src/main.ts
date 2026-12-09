@@ -1,4 +1,5 @@
 import { layoutOf } from "./ypres-layout";
+import { battleEnding, type BattleEnding } from "./battle-endings";
 import "./carry-over-start";
 import type { DamageKind } from "./combat-history";
 import type { HitZone } from "./weapon-stats";
@@ -1719,6 +1720,8 @@ function handle(e: Event) {
   }
   if (e.type === "end") {
     sound(440, 0.6);
+    const ending = battleEnding(map, e.winner);
+    if (ending) audio?.bugle(ending.call);
     if (coopMode) { showCoopDebrief(); return; }
     paused = true;
     document.exitPointerLock();
@@ -1733,7 +1736,7 @@ function handle(e: Event) {
       `Operation complete · ${reason ? reason + " · " : ""}${game.scoring === "ctf" ? "Capture the flag · " : game.scoring === "domination" ? "Domination · " : game.scoring === "eliminations" ? "Eliminations · " : ""}${ownThenEnemy(game).map(team=>`${factions[factionFor(map,team)].name} ${game.scores[team]}`).join(" / ")}`,
       "Deploy again",
       start,
-      serviceEntry(result) + battlefieldChoices() + (lives.length ? casualtyReturn(game, lives) : "") + table(),
+      (ending ? endingPassage(ending) : "") + serviceEntry(result, ending?.honour) + battlefieldChoices() + (lives.length ? casualtyReturn(game, lives) : "") + table(),
     );
   }
 }
@@ -1741,7 +1744,12 @@ function table() {
   return scoreboardTable(game);
 }
 // Writes the finished battle into the service record and shows what it added.
-function serviceEntry(result: "Victory" | "Defeat" | "Draw") {
+// The battle's closing passage (src/battle-endings.ts), over the service record.
+function endingPassage(ending: BattleEnding) {
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  return `<section class="battle-ending" aria-label="How the day ended"><small>${esc(ending.honour.toUpperCase())}</small><strong>${esc(ending.title)}</strong><p>${esc(ending.text)}</p></section>`;
+}
+function serviceEntry(result: "Victory" | "Defeat" | "Draw", honour?: string) {
   if (!serviceCounts) return "";
   clearOpenBattle(browserStorage);
   const p = game.localPlayer, points = personalPoints(game, p);
@@ -1757,7 +1765,7 @@ function serviceEntry(result: "Victory" | "Defeat" | "Draw") {
   if (entry.chapter) countEvent(eventName("campaign", String(entry.chapter.index + 1), map.id, outcome));
   // Deploy again replays this battle off the record of The War.
   campaignChapter = undefined;
-  return entryReport(entry, factionFor(map, p.team), preferredFirstPerson);
+  return entryReport(entry, factionFor(map, p.team), preferredFirstPerson, honour);
 }
 // Keeps the battle being fought beside the record, so leaving it early still
 // counts (src/career.ts settleOpenBattle writes it in on the next visit).

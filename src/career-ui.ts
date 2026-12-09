@@ -70,7 +70,7 @@ export function chapterBrief(record: ServiceRecord, index: number) {
 }
 
 /** Under a finished battle: what it added to the record. */
-export function entryReport(entry: Entry, faction: FactionId, firstPerson: boolean) {
+export function entryReport(entry: Entry, faction: FactionId, firstPerson: boolean, honour?: string) {
   const r = entry.record, lines: string[] = [];
   if (entry.promotedTo !== undefined) lines.push(`<li class="promotion"><b>Promoted ${escape(rankNames[entry.promotedTo])}</b> (${escape(rankTitle(entry.promotedTo, faction))})</li>`);
   if (entry.mentioned) lines.push(`<li><b>Mentioned in despatches</b> for leading your side</li>`);
@@ -89,5 +89,5 @@ export function entryReport(entry: Entry, faction: FactionId, firstPerson: boole
       ? `<div class="war-after"><small>THE WAR · ARMISTICE</small><p>${escape(c.after[entry.chapter.result])}</p><p>${warStrip(r)}</p><p><b>The War is over.</b> ${r.campaign.results.filter((x) => x === "victory").length} of ${campaignChapters.length} battles won.</p></div>`
       : `<div class="war-after"><small>THE WAR · CHAPTER ${entry.chapter.index + 1} · ${escape(resultMark[entry.chapter.result].toUpperCase())}</small><p>${escape(c.after[entry.chapter.result])}</p>${link && following ? `<a class="war-continue" href="${link}">Next: ${chapterLabel(following)} <span aria-hidden="true">→</span></a>` : ""}</div>`;
   }
-  return `<section class="service-entry" aria-label="Service record entry">${war}<small>SERVICE RECORD · +${number(entry.merit)} MERIT</small>${lines.length ? `<ul>${lines.join("")}</ul>` : ""}<p>${escape(rankNames[rankFor(r.merit)])} · ${number(r.merit)} merit${next ? ` · ${number(next.need)} to ${escape(next.name)}` : ""}</p></section>`;
+  return `<section class="service-entry" aria-label="Service record entry">${war}<small>SERVICE RECORD · +${number(entry.merit)} MERIT</small>${honour ? `<p class="service-honour"><b>${escape(honour)}</b></p>` : ""}${lines.length ? `<ul>${lines.join("")}</ul>` : ""}<p>${escape(rankNames[rankFor(r.merit)])} · ${number(r.merit)} merit${next ? ` · ${number(next.need)} to ${escape(next.name)}` : ""}</p></section>`;
 }

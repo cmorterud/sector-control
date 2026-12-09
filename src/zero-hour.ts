@@ -153,7 +153,7 @@ export function createZeroHour(g: Pick<Game, "map" | "artillery" | "seed">, atta
   const span = flagSpan(g.map, 0, d);
   const spawn = phaseSpawn(g.map, 0, defender).x * d;
   const bombard: Barrage = {
-    id: ++g.artillery.missionSequence, kind: "bombard", phase: 0, start: 30, end: at,
+    id: ++g.artillery.missionSequence, kind: "bombard", phase: 0, start: Math.max(30, Math.round((plan.quietSeconds ?? 0) * 30)), end: at,
     from: span.near - zeroHourRules.bombardAhead,
     to: Math.min(span.far + zeroHourRules.bombardBeyond, spawn - spawnClearanceOf(g.map)),
     liftMetres: 0, liftTicks: 1, interval: zeroHourRules.bombardInterval, seed: (g.seed ^ 0x2e40b0) >>> 0, fired: 0,

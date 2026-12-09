@@ -275,6 +275,11 @@ addNimyLandmarks(villageMap, add, {
   railCrossing: villageCanal.crossings.find((c) => c.id === "railway-bridge")!,
   lockCrossing: villageCanal.crossings.find((c) => c.id === "lock")!,
 });
+// The bells hang in the belfry near the top of the church tower.
+{
+  const tower = villageMap.boxes.find((b) => b.id === "village-church-tower")!;
+  villageMap.bells = { x: tower.x, y: (tower.baseY ?? 0) + tower.h - 2.5, z: tower.z };
+}
 // The brick terraces along the cross streets, clear of every flag and post.
 export const villageTerraces = addTerraces(villageMap, [...allSites, ...villageMap.ctfLayout!.pickups,
   villageMap.ctfLayout!.drops.blue, villageMap.ctfLayout!.drops.red]);
@@ -309,7 +314,9 @@ export const villageOffensiveMap: MapDefinition = {
     clock: { start: 270, perPhase: 240 },
     defenderRespawn: 16,
     // At the whistle the grey columns march on the canal behind the guns.
-    zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 }, columns: { seconds: 90 } },
+    // Sunday morning: the bells ring for mass for the first seconds, until
+    // the bombardment opens.
+    zeroHour: { bombardSeconds: 25, quietSeconds: 9, creep: { liftMetres: 8, liftSeconds: 4 }, columns: { seconds: 90 } },
     breakIn: true,
     // Domination and capture the flag play the seven flags end to end.
     even: () => villageMap,

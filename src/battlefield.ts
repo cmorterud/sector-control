@@ -30,6 +30,10 @@ import { clipCues, clipPlan } from "./rifle-reload";
 
 // Verdun's dawn chorus: a song every ~`every` s near standing crowns, hushed
 // for `hushSeconds` after a shell within `hushRange` m.
+// Sunday morning at Nimy: six bells ringing rounds, one stroke every
+// `stroke` ticks with a pause of `gap` after each round, silent for good once
+// a shell has landed anywhere.
+export const bellRules = { bells: 6, stroke: 8, gap: 8, volume: 0.5 };
 export const dawnChorusRules = { every: 5, minCrowns: 4, volume: 0.05, hushRange: 70, hushSeconds: 25 };
 export type SoundKind =
   | "pistol"
@@ -73,6 +77,8 @@ export type SoundKind =
   | "crow"
   // Verdun's dawn chorus in the standing woods (src/forest-sound.ts).
   | "birdsong"
+  // A church bell struck once, synthesised in battle-audio (Nimy's Sunday peal).
+  | "churchBell"
   | "voice";
 // The two wordless co-op calls: the salute grunt and the "On me" whistle.
 export type CoopVoiceLine = "hold-line" | "on-me";
@@ -178,6 +184,9 @@ export class BattlefieldFeedback {
   private nextGun = 0;
   private nextCrow = 0;
   private nextBird = 0;
+  private nextBell = 0;
+  private bellStroke = 0;
+  bellsSilenced = false;
   private lastNearShell = -Infinity;
   private nextOverhead = 0;
   private nextDrip = 0;
@@ -477,6 +486,7 @@ export class BattlefieldFeedback {
       if (listener.hp > 0) this.overhead(g);
     }
     if (g.map.woodland && g.phase === "playing" && listener.hp > 0) this.forestAmbience(g);
+    if (g.map.bells && g.phase === "playing" && !this.bellsSilenced) this.churchBells(g, g.map.bells);
     if (g.map.backdrop && g.phase === "playing" && listener.hp > 0) {
       this.backdropRumble(g);
       this.trenchAmbience(g);
@@ -680,6 +690,16 @@ export class BattlefieldFeedback {
     const volume = Math.min(1, trees.length / 20) * dawnChorusRules.volume / (1 + minutes * 0.2);
     this.cue(g, "birdsong", { x: tree.x, y: (tree.baseY ?? 0) + tree.h * 0.8, z: tree.z }, volume, false, false, g.tick);
     this.stats.forestSounds++;
+  }
+  // The peal from the church tower, rounds from the treble down to the tenor,
+  // until the first shell lands (proposal item 7, 2026-12-09).
+  private churchBells(g: Game, at: V3) {
+    if (g.events.some((e) => e.type === "artilleryImpact")) { this.bellsSilenced = true; return; }
+    if (g.tick < this.nextBell) return;
+    const bell = this.bellStroke % bellRules.bells;
+    this.bellStroke++;
+    this.nextBell = g.tick + bellRules.stroke + (bell === bellRules.bells - 1 ? bellRules.gap : 0);
+    this.cue(g, "churchBell", at, bellRules.volume, false, false, bell);
   }
   private batteryReports(g: Game) {
     const p = g.localPlayer, ear = { x: p.x, y: p.y + eyeHeightOf(p), z: p.z }, guns = batteryGuns(g.map);

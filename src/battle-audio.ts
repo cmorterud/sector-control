@@ -1,4 +1,5 @@
 import { shotVoice, mechanicalVoice } from "./weapon-sound";
+import { bugleFundamental, bugleNotes, type BugleCall } from "./battle-endings";
 import { publicAsset } from "./public-assets";
 import type { CoopVoiceLine, SoundCue } from "./battlefield";
 import { treeLandTime } from "./environment-effects";
@@ -278,6 +279,7 @@ export class BattleAudio {
   play(cue: SoundCue) {
     if (!this.running) return;
     if (cue.kind === "incoming") return this.incoming(cue);
+    if (cue.kind === "churchBell") return this.churchBell(cue);
     const speech = cue.kind === "voice";
     const voiceVariant = Math.abs(cue.seed) % 2;
     // Each seat's voice can overlap the others when a teammate answers immediately.
@@ -801,6 +803,95 @@ export class BattleAudio {
     };
     sources[0].onended = stop;
     this.voices.set(stop, 3);
+    this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
+  }
+  // A bugle call sounded down the line at the end of the battle
+  // (src/battle-endings.ts): brassy sawtooth notes on the bugle's harmonics,
+  // each tongued, with a little lip vibrato, heard from some way off.
+  bugle(call: BugleCall, volume = 0.05) {
+    if (!this.running || this.voices.size >= 36) return;
+    const c = this.context, now = c.currentTime + 0.05;
+    const out = c.createGain(), tone = c.createBiquadFilter();
+    out.gain.value = volume;
+    tone.type = "lowpass";
+    tone.frequency.value = 2200;
+    tone.Q.value = 1.4;
+    tone.connect(out).connect(this.world);
+    const parts: AudioScheduledSourceNode[] = [], nodes: AudioNode[] = [out, tone];
+    for (const [harmonic, at, length] of bugleNotes[call]) {
+      const start = now + at, end = start + length;
+      const o = c.createOscillator(), g = c.createGain(), lfo = c.createOscillator(), wobble = c.createGain();
+      o.type = "sawtooth";
+      o.frequency.value = bugleFundamental * harmonic;
+      lfo.frequency.value = 5.2;
+      wobble.gain.value = bugleFundamental * harmonic * 0.004;
+      lfo.connect(wobble).connect(o.frequency);
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(1, start + 0.035);
+      g.gain.setValueAtTime(0.8, end - 0.06);
+      g.gain.exponentialRampToValueAtTime(0.0001, end + 0.08);
+      o.connect(g).connect(tone);
+      for (const s of [o, lfo]) { s.start(start); s.stop(end + 0.1); parts.push(s); }
+      nodes.push(g, wobble);
+    }
+    let cleaned = false;
+    const stop = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const p of parts) { p.onended = null; try { p.stop(); } catch { /* already stopped */ } p.disconnect(); }
+      for (const n of nodes) n.disconnect();
+      this.voices.delete(stop);
+    };
+    parts[parts.length - 1].onended = stop;
+    this.voices.set(stop, 2);
+    this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
+  }
+  // One stroke of a church bell (Nimy's Sunday peal): the bell's own partials
+  // (hum an octave below, prime, minor-third tierce, quint, nominal and two
+  // upper partials), each dying away at its own rate, the hum longest. The
+  // six bells of the ring are a descending major scale from the treble.
+  churchBell(cue: SoundCue) {
+    if (!this.running || this.voices.size >= 36) return;
+    const c = this.context, start = c.currentTime + 0.01;
+    const scale = [1, 0.891, 0.794, 0.749, 0.667, 0.595];
+    const note = 620 * scale[Math.abs(cue.seed) % scale.length];
+    const pan = c.createPanner();
+    pan.panningModel = "equalpower";
+    pan.distanceModel = "inverse";
+    pan.refDistance = 30;
+    pan.rolloffFactor = 0.8;
+    pan.maxDistance = 400;
+    pan.positionX.value = cue.at.x;
+    pan.positionY.value = cue.at.y;
+    pan.positionZ.value = cue.at.z;
+    const out = c.createGain();
+    out.gain.value = cue.volume * (cue.occluded ? 0.7 : 1);
+    out.connect(pan).connect(this.world);
+    const parts: AudioScheduledSourceNode[] = [], nodes: AudioNode[] = [out, pan];
+    const partials: [number, number, number][] = [[0.5, 0.35, 4.5], [1, 0.5, 3], [1.19, 0.32, 2.4], [1.5, 0.14, 1.8], [2, 0.4, 2], [2.52, 0.12, 1.2], [3.01, 0.08, 0.9]];
+    for (const [ratio, level, decay] of partials) {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = "sine";
+      o.frequency.value = note * ratio;
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.exponentialRampToValueAtTime(level, start + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + decay);
+      o.connect(g).connect(out);
+      o.start(start);
+      o.stop(start + decay + 0.05);
+      parts.push(o);
+      nodes.push(g);
+    }
+    let cleaned = false;
+    const stop = () => {
+      if (cleaned) return;
+      cleaned = true;
+      for (const p of parts) { p.onended = null; try { p.stop(); } catch { /* already stopped */ } p.disconnect(); }
+      for (const n of nodes) n.disconnect();
+      this.voices.delete(stop);
+    };
+    parts[0].onended = stop;
+    this.voices.set(stop, 1);
     this.stats.peakVoices = Math.max(this.stats.peakVoices, this.voices.size);
   }
   // The battery's field telephone, wordless: a double ring of its bell when the
