@@ -32,8 +32,14 @@ const originalWoodland: Woodland = {
 
 // Insert a central sector while keeping each side's original local distances.
 export const verdunFlankX = (x: number) => x + (x < 0 ? -24 : x > 0 ? 24 : 0);
+// Woods in the depth added behind each side (verdunRear): the Souville woods
+// in the French rear, Caillette Wood in the German.
+const rearBelts = [
+  { x: -128, z: -46, radiusX: 26, radiusZ: 16 }, { x: -130, z: 44, radiusX: 26, radiusZ: 18 }, { x: -146, z: 2, radiusX: 9, radiusZ: 16 },
+  { x: 128, z: 46, radiusX: 26, radiusZ: 16 }, { x: 130, z: -44, radiusX: 26, radiusZ: 18 }, { x: 146, z: -2, radiusX: 9, radiusZ: 16 },
+];
 export const verdunWoodland: Woodland = {
-  belts: originalWoodland.belts.map(b => ({ ...b, x: verdunFlankX(b.x) })),
+  belts: [...originalWoodland.belts.map(b => ({ ...b, x: verdunFlankX(b.x) })), ...rearBelts],
   groves: [
     {x:-18,z:-14,radiusX:12,radiusZ:7}, {x:18,z:-15,radiusX:13,radiusZ:7},
     {x:-18,z:14,radiusX:12,radiusZ:7}, {x:19,z:14,radiusX:13,radiusZ:7},
@@ -82,7 +88,8 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const place = (b: Box, clearance: number): boolean => {
     if (Object.values(map.spawn).some((s) => dist(s, b) < 15)) return false;
-    if (map.sectors.some((s) => dist(s, b) < (s.id === "C" ? 8 : 5))) return false;
+    // Every flag site in any mode (landmarks), not only this layout's flags.
+    if ((map.landmarks ?? map.sectors).some((s) => dist(s, b) < (s.id === "C" ? 8 : 5))) return false;
     if (map.terrain?.ramps.some((r) => Math.abs(r.x - b.x) < (r.w + b.w) / 2 + .9 && Math.abs(r.z - b.z) < (r.d + b.d) / 2 + .9)) return false;
     if (map.terrain?.rectangles.some(r => r.h < map.terrain!.bankHeight &&
       Math.abs(r.x-b.x) < (r.w+b.w)/2+.8 && Math.abs(r.z-b.z) < (r.d+b.d)/2+.8)) return false;
@@ -99,7 +106,7 @@ export function buildVerdunForest(map: MapDefinition): Box[] {
     return true;
   };
   let trees = 0;
-  for (let attempt = 0; attempt < 4000 && trees < 180; attempt++) {
+  for (let attempt = 0; attempt < 6000 && trees < 260; attempt++) {
     const x = (random() - .5) * (span - 12), z = (random() - .5) * 116;
     const density = woodlandDensity(flanks, x, z);
     if (random() > density || (Math.abs(x) < 24 && Math.abs(z) < 28)) continue;

@@ -49,7 +49,7 @@ const beyondEdge = (map: MapDefinition, x: number, z: number) =>
 // above the river: deeper folds, a long climb and a ridge for its fort.
 export type BackdropRelief = { roll: number; rise: number; riseFrom: number; hills: { x: number; z: number; radius: number; height: number }[] };
 const reliefs: Partial<Record<MapDefinition["id"], BackdropRelief>> = {
-  verdun: { roll: 3.4, rise: 15, riseFrom: 70, hills: [{ x: 222, z: -46, radius: 75, height: 9 }] },
+  verdun: { roll: 3.4, rise: 15, riseFrom: 70, hills: [{ x: 270, z: -46, radius: 75, height: 9 }] },
   // The Sari Bair range climbing on north-east toward Koja Chemen Tepe.
   gallipoli: { roll: 2.2, rise: 26, riseFrom: 40, hills: [{ x: 170, z: -210, radius: 150, height: 34 }, { x: 260, z: 60, radius: 90, height: 12 }] },
 };

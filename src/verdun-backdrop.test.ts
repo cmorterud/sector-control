@@ -11,18 +11,19 @@ const trees = verdunDeadZoneTrees(verdunMap);
 
 it("carries the woods past the wire into the dead zone, clear of the wire itself", () => {
   expect(trees.length).toBeGreaterThan(80);
-  expect(trees.length).toBeLessThan(260);
+  expect(trees.length).toBeLessThan(440);
   for (const t of trees) {
     expect(beyondPlayArea(t.x, t.z, verdunMap)).toBeGreaterThan(verdunMap.boundary!.wireDepth + 1);
     expect(Math.abs(t.x)).toBeLessThan(hx);
     expect(Math.abs(t.z)).toBeLessThan(hz);
   }
   expect(new Set(trees.map((t) => t.treeStyle)).size).toBe(4);
-  // The belts reaching the north and south edges continue across the wire:
-  // those stretches are far more wooded than the open ground behind the spawns.
+  // The belts reaching the north and south edges continue across the wire,
+  // and so do the rear woods behind each spawn (2026-12-09).
   const belt = trees.filter((t) => Math.abs(t.z) > 64 && Math.abs(t.x) < 96).length / (192 * 2);
-  const rear = trees.filter((t) => Math.abs(t.x) > 104 && Math.abs(t.z) < 40).length / (80 * 2);
-  expect(belt).toBeGreaterThan(rear * 1.5);
+  const rear = trees.filter((t) => Math.abs(t.x) > 152 && Math.abs(t.z) < 40).length / (80 * 2);
+  expect(belt).toBeGreaterThan(0.3);
+  expect(rear).toBeGreaterThan(0.2);
   expect(verdunDeadZoneTrees(verdunMap)).toEqual(trees);
   expect(verdunDeadZoneTrees(trenchMap)).toEqual([]);
 });

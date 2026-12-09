@@ -23,7 +23,8 @@ it("is a larger trench front than Verdun with British and German rosters and nin
   const g = scene(true);
   expect(g.map.playArea).toEqual({ width: 288, depth: 176 });
   expect([g.map.width, g.map.depth]).toEqual([320, 208]);
-  expect(288 * 176).toBeGreaterThan(1.8 * verdunMap.playArea!.width * verdunMap.playArea!.depth);
+  // Verdun grew deeper (2026-12-09) but stays the narrower front.
+  expect(288 * 176).toBeGreaterThan(1.25 * verdunMap.playArea!.width * verdunMap.playArea!.depth);
   expect(g.players).toHaveLength(128);
   expect(g.players[0].faction).toBe("british");
   expect(g.players[64].faction).toBe("german");

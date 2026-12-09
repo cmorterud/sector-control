@@ -69,20 +69,22 @@ const trenchLayout = (gap: number): CtfLayout => ({
         red: { name: "Support trench", x: 37, z: -1 },
       },
 });
-// Verdun: the two forward strongpoints of each side and its front trench's
-// centre bay; the drop point is the rear trench's centre.
+// Verdun with its depth (2026-12-09): each side's flags stand at its two
+// strongpoints in front of its trenches and deep in its rear wood (the glacis
+// of Fort Souville, Caillette Wood), so the whole map is raided. The carry
+// ends in the raiders' own front trench, at its centre bay.
 const verdunLayout: CtfLayout = {
   pickups: [
-    { id: "A", team: "blue", name: "Chapitre Wood", x: -42, z: -31 },
-    { id: "B", team: "blue", name: "Front trench", x: -63, z: 2 },
+    { id: "A", team: "blue", name: "Souville glacis", x: -130, z: -26 },
+    { id: "B", team: "blue", name: "Chapitre Wood", x: -42, z: -31 },
     { id: "C", team: "blue", name: "Fleury", x: -45, z: 25 },
     { id: "D", team: "red", name: "Dame Ravine", x: 44, z: -17 },
-    { id: "E", team: "red", name: "Front trench", x: 63, z: 2 },
-    { id: "F", team: "red", name: "Hardaumont Work", x: 49, z: 29 },
+    { id: "E", team: "red", name: "Hardaumont Work", x: 49, z: 29 },
+    { id: "F", team: "red", name: "Caillette Wood", x: 130, z: 26 },
   ],
   drops: {
-    blue: { name: "Support trench", x: -75, z: -8 },
-    red: { name: "Support trench", x: 75, z: -8 },
+    blue: { name: "Front trench", x: -63, z: 2 },
+    red: { name: "Front trench", x: 63, z: 2 },
   },
 };
 // Ypres with its rear (MapDefinition.layoutRear): each side's flags stand in
