@@ -51,6 +51,38 @@ test.each(["french", "german"] as const)("%s far torso leaves out buttons, brows
   } finally { destroy(); }
 });
 
+test("Mons, August 1914: British service caps and the covered Pickelhaube, no gas masks, steel helmets or trench kit", async () => {
+  const { wearsHat } = await import("./soldier-kit");
+  const { villageMap } = await import("./village-map");
+  const { issuedKits } = await import("./loadout-picker");
+  const { emplacedGunName, equipLoadout, kitFor } = await import("./loadouts");
+  const { mortarMap } = await import("./mortar");
+  expect(villageMap.era).toBe(1914);
+  expect(wearsHat("british", 1914) && wearsHat("german", 1914)).toBe(true);
+  expect(wearsHat("french", 1914)).toBe(false);
+  const british = factionKit("british", "#777777", "#555555", 0, 1914).map(part => part.name);
+  const german = factionKit("german", "#777777", "#555555", 0, 1914).map(part => part.name);
+  expect(british).toContain("cap peak");
+  expect(british.some(name => /helmet/.test(name))).toBe(false);
+  expect(german).toContain("pickelhaube spike");
+  expect(german.some(name => /gas mask|helmet/.test(name))).toBe(false);
+  expect(modelSurfaceFor("cap peak")).toBe("leather");
+  // Neither army had a light machine gun or trench mortar yet; the BEF's guns were Maxims.
+  for (const faction of ["british", "german"] as const) {
+    const kits = issuedKits(villageMap, faction);
+    expect(kits).not.toContain("support");
+    expect(kits).not.toContain("mortar");
+    expect(kits).not.toContain("antiTank");
+    const soldier = { faction } as Parameters<typeof equipLoadout>[0];
+    equipLoadout(soldier, "support", kitFor(villageMap));
+    expect(soldier.weapon).toBe("serviceRifle");
+  }
+  expect(mortarMap(villageMap)).toBe(false);
+  expect(emplacedGunName("british", 1914)).toBe("Maxim .303");
+  expect(emplacedGunName("german", 1914)).toBe("MG 08");
+  expect(emplacedGunName("british")).toBe("Vickers");
+});
+
 test("Gallipoli armies wear hats, not steel helmets: slouch hats with some lemon squeezers, and the kabalak", async () => {
   const { anzacDress, anzacHat, looksFor, wearsHat, viewCuffParts } = await import("./soldier-kit");
   expect(wearsHat("anzac") && wearsHat("ottoman")).toBe(true);

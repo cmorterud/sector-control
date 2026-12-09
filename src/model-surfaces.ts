@@ -10,10 +10,10 @@ export function modelUV(u:number,v:number,surface:ModelSurface):[number,number] 
 }
 export function modelSurfaceFor(name:string):ModelSurface {
   if(/eye|cartridge|recognition|armband|brow|moustache/.test(name))return 'solid';
-  if(/helmet|button|buckle|canister|mess tin|gamelle|rivet/.test(name))return 'metal';
+  if(/helmet|button|buckle|canister|mess tin|gamelle|rivet|badge/.test(name))return 'metal';
   if(/helve|haft/.test(name))return 'walnut';
   if(/hand|head|nose|ear|chin|neck|wrist|\blip\b/.test(name))return 'skin';
-  if(/boot|pouch|strap|flap|scabbard|spade/.test(name))return 'leather';
+  if(/boot|pouch|strap|flap|scabbard|spade|peak/.test(name))return 'leather';
   if(/belt|pack|blanket|webbing|bag|bottle|canteen|sling|carrier/.test(name))return 'webbing';
   return 'cloth';
 }

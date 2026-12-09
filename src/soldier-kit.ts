@@ -52,7 +52,12 @@ export const isKitFaction = (faction?: string): faction is KitFaction =>
 // (Australians) or the peaked "lemon squeezer" (New Zealanders), Ottoman
 // soldiers the wrapped cloth kabalak. These armies draw their headgear as kit
 // rather than as the shaped steel helmet.
-export const wearsHat = (faction?: string) => faction === "anzac" || faction === "ottoman";
+// August 1914 (MapDefinition.era): the British went to war in the stiff
+// service-dress cap and the Germans in the leather Pickelhaube under its cloth
+// cover. Neither army had a steel helmet until 1915-16.
+export type Era = 1914;
+export const wearsHat = (faction?: string, era?: Era) =>
+  faction === "anzac" || faction === "ottoman" || (era === 1914 && (faction === "british" || faction === "german"));
 // Which ANZAC soldiers are New Zealanders in the lemon squeezer, and which have
 // cut their trousers down to shorts in the August heat. Both follow the face,
 // so a soldier's merged kit and its distant stand-in agree.
@@ -133,7 +138,7 @@ export const shadeHex = (hex: string, k: number) =>
   "#" + [1, 3, 5].map((i) => Math.round(Math.min(255, parseInt(hex.slice(i, i + 2), 16) * k)).toString(16).padStart(2, "0")).join("");
 
 // The national kit, on top of the shared tunic, belt, braces and pack.
-export function factionKit(faction: KitFaction, shirt: string, helmet: string, look = 0): KitPart[] {
+export function factionKit(faction: KitFaction, shirt: string, helmet: string, look = 0, era?: Era): KitPart[] {
   const parts: KitPart[] = [], strap = webbing[faction];
   const pouch = (name: string, x: number, y: number, w: number, h: number, d: number, tint: string, lift = .03) => {
     const { z, yaw } = front(x, lift + d / 2);
@@ -149,7 +154,8 @@ export function factionKit(faction: KitFaction, shirt: string, helmet: string, l
     }
     // The Brodie's bowl and brim are one pressed shell (the helmet part);
     // its rolled rim and the liner rivet catch the light.
-    parts.push({ name: "helmet rivet", at: [0, .87, -.008], size: [.03, .016, .03], tint: helmet, shape: "disc", small: true });
+    if (era === 1914) parts.push(...serviceCap(shirt));
+    else parts.push({ name: "helmet rivet", at: [0, .87, -.008], size: [.03, .016, .03], tint: helmet, shape: "disc", small: true });
     parts.push({ name: "water bottle", at: [.255, -.02, .07], size: [.085, .17, .075], tint: "#6c6650", shape: "limb" });
     parts.push({ name: "spade carrier", at: [0, -.03, .2], size: [.19, .13, .06], tint: strap, shape: "pouch" });
     parts.push({ name: "spade helve", at: [-.245, -.06, .1], size: [.032, .34, .032], tint: "#6e5338", shape: "limb", rotation: [-14, 0, 0] });
@@ -159,12 +165,15 @@ export function factionKit(faction: KitFaction, shirt: string, helmet: string, l
     // M1909 belt pouches, three a side, on Y-straps.
     for (const side of [-1, 1])
       for (const x of [.085, .15, .215]) pouch("ammunition pouch", side * x, .075, .062, .105, .078, "#4f4436");
-    for (const side of [-1, 1])
-      parts.push({ name: "helmet lug", at: [side * .197, .835, -.03], size: [.034, .016, .034], tint: helmet, shape: "disc", rotation: [0, 0, 90], small: true });
-    // Fluted gas mask canister on its sling across the chest.
-    parts.push({ name: "gas mask canister", at: [-.235, .14, -.07], size: [.098, .16, .098], tint: "#59604f", shape: "limb", rotation: [0, 0, -6] });
-    parts.push({ name: "gas mask canister lid", at: [-.239, .225, -.07], size: [.104, .02, .104], tint: "#4b5143", shape: "disc", rotation: [0, 0, -6], small: true });
-    parts.push(sideStrap("gas mask sling", [.15, .47, -.15], [-.215, .23, -.115], .022, "#5d5546"));
+    if (era === 1914) parts.push(...pickelhaube());
+    else {
+      for (const side of [-1, 1])
+        parts.push({ name: "helmet lug", at: [side * .197, .835, -.03], size: [.034, .016, .034], tint: helmet, shape: "disc", rotation: [0, 0, 90], small: true });
+      // Fluted gas mask canister on its sling across the chest (none in 1914).
+      parts.push({ name: "gas mask canister", at: [-.235, .14, -.07], size: [.098, .16, .098], tint: "#59604f", shape: "limb", rotation: [0, 0, -6] });
+      parts.push({ name: "gas mask canister lid", at: [-.239, .225, -.07], size: [.104, .02, .104], tint: "#4b5143", shape: "disc", rotation: [0, 0, -6], small: true });
+      parts.push(sideStrap("gas mask sling", [.15, .47, -.15], [-.215, .23, -.115], .022, "#5d5546"));
+    }
     parts.push({ name: "bread bag", at: [.235, -.05, .09], size: [.1, .19, .2], tint: "#6f6852", shape: "pouch" });
     parts.push({ name: "canteen", at: [.29, -.05, .14], size: [.07, .16, .11], tint: "#5d4e3b", shape: "pouch" });
     parts.push({ name: "spade blade", at: [-.2, -.09, .15], size: [.04, .17, .14], tint: "#3d352a", shape: "pouch", rotation: [-8, 0, 0] });
@@ -314,6 +323,33 @@ export function anzacHat(look: number, felt: string): KitPart[] {
     { name: "turned-up hat brim", at: [-.19, .825, -.006], size: [.16, .02, .44], tint: felt, shape: "disc", rotation: [0, 0, -78] },
     { name: "hat puggaree", at: [0, .775, -.006], size: [.31, .035, .33], tint: puggaree, shape: "disc" },
     { name: "hat badge", at: [-.205, .85, -.006], size: [.012, .05, .06], tint: "#8f8a72", shape: "disc", rotation: [0, 0, 90], small: true },
+  ];
+}
+
+// 1914 British: the service-dress cap in the tunic's khaki, its stiffened
+// crown wider than the band, a leather peak and the regimental badge.
+export function serviceCap(khaki: string): KitPart[] {
+  return [
+    { name: "cap crown", at: [0, .82, -.004], size: [.31, .13, .34], tint: khaki, shape: "serviceCap" },
+    { name: "cap top", at: [0, .884, -.004], size: [.29, .012, .32], tint: shadeHex(khaki, 1.06), shape: "disc" },
+    { name: "cap band", at: [0, .775, -.004], size: [.28, .04, .3], tint: shadeHex(khaki, .86), shape: "disc" },
+    { name: "cap peak", at: [0, .763, -.17], size: [.22, .014, .11], tint: "#2f281f", shape: "disc", rotation: [-14, 0, 0] },
+    { name: "cap badge", at: [0, .8, -.162], size: [.034, .042, .01], tint: "#8f8a72", shape: "disc", rotation: [90, 0, 0], small: true },
+  ];
+}
+// 1914 German: the leather Pickelhaube under its reed-green cloth cover, with
+// the front and neck peaks, the spike on its base, and the regiment's number
+// in red on the front of the cover.
+export const pickelhaubeCover = "#7c7d63";
+export function pickelhaube(): KitPart[] {
+  const cover = pickelhaubeCover;
+  return [
+    { name: "pickelhaube", at: [0, .835, -.004], size: [.31, .22, .36], tint: cover, shape: "pickelhaube" },
+    { name: "pickelhaube front peak", at: [0, .742, -.165], size: [.25, .014, .12], tint: "#2a241d", shape: "disc", rotation: [-16, 0, 0] },
+    { name: "pickelhaube neck peak", at: [0, .748, .17], size: [.26, .014, .12], tint: cover, shape: "disc", rotation: [14, 0, 0] },
+    { name: "pickelhaube spike base", at: [0, .948, -.004], size: [.075, .03, .075], tint: cover, shape: "disc" },
+    { name: "pickelhaube spike", at: [0, .99, -.004], size: [.032, .08, .032], tint: shadeHex(cover, .9), shape: "limb" },
+    { name: "pickelhaube regiment number", at: [0, .8, -.172], size: [.06, .03, .01], tint: "#8a3a2c", shape: "pouch", rotation: [-12, 0, 0], small: true },
   ];
 }
 

@@ -5,7 +5,7 @@
 // onchange), so the briefing, the co-op lobby and the rematch screen drive it
 // the same way.
 import "./loadout-picker.css";
-import { equipLoadout, factionFor, factions, kitFor, type FactionId, type Kit, type Loadout } from "./loadouts";
+import { emplacedGunName, equipLoadout, factionFor, factions, kitFor, lightMachineGuns, type FactionId, type Kit, type Loadout } from "./loadouts";
 import type { MapDefinition } from "./map";
 import type { Soldier } from "./simulation";
 import { weaponProfile, equippedStats, type WeaponKind } from "./weapons";
@@ -116,9 +116,9 @@ const descriptions: Record<Loadout, { group: KitDetail["group"]; name: string; t
 };
 
 /** The kits a map's side issues, in the order the screen lists them. */
-export function issuedKits(map: Pick<MapDefinition, "id" | "artillery">, faction: FactionId): Loadout[] {
+export function issuedKits(map: Pick<MapDefinition, "id" | "artillery" | "era">, faction: FactionId): Loadout[] {
   const f = factions[faction];
-  return ["rifleman", "marksman", ...(f.periscope ? ["periscope" as const] : []), ...(f.support ? ["support" as const] : []), "emplacement",
+  return ["rifleman", "marksman", ...(f.periscope ? ["periscope" as const] : []), ...(lightMachineGuns(map, faction) ? ["support" as const] : []), "emplacement",
     ...(mortarMap(map) ? ["mortar" as const] : []), ...(supportsTanks(map) && f.antiTank ? ["antiTank" as const] : [])];
 }
 
@@ -143,7 +143,7 @@ export function kitDetail(map: MapDefinition, loadout: Loadout, tanksOn = true, 
   ];
   let carriedKit: KitDetail["carried"];
   if (loadout === "emplacement") {
-    const gun = weaponStats.find(w => w.role === "emplaced" && w.faction === faction) ?? weaponStats.find(w => w.id === "vickers")!;
+    const gun = weaponStats.find(w => w.name === emplacedGunName(faction, map.era))!;
     const mounted = carried("machineGun", gun.name);
     carriedKit = { name: gun.name, kind: "emplacement", detail: gun.summary, stats: weaponBars(mounted).filter(s => s.label !== "Range") };
   } else if (loadout === "mortar") {

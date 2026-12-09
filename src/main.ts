@@ -1953,7 +1953,7 @@ function hud(now: number) {
     staged.ammo = `<small>${gun.weaponId} · ${Math.ceil(gun.hp)} HP</small><strong>${gun.ammo}<em> / ${gun.reserve}</em></strong><small>${loading}</small>${heatGauge(gun.barrel)}<div class="gun-traverse" aria-label="Gun traverse"><i style="left:${traverse}%"></i></div><small>${useKey} · DISMOUNT</small>`;
   } else if (placement) {
     staged.capture = placement.valid
-      ? `<small>LMB · SET UP ${emplacementWeapon(p).toUpperCase()}　 ${deployKey} · CANCEL</small>`
+      ? `<small>LMB · SET UP ${emplacementWeapon(p, game.map.era).toUpperCase()}　 ${deployKey} · CANCEL</small>`
       : `<small>${placement.reason}　 ${deployKey} · CANCEL</small>`;
   } else if (nearby) {
     const setup = nearby.readyAt - game.tick;

@@ -1,6 +1,6 @@
 import { adrianShell, ankleBoot, brodieShell, noseShape, putteeWrap, sculptedHead, stahlhelmShell, type FigureMesh } from "./figure-geometry";
 export type CharacterShape =
-  "sculptHead" | "nose" | "puttee" | "ankleBoot" | "soft" | "limb" | "tunic" | "head" | "helmet" | "disc" | "stock" | "coat" | "coatHem" | "sleeve" | "trouser" | "boot" | "palm" | "face" | "adrian" | "stahlhelm" | "brodie" | "pouch" | "slouchCrown" | "lemonSqueezer" | "kabalak";
+  "sculptHead" | "nose" | "puttee" | "ankleBoot" | "soft" | "limb" | "tunic" | "head" | "helmet" | "disc" | "stock" | "coat" | "coatHem" | "sleeve" | "trouser" | "boot" | "palm" | "face" | "adrian" | "stahlhelm" | "brodie" | "pouch" | "slouchCrown" | "lemonSqueezer" | "kabalak" | "serviceCap" | "pickelhaube";
 type Ring = [number, number, number];
 const profiles: Record<Exclude<CharacterShape, "sculptHead" | "nose" | "puttee" | "ankleBoot">, Ring[]> = {
   coat: [[-.5,.43,.43],[-.42,.46,.44],[-.18,.37,.37],[.08,.45,.44],[.3,.5,.44],[.43,.39,.34],[.5,.24,.25]],
@@ -18,6 +18,11 @@ const profiles: Record<Exclude<CharacterShape, "sculptHead" | "nose" | "puttee" 
   slouchCrown: [[-.5,.5,.5],[-.25,.5,.5],[.1,.47,.48],[.34,.42,.42],[.48,.3,.33],[.5,.18,.24]],
   lemonSqueezer: [[-.5,.5,.5],[-.25,.45,.45],[0,.37,.37],[.25,.25,.25],[.42,.11,.11],[.5,0,0]],
   kabalak: [[-.5,.5,.49],[-.3,.52,.51],[-.02,.5,.49],[.24,.46,.45],[.4,.36,.36],[.5,.12,.12]],
+  // August 1914: the British stiff service-dress cap, its crown wider than
+  // its band and nearly flat on top; the German leather Pickelhaube under its
+  // cloth cover, a tall dome.
+  serviceCap: [[-.5,.4,.42],[-.15,.41,.43],[.22,.47,.5],[.4,.5,.5],[.47,.45,.46],[.5,0,0]],
+  pickelhaube: [[-.5,.47,.5],[-.25,.5,.5],[0,.47,.48],[.25,.38,.39],[.42,.24,.25],[.5,0,0]],
   pouch: [[-.5,.39,.4],[-.4,.48,.46],[-.1,.5,.5],[.3,.48,.48],[.45,.43,.45],[.5,.38,.4]],
   soft: [
     [-0.5, 0, 0],
