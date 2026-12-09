@@ -63,7 +63,7 @@ function atPost(g: Game, p: Game["players"][number], barrages: Set<number>) {
   if (post && dist(p, post) < 6) return true;
   // A defender fighting for a flag its side still holds (Nimy's lock garrison
   // stands beside the lock it defends): moving between cover there is its post.
-  if (g.offensive && g.offensive.attacker !== p.team && g.sectors.some((s) => s.owner === p.team && dist(p, s) < 20)) return true;
+  if (g.offensive && g.offensive.attacker !== p.team && g.sectors.some((s) => s.owner === p.team && dist(p, s) < 25)) return true;
   const role = g.ctf?.roles[p.id];
   const flag = role?.kind === "guard" ? g.ctf!.flags.find((f) => f.id === role.flag) : undefined;
   const at = flag && flagPosition(g, flag);
