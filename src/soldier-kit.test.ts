@@ -6,7 +6,7 @@ import { modelSurfaceFor } from "./model-surfaces";
 
 test("each army carries its own period kit, with finite sizes and surfaces that are not skin", () => {
   const names = (faction: (typeof kitFactions)[number]) => new Set(factionKit(faction, "#777777", "#555555").map((part) => part.name));
-  expect(names("british")).toContain("helmet brim");
+  expect(names("british")).toContain("helmet rivet");
   expect(names("german")).toContain("gas mask canister");
   expect(names("german")).toContain("spade blade");
   expect(names("french")).toContain("musette bag");
@@ -88,4 +88,34 @@ test.each([["anzac", 1], ["anzac", 0], ["ottoman", 0]] as const)("%s soldier (fa
     // ANZAC stand-ins are baked per face, so a distant New Zealander keeps his hat.
     expect(standInKit(p)).toContain(faction === "anzac" ? `|${soldierLookFor(id)}` : "ottoman");
   } finally { destroy(); }
+});
+
+test("each army's back kit has its own silhouette and every body part stays finite", async () => {
+  const { backKit, uniformParts, bodyFit, headScale } = await import("./soldier-kit");
+  const signature = (faction: (typeof kitFactions)[number]) => backKit(faction, "#777777").map((part) => part.name).sort().join();
+  expect(new Set(["german", "french", "british", "ottoman"].map((f) => signature(f as (typeof kitFactions)[number]))).size).toBe(4);
+  expect(backKit("german", "#777777").filter((part) => part.name === "greatcoat roll").length).toBe(3);
+  expect(backKit("french", "#777777").some((part) => part.name === "mess tin gamelle")).toBe(true);
+  for (const faction of kitFactions)
+    for (const part of [...backKit(faction, "#777777"), ...uniformParts(faction, "#777777", 1)]) {
+      expect([...part.at, ...part.size, ...(part.rotation ?? [])].every(Number.isFinite)).toBe(true);
+      expect(modelSurfaceFor(part.name)).not.toBe("skin");
+    }
+  // Life-size limbs are slimmer than the training figures' on the same joints.
+  expect(bodyFit(true).upperArm[0]).toBeLessThan(bodyFit(false).upperArm[0]);
+  expect(headScale).toBeLessThan(1);
+});
+
+test("sculpted shapes face outward and the helmet shells are hollow", async () => {
+  const { sculptedHead, stahlhelmShell } = await import("./figure-geometry");
+  const head = sculptedHead("near");
+  let outward = 0;
+  for (let i = 0; i < head.positions.length; i += 3)
+    if (head.positions[i] * head.normals[i] + head.positions[i + 1] * head.normals[i + 1] + head.positions[i + 2] * head.normals[i + 2] > 0) outward++;
+  expect(outward / (head.positions.length / 3)).toBeGreaterThan(.97);
+  // The eye sockets are baked darker than the cheeks.
+  expect(Math.min(...head.shade!)).toBeLessThan(.75);
+  // A shell has an inside: some normals point down into the helmet.
+  const helmet = stahlhelmShell("near");
+  expect(helmet.normals.some((_, i) => i % 3 === 1 && helmet.normals[i] < -.5)).toBe(true);
 });

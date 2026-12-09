@@ -2,6 +2,7 @@ import { BatteryPlan, batteryGuns, type BatteryShot } from "./artillery-battery"
 import { distantFlashes } from "./backdrop";
 import { fortThumps } from "./fort-siege";
 import { flakBursts } from "./flak";
+import { fallRules, raidFlak, raidGunfire, sisterPoses } from "./zeppelin-raid";
 import { inCraterPond } from "./no-mans-land";
 import { floodAt, waterDepth } from "./weather";
 import { groundField, villageRoad } from "./ground-surface";
@@ -481,6 +482,21 @@ export class BattlefieldFeedback {
     if (g.map.sky && g.phase === "playing" && g.standTo > g.tick)
       for (const b of flakBursts(g.tick, g.tick, g.standTo))
         this.cue(g, "distantGun", { x: b.x, y: b.y, z: b.z }, 0.75, false, false, b.seed);
+    // The rest of the raid (src/zeppelin-raid.ts): Archie farther off, the
+    // French scouts' guns as they pass, and L 44's hydrogen going up.
+    if (g.map.zeppelin && g.phase === "playing") {
+      for (const b of raidFlak(g.tick, g.tick, g.standTo))
+        this.cue(g, "distantGun", { x: b.x, y: b.y, z: b.z }, 0.45, false, false, b.seed);
+      const t1 = g.tick / 30, t0 = (g.tick - 1) / 30;
+      raidGunfire(t0, t1).forEach((at, i) => {
+        if (i % 2 === 0 && Math.hypot(at.x - listener.x, at.y - listener.y, at.z - listener.z) < 150)
+          this.cue(g, "machineGun", at, 0.35, false, false, g.tick * 7 + i);
+      });
+      if (t0 < fallRules.hit && t1 >= fallRules.hit) {
+        const l44 = sisterPoses(t1).find((p) => p.name === "L 44")!;
+        this.cue(g, "distantBattle", { x: listener.x + (l44.x - listener.x) * 0.25, y: l44.y * 0.25, z: listener.z + (l44.z - listener.z) * 0.25 }, 1, false, false, 4417);
+      }
+    }
     // Pushing through wire snags and rattles it.
     if (g.phase === "playing" && listener.hp > 0 && g.tick >= this.nextSnag && Math.hypot(listener.vx, listener.vz) > 0.4 &&
         inWire(listener.x, listener.z, g.map, listener.team)) {

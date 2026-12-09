@@ -1,7 +1,8 @@
+import { adrianShell, ankleBoot, brodieShell, noseShape, putteeWrap, sculptedHead, stahlhelmShell, type FigureMesh } from "./figure-geometry";
 export type CharacterShape =
-  "soft" | "limb" | "tunic" | "head" | "helmet" | "disc" | "stock" | "coat" | "coatHem" | "sleeve" | "trouser" | "boot" | "palm" | "face" | "adrian" | "stahlhelm" | "brodie" | "pouch" | "slouchCrown" | "lemonSqueezer" | "kabalak";
+  "sculptHead" | "nose" | "puttee" | "ankleBoot" | "soft" | "limb" | "tunic" | "head" | "helmet" | "disc" | "stock" | "coat" | "coatHem" | "sleeve" | "trouser" | "boot" | "palm" | "face" | "adrian" | "stahlhelm" | "brodie" | "pouch" | "slouchCrown" | "lemonSqueezer" | "kabalak";
 type Ring = [number, number, number];
-const profiles: Record<CharacterShape, Ring[]> = {
+const profiles: Record<Exclude<CharacterShape, "sculptHead" | "nose" | "puttee" | "ankleBoot">, Ring[]> = {
   coat: [[-.5,.43,.43],[-.42,.46,.44],[-.18,.37,.37],[.08,.45,.44],[.3,.5,.44],[.43,.39,.34],[.5,.24,.25]],
   coatHem: [[-.5,.5,.49],[-.38,.49,.48],[.05,.45,.43],[.36,.42,.4],[.5,.41,.39]],
   sleeve: [[-.5,.32,.34],[-.39,.36,.37],[-.16,.4,.41],[.1,.45,.46],[.34,.5,.5],[.5,.42,.42]],
@@ -77,8 +78,13 @@ const profiles: Record<CharacterShape, Ring[]> = {
 };
 // Shared low-resolution elliptical rings give cloth and limbs curved silhouettes
 // and smooth normals without expensive default sphere meshes on every soldier.
-export function characterGeometry(shape: CharacterShape, sides = 10) {
-  const profile = profiles[shape],
+const figures: Partial<Record<CharacterShape, (detail: "near" | "far") => FigureMesh>> = {
+  sculptHead: sculptedHead, nose: noseShape, puttee: putteeWrap, ankleBoot: ankleBoot, stahlhelm: stahlhelmShell, adrian: adrianShell, brodie: brodieShell,
+};
+export function characterGeometry(shape: CharacterShape, sides = 10): FigureMesh {
+  const figure = figures[shape];
+  if (figure) return figure(sides >= 12 ? "near" : "far");
+  const profile = profiles[shape as keyof typeof profiles],
     positions: number[] = [],
     normals: number[] = [],
     indices: number[] = [], uvs: number[] = [];
@@ -100,8 +106,15 @@ export function characterGeometry(shape: CharacterShape, sides = 10) {
         const fold=Math.sin(y*24+Math.sin(a*3))*Math.sin(a*5)*.012;
         x+=c*fold;z+=sn*fold;
       }
-      if(shape==="stahlhelm"&&y<-.08)z+=Math.max(0,sn)*.06;
-      positions.push(x, y, z);uvs.push(s/sides,y+.5);
+      let py=y;
+      if(shape==="coat"){
+        // A man under the tunic: squarer chest, fuller in front, flatter
+        // back, shoulders sloping down from the collar.
+        x=rx*Math.sign(c)*Math.abs(c)**.82;
+        if(sn<0)z*=1+.1*Math.exp(-(((y-.18)/.2)**2));else z*=.93;
+        py=y-.11*Math.max(0,(y-.28)/.22)*c*c;
+      }
+      positions.push(x, py, z);uvs.push(s/sides,y+.5);
       const nx = rz * c,
         ny = -(dx * rz * c * c + dz * rx * sn * sn),
         nz = rx * sn,
