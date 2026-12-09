@@ -1,5 +1,5 @@
 import { test, expect } from "vitest";
-import { Game, TestCollision, botCommand, idle, currentNavigationGraph, staleNavigationChecks } from "./simulation";
+import { Game, TestCollision, botCommand, idle, currentNavigationGraph, staleClosestAnswers, staleNavigationChecks } from "./simulation";
 import { springOffensiveMap } from "./spring-offensive-map";
 import { gallipoliMap } from "./gallipoli-map";
 
@@ -10,15 +10,22 @@ import { gallipoliMap } from "./gallipoli-map";
 for (const [name, map, ticks] of [["Spring Offensive", springOffensiveMap, 1200], ["Gallipoli", gallipoliMap, 1500]] as const)
   test(`${name}: walk checks kept through the shelling match walking them now`, () => {
     const g = new Game(new TestCollision(map), true, 2000, 4, undefined, { map, teamSize: 12, humanPlayerIds: [] });
-    let checked = 0;
+    let checked = 0, nearest = 0, carried = 0;
     for (let i = 1; i <= ticks; i++) {
       g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
       if (i % 300 === 0) {
         const result = staleNavigationChecks(g.map);
         checked += result.checked;
         expect(result.stale.slice(0, 3)).toEqual([]);
+        // Bots' remembered nearest route nodes, kept through shells that cut elsewhere.
+        const closest = staleClosestAnswers(g.map);
+        nearest += closest.checked;
+        carried += closest.carried;
+        expect(closest.stale.slice(0, 3)).toEqual([]);
       }
     }
+    expect(nearest).toBeGreaterThan(50);
+    expect(carried).toBeGreaterThan(2);
     expect(g.map.destruction!.craters.length).toBeGreaterThan(20);
     expect(checked).toBeGreaterThan(10_000);
     const kept = currentNavigationGraph(g.map), fresh = currentNavigationGraph(g.map, true);
