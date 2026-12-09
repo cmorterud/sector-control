@@ -308,7 +308,8 @@ export const villageOffensiveMap: MapDefinition = {
     pool: { perSoldier: 2.2, perPhase: 1.1 },
     clock: { start: 270, perPhase: 240 },
     defenderRespawn: 16,
-    zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 } },
+    // At the whistle the grey columns march on the canal behind the guns.
+    zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 }, columns: { seconds: 90 } },
     breakIn: true,
     // Domination and capture the flag play the seven flags end to end.
     even: () => villageMap,
