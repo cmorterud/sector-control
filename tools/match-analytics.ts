@@ -109,10 +109,10 @@ while (g.phase === "playing") {
     st.owned[s.owner ?? "none"]++;
     if (s.contested) st.contested++;
   });
-  if (g.ctf) for (const f of g.ctf.flags) if (f.carrier !== null && f.at) {
+  if (g.ctf) for (const f of g.ctf.flags) if (f.carrier !== null) {
     const carrierTeam = f.team === "blue" ? "red" : "blue";
     const drop = g.ctf.drops[carrierTeam];
-    const total = dist(f.home, drop), left = dist(f.at, drop);
+    const total = dist(f.home, drop), left = dist(g.players[f.carrier], drop);
     if (total > 0) ctfReach[carrierTeam] = Math.max(ctfReach[carrierTeam], +(1 - left / total).toFixed(2));
   }
   if (samples % 10 === 0) {
@@ -138,6 +138,12 @@ for (let r = 0; r < pr; r++) for (let c = 0; c < pc; c++)
 const boxes = map.boxes.filter((b) => b.h >= 1 && b.w * b.d >= 2 && b.w < width / 2 && b.d < depth / 2)
   .map((b) => [+b.x.toFixed(1), +b.z.toFixed(1), +b.w.toFixed(1), +b.d.toFixed(1)]);
 
+// Where each side spawns while each phase is open (a phase's own spawn, else
+// the one before it, else the map's).
+function phaseSpawns() {
+  let at = { blue: { ...map.spawn.blue }, red: { ...map.spawn.red } };
+  return (map.offensive?.phases ?? []).map((p) => (at = { blue: p.spawn?.blue ?? at.blue, red: p.spawn?.red ?? at.red }));
+}
 const o = g.offensive;
 const result = {
   version: 1,
@@ -145,7 +151,7 @@ const result = {
   seconds: t(), wallSeconds: +((Date.now() - started) / 1000).toFixed(1),
   winner: g.winner, scores: g.scores,
   offensive: o ? { attacker: o.attacker, result: o.result ?? null, phasesTotal: o.phases.length, phasesTaken: o.phase, phaseTimes: phases,
-    phaseFlags: o.phases.map((ids) => ids.map((i) => g.sectors[i].id)) } : null,
+    phaseFlags: o.phases.map((ids) => ids.map((i) => g.sectors[i].id)), phaseSpawns: phaseSpawns() } : null,
   ctf: g.ctf ? { takes: g.ctf.takes, reach: ctfReach, events: ctfEvents,
     pickups: g.ctf.flags.map((f) => ({ id: f.id, team: f.team, x: +f.home.x.toFixed(1), z: +f.home.z.toFixed(1) })),
     drops: Object.fromEntries(Object.entries(g.ctf.drops).map(([k, d]) => [k, { x: +d.x.toFixed(1), z: +d.z.toFixed(1), name: d.name }])) } : null,
