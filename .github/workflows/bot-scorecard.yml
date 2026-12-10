@@ -29,6 +29,9 @@ on:
       brackets:
         description: Which matches to play, comma separated (ladder, standins, brains = hive brain against legacy)
         default: ladder,standins
+      ladder_brain:
+        description: Brain both sides use in the ladder and stand-in matches (legacy or hive)
+        default: legacy
   pull_request:
     paths:
       - '.github/workflows/bot-scorecard.yml'
@@ -80,6 +83,7 @@ jobs:
           SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.seeds || '1-1' }}
           STANDIN_SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.standin_seeds || '1-1' }}
           SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.size || '16' }}
+          LADDER_BRAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.ladder_brain || 'legacy' }}
           BRACKETS: ${{ github.event_name == 'workflow_dispatch' && inputs.brackets || 'ladder,standins,brains' }}
           # A pull request only proves the tooling runs: two short minutes a match.
           SECONDS_CAP: ${{ github.event_name == 'workflow_dispatch' && '1200' || '120' }}
@@ -89,6 +93,7 @@ jobs:
           case ",$BRACKETS," in *,ladder,*) ;; *) picks+=(--no-ladder) ;; esac
           case ",$BRACKETS," in *,standins,*) ;; *) picks+=(--no-standins) ;; esac
           case ",$BRACKETS," in *,brains,*) picks+=(--brains) ;; esac
+          case "$LADDER_BRAIN" in hive) picks+=(--ladder-brain hive) ;; esac
           node tools/difficulty-ladder.mjs --maps "$MAP" --modes "$MODES" --seeds "$SEEDS" \
             --standin-seeds "$STANDIN_SEEDS" ${SIZE:+--size "$SIZE"} --seconds "$SECONDS_CAP" \
             --standin-seconds "$STANDIN_SECONDS" --jobs 4 --out playtest-artifacts/bot-scorecard --no-report "${picks[@]}"

@@ -710,16 +710,21 @@ export interface BotSettings {
   // chain of command being built on it. Until those layers land, "hive" bots
   // decide exactly as "legacy" ones do.
   brain: "legacy" | "hive";
+  // The hive's links (src/hive-picture.ts): how long a report takes to reach
+  // the side's shared picture, and how long the picture keeps it.
+  linkDelayTicks: number;
+  pictureMemoryTicks: number;
 }
 export type Difficulty = "recruit" | "regular" | "veteran";
 // Profiles scale the map's own settings: reaction time and aim error are
 // multiplied, the rest replace the defaults.
 export const difficultyProfiles: Record<Difficulty, {
   reaction: number; aim: number; grenadeGapTicks: number; squadMemoryTicks: number; overwatch: boolean; hearingRange: number;
+  linkDelayTicks: number; pictureMemoryTicks: number;
 }> = {
-  recruit: { reaction: 1.35, aim: 1.35, grenadeGapTicks: 600, squadMemoryTicks: 75, overwatch: false, hearingRange: 10 },
-  regular: { reaction: 1, aim: 1, grenadeGapTicks: 240, squadMemoryTicks: 150, overwatch: true, hearingRange: 15 },
-  veteran: { reaction: 0.75, aim: 0.8, grenadeGapTicks: 150, squadMemoryTicks: 240, overwatch: true, hearingRange: 20 },
+  recruit: { reaction: 1.35, aim: 1.35, grenadeGapTicks: 600, squadMemoryTicks: 75, overwatch: false, hearingRange: 10, linkDelayTicks: 90, pictureMemoryTicks: 300 },
+  regular: { reaction: 1, aim: 1, grenadeGapTicks: 240, squadMemoryTicks: 150, overwatch: true, hearingRange: 15, linkDelayTicks: 15, pictureMemoryTicks: 600 },
+  veteran: { reaction: 0.75, aim: 0.8, grenadeGapTicks: 150, squadMemoryTicks: 240, overwatch: true, hearingRange: 20, linkDelayTicks: 0, pictureMemoryTicks: 900 },
 };
 export const difficulties = Object.keys(difficultyProfiles) as Difficulty[];
 // Past `from` metres a bot's aim error grows by `per` of itself for every
@@ -746,6 +751,8 @@ export function botSettingsFor(map: MapDefinition, difficulty: Difficulty = "reg
     squadMemoryTicks: profile.squadMemoryTicks,
     overwatch: profile.overwatch,
     hearingRange: profile.hearingRange,
+    linkDelayTicks: profile.linkDelayTicks,
+    pictureMemoryTicks: profile.pictureMemoryTicks,
   };
 }
 export const defaultBotSettings: BotSettings = {
@@ -766,6 +773,8 @@ export const defaultBotSettings: BotSettings = {
   squadMemoryTicks: 150,
   overwatch: true,
   hearingRange: 15,
+  linkDelayTicks: 15,
+  pictureMemoryTicks: 600,
   brain: "legacy",
 };
 export type Event = { id: number; tick: number } & (

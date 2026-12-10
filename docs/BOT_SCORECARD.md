@@ -17,6 +17,7 @@ npm run scorecard -- --modes default,domination,ctf  # every mode a map offers
 npm run scorecard -- --size 24 --jobs 2              # smaller rosters, fewer parallel matches
 npm run scorecard -- --all-pairs                     # also recruit against veteran
 npm run scorecard -- --no-standins                   # the ladder only
+npm run scorecard -- --ladder-brain hive             # the ladder and stand-ins with both sides on the hive brain
 npm run scorecard -- --no-ladder --no-standins --brains --brain-seeds 1-12 --maps gallipoli   # hive brain against legacy
 npm run scorecard:report playtest-artifacts/bot-scorecard   # rebuild the summary only
 ```
