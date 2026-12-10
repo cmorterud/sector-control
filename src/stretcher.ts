@@ -183,7 +183,11 @@ export function stretcherBotCommand(g: Game, p: Soldier, base: () => Command): C
       // No route at all (cut off by wire or shell holes, not just a graph
       // still being rebuilt): stand the party down instead of walking into
       // the nearest wall for the rest of the round.
-      if (!route.path.length && d >= 2 && routesJoin(p, [goal], g.map) === false) party.unreachable = true;
+      // Asked at the casualty's own height: on a map of several floors
+      // (Fort Vaux, the Zeppelin) a spot with no height answers for whichever
+      // floor lies nearest, and with it the Zeppelin's seeded battle sent
+      // seven parties where it had sent four and never contested the bomb bay.
+      if (!route.path.length && d >= 2 && routesJoin(p, [{ ...goal, y: q.y }], g.map) === false) party.unreachable = true;
     }
     while (route.path.length > 1 && dist(p, route.path[0]) < 0.8) route.path.shift();
     const step = d < 2 ? goal : route.path[0] ?? goal, s = Math.max(0.1, dist(p, step));
