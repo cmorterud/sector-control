@@ -30,7 +30,8 @@ export const pictureRules = {
   // Each side's map and front are redrawn this often, the two sides on
   // different ticks.
   refreshTicks: 30,
-  // A belief older than this is dropped.
+  // A belief older than this is dropped, unless the side's level says
+  // otherwise (BotSettings.pictureMemoryTicks).
   forgetTicks: 20 * 30,
   // A sighting counts in full for this long, then fades to nothing at
   // forgetTicks.
@@ -65,6 +66,11 @@ export interface Belief {
   kind: BeliefKind;
   // Who reported it.
   by: number;
+  // The tick the report reaches the side (BotSettings.linkDelayTicks): until
+  // then only the soldier who made it knows. Unset: at once.
+  known?: number;
+  // Ticks the side keeps it (BotSettings.pictureMemoryTicks).
+  forget?: number;
 }
 export interface Lane {
   // Offset of the lane's middle across the field, metres from its centre line.
@@ -128,7 +134,11 @@ function believe(g: Game, team: Team, enemy: Soldier | undefined, at: { x: numbe
   const known = side.beliefs.get(enemy.id);
   // A rougher report does not overwrite a sighting that is still fresh.
   if (known && kind !== "seen" && known.kind === "seen" && g.tick - known.tick < pictureRules.freshTicks) return;
-  side.beliefs.set(enemy.id, { enemy: enemy.id, x: at.x, z: at.z, y: at.y, tick: g.tick, kind, by });
+  // An enemy the side already knows of stays known: fresh reports of him only
+  // move him. A new one takes the level's delay to come up the line.
+  const settings = g.settingsOf(team), forget = settings.pictureMemoryTicks;
+  const tracked = known && g.tick - known.tick < forget;
+  side.beliefs.set(enemy.id, { enemy: enemy.id, x: at.x, z: at.z, y: at.y, tick: g.tick, kind, by, known: tracked ? known.known : g.tick + settings.linkDelayTicks, forget });
 }
 // A soldier sees an enemy (the bot's own look, src/simulation.ts).
 export function reportSighting(g: Game, p: Soldier, q: Soldier) {
@@ -157,8 +167,9 @@ export function observePicture(g: Game, events: readonly Event[]) {
 // How much a belief still counts: full while fresh, fading to nothing.
 export function beliefWeight(b: Belief, tick: number) {
   const age = tick - b.tick, kind = b.kind === "seen" ? 1 : b.kind === "heard" ? pictureRules.heardWeight : pictureRules.shotWeight;
-  if (age >= pictureRules.forgetTicks) return 0;
-  return kind * (age <= pictureRules.freshTicks ? 1 : 1 - (age - pictureRules.freshTicks) / (pictureRules.forgetTicks - pictureRules.freshTicks));
+  const forget = b.forget ?? pictureRules.forgetTicks;
+  if (age >= forget || tick < (b.known ?? 0)) return 0;
+  return kind * (age <= pictureRules.freshTicks ? 1 : 1 - (age - pictureRules.freshTicks) / Math.max(1, forget - pictureRules.freshTicks));
 }
 
 // --- The map and the front --------------------------------------------------
@@ -195,7 +206,11 @@ function draw(g: Game, picture: Picture, side: SidePicture) {
   for (const p of g.players) if (p.team === side.team && p.hp > 0 && !p.downed) stamps += stamp(picture, side.own, p.x, p.z, pictureRules.reach, 1);
   for (const [id, b] of side.beliefs) {
     const weight = beliefWeight(b, g.tick);
-    if (weight <= 0) { side.beliefs.delete(id); continue; }
+    if (weight <= 0) {
+      // One still on its way up the line is kept.
+      if (g.tick >= (b.known ?? 0)) side.beliefs.delete(id);
+      continue;
+    }
     const spread = Math.min(pictureRules.maxSpread, (g.tick - b.tick) / 30 * pictureRules.spreadPerSecond);
     stamps += stamp(picture, side.foe, b.x, b.z, pictureRules.reach + spread, weight);
   }

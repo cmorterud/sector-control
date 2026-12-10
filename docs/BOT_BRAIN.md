@@ -51,6 +51,17 @@ First comparison, Gallipoli attack and defend, 50 a side with tanks, seeds 1 to 
 
 Six seeds is an early sign, not a result. On Verdun domination (two seeds) the commander made no difference to who won or by how much.
 
+## What a level changes in the hive
+
+A level (`recruit`, `regular`, `veteran`) sets how well a side's links work, on top of the reaction, aim, grenade, squad memory, overwatch and hearing it already set for the legacy brain. Aim moves least; the links are where a better side is smarter and not only deadlier.
+
+| | Recruit | Regular | Veteran |
+| --- | --- | --- | --- |
+| A new report reaches the side's picture after (`linkDelayTicks`) | 3 s | 0.5 s | at once |
+| The picture keeps an enemy nobody has seen since for (`pictureMemoryTicks`) | 10 s | 20 s | 30 s |
+
+Until a report arrives the commander and the tactical map do not count that enemy; the soldier who saw him fights him as before. An enemy the side already tracks is moved by each fresh sighting at once, so the delay is paid once per contact, not on every look. `npm run scorecard -- --ladder-brain hive` plays the level ladder with both sides on the hive brain (workflow input `ladder_brain: hive`).
+
 ## Looking at it
 
 ```

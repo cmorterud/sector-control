@@ -147,3 +147,32 @@ test("one side can run the hive brain against the other's legacy brain", () => {
   for (let i = 0; i < 60; i++) g.step(idle());
   expect(g.picture!.sides.red!.drawnAt).toBeGreaterThan(0);
 });
+
+test("a level sets how fast a report reaches the side and how long it is kept", () => {
+  const at = (difficulty: "recruit" | "regular" | "veteran") => {
+    const g = new Game(new TestCollision(verdunMap), true, 9000, 7, { brain: "hive", difficulty }, { map: verdunMap, teamSize: 6, humanPlayerIds: [], ambientArtillery: false });
+    const { blue, red } = sides(g);
+    put(red[0], 30, 4);
+    reportSighting(g, blue[1], red[0]);
+    const known = () => believedNear(g, "blue", { x: 30, z: 4 }, 10).length;
+    const settings = g.settingsOf("blue");
+    let delay = 0;
+    while (!known() && delay < 600) { g.tick++; delay++; }
+    expect(delay).toBe(settings.linkDelayTicks);
+    // In contact, a fresh sighting moves him at once: no second wait.
+    put(red[0], 33, 4);
+    reportSighting(g, blue[1], red[0]);
+    expect(believedNear(g, "blue", { x: 33, z: 4 }, 2).length).toBe(1);
+    const seen = g.tick;
+    g.tick = seen + settings.pictureMemoryTicks - 1;
+    expect(known()).toBe(1);
+    g.tick++;
+    expect(known()).toBe(0);
+    return settings;
+  };
+  const recruit = at("recruit"), regular = at("regular"), veteran = at("veteran");
+  expect(recruit.linkDelayTicks).toBeGreaterThan(regular.linkDelayTicks);
+  expect(regular.linkDelayTicks).toBeGreaterThan(veteran.linkDelayTicks);
+  expect(veteran.pictureMemoryTicks).toBeGreaterThan(regular.pictureMemoryTicks);
+  expect(regular.pictureMemoryTicks).toBeGreaterThan(recruit.pictureMemoryTicks);
+});

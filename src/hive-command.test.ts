@@ -8,7 +8,7 @@ import { Game, TestCollision, botCommand, idle, type Team } from "./simulation";
 // D in the middle, E-G nearest red; 24 a side makes five squads.
 const map = battleModes(battlefields.find((m) => m.id === "verdun")!).find((m) => m.id === "domination")!.map;
 const battle = (options: object = {}) =>
-  new Game(new TestCollision(map), true, 9000, 7, { brain: "hive" }, { map, teamSize: 24, humanPlayerIds: [], ambientArtillery: false, ...options });
+  new Game(new TestCollision(map), true, 9000, 7, { brain: "hive", linkDelayTicks: 0 }, { map, teamSize: 24, humanPlayerIds: [], ambientArtillery: false, ...options });
 const squadsOf = (g: Game, team: Team) => g.tactics!.squads.filter((s) => s.team === team && s.commanded);
 // Blue holds its three, red its three, the middle is nobody's.
 function front(g: Game) {
