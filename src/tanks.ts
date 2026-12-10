@@ -1171,7 +1171,7 @@ export function tankBotCommand(g: Game, p: Soldier, t: Tank): Command {
     enemyTank ? { x: enemyTank.x, y: enemyTank.y + 1.2, z: enemyTank.z } : undefined;
   if (aimAt) {
     const from = { x: t.x, y: t.y + 1.35, z: t.z };
-    const error = g.botSettings.aimError * (1 + 3 * t.splash);
+    const error = g.settingsOf(t.team).aimError * (1 + 3 * t.splash);
     c.yaw = Math.atan2(aimAt.x - from.x, from.z - aimAt.z) + (g.random() - 0.5) * error;
     c.pitch = Math.atan2(aimAt.y - from.y, Math.hypot(aimAt.x - from.x, aimAt.z - from.z)) + (g.random() - 0.5) * error;
     const range = dist(aimAt, t);
