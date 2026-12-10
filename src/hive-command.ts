@@ -37,10 +37,16 @@ export const commandRules = {
   holdOdds: 1.2,
   // The defenders of an offensive garrison every flag under attack, this
   // share of their strength spread evenly over them, whatever is believed.
-  garrisonShare: 0.7,
+  garrisonShare: 0.9,
+  // Of that, this share is spread evenly and the rest follows the enemy
+  // believed within `bearing` metres of each flag.
+  evenShare: 0.35,
+  bearing: 45,
   // A held flag with less than this share of what it needs takes a squad
   // from a flag with more than it needs.
   shortShare: 0.6,
+  // A flag keeps its holders until it has this many soldiers more than it needs.
+  spare: 4,
   // The main effort changes only for a flag this much better, and not at all
   // for the first while unless it has fallen.
   commitTicks: 20 * 30,
@@ -137,16 +143,23 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
   const defending = !!g.offensive && g.offensive.attacker !== team;
   const strength = units.reduce((n, u) => n + u.n, 0);
   const garrisoned = flags.filter((f) => f.owned && (defending || f.threatened));
-  const floor = defending && garrisoned.length ? Math.ceil((strength * commandRules.garrisonShare) / garrisoned.length) : 0;
-  const holds = garrisoned.map((f) => ({ f, need: Math.max(floor, Math.ceil(f.foe * commandRules.holdOdds)), got: 0, squads: 0 }))
+  // Defenders match the attack: part of the garrison spread evenly, the
+  // rest in proportion to the enemy believed to bear on each flag, counted
+  // out to where an attack forms up.
+  const bearing = garrisoned.map((f) => (defending ? believedStrength(side, g.tick, f.s, commandRules.bearing) : 0));
+  const allBearing = bearing.reduce((a, b) => a + b, 0);
+  const garrison = (k: number) => !defending ? 0
+    : Math.ceil(strength * commandRules.garrisonShare * (allBearing > 0 ? commandRules.evenShare / garrisoned.length + (1 - commandRules.evenShare) * bearing[k] / allBearing : 1 / garrisoned.length));
+  const holds = garrisoned.map((f, k) => ({ f, need: Math.max(garrison(k), Math.ceil(f.foe * commandRules.holdOdds)), got: 0, squads: 0 }))
     .sort((a, b) => b.f.foe - a.f.foe || a.f.i - b.f.i);
-  // Squads already holding a garrisoned flag stay, needed or not: strength
-  // rises and falls with every death and reinforcement, and a squad sent
-  // away each time its flag had one too many never stopped walking.
+  // Squads already holding a garrisoned flag stay while it is short of what
+  // it needs, and one more besides: strength rises and falls with every
+  // death and reinforcement, and a squad sent away each time its flag had
+  // one too many never stopped walking.
   for (const h of holds)
     for (const u of units) {
       const old = board.missions[u.s.id];
-      if (u.taken || old?.kind !== "hold" || old.flag !== h.f.i) continue;
+      if (u.taken || old?.kind !== "hold" || old.flag !== h.f.i || h.got >= h.need + commandRules.spare) continue;
       give(u, "hold", h.f.i);
       // A squad wiped out comes back to its flag with the next reinforcements:
       // it counts for half, so the flag is not refilled from another's
