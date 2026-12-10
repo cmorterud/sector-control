@@ -42,9 +42,10 @@ import {
   type VillagePlan,
 } from "./village-tactics";
 import { nearestCandidates } from "./navigation-nearest";
-import { searchGraph, searchWork } from "./navigation-search";
+import { advanceSearch, createSearchPool, dropSearch, searchGraph, searchWork, startSearch, type SlicedSearch } from "./navigation-search";
 import { BotScheduler, botWorkRules, dueOn } from "./bot-scheduler";
 import { advancePicture, createPicture, observePicture, reportSighting, type Picture } from "./hive-picture";
+import { marchPoint } from "./hive-section";
 import {
   startMelee,
   cancelMelee,
@@ -152,7 +153,7 @@ import type { Work } from "./sliced-work";
 import type { HitHistory, HitPose } from "./lag-compensation";
 import {
   advanceTactics, audible, checkCorners, collapseEscape, createTactics, dangerCost, formUp, grenadeCommand, heard, listen,
-  observeTactics, overwatchHold, reloadCallout, reportContact, squadContact, squadObjective, stackAtDoor,
+  observeTactics, overwatchHold, reloadCallout, reportContact, squadContact, squadObjective, squadOf, stackAtDoor,
   suppressiveFire, squadFeatures, threatScore, type CalloutLine, type Tactics,
 } from "./squads";
 import {
@@ -1329,6 +1330,8 @@ export class Game {
   // When each bot's recurring jobs fall due, and the bot work each tick did
   // (src/bot-scheduler.ts).
   scheduler = new BotScheduler();
+  // Route searches taken a slice a tick (pathfindSliced).
+  routeSearches = { pool: createSearchPool(), held: new Map<object, HeldRoute>() };
   constructor(
     public collision: CollisionWorld,
     public bots = true,
@@ -3528,6 +3531,79 @@ export function pathfind(
   while (route.length > 1 && walkSegment(a, route[1], map)) route.shift();
   return route;
 }
+type HeldRoute = { search?: SlicedSearch; ready?: number[]; graph: object; goal: number; from: Vec; at: number; failed: Set<number> };
+export const slicedRouteRules = { strayed: 8, staleTicks: 30 };
+// pathfind for a soldier who can wait: at most `most` nodes of the search
+// this call, null while there is more to do, and the same route pathfind
+// gives once it is done. Ask again each tick with the same goal. `owner`
+// keeps one search at a time; goals it found no route to are remembered
+// until one is found or it stops asking, so a shortlist walked again from
+// its top each tick does not start its first failures over. A route found
+// is kept for one more asking, for a caller that advances the search on its
+// own and then walks its shortlist once more to act on the answer.
+export function pathfindSliced(
+  g: Game,
+  owner: object,
+  a: Vec,
+  b: Vec,
+  most: number,
+  extra?: (a: Vec, b: Vec) => number,
+): Vec[] | null {
+  const map = g.map, { pool, held } = g.routeSearches;
+  if (walkSegment(a, b, map)) return [{ ...b }];
+  const available = navigation.get(map) ?? ((map.destruction?.revision ?? 0) ? undefined : graph(map));
+  if (!available) return [];
+  const { nodes, edges } = available;
+  const start = rememberedClosest(available, map, a), goal = rememberedClosest(available, map, b);
+  if (start === undefined || goal === undefined) return [];
+  if (navigationComponents(available)[start] !== navigationComponents(available)[goal]) return [];
+  let mine = held.get(owner);
+  if (mine && (mine.graph !== available || g.tick - mine.at > slicedRouteRules.staleTicks)) {
+    if (mine.search) dropSearch(mine.search);
+    held.delete(owner);
+    mine = undefined;
+  }
+  if (mine?.failed.has(goal)) { mine.at = g.tick; return []; }
+  const finish = (found: number[]) => {
+    const route: Vec[] = found.map((i) => nodes[i]);
+    route.push({ ...b });
+    // Do not walk back to a nearby lattice anchor when the next one is clear.
+    while (route.length > 1 && walkSegment(a, route[1], map)) route.shift();
+    return route;
+  };
+  if (mine?.ready) {
+    const ready = mine.ready, fits = mine.goal === goal && dist(mine.from, a) <= slicedRouteRules.strayed;
+    if (fits) { held.delete(owner); return finish(ready); }
+    mine.ready = undefined;
+  }
+  if (mine?.search && (mine.goal !== goal || dist(mine.from, a) > slicedRouteRules.strayed)) {
+    dropSearch(mine.search);
+    mine.search = undefined;
+  }
+  if (!mine?.search) {
+    let search = startSearch(pool, nodes, edges, start, goal);
+    if (!search) {
+      // Every set of arrays is lent: take back those nobody has asked after.
+      for (const [other, route] of held)
+        if (g.tick - route.at > slicedRouteRules.staleTicks) { if (route.search) dropSearch(route.search); held.delete(other); }
+      search = startSearch(pool, nodes, edges, start, goal);
+      if (!search) return null;
+    }
+    mine = { search, graph: available, goal, from: { x: a.x, z: a.z }, at: g.tick, failed: mine?.failed ?? new Set() };
+    held.set(owner, mine);
+  }
+  mine.at = g.tick;
+  const swim = map.canal ? (u: Vec, v: Vec) => {
+    const x = (u.x + v.x) / 2, z = (u.z + v.z) / 2;
+    return swimmingAt(x, z, groundHeight(x, z, map), map) ? dist(u, v) * (swimRules.routeCost - 1) : 0;
+  } : undefined;
+  const found = advanceSearch(mine.search!, most, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra);
+  if (found === "more") return null;
+  mine.search = undefined;
+  if (!found) { mine.failed.add(goal); return []; }
+  mine.ready = found;
+  return finish(found);
+}
 export function botAimOffset(p: Soldier, tick: number, baseSpread: number) {
   const sample = (index: number) => {
     let seed =
@@ -3656,6 +3732,22 @@ function swimBotCommand(g: Game, p: Soldier): Command | undefined {
   p.mode = "Swimming";
   return c;
 }
+// A hive soldier far from its flag makes for a point ahead on its squad's
+// one route: a short search, bounded in length, in place of its own long one.
+function marching(g: Game, p: Soldier) {
+  const to = marchPoint(g, p, squadOf(g, p));
+  if (!to) return false;
+  const path = pathfind(p, to, g.map, true, undefined, Math.max(30, dist(p, to) * 3));
+  if (!path.length) return false;
+  // A post that moves ahead of it each second, so the soldier runs for it
+  // as it would for cover (villageSteering) and picks a real one when the
+  // march ends.
+  p.villagePlan = usesVillageTactics(g.map)
+    ? { objective: p.objective, goal: { x: to.x, z: to.z }, approach: null, cover: 0, capture: false, until: g.tick, revision: g.map.destruction?.revision ?? 0, progress: { x: p.x, z: p.z }, progressAt: g.tick }
+    : null;
+  p.path = path;
+  return true;
+}
 function chooseBotCommand(g: Game, p: Soldier): Command {
   const swim = swimBotCommand(g, p);
   if (swim) return swim;
@@ -3700,7 +3792,9 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     else if (station) p.path = pathfind(p, station, g.map, true);
     else if (ordered !== undefined) {
       p.objective = ordered;
-      if (usesVillageTactics(g.map))
+      if (marching(g, p)) {
+        // On the squad's route (src/hive-section.ts).
+      } else if (usesVillageTactics(g.map))
         planVillageMove(g, p, (a, b) => pathfind(a, b, g.map, true, dangerCost(g, p.team)));
       else p.path = pathfind(p, g.sectors[p.objective], g.map, true, dangerCost(g, p.team));
     } else {
@@ -3719,7 +3813,9 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       ranks.sort((a, b) => Number(b.open) - Number(a.open) || a.weight - b.weight);
       const current = ranks.find((rank) => rank.i === p.objective)!;
       if (!current.open || ranks[0].weight + 12 < current.weight) p.objective = ranks[0].i;
-      if (usesVillageTactics(g.map))
+      if (marching(g, p)) {
+        // On the squad's route (src/hive-section.ts).
+      } else if (usesVillageTactics(g.map))
         planVillageMove(g, p, (a, b) => pathfind(a, b, g.map, true, dangerCost(g, p.team)));
       else p.path = pathfind(p, g.sectors[p.objective], g.map, true, dangerCost(g, p.team));
     }

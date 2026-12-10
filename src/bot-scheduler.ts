@@ -31,7 +31,9 @@ export type BotWorkKind =
   | "picture"
   // The part of thinking spent planning a way out of a barrage, which waits
   // when the tick is busy (src/artillery.ts).
-  | "evade";
+  | "evade"
+  // A squad's one shared route, searched a slice a tick (src/hive-section.ts).
+  | "squadRoute";
 
 // True on the ticks a job with this period falls due for this id: once every
 // `period` ticks, the ids spread evenly over them.
@@ -42,7 +44,7 @@ export function dueOn(tick: number, id: number, period: number): boolean {
 export class BotScheduler {
   // The tick the ledger below belongs to.
   private at = -1;
-  private spent: Record<BotWorkKind, number> = { think: 0, villageReplan: 0, tankRoute: 0, picture: 0, evade: 0 };
+  private spent: Record<BotWorkKind, number> = { think: 0, villageReplan: 0, tankRoute: 0, picture: 0, evade: 0, squadRoute: 0 };
   // The tick each bot last made its own decision, by soldier id.
   private thought = new Map<number, number>();
   // Running totals since the round began, for tests and the perf tools.
@@ -57,7 +59,7 @@ export class BotScheduler {
     if (tick === this.at) return;
     this.close();
     this.at = tick;
-    this.spent.think = this.spent.villageReplan = this.spent.tankRoute = this.spent.picture = this.spent.evade = 0;
+    this.spent.think = this.spent.villageReplan = this.spent.tankRoute = this.spent.picture = this.spent.evade = this.spent.squadRoute = 0;
   }
   private close() {
     if (this.at < 0) return;
@@ -77,7 +79,7 @@ export class BotScheduler {
   // All bot work of the current tick. A village replan is part of a bot's
   // thinking, so it isn't added twice.
   unitsThisTick(): number {
-    return this.spent.think + this.spent.tankRoute + this.spent.picture;
+    return this.spent.think + this.spent.tankRoute + this.spent.picture + this.spent.squadRoute;
   }
   // Totals up to and including the tick in hand.
   summary() {

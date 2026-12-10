@@ -5,6 +5,7 @@
 // Bots only use what their team could know: what a member saw or heard, where
 // fire came from, and public flag state. No hidden enemy position is read.
 import { commandHive } from "./hive-command";
+import { leadSections } from "./hive-section";
 import { reportHeard } from "./hive-picture";
 import { dist, walkSegment, type Box, type Vec } from "./map";
 import { insideCrushZone, kitCrushZone, kitFall, type KitFall } from "./kit-fall";
@@ -268,6 +269,10 @@ export function advanceTactics(g: Game) {
       if (g.settingsOf(s.team).overwatch && movers.length) callout(g, movers[0], "moving");
     }
   }
+  // Hive section leaders keep one route a squad (src/hive-section.ts).
+  if (squadFeatures.commander && g.scoring !== "ctf")
+    for (const team of ["blue", "red"] as const)
+      if (g.settingsOf(team).brain === "hive") leadSections(g, team, t.squads.filter((s) => s.team === team && s.commanded));
   if (g.tick >= t.nextCommand) {
     t.nextCommand = g.tick + squadRules.commandTicks;
     for (const team of ["blue", "red"] as const) {

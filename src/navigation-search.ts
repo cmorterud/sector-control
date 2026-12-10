@@ -88,17 +88,39 @@ export function searchGraph(
   limit = Infinity,
 ): number[] | undefined {
   prepare(nodes.length);
-  const g = generation, target = nodes[goal];
-  let nextSeq = 0;
+  open(nodes, start, goal);
+  const found = expand(nodes, edges, goal, generation, extra, limit, Infinity);
+  return found === "more" ? undefined : found;
+}
+
+let nextSeq = 0;
+function open(nodes: readonly Vec[], start: number, goal: number) {
+  nextSeq = 0;
+  stamp[start] = generation; came[start] = -1;
+  heuristic[start] = dist(nodes[start], nodes[goal]);
+  cost[start] = 0; sequence[start] = nextSeq++;
+  push(start, cost[start] + heuristic[start], sequence[start]);
+}
+// Expands up to `most` nodes of the search in the scratch arrays.
+function expand(
+  nodes: readonly Vec[],
+  edges: readonly (readonly number[])[],
+  goal: number,
+  g: number,
+  extra: ((a: Vec, b: Vec) => number) | undefined,
+  limit: number,
+  most: number,
+): number[] | undefined | "more" {
+  const target = nodes[goal];
   const touch = (v: number) => {
     if (stamp[v] === g) return;
     stamp[v] = g; cost[v] = Infinity; came[v] = -1; sequence[v] = -1;
     heuristic[v] = dist(nodes[v], target);
   };
-  touch(start);
-  cost[start] = 0; sequence[start] = nextSeq++;
-  push(start, cost[start] + heuristic[start], sequence[start]);
+  let done = 0;
   while (heapNode.length) {
+    // Checked before the pop, so a search that stops here loses nothing.
+    if (done >= most) return "more";
     pop();
     const u = popped.node;
     // Stale: closed since, or re-scored with a lower cost.
@@ -111,6 +133,7 @@ export function searchGraph(
     }
     sequence[u] = -1;
     searchWork.expanded++;
+    done++;
     const from = nodes[u], out = edges[u];
     for (let k = 0; k < out.length; k++) {
       const v = out[k];
@@ -125,4 +148,79 @@ export function searchGraph(
     }
   }
   return undefined;
+}
+
+// A search taken a slice at a time. One long route weighed against a danger
+// map expands 4,500 to 7,000 nodes (45 to 70 ms; Gallipoli and the Spring
+// Offensive at 50 a side, 2026-12-10), and a queue cannot split one search.
+// A sliced search has scratch arrays of its own, swapped in for the length
+// of each slice, so the searches run in between never see it. It visits
+// nodes in the order searchGraph does and returns the same route.
+// A pool lends only `slicedSearchRules.most` sets of arrays (some 32 bytes
+// a node each): with all lent, startSearch gives undefined and the caller
+// asks again next tick. Each battle has a pool of its own.
+export const slicedSearchRules = { most: 4 };
+export type SearchPool = { idle: Scratch[]; lent: number };
+export const createSearchPool = (): SearchPool => ({ idle: [], lent: 0 });
+type Scratch = {
+  capacity: number; generation: number; stamp: Uint32Array<ArrayBuffer>; cost: Float64Array<ArrayBuffer>; heuristic: Float64Array<ArrayBuffer>;
+  came: Int32Array<ArrayBuffer>; sequence: Float64Array<ArrayBuffer>; heapNode: number[]; heapScore: number[]; heapSeq: number[];
+};
+export type SlicedSearch = {
+  nodes: readonly Vec[]; edges: readonly (readonly number[])[]; goal: number; limit: number;
+  nextSeq: number; generation: number; scratch: Scratch; finished: boolean; pool: SearchPool;
+};
+const fresh = (): Scratch => ({
+  capacity: 0, generation: 0, stamp: new Uint32Array(0), cost: new Float64Array(0), heuristic: new Float64Array(0),
+  came: new Int32Array(0), sequence: new Float64Array(0), heapNode: [], heapScore: [], heapSeq: [],
+});
+// Exchanges the module's scratch arrays with the set held in `s`.
+function exchange(s: Scratch) {
+  const was: Scratch = { capacity, generation, stamp, cost, heuristic, came, sequence, heapNode, heapScore, heapSeq };
+  ({ capacity, generation, stamp, cost, heuristic, came, sequence, heapNode, heapScore, heapSeq } = s);
+  Object.assign(s, was);
+}
+export function startSearch(
+  pool: SearchPool,
+  nodes: readonly Vec[],
+  edges: readonly (readonly number[])[],
+  start: number,
+  goal: number,
+  limit = Infinity,
+): SlicedSearch | undefined {
+  if (!pool.idle.length && pool.lent >= slicedSearchRules.most) return undefined;
+  const scratch = pool.idle.pop() ?? fresh();
+  pool.lent++;
+  exchange(scratch);
+  prepare(nodes.length);
+  open(nodes, start, goal);
+  const search = { nodes, edges, goal, limit, nextSeq, generation, scratch, finished: false, pool };
+  exchange(scratch);
+  return search;
+}
+// The route, undefined when there is none, or "more" when `most` nodes did
+// not settle it. A settled search has given its arrays back.
+export function advanceSearch(
+  search: SlicedSearch,
+  most: number,
+  extra?: (a: Vec, b: Vec) => number,
+): number[] | undefined | "more" {
+  if (search.finished) return undefined;
+  const { scratch } = search;
+  exchange(scratch);
+  const outerSeq = nextSeq;
+  nextSeq = search.nextSeq;
+  const found = expand(search.nodes, search.edges, search.goal, search.generation, extra, search.limit, most);
+  search.nextSeq = nextSeq;
+  nextSeq = outerSeq;
+  exchange(scratch);
+  if (found !== "more") dropSearch(search);
+  return found;
+}
+// Gives back the arrays of a search nobody will finish.
+export function dropSearch(search: SlicedSearch) {
+  if (search.finished) return;
+  search.finished = true;
+  search.pool.idle.push(search.scratch);
+  search.pool.lent--;
 }

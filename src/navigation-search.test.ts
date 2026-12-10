@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { searchGraph } from "./navigation-search";
+import { advanceSearch, createSearchPool, dropSearch, searchGraph, searchWork, slicedSearchRules, startSearch } from "./navigation-search";
 import { dist, type Vec } from "./map";
 
 // The search pathfind used before: the open set is a Set scanned in full for
@@ -87,4 +87,46 @@ it("a length limit gives the same route when it is short enough and stops early 
   expect(searchWork.expanded - start).toBeLessThan(limited);
   // And the next search starts clean.
   expect(searchGraph(walled.nodes, walled.edges, from, to)).toEqual(full);
+});
+it("a search taken a few nodes at a time, with others run in between, gives the same routes", () => {
+  const { nodes, edges } = lattice(30, (x, z) => (x === 12 && z !== 3 && z !== 25) || (z === 18 && x > 4 && x < 26), true);
+  const other = lattice(40, () => false, false);
+  const danger = (a: Vec, b: Vec) => Math.max(0, 6 - Math.hypot((a.x + b.x) / 2 - 4, (a.z + b.z) / 2 + 2)) * 0.8;
+  let slices = 0;
+  const pool = createSearchPool();
+  for (let k = 0; k < 60; k += 3) {
+    // Three sliced searches at once, each a different size of slice.
+    const jobs = [0, 1, 2].map((j) => {
+      const start = ((k + j) * 97) % nodes.length, goal = ((k + j) * 389 + 11) % nodes.length, extra = j === 1 ? danger : undefined;
+      return { start, goal, extra, search: startSearch(pool, nodes, edges, start, goal)!, most: 5 + j * 12, out: "more" as number[] | undefined | "more" };
+    });
+    for (const job of jobs) expect(job.search).toBeTruthy();
+    while (jobs.some((job) => job.out === "more"))
+      for (const job of jobs) {
+        if (job.out !== "more") continue;
+        const before = searchWork.expanded;
+        job.out = advanceSearch(job.search, job.most, job.extra);
+        expect(searchWork.expanded - before).toBeLessThanOrEqual(job.most);
+        slices++;
+        // An ordinary search on another graph between slices.
+        expect(searchGraph(other.nodes, other.edges, k, other.nodes.length - 1 - k)).toEqual(reference(other.nodes, other.edges, k, other.nodes.length - 1 - k));
+      }
+    for (const job of jobs) expect(job.out).toEqual(reference(nodes, edges, job.start, job.goal, job.extra));
+  }
+  expect(slices).toBeGreaterThan(200);
+});
+it("only so many sliced searches hold arrays at once, and a dropped one gives its own back", () => {
+  const { nodes, edges } = lattice(20, () => false, true), pool = createSearchPool();
+  const held = Array.from({ length: slicedSearchRules.most }, (_, i) => startSearch(pool, nodes, edges, i, nodes.length - 1 - i)!);
+  expect(held.every(Boolean)).toBe(true);
+  expect(startSearch(pool, nodes, edges, 0, 5)).toBeUndefined();
+  dropSearch(held[0]);
+  dropSearch(held[0]);
+  const again = startSearch(pool, nodes, edges, 0, nodes.length - 1)!;
+  expect(again).toBeTruthy();
+  expect(startSearch(pool, nodes, edges, 0, 5)).toBeUndefined();
+  expect(advanceSearch(again, Infinity)).toEqual(reference(nodes, edges, 0, nodes.length - 1));
+  expect(advanceSearch(held[0], Infinity)).toBeUndefined();
+  for (const search of held.slice(1)) expect(advanceSearch(search, Infinity)).toBeTruthy();
+  expect(startSearch(pool, nodes, edges, 0, 5)).toBeTruthy();
 });
