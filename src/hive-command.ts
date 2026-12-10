@@ -44,6 +44,9 @@ export const commandRules = {
   keep: 20,
   // Metres of approach that weigh as one enemy when choosing the main effort.
   metresPerEnemy: 12,
+  // An attacker that must take every open flag presses a flag farther than
+  // this from its main effort with the squads the main effort does not need.
+  broadFront: 40,
 };
 
 export type MissionKind = "assault" | "fix" | "hold" | "reserve";
@@ -155,8 +158,17 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
     const pinning = Math.max(0, Math.min(others.length, free().length - Math.max(1, Math.ceil(mass / 5))));
     send(main, "assault", mass);
     for (const f of others.slice(0, Math.min(pinning, free().length))) send(f, "fix", 0);
-    // Whatever is still free joins the main effort.
-    for (const u of free()) give(u, "assault", main.i);
+    // Whatever is still free joins the main effort, unless the attack must
+    // take every open flag and the others lie too far to be reached from it
+    // in turn: then the rest go at those, each squad to the nearest, so the
+    // whole front is pressed at once.
+    const far = others.filter((f) => dist(f.s, main!.s) > commandRules.broadFront);
+    const broad = !!g.offensive && g.offensive.attacker === team && !g.map.offensive?.breakIn && far.length > 0;
+    for (const u of free()) {
+      if (!broad) { give(u, "assault", main.i); continue; }
+      const to = far.reduce((a, b) => (dist(u.at, b.s) < dist(u.at, a.s) || (dist(u.at, b.s) === dist(u.at, a.s) && b.i < a.i) ? b : a));
+      give(u, "fix", to.i);
+    }
   } else {
     // Nothing to attack: stand on its own flags nearest the enemy.
     const posts = [...ownedFlags].sort((a, b) => b.foe - a.foe || a.i - b.i);
