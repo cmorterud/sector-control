@@ -4,6 +4,7 @@
 //
 // Bots only use what their team could know: what a member saw or heard, where
 // fire came from, and public flag state. No hidden enemy position is read.
+import { reportHeard } from "./hive-picture";
 import { dist, walkSegment, type Box, type Vec } from "./map";
 import { insideCrushZone, kitCrushZone, kitFall, type KitFall } from "./kit-fall";
 import { angleDelta, semiAutoIntent, turnToward } from "./awareness";
@@ -459,7 +460,10 @@ export function listen(g: Game, p: Soldier) {
       nearest = d;
     }
   }
-  if (best) t.heard[p.id] = { x: best.x, z: best.z, tick: g.tick };
+  if (best) {
+    t.heard[p.id] = { x: best.x, z: best.z, tick: g.tick };
+    reportHeard(g, p, best);
+  }
 }
 export function heard(g: Game, p: Soldier) {
   const h = g.tactics?.heard[p.id];

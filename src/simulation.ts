@@ -44,6 +44,7 @@ import {
 import { nearestCandidates } from "./navigation-nearest";
 import { searchGraph, searchWork } from "./navigation-search";
 import { BotScheduler, botWorkRules, dueOn } from "./bot-scheduler";
+import { advancePicture, createPicture, observePicture, reportSighting, type Picture } from "./hive-picture";
 import {
   startMelee,
   cancelMelee,
@@ -704,6 +705,11 @@ export interface BotSettings {
   squadMemoryTicks: number;
   overwatch: boolean;
   hearingRange: number;
+  // Which bot brain runs. "legacy" is the priority cascade in this file;
+  // "hive" builds each side's shared picture (src/hive-picture.ts) for the
+  // chain of command being built on it. Until those layers land, "hive" bots
+  // decide exactly as "legacy" ones do.
+  brain: "legacy" | "hive";
 }
 export type Difficulty = "recruit" | "regular" | "veteran";
 // Profiles scale the map's own settings: reaction time and aim error are
@@ -760,6 +766,7 @@ export const defaultBotSettings: BotSettings = {
   squadMemoryTicks: 150,
   overwatch: true,
   hearingRange: 15,
+  brain: "legacy",
 };
 export type Event = { id: number; tick: number } & (
   | {
@@ -1302,6 +1309,9 @@ export class Game {
   // Squads, the commander, shared contacts and the danger map; absent
   // without bots or with squads turned off.
   tactics?: Tactics;
+  // Each side's shared picture of the battle (src/hive-picture.ts). Not part
+  // of a snapshot: it is rebuilt from what the soldiers report.
+  picture?: Picture;
   // Capture the flag's flags, drop points and bot orders (src/ctf.ts).
   ctf?: CtfState;
   // The final phase's team respawn pools; see reinforcements.ts.
@@ -1499,6 +1509,7 @@ export class Game {
       this.respawn(this.players[i]);
     }
     this.tactics = createTactics(this);
+    this.picture = createPicture(this);
     this.reinforcements = createReinforcements(this);
     if (options.standTo && options.standTo > 0 && !this.offensive?.zeroHour) {
       this.standTo = Math.round(options.standTo);
@@ -1767,6 +1778,7 @@ export class Game {
   }
   private advanceTick(playerIds: readonly number[], commandFor: (id: number) => Command | undefined) {
     observeTactics(this, this.events);
+    observePicture(this, this.events);
     observeCharges(this, this.events);
     this.events = [];
     if (this.phase !== "playing") return;
@@ -1829,6 +1841,7 @@ export class Game {
     });
     advanceAssaults(this);
     advanceTactics(this);
+    advancePicture(this);
     advanceCharges(this);
     for (const p of this.players) {
       const playerControlled = playerIds.includes(p.id);
@@ -3771,6 +3784,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     if (target) {
       observeTarget(g, p, target, target.y + exposedAimHeight(g.map, target));
       reportContact(g, p, target);
+      reportSighting(g, p, target);
     } else listen(g, p);
   }
   let target = g.players.find((q) => q.id === p.target && targetable(g, q));
