@@ -3505,7 +3505,10 @@ export function routesJoin(a: Vec, goals: readonly Vec[], map: MapDefinition): b
 // short while. Pinned in one spot he re-plans every think, and each plan ran
 // the same long danger-weighted search again: one such soldier cost 7,800
 // nodes a second on Spring Offensive.
-export const routeMemoRules = { ticks: 90, moved: 1.5, goal: 0.5, keep: 6 };
+// Only from the very spot: a step away, the remembered route's first leg may
+// not be walkable from where he now stands, and a plan that finds its first
+// leg blocked asks for a route again (src/village-tactics.ts).
+export const routeMemoRules = { ticks: 90, moved: 0.1, goal: 0.5, keep: 6 };
 const routeMemos = new WeakMap<Soldier, { x: number; z: number; tick: number; revision: number; routes: { goal: Vec; path: Vec[] }[] }>();
 export function rememberedRoute(g: Game, p: Soldier, a: Vec, b: Vec): Vec[] {
   const search = () => pathfind(a, b, g.map, true, dangerCost(g, p.team));
@@ -3516,7 +3519,10 @@ export function rememberedRoute(g: Game, p: Soldier, a: Vec, b: Vec): Vec[] {
   if (!memo || memo.revision !== revision || g.tick - memo.tick > routeMemoRules.ticks || Math.hypot(p.x - memo.x, p.z - memo.z) > routeMemoRules.moved)
     routeMemos.set(p, memo = { x: p.x, z: p.z, tick: g.tick, revision, routes: [] });
   const known = memo.routes.find((r) => Math.hypot(r.goal.x - b.x, r.goal.z - b.z) <= routeMemoRules.goal);
-  if (known) return known.path.map((v) => ({ ...v }));
+  // A route whose first leg cannot be walked from here is no use to him: the
+  // plan asks again for exactly that reason, and must get a fresh search.
+  if (known && walkSegment(p, known.path[0], g.map)) return known.path.map((v) => ({ ...v }));
+  if (known) memo.routes.splice(memo.routes.indexOf(known), 1);
   const path = search();
   // No route may only mean the graph was mid-rebuild: that is asked again.
   if (!path.length) return path;
