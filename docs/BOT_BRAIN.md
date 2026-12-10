@@ -53,6 +53,8 @@ Six seeds is an early sign, not a result. On Verdun domination (two seeds) the c
 
 A side with nothing open to take (the defender of an attack while it holds every open flag) is not planned by the commander: its squads garrison the flags evenly, each staying on its own flag, by the squads' own rule in `src/squads.ts`. Moving squads between threatened flags plan by plan left them out of position, and that side lost far more often than legacy defenders.
 
+An attacker that must take every open flag of a phase does not put everything on the main effort when the other flags lie more than `commandRules.broadFront` (40 m) from it: the squads the main effort does not need go at those, each to the nearest. On Spring Offensive, where a line's three flags stand some 50 m apart, taking them one at a time cost the attack its clock.
+
 ## What a level changes in the hive
 
 A level (`recruit`, `regular`, `veteran`) sets how well a side's links work, on top of the reaction, aim, grenade, squad memory, overwatch and hearing it already set for the legacy brain. Aim moves least; the links are where a better side is smarter and not only deadlier.

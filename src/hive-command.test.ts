@@ -129,3 +129,21 @@ test("a side with nothing left to take leaves its garrison to the squads' own ru
   expect(board.missions).toEqual({});
   expect(board.main).toBe(-1);
 });
+
+test("an attacker that must take every flag presses the far ones with what the main effort does not need", () => {
+  const field = battleModes(battlefields.find((m) => m.id === "spring-offensive")!).find((m) => m.id === "default")!.map;
+  const g = new Game(new TestCollision(field), true, 9000, 7, { brain: "hive", linkDelayTicks: 0 }, { map: field, teamSize: 64, humanPlayerIds: [], ambientArtillery: false });
+  const team = g.offensive!.attacker;
+  expect(commandHive(g, team, squadsOf(g, team))).toBe(true);
+  const board = g.picture!.sides[team]!.board!;
+  const missions = Object.values(board.missions) as Mission[];
+  const open = g.offensive!.phases[g.offensive!.phase];
+  expect(open.length).toBe(3);
+  const on = (flag: number) => missions.filter((m) => m.flag === flag).length;
+  // The main effort has the most, and no open flag is left to a single squad.
+  for (const flag of open) {
+    expect(on(flag)).toBeGreaterThanOrEqual(2);
+    expect(on(board.main)).toBeGreaterThanOrEqual(on(flag));
+  }
+  expect(on(board.main)).toBeLessThan(missions.length * 0.7);
+});

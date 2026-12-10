@@ -82,7 +82,8 @@ jobs:
           MODES: ${{ github.event_name == 'workflow_dispatch' && inputs.modes || 'default' }}
           SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.seeds || '1-1' }}
           STANDIN_SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.standin_seeds || '1-1' }}
-          SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.size || '16' }}
+          # A blank size on a manual run means each map's own size, not the pull request's 16.
+          SIZE: ${{ github.event_name != 'workflow_dispatch' && '16' || inputs.size }}
           LADDER_BRAIN: ${{ github.event_name == 'workflow_dispatch' && inputs.ladder_brain || 'legacy' }}
           BRACKETS: ${{ github.event_name == 'workflow_dispatch' && inputs.brackets || 'ladder,standins,brains' }}
           # A pull request only proves the tooling runs: two short minutes a match.
