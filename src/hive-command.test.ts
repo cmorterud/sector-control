@@ -116,3 +116,16 @@ test("in a battle the hive side plans on its board and the legacy side has none"
   for (let i = 0; i < 300; i++) again.step(again.players[0].hp > 0 ? botCommand(again, again.players[0]) : idle());
   expect(again.picture!.sides.blue!.board).toEqual(board);
 });
+
+test("a side with nothing left to take leaves its garrison to the squads' own rule", () => {
+  const g = battle();
+  front(g);
+  plan(g);
+  // Every flag is blue's: nothing to attack, so no missions and no main effort.
+  g.sectors.forEach((s) => Object.assign(s, { owner: "blue", control: 1, contested: false }));
+  sighted(g, 2, 4);
+  expect(commandHive(g, "blue", squadsOf(g, "blue"))).toBe(false);
+  const board = g.picture!.sides.blue!.board!;
+  expect(board.missions).toEqual({});
+  expect(board.main).toBe(-1);
+});
