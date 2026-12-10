@@ -4,7 +4,8 @@ name: Bot scorecard
 # (tools/difficulty-ladder.mjs, tools/bot-scorecard.ts,
 # tools/bot-scorecard-report.mjs, docs/BOT_SCORECARD.md): each bot difficulty
 # against itself and against the next one down, and each scripted stand-in
-# player among bots of each difficulty. Manual only: a full run is a few
+# player among bots of each difficulty; on request (brackets: brains) the
+# hive brain against the legacy one. Manual only: a full run is a few
 # runner-hours of simulation, so it never runs on main pushes. A pull request
 # that changes the tooling plays a few short matches as a smoke test.
 on:
@@ -25,6 +26,9 @@ on:
       size:
         description: Soldiers a side (blank = the map's own)
         default: ""
+      brackets:
+        description: Which matches to play, comma separated (ladder, standins, brains = hive brain against legacy)
+        default: ladder,standins
   pull_request:
     paths:
       - '.github/workflows/bot-scorecard.yml'
@@ -76,13 +80,18 @@ jobs:
           SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.seeds || '1-1' }}
           STANDIN_SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.standin_seeds || '1-1' }}
           SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.size || '16' }}
+          BRACKETS: ${{ github.event_name == 'workflow_dispatch' && inputs.brackets || 'ladder,standins,brains' }}
           # A pull request only proves the tooling runs: two short minutes a match.
           SECONDS_CAP: ${{ github.event_name == 'workflow_dispatch' && '1200' || '120' }}
           STANDIN_SECONDS: ${{ github.event_name == 'workflow_dispatch' && '300' || '60' }}
-        run: >
-          node tools/difficulty-ladder.mjs --maps "$MAP" --modes "$MODES" --seeds "$SEEDS"
-          --standin-seeds "$STANDIN_SEEDS" ${SIZE:+--size "$SIZE"} --seconds "$SECONDS_CAP"
-          --standin-seconds "$STANDIN_SECONDS" --jobs 4 --out playtest-artifacts/bot-scorecard --no-report
+        run: |
+          picks=()
+          case ",$BRACKETS," in *,ladder,*) ;; *) picks+=(--no-ladder) ;; esac
+          case ",$BRACKETS," in *,standins,*) ;; *) picks+=(--no-standins) ;; esac
+          case ",$BRACKETS," in *,brains,*) picks+=(--brains) ;; esac
+          node tools/difficulty-ladder.mjs --maps "$MAP" --modes "$MODES" --seeds "$SEEDS" \
+            --standin-seeds "$STANDIN_SEEDS" ${SIZE:+--size "$SIZE"} --seconds "$SECONDS_CAP" \
+            --standin-seconds "$STANDIN_SECONDS" --jobs 4 --out playtest-artifacts/bot-scorecard --no-report "${picks[@]}"
       - uses: actions/upload-artifact@v7
         with:
           name: scorecard-${{ matrix.map }}
