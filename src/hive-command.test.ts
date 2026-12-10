@@ -116,3 +116,45 @@ test("in a battle the hive side plans on its board and the legacy side has none"
   for (let i = 0; i < 300; i++) again.step(again.players[0].hp > 0 ? botCommand(again, again.players[0]) : idle());
   expect(again.picture!.sides.blue!.board).toEqual(board);
 });
+
+test("squads holding threatened flags stay on them when the threats change order", () => {
+  const g = battle();
+  front(g);
+  sighted(g, 1, 6);
+  sighted(g, 2, 3, 6);
+  const first = plan(g);
+  const holders = (p: ReturnType<typeof plan>, flag: number) => p.on("hold", flag).map((m) => m.squad).sort();
+  const b = holders(first, 1), c = holders(first, 2);
+  expect(b.length).toBeGreaterThan(0);
+  expect(c.length).toBeGreaterThan(0);
+  // Now C looks the worse off: three more seen there, B's reports a little older.
+  g.tick += 60;
+  sighted(g, 2, 8, 6);
+  const second = plan(g);
+  for (const id of b) expect(holders(second, 1)).toContain(id);
+  for (const id of c) expect(holders(second, 2)).toContain(id);
+});
+
+test("the defenders of an offensive garrison every flag it is after and keep their squads on them", () => {
+  const village = battleModes(battlefields.find((m) => m.id === "village")!).find((m) => m.id === "default")!.map;
+  const g = new Game(new TestCollision(village), true, 9000, 7, { brain: "hive" }, { map: village, humanPlayerIds: [], ambientArtillery: false });
+  const defender: Team = g.offensive!.attacker === "blue" ? "red" : "blue";
+  const first = plan(g, defender);
+  const flags = [...new Set(first.on("hold").map((m) => m.flag))];
+  // More than one flag is under attack at the start, and each has a garrison.
+  expect(flags.length).toBeGreaterThan(1);
+  const total = squadsOf(g, defender).reduce((n, s) => n + s.members.length, 0);
+  for (const flag of flags) expect(first.soldiers(first.on("hold", flag))).toBeGreaterThanOrEqual(Math.floor((total * commandRules.garrisonShare) / flags.length) - 5);
+  // Enemies show up at one of them: it is reinforced, and every other flag
+  // keeps squads that were already on it.
+  const before = Object.fromEntries(flags.map((flag) => [flag, first.on("hold", flag).map((m) => m.squad)]));
+  const spotter = g.players.find((p) => p.team === defender)!;
+  g.players.filter((p) => p.team !== defender).slice(0, 10).forEach((q, k) => { q.x = g.sectors[flags[0]].x + k; q.z = g.sectors[flags[0]].z; reportSighting(g, spotter, q); });
+  g.tick += 60;
+  const second = plan(g, defender);
+  expect(second.soldiers(second.on("hold", flags[0]))).toBeGreaterThanOrEqual(first.soldiers(first.on("hold", flags[0])));
+  for (const flag of flags) {
+    const now = second.on("hold", flag).map((m) => m.squad);
+    expect(now.filter((id) => before[flag].includes(id)).length, "flag " + flag).toBeGreaterThanOrEqual(Math.min(2, before[flag].length));
+  }
+});

@@ -35,6 +35,12 @@ export const commandRules = {
   massShare: 0.5,
   // A threatened flag of its own gets this many for each enemy believed near.
   holdOdds: 1.2,
+  // The defenders of an offensive garrison every flag under attack, this
+  // share of their strength spread evenly over them, whatever is believed.
+  garrisonShare: 0.7,
+  // A held flag with less than this share of what it needs takes a squad
+  // from a flag with more than it needs.
+  shortShare: 0.6,
   // The main effort changes only for a flag this much better, and not at all
   // for the first while unless it has fallen.
   commitTicks: 20 * 30,
@@ -112,8 +118,64 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
     return sent;
   };
 
-  // 1. Hold what is threatened, the worst threatened first.
-  for (const f of flags.filter((f) => f.threatened).sort((a, b) => b.foe - a.foe || a.i - b.i)) send(f, "hold", Math.ceil(f.foe * commandRules.holdOdds));
+  // A squad with nobody left standing keeps its mission until it is back:
+  // dropped and handed a new one on its return, it changed flags with every
+  // wave of reinforcements.
+  for (const u of units) {
+    const old = board.missions[u.s.id];
+    if (u.n || !old || old.kind === "hold" || !flags.some((f) => f.i === old.flag)) continue;
+    missions[u.s.id] = old;
+    u.taken = true;
+    u.s.reserve = old.kind === "reserve";
+  }
+  // 1. Hold what is threatened, the worst threatened first. The defenders of
+  // an offensive hold every flag it is after. A squad already holding a flag
+  // stays on it while it is needed there: without that, squads were sent
+  // from flag to flag as the threats changed order, and spent the battle
+  // walking between them (Village's defenders won 2 of 12 against the legacy
+  // commander's 6; 2026-12-10).
+  const defending = !!g.offensive && g.offensive.attacker !== team;
+  const strength = units.reduce((n, u) => n + u.n, 0);
+  const garrisoned = flags.filter((f) => f.owned && (defending || f.threatened));
+  const floor = defending && garrisoned.length ? Math.ceil((strength * commandRules.garrisonShare) / garrisoned.length) : 0;
+  const holds = garrisoned.map((f) => ({ f, need: Math.max(floor, Math.ceil(f.foe * commandRules.holdOdds)), got: 0, squads: 0 }))
+    .sort((a, b) => b.f.foe - a.f.foe || a.f.i - b.f.i);
+  // Squads already holding a garrisoned flag stay, needed or not: strength
+  // rises and falls with every death and reinforcement, and a squad sent
+  // away each time its flag had one too many never stopped walking.
+  for (const h of holds)
+    for (const u of units) {
+      const old = board.missions[u.s.id];
+      if (u.taken || old?.kind !== "hold" || old.flag !== h.f.i) continue;
+      give(u, "hold", h.f.i);
+      // A squad wiped out comes back to its flag with the next reinforcements:
+      // it counts for half, so the flag is not refilled from another's
+      // garrison and then held twice over.
+      h.got += u.n || Math.ceil(u.s.members.length / 2);
+      h.squads++;
+    }
+  const short = (h: (typeof holds)[number]) => h.squads < 1 || h.got < h.need;
+  // Free squads fill what is short, the nearest first.
+  for (const h of holds)
+    for (const u of nearest(h.f.s, h.f.i)) {
+      if (!short(h)) break;
+      give(u, "hold", h.f.i);
+      h.got += u.n;
+      h.squads++;
+    }
+  // A flag left badly short takes a squad from one that can spare it.
+  for (const h of holds) {
+    while (h.squads < 1 || h.got < h.need * commandRules.shortShare) {
+      const spare = holds.filter((d) => d !== h).flatMap((d) => units.filter((u) => missions[u.s.id]?.kind === "hold" && missions[u.s.id].flag === d.f.i && d.squads > 1 && d.got - u.n >= d.need).map((u) => ({ d, u })))
+        .sort((a, b) => dist(a.u.at, h.f.s) - dist(b.u.at, h.f.s) || a.u.s.id - b.u.s.id)[0];
+      if (!spare) break;
+      spare.d.got -= spare.u.n;
+      spare.d.squads--;
+      give(spare.u, "hold", h.f.i);
+      h.got += spare.u.n;
+      h.squads++;
+    }
+  }
 
   // 2. The main effort.
   const targets = flags.filter((f) => !f.owned);
