@@ -28,7 +28,10 @@ export type BotWorkKind =
   // Tank route plans, in units (hull checks × unitsPerTankCheck).
   | "tankRoute"
   // Redrawing a side's shared picture (src/hive-picture.ts).
-  | "picture";
+  | "picture"
+  // The part of thinking spent planning a way out of a barrage, which waits
+  // when the tick is busy (src/artillery.ts).
+  | "evade";
 
 // True on the ticks a job with this period falls due for this id: once every
 // `period` ticks, the ids spread evenly over them.
@@ -39,7 +42,7 @@ export function dueOn(tick: number, id: number, period: number): boolean {
 export class BotScheduler {
   // The tick the ledger below belongs to.
   private at = -1;
-  private spent: Record<BotWorkKind, number> = { think: 0, villageReplan: 0, tankRoute: 0, picture: 0 };
+  private spent: Record<BotWorkKind, number> = { think: 0, villageReplan: 0, tankRoute: 0, picture: 0, evade: 0 };
   // The tick each bot last made its own decision, by soldier id.
   private thought = new Map<number, number>();
   // Running totals since the round began, for tests and the perf tools.
@@ -54,7 +57,7 @@ export class BotScheduler {
     if (tick === this.at) return;
     this.close();
     this.at = tick;
-    this.spent.think = this.spent.villageReplan = this.spent.tankRoute = this.spent.picture = 0;
+    this.spent.think = this.spent.villageReplan = this.spent.tankRoute = this.spent.picture = this.spent.evade = 0;
   }
   private close() {
     if (this.at < 0) return;

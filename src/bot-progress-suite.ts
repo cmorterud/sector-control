@@ -59,10 +59,12 @@ export const botProgressCases = battlefields.filter((map) => !skipped.has(map.id
 // Soldiers whose orders keep them at a post that may stand near their spawn:
 // gun and mortar crews in action, and capture the flag guards beside the
 // flag they guard. Anyone else still at the spawn is stranded.
-function atPost(g: Game, p: Game["players"][number], barrages: Set<number>) {
+function atPost(g: Game, p: Game["players"][number]) {
   if (p.mountedGun !== undefined || p.mode === "Laying mortar" || p.mode === "Siting gun" || p.mode === "Setting up gun") return true;
-  // Gone to ground under zero hour's barrage, as a defender should.
-  if (p.artilleryEvade && barrages.has(p.artilleryEvade.mission)) return true;
+  // Gone to ground under shellfire, as a soldier should: zero hour's barrage
+  // or any later fire mission (a German at Ypres who had walked ten metres
+  // to a shelter bay when the check came was called stranded, 2026-12-10).
+  if (p.artilleryEvade) return true;
   // A garrison at its post in a village house (src/village-tactics.ts): on the
   // Spring Offensive the village stands just behind the British forward zone.
   if (p.villagePlan && dist(p, p.villagePlan.goal) < 1.5) return true;
@@ -127,7 +129,7 @@ function battle(map: (typeof botProgressCases)[number]["map"], seconds: number, 
       const held = line !== null && p.x * attackSign(p.team) >= line - 4;
       if (held || p.downed || p.tending || p.dressing || p.mountedGun !== undefined || (p.artilleryEvade && barrages.has(p.artilleryEvade.mission))) { life.tick++; continue; }
       if (dist(p, life.at) >= botProgressRules.leave) life.left = true;
-      else if (g.tick - life.tick === limit && !atPost(g, p, barrages))
+      else if (g.tick - life.tick === limit && !atPost(g, p))
         stranded.push(`${p.team} ${p.id} (${p.weapon}, ${p.mode}) spawned at ${life.at.x.toFixed(1)},${life.at.z.toFixed(1)}, now ${p.x.toFixed(1)},${p.z.toFixed(1)}`);
     }
   }

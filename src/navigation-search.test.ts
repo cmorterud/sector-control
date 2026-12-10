@@ -70,3 +70,21 @@ it("starts each search clean after a bigger graph and after an unreachable goal"
   expect(searchGraph(small.nodes, small.edges, 0, 35)).toEqual(reference(small.nodes, small.edges, 0, 35));
   expect(searchGraph(small.nodes, small.edges, 7, 7)).toEqual([7]);
 });
+it("a length limit gives the same route when it is short enough and stops early when none can be", async () => {
+  const { searchWork } = await import("./navigation-search");
+  // A wall across the lattice with one gap at the far end: the way round is long.
+  const walled = lattice(30, (x, z) => x === 15 && z < 28, false);
+  const from = 0, to = walled.nodes.length - 1;
+  const full = searchGraph(walled.nodes, walled.edges, from, to)!;
+  const length = full.slice(1).reduce((n, v, i) => n + dist(walled.nodes[full[i]], walled.nodes[v]), 0);
+  expect(searchGraph(walled.nodes, walled.edges, from, to, undefined, length + 0.01)).toEqual(full);
+  const before = searchWork.expanded;
+  expect(searchGraph(walled.nodes, walled.edges, from, to, undefined, length - 1)).toBeUndefined();
+  const limited = searchWork.expanded - before;
+  // A tight limit ends the search long before the lattice is exhausted.
+  const start = searchWork.expanded;
+  expect(searchGraph(walled.nodes, walled.edges, from, to, undefined, dist(walled.nodes[from], walled.nodes[to]) + 1)).toBeUndefined();
+  expect(searchWork.expanded - start).toBeLessThan(limited);
+  // And the next search starts clean.
+  expect(searchGraph(walled.nodes, walled.edges, from, to)).toEqual(full);
+});

@@ -3493,6 +3493,9 @@ export function pathfind(
   deferred = false,
   // Optional extra cost per edge, never negative, such as a danger map.
   extra?: (a: Vec, b: Vec) => number,
+  // No route longer than this (in metres, with any extra cost) is wanted:
+  // the search stops as soon as none can exist.
+  limit = Infinity,
 ): Vec[] {
   if (walkSegment(a, b, map)) return [{ ...b }];
   const available = deferred ? navigation.get(map) ?? ((map.destruction?.revision ?? 0) ? undefined : graph(map)) : graph(map);
@@ -3511,7 +3514,7 @@ export function pathfind(
     const x = (u.x + v.x) / 2, z = (u.z + v.z) / 2;
     return swimmingAt(x, z, groundHeight(x, z, map), map) ? dist(u, v) * (swimRules.routeCost - 1) : 0;
   } : undefined;
-  const found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra);
+  const found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra, limit);
   if (!found) return [];
   const route: Vec[] = found.map((i) => nodes[i]);
   route.push({ ...b });
