@@ -81,5 +81,5 @@ const out = flag("out");
 if (out) writeFileSync(out, JSON.stringify(result, null, 1));
 const s = result.sides;
 console.log(out
-  ? `${field.id} ${modeId} seed ${seed} ${result.levels.blue} v ${result.levels.red}${standIn ? ` +${standIn}` : ""}: ${result.winner ?? "unfinished"} ${result.scores.blue}-${result.scores.red} in ${result.seconds}s, hits/shot ${s.blue.hitsPerShot}/${s.red.hitsPerShot}`
+  ? `${field.id} ${modeId} seed ${seed} ${result.levels.blue} v ${result.levels.red}${standIn ? ` +${standIn}` : ""}: ${result.winner ?? "unfinished"} ${result.scores.blue}-${result.scores.red} in ${result.seconds}s, aimed hits/aimed shot ${s.blue.hitsPerAimedShot}/${s.red.hitsPerAimedShot}`
   : JSON.stringify(result, null, 1));
