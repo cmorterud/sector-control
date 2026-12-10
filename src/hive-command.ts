@@ -23,6 +23,7 @@ import { objectiveOpen } from "./offensive";
 import { beliefWeight, type SidePicture } from "./hive-picture";
 import type { Game, Soldier, Team } from "./simulation";
 import type { Squad } from "./squads";
+import { leadSection } from "./hive-section";
 
 export const commandRules = {
   // Strength within this of a flag bears on it.
@@ -164,5 +165,7 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
   }
   board.missions = missions;
   board.plannedAt = g.tick;
+  // Each squad's leader turns its mission into a drill (src/hive-section.ts).
+  for (const u of units) if (u.n) leadSection(g, u.s, missions[u.s.id], u.at);
   return true;
 }

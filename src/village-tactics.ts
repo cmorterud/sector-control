@@ -11,7 +11,8 @@ import {
 } from "./map";
 import { dominationRules, flagContains } from "./domination";
 import { angleDelta, turnToward } from "./awareness";
-import { buildingUnsafe, squadAnchor, squadContact, squadFeatures } from "./squads";
+import { buildingUnsafe, squadAnchor, squadContact, squadFeatures, squadOf } from "./squads";
+import { flankPoint } from "./hive-section";
 import { villageRoad } from "./ground-surface";
 import { botSmokeAvailable, smokeRules } from "./smoke";
 import type { Command, Game, Soldier, V3 } from "./simulation";
@@ -254,7 +255,12 @@ export function planVillageMove(
     // the rest clear it by fire from the posts round it, rather than piling
     // in to shoot it out with the attackers on the flag.
     const holdingIn = flag.owner === p.team && flag.contested && !g.ctf;
+    // A hive squad on its fix-and-flank drill sends its flankers round one
+    // side together (src/hive-section.ts); they are not the men for the flag.
+    const flankSide = flag.owner !== p.team && !g.ctf && g.tactics ? flankPoint(g, p, squadOf(g, p)) : null;
+    const flankYaw = flankSide ? Math.atan2(flankSide.x - flag.x, flag.z - flankSide.z) : 0;
     const capture =
+      !flankSide &&
       p.weapon !== "machineGun" &&
       (flag.owner !== p.team || flag.contested) &&
       reserved.filter((q) => q.villagePlan!.capture).length < (holdingIn ? 1 : flag.contested && !g.ctf ? 2 : 3);
@@ -266,7 +272,7 @@ export function planVillageMove(
     // Defenders hold the approaches: posts on the side the enemy comes from.
     // Attackers under fire send a flanker or two round the side.
     const defending = flag.owner === p.team;
-    const flanker = !defending && !!contact && !g.ctf && p.teamIndex % 5 === 3;
+    const flanker = !flankSide && !defending && !!contact && !g.ctf && p.teamIndex % 5 === 3;
     // How far out this soldier wants its post. Attackers short of a held
     // flag hang back as a base of fire on their own side of it.
     const ring = !!g.map.terrain && !g.map.sky && !g.map.fort && !g.ctf;
@@ -274,7 +280,8 @@ export function planVillageMove(
     const want = !ring ? 7 : defending ? supportRing.defend
       : held || contact ? supportRing.baseOfFire : 7;
     const homeYaw = Math.atan2(p.x - flag.x, flag.z - p.z);
-    const anchor = tactics ? squadAnchor(g, p) : undefined;
+    // Flankers leave the squad's cluster of posts: that is the point of them.
+    const anchor = tactics && !flankSide ? squadAnchor(g, p) : undefined;
     const spots: number[] = [];
     for (const q of allies) { const at = q.villagePlan?.goal ?? q; spots.push(at.x, at.z); }
     const taken = (at: Post) => allies.some((q) => q.villagePlan?.window !== undefined && dist(q.villagePlan.goal, at) < 0.6);
@@ -296,6 +303,7 @@ export function planVillageMove(
         const facing = at.window === undefined ? 0 : Math.cos(angleDelta(at.window, threatYaw));
         const bearing = distance > 1 ? angleDelta(Math.atan2(at.x - flag.x, flag.z - at.z), threatYaw) : 0;
         const approach = capture || distance <= 1 ? 0
+          : flankSide ? -9 * Math.cos(angleDelta(Math.atan2(at.x - flag.x, flag.z - at.z), flankYaw))
           : flanker ? -5 * Math.abs(Math.sin(bearing))
           : defending && ring ? -4 * Math.cos(bearing)
           : want > 7 ? -4 * Math.cos(angleDelta(Math.atan2(at.x - flag.x, flag.z - at.z), homeYaw)) : 0;

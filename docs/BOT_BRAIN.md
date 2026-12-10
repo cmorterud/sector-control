@@ -9,7 +9,8 @@ The bots are being rebuilt as a chain of command over a shared picture, one laye
 | Scheduler and work count | `src/bot-scheduler.ts` | On for every bot. One place for the id stagger of periodic jobs, the every-other-tick thinking of big battles, and a count of each tick's bot work in units that are the same on every machine. |
 | Shared picture | `src/hive-picture.ts` | Built for `brain: "hive"` only. |
 | Commander and intent board | `src/hive-command.ts` | Plans for a `"hive"` side wherever squads are commanded: fields with three squads or more a side, more than one flag, and no trench fire steps. Not in capture the flag. |
-| Section leaders, soldier scoring, morale | | Not built. A `"hive"` soldier still decides by the legacy cascade in `src/simulation.ts`; only its squad's flag, reserve and massed assault come from the new commander. |
+| Section leaders | `src/hive-section.ts` | First drill only, fix and flank: a squad sent against a flag believed defended picks the side of it with less enemy believed there, keeps it for the mission, and sends two soldiers in five to posts round that side while the rest hold the base of fire and go for the flag. |
+| Soldier scoring, morale | | Not built. A `"hive"` soldier still decides by the legacy cascade in `src/simulation.ts`; only its squad's flag, reserve and massed assault come from the new commander. |
 
 ## The shared picture
 

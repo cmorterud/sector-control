@@ -151,6 +151,7 @@ export function brainRows(matches) {
         killsPerDeathHive: fix(of("hive", (m) => m.sides[side].kills / Math.max(1, m.sides[side].deaths))),
         killsPerDeathLegacy: fix(of("control", (m) => m.sides[side].kills / Math.max(1, m.sides[side].deaths))),
         squadSpreadHive: fix(of("hive", (m) => m.sides[side].squadSpread), 1), squadSpreadLegacy: fix(of("control", (m) => m.sides[side].squadSpread), 1),
+        flankKillsHive: fix(of("hive", (m) => m.sides[side].flankOrRearKillShare)), flankKillsLegacy: fix(of("control", (m) => m.sides[side].flankOrRearKillShare)),
         stalledHive: fix(of("hive", (m) => m.sides[side].stalledShare), 3), stalledLegacy: fix(of("control", (m) => m.sides[side].stalledShare), 3),
         workPeakHive: fix(of("hive", (m) => m.botWork?.peak), 0), workPeakLegacy: fix(of("control", (m) => m.botWork?.peak), 0),
         workAverageHive: fix(of("hive", (m) => m.botWork?.average), 0), workAverageLegacy: fix(of("control", (m) => m.botWork?.average), 0),
@@ -181,8 +182,8 @@ export function markdown(summary) {
     ...(summary.brains?.length ? [
       `## Hive brain against legacy`,
       `Each row is one side of one field over the same seeds: that side on the hive brain against legacy bots, beside the same side on the legacy brain against legacy bots. Better and worse count seeds (result first, score margin when the result is the same). Work is bot work units a tick for the whole match, both sides.`,
-      table(["Map", "Mode", "Side", "Seeds", "Hive W-L-unfinished", "Legacy W-L-unfinished", "Seeds better", "Worse", "Same", "Score margin hive", "Legacy", "Kills/death hive", "Legacy", "Squad spread hive (m)", "Legacy", "Stalled hive", "Legacy", "Work peak hive", "Legacy", "Work average hive", "Legacy"],
-        summary.brains.map((r) => [r.map, r.mode, r.side, r.seeds, `${r.hiveWins}-${r.hiveLosses}-${r.hiveUnfinished}`, `${r.legacyWins}-${r.legacyLosses}-${r.legacyUnfinished}`, r.better, r.worse, r.same, r.marginHive, r.marginLegacy, r.killsPerDeathHive, r.killsPerDeathLegacy, r.squadSpreadHive, r.squadSpreadLegacy, r.stalledHive, r.stalledLegacy, r.workPeakHive, r.workPeakLegacy, r.workAverageHive, r.workAverageLegacy])),
+      table(["Map", "Mode", "Side", "Seeds", "Hive W-L-unfinished", "Legacy W-L-unfinished", "Seeds better", "Worse", "Same", "Score margin hive", "Legacy", "Kills/death hive", "Legacy", "Squad spread hive (m)", "Legacy", "Flank or rear kills hive", "Legacy", "Stalled hive", "Legacy", "Work peak hive", "Legacy", "Work average hive", "Legacy"],
+        summary.brains.map((r) => [r.map, r.mode, r.side, r.seeds, `${r.hiveWins}-${r.hiveLosses}-${r.hiveUnfinished}`, `${r.legacyWins}-${r.legacyLosses}-${r.legacyUnfinished}`, r.better, r.worse, r.same, r.marginHive, r.marginLegacy, r.killsPerDeathHive, r.killsPerDeathLegacy, r.squadSpreadHive, r.squadSpreadLegacy, r.flankKillsHive, r.flankKillsLegacy, r.stalledHive, r.stalledLegacy, r.workPeakHive, r.workPeakLegacy, r.workAverageHive, r.workAverageLegacy])),
     ] : []),
   ].join("\n\n") + "\n";
 }
