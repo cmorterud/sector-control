@@ -51,6 +51,8 @@ First comparison, Gallipoli attack and defend, 50 a side with tanks, seeds 1 to 
 
 Six seeds is an early sign, not a result. On Verdun domination (two seeds) the commander made no difference to who won or by how much.
 
+A side with nothing open to take (the defender of an attack while it holds every open flag) is not planned by the commander: its squads garrison the flags evenly, each staying on its own flag, by the squads' own rule in `src/squads.ts`. Moving squads between threatened flags plan by plan left them out of position, and that side lost far more often than legacy defenders.
+
 ## What a level changes in the hive
 
 A level (`recruit`, `regular`, `veteran`) sets how well a side's links work, on top of the reaction, aim, grenade, squad memory, overwatch and hearing it already set for the legacy brain. Aim moves least; the links are where a better side is smarter and not only deadlier.

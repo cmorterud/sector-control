@@ -88,6 +88,14 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
     return { ...f, foe, owned, threatened: owned && (f.s.contested || Math.abs(f.s.control) < 0.97 || foe >= 1) };
   });
   if (!flags.length) return false;
+  // Nothing open to take: a pure defence. The side garrisons its flags evenly
+  // and keeps each squad on its own (src/squads.ts commandTeam); moving
+  // squads between threatened flags plan by plan left them out of position.
+  if (flags.every((f) => f.owned)) {
+    board.missions = {};
+    board.main = -1;
+    return false;
+  }
   const units = squads.map((s) => { const alive = living(g, s); return { s, alive, n: alive.length, at: centre(g, s, alive), taken: false }; });
   for (const u of units) { u.s.reserve = false; }
   const missions: Record<number, Mission> = {};
