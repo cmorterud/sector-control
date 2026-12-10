@@ -1,3 +1,4 @@
+import { dueOn } from "./bot-scheduler";
 import { objectiveOpen } from "./offensive";
 import { dominationRules } from "./domination";
 import { weaponProfile } from "./weapons";
@@ -478,7 +479,7 @@ export function assaultCommand(g: Game, p: Soldier, c: Command): Command {
   // A rock/lining corner can be skirted while staying in the same crater lane.
   if (
     !c.mantle &&
-    g.tick % 15 === p.id % 15 &&
+    dueOn(g.tick, p.id, 15) &&
     !walkSegment(p, { x: p.x + c.x, z: p.z + c.z }, g.map)
   ) {
     const step = { x: p.x + c.x, z: p.z };

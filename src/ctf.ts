@@ -5,6 +5,7 @@
 //
 // Plain serializable state on Game.ctf, advanced once a tick after movement
 // and damage. Bots get their CTF orders from ctfGoal; see docs/GAME_GUIDE.md.
+import { dueOn } from "./bot-scheduler";
 import { widenBy, widenedBy } from "./ypres-layout";
 import { dist, groundHeight, mantleLanding, playArea, type MapDefinition, type Vec } from "./map";
 import type { Command, Game, Soldier, Team, V3 } from "./simulation";
@@ -379,7 +380,7 @@ function pressOn(g: Game, p: Soldier, c: Command) {
     }
     if (step && g.tick < step.until) { c.x = step.x; c.z = step.z; }
   }
-  if (direct && g.tick >= p.nextMantle && g.tick % 6 === p.id % 6 && !p.crouched) {
+  if (direct && g.tick >= p.nextMantle && dueOn(g.tick, p.id, 6) && !p.crouched) {
     // Straight for the goal first; in a trench corner, where that runs into
     // the angle of two walls, climb a wall square on instead (a party spawned
     // down in its reserve trench can start in one).

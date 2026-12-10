@@ -1,0 +1,68 @@
+import { expect, test } from "vitest";
+import { BotScheduler, dueOn } from "./bot-scheduler";
+import { Game, TestCollision, botCommand, idle } from "./simulation";
+import { springOffensiveMap } from "./spring-offensive-map";
+import { trenchMap } from "./trench-map";
+
+test("a periodic job falls due once a period for every id, the ids spread over the ticks", () => {
+  for (const period of [1, 3, 6, 15, 30]) {
+    const perTick = new Array(period).fill(0);
+    for (let id = 0; id < 128; id++) {
+      let due = 0;
+      for (let tick = 0; tick < period * 4; tick++) if (dueOn(tick, id, period)) { due++; perTick[tick % period]++; }
+      expect(due).toBe(4);
+    }
+    // 128 ids over the period's ticks, as evenly as whole soldiers divide.
+    expect(Math.max(...perTick) - Math.min(...perTick)).toBeLessThanOrEqual(4);
+  }
+});
+
+test("with a stride of two, half the bots think on each tick, and one that missed its last turn thinks at once", () => {
+  const s = new BotScheduler();
+  for (let id = 0; id < 8; id++) s.thoughtOn(9, id);
+  const thinking = [...Array(8).keys()].filter(id => s.thinksOn(10, id, 2));
+  expect(thinking).toEqual([0, 2, 4, 6]);
+  // Soldier 1 was dead on tick 9: no order to carry, so it decides now.
+  const t = new BotScheduler();
+  t.thoughtOn(5, 1);
+  expect(t.thinksOn(10, 1, 2)).toBe(true);
+  // Small battles: everyone, every tick.
+  expect([...Array(8).keys()].every(id => s.thinksOn(10, id, 1))).toBe(true);
+});
+
+test("the ledger starts fresh each tick and keeps the round's total and busiest tick", () => {
+  const s = new BotScheduler();
+  s.charge(1, "think", 100);
+  s.charge(1, "villageReplan", 60);
+  s.charge(1, "tankRoute", 40);
+  expect(s.used(1, "villageReplan")).toBe(60);
+  // A replan is part of a bot's thinking: counted once.
+  expect(s.unitsThisTick()).toBe(140);
+  s.begin(2);
+  expect(s.used(2, "villageReplan")).toBe(0);
+  s.charge(2, "think", 30);
+  expect(s.summary()).toEqual({ ticks: 2, total: 170, average: 85, peak: 140, peakTick: 1 });
+  s.charge(3, "think", 500);
+  expect(s.summary()).toMatchObject({ ticks: 3, total: 670, peak: 500, peakTick: 3 });
+});
+
+const play = (map: typeof trenchMap, teamSize: number, ticks: number) => {
+  const g = new Game(new TestCollision(map), true, ticks + 1, 12345, undefined, { map, teamSize, humanPlayerIds: [] });
+  for (let i = 0; i < ticks; i++) g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
+  return g;
+};
+
+test("a seeded round's bot work is the same count every time it is played", () => {
+  const a = play(trenchMap, 12, 150).scheduler.summary(), b = play(trenchMap, 12, 150).scheduler.summary();
+  expect(a.total).toBeGreaterThan(0);
+  expect(b).toEqual(a);
+});
+
+test("no tick of a 32-a-side Spring Offensive opening does more bot work than the worst measured, with room", () => {
+  // Measured 2026-12-10 over 1,800 ticks of this round: 360 units a tick on
+  // average, 6,713 in the busiest. This is the ratchet the bot brain's later
+  // layers are held to; lower it as the peaks come down.
+  const { average, peak } = play(springOffensiveMap, 32, 450).scheduler.summary();
+  expect(average).toBeLessThan(900);
+  expect(peak).toBeLessThan(10_000);
+}, 120_000);
