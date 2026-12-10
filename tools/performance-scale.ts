@@ -21,6 +21,7 @@ for(const teamSize of sizes){
  times.sort((a,b)=>a-b);const total=times.reduce((a,b)=>a+b,0);
  const stages=battlePerformance.summary().stages as Record<string,{totalMs:number,maxMs:number}>;
  out.push({teamSize,hash:hash.digest('hex').slice(0,16),soldiers:g.players.length,avgTickMs:+(total/ticks).toFixed(2),p95:+times[Math.ceil(ticks*.95)-1].toFixed(2),p99:+times[Math.ceil(ticks*.99)-1].toFixed(2),max:+times.at(-1)!.toFixed(1),
+  botWork:g.scheduler.summary(),
   perStageMsPerTick:Object.fromEntries(Object.entries(stages).map(([k,v])=>[k,+(v.totalMs/ticks).toFixed(3)]))});
 }
 console.log(JSON.stringify({map:map.id,ticks,results:out},null,1));

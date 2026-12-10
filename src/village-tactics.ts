@@ -31,13 +31,7 @@ import { battlePerformance } from "./battle-performance";
 // found are remembered, so it picks up where it stopped.
 export const villageReplanRules = { nodesPerTick: 3000, samplesPerNode: 5, maxWaitTicks: 6 };
 const replanCost = () => searchWork.expanded + walkWork.samples / villageReplanRules.samplesPerNode;
-const replanWork = new WeakMap<Game, { tick: number; nodes: number }>();
 const waitingSince = new WeakMap<Soldier, number>();
-function replanSpent(g: Game) {
-  let work = replanWork.get(g);
-  if (!work || work.tick !== g.tick) replanWork.set(g, work = { tick: g.tick, nodes: 0 });
-  return work;
-}
 
 export interface VillagePlan {
   objective: number;
@@ -232,12 +226,13 @@ export function planVillageMove(
       (old.revision !== g.map.destruction!.revision &&
         old.cover > villageCover(g, p, old.goal) + 0.1));
   const due = !old || old.objective !== p.objective || old.until <= g.tick || stalled || unsafe || invalid;
-  const work = replanSpent(g);
+  // This tick's replan work so far, kept by the side's one scheduler.
+  const spent = g.scheduler.used(g.tick, "villageReplan");
   // Waited its longest: plans now whatever the budget says, so a soldier is
   // never put off for good by a run of busy ticks.
   const waiting = waitingSince.get(p);
   const mayWait = !!old && (waiting === undefined || g.tick - waiting < villageReplanRules.maxWaitTicks);
-  const deferred = due && mayWait && work.nodes >= villageReplanRules.nodesPerTick;
+  const deferred = due && mayWait && spent >= villageReplanRules.nodesPerTick;
   if (deferred) {
     if (waiting === undefined) waitingSince.set(p, g.tick);
     battlePerformance.count("villageReplansDeferred");
@@ -357,7 +352,7 @@ export function planVillageMove(
     // Reachability matters more than a cover score. Only a bounded shortlist
     // needs full A*: the shared catalog uses cheap footprint/height checks.
     for (const { at } of candidates.slice(0, 10)) {
-      if (mayWait && work.nodes + replanCost() - searched >= villageReplanRules.nodesPerTick) { stopped = true; break; }
+      if (mayWait && spent + replanCost() - searched >= villageReplanRules.nodesPerTick) { stopped = true; break; }
       if (at.y !== undefined ? bodyBlocked(at.x,at.z,at.y,.65,g.map) : blocked(at.x, at.z, 0.65, g.map)) continue;
       if (
         capture &&
@@ -414,7 +409,7 @@ export function planVillageMove(
       p.villagePlan = null;
       p.path = route(p, flag);
     }
-    work.nodes += replanCost() - searched;
+    g.scheduler.charge(g.tick, "villageReplan", replanCost() - searched);
   }
   if (old && (!due || deferred || stopped)) {
     old.revision = g.map.destruction!.revision;

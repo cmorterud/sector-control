@@ -23,6 +23,7 @@ import { idle, projectileRange, raySphere, type Command, type Game, type Project
 import { hitCentres, hitRadius } from "./crouch";
 import { tankHullPoints, tankImmobilizedBelow, weaponStats } from "./weapon-stats";
 import { equippedStats, weaponProfile } from "./weapons";
+import { botWorkRules, dueOn } from "./bot-scheduler";
 import { blockRouteNear, continueTankPlan, routeRules, startTankPlan, type TankPlan, type TankRoute } from "./tank-routes";
 
 export const tankRules = {
@@ -791,7 +792,7 @@ function moveHull(g: Game, t: Tank, throttle: number, turn: number, careful: boo
     return;
   }
   // Mechanical trouble: rare, likelier once hurt.
-  if (g.tick % 30 === t.id % 30 && Math.abs(t.speed) > 0.3) {
+  if (dueOn(g.tick, t.id, 30) && Math.abs(t.speed) > 0.3) {
     const chance = 1 / 600 + (1 - t.hp / tankRules.hp) / 200;
     if (g.random() < chance) {
       t.state = "stalled";
@@ -1275,7 +1276,9 @@ function routeHeading(g: Game, t: Tank, goal: Vec): number | undefined {
     // infantry leaving the spawn can get past it. One that lost its route by
     // getting stuck plans within the budget and holds still meanwhile (below).
     const budget = route || tankPlans(g.tanks).routed.has(t.id) ? routeRules.checksPerTick : Infinity;
-    const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => tankFits(g, t, x, z, yaw, 0.5), budget);
+    let checks = 0;
+    const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => (checks++, tankFits(g, t, x, z, yaw, 0.5)), budget);
+    g.scheduler.charge(g.tick, "tankRoute", checks * botWorkRules.unitsPerTankCheck);
     if (done) {
       plans.delete(t.id);
       plans.routed.add(t.id);
@@ -1323,7 +1326,9 @@ function warmRoute(g: Game, key: string, from: Vec | undefined, goal: Vec | unde
     plans.set(key, plan = startTankPlan(from, goal, g.tick, tankRules.standoff - 1));
   }
   if (plan.expansions < 0) return;
-  const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => tankFits(g, self, x, z, yaw, 0.5), routeRules.warmChecksPerTick);
+  let checks = 0;
+  const done = continueTankPlan(g.tanks, plan, g.tick, (x, z, yaw) => (checks++, tankFits(g, self, x, z, yaw, 0.5)), routeRules.warmChecksPerTick);
+  g.scheduler.charge(g.tick, "tankRoute", checks * botWorkRules.unitsPerTankCheck);
   if (done) plan.expansions = -1;
 }
 const forgetWarmRoute = (g: Game, key: string) => warmPlans.get(g.tanks)?.delete(key);

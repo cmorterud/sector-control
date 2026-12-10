@@ -42,7 +42,8 @@ import {
   type VillagePlan,
 } from "./village-tactics";
 import { nearestCandidates } from "./navigation-nearest";
-import { searchGraph } from "./navigation-search";
+import { searchGraph, searchWork } from "./navigation-search";
+import { BotScheduler, botWorkRules, dueOn } from "./bot-scheduler";
 import {
   startMelee,
   cancelMelee,
@@ -119,6 +120,7 @@ import { hillHeight,
   type MapDefinition,
   trenchGround,
   swimmingAt,
+  walkWork,
 } from "./map";
 import {
   runtimeMap,
@@ -1314,8 +1316,9 @@ export class Game {
   // (carryCommand). Bot decisions were about two thirds of a 64-a-side tick
   // on Cody's M3 (2026-12-05), and the tick lands on every other 60 Hz frame.
   botThinkStride = 1;
-  // The tick each bot last made its own decision, by soldier id.
-  private botThought = new Map<number, number>();
+  // When each bot's recurring jobs fall due, and the bot work each tick did
+  // (src/bot-scheduler.ts).
+  scheduler = new BotScheduler();
   constructor(
     public collision: CollisionWorld,
     public bots = true,
@@ -1764,6 +1767,7 @@ export class Game {
     this.events = [];
     if (this.phase !== "playing") return;
     this.tick++;
+    this.scheduler.begin(this.tick);
     if (this.tick <= this.standTo) {
       // Standing to: the players may look about; nothing else moves.
       for (const id of playerIds) {
@@ -1845,11 +1849,11 @@ export class Game {
       }
       // An override that returns nothing leaves that soldier to its bot.
       else if (this.commandOverride && (override = this.commandOverride(this, p))) p.command = override;
-      else if (this.botThinkStride > 1 && (this.tick + p.id) % this.botThinkStride !== 0 && this.botThought.get(p.id) === this.tick - 1)
+      else if (!this.scheduler.thinksOn(this.tick, p.id, this.botThinkStride))
         // Bandaging and dressing (src/downed.ts) hold Interact, so it carries too.
         p.command = { ...carryCommand(p.command, !(p.path.length === 1 && dist(p, p.path[0]) <= 0.6)),
           ...(p.tending || p.dressing ? { interact: p.command.interact } : {}) };
-      else { p.command = botCommand(this, p); this.botThought.set(p.id, this.tick); }
+      else { p.command = botCommand(this, p); this.scheduler.thoughtOn(this.tick, p.id); }
       const c = p.command;
       // No sights to the eye through a gas mask's eyepieces. A tank's main
       // gun is laid from inside the hull and fired by the right button, so a
@@ -3551,10 +3555,15 @@ export function carryCommand(c: Command, keepMoving = true): Command {
   return keepMoving ? { ...kept, grenade: false } : { ...kept, grenade: false, x: 0, z: 0, sprint: false };
 }
 export function botCommand(g: Game, p: Soldier): Command {
-  if (!battlePerformance.enabled) return pickBotCommand(g,p);
+  const worked = botWorkDone();
   const start = battlePerformance.begin();
-  try { return pickBotCommand(g,p); } finally { battlePerformance.end("bots",start); }
+  try { return pickBotCommand(g,p); } finally {
+    g.scheduler.charge(g.tick, "think", botWorkDone() - worked);
+    battlePerformance.end("bots",start);
+  }
 }
+// Route nodes searched and ground walked so far, in work units.
+const botWorkDone = () => searchWork.expanded + walkWork.samples / botWorkRules.samplesPerUnit;
 // Down, a bot lies still and fights with the pistol; sent to a downed
 // comrade, it goes to help; lightly wounded and out of the fight, it
 // dresses the wound.
@@ -3689,7 +3698,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     g.tick >= p.distractedUntil &&
     (g.botSettings.awareness
       ? g.tick >= p.awareness.nextLook
-      : g.tick % 3 === p.id % 3)
+      : dueOn(g.tick, p.id, 3))
   ) {
     p.awareness.nextLook = g.tick + 5 + (p.id % 5);
     const visible = (q: Soldier) =>
@@ -3973,7 +3982,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     !p.fall &&
     g.tick >= p.nextMantle &&
     Math.abs(p.x) < 34 &&
-    g.tick % 6 === p.id % 6
+    dueOn(g.tick, p.id, 6)
   ) {
     const landing = mantleLanding(p, c, g.map);
     c.mantle = !!landing && dist(landing, objective) + 0.3 < dist(p, objective);
