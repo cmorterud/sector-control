@@ -1,4 +1,4 @@
-import { clamp, pathfind, type Command, type Game, type Soldier, type Team, type V3 } from "./simulation";
+import { clamp, pathfind, routesJoin, type Command, type Game, type Soldier, type Team, type V3 } from "./simulation";
 import { dist, playArea, supportHeight, type Vec } from "./map";
 import { teamSpawn } from "./offensive";
 import { standing } from "./downed";
@@ -23,6 +23,8 @@ export const stretcherRules = {
   arrive: 4,
   // How far behind the spawn line the aid post may sit, at most.
   maxCarry: 90,
+  // A casualty no route reaches is not sent for again for this long.
+  unreachableTicks: 600,
 };
 
 export interface Stretcher {
@@ -36,10 +38,14 @@ export interface Stretcher {
   aidPost: Vec;
   route: Vec[];
   routeAt: number;
+  // Set by a bearer who finds no route to the casualty: the party stands down.
+  unreachable?: boolean;
 }
 export interface StretcherState {
   parties: Stretcher[];
   sequence: number;
+  // Casualty id -> tick until which no party is sent (no route reached them).
+  unreachable?: Record<number, number>;
 }
 export type StretcherEvent =
   | { type: "stretcher"; phase: "sent" | "lifted" | "dropped"; party: number; casualty: number; bearers: [number, number] }
@@ -77,6 +83,7 @@ export function sendStretchers(g: Game) {
     for (const q of g.players) {
       if (s.parties.filter((x) => x.team === team).length >= cap) break;
       if (q.team !== team || !q.downed || q.hp <= 0 || partyOf(g, q)) continue;
+      if ((s.unreachable?.[q.id] ?? -Infinity) > g.tick) continue;
       const helper = q.downed.rescuer !== undefined ? g.players[q.downed.rescuer] : undefined;
       if (helper && standing(helper)) continue;
       const free = g.players
@@ -115,6 +122,11 @@ export function advanceStretchers(g: Game, evacuate: (p: Soldier) => void) {
     const lifted = party.liftedAt !== undefined;
     if (!q?.downed || q.hp <= 0) { release(g, party, null); continue; }
     if (!front || !back || !standing(front) || !standing(back)) { release(g, party, lifted ? "dropped" : null); continue; }
+    if (party.unreachable && !lifted) {
+      (g.stretchers.unreachable ??= {})[q.id] = g.tick + stretcherRules.unreachableTicks;
+      release(g, party, null);
+      continue;
+    }
     q.downed.rescuer = front.id;
     if (!lifted) {
       if (dist(front, q) < 1.9 && dist(back, q) < 1.9) {
@@ -166,7 +178,13 @@ export function stretcherBotCommand(g: Game, p: Soldier, base: () => Command): C
     const goal = { x: q.x + Math.sin(q.yaw) * -side, z: q.z - Math.cos(q.yaw) * -side };
     const d = dist(p, goal);
     let route = walkOut.get(p);
-    if (!route || g.tick >= route.until) walkOut.set(p, route = { path: pathfind(p, goal, g.map, true), until: g.tick + 20 });
+    if (!route || g.tick >= route.until) {
+      walkOut.set(p, route = { path: pathfind(p, goal, g.map, true), until: g.tick + 20 });
+      // No route at all (cut off by wire or shell holes, not just a graph
+      // still being rebuilt): stand the party down instead of walking into
+      // the nearest wall for the rest of the round.
+      if (!route.path.length && d >= 2 && routesJoin(p, [goal], g.map) === false) party.unreachable = true;
+    }
     while (route.path.length > 1 && dist(p, route.path[0]) < 0.8) route.path.shift();
     const step = d < 2 ? goal : route.path[0] ?? goal, s = Math.max(0.1, dist(p, step));
     c.x = d > 0.3 ? (step.x - p.x) / s : 0;
