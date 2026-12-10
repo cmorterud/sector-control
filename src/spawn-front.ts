@@ -1,7 +1,7 @@
 import { beyondPlayArea, blocked, coastDistance, dist, inWire, offLand, playArea, walkSegment, type MapDefinition, type TrenchLine, type Vec } from "./map";
 import { dominationRules } from "./domination";
 import { teamSpawn } from "./offensive";
-import { pathfind, type Game, type Soldier, type Team } from "./simulation";
+import { pathfind, routesJoin, type Game, type Soldier, type Team } from "./simulation";
 
 // Spawning along the front. On the open battlefields a side does not appear in
 // one clump around its spawn point: it deploys in a line across the whole
@@ -134,22 +134,26 @@ export function spawnLineDistance(map: MapDefinition, team: Team, at: Vec, spawn
 }
 
 // Bots must be able to plan a route out: a spot is kept only if the planner
-// joins it to the side's main spawn. Slots repeat, so the answer is remembered
+// joins it to the side's main spawn and, in trenches, to its own front
+// trench. Shelling can cut a stretch of rear trench, main spawn and all, off
+// from the front (Ypres's British reserve trench, 2026-12-09): soldiers kept
+// respawning there and stood still for the rest of the round. (Not to a flag:
+// the enemy's wire closes every route to one until the barrage cuts it.) Slots repeat, so the answer is remembered
 // per map and destruction revision. It asks the last finished route graph
 // (pathfind's deferred mode) rather than rebuilding the graph on the spot
 // when a blast has just changed the ground: that rebuild cost 40-70 ms on a
 // respawn tick, and a spawn line far from the fighting rarely changes.
 const routes = new WeakMap<MapDefinition, { revision: number; known: Map<string, boolean> }>();
-function routed(map: MapDefinition, team: Team, x: number, z: number) {
+function routed(map: MapDefinition, team: Team, x: number, z: number, front?: readonly Vec[]) {
   const revision = map.destruction?.revision ?? 0;
   let memo = routes.get(map);
   if (!memo || memo.revision !== revision) routes.set(map, (memo = { revision, known: new Map() }));
-  const key = team + x.toFixed(2) + "," + z.toFixed(2);
+  const key = team + x.toFixed(2) + "," + z.toFixed(2) + (front ? "f" : "");
   let ok = memo.known.get(key);
   if (ok === undefined) {
     const path = dist({ x, z }, map.spawn[team]) < 1 ? [map.spawn[team]] : pathfind({ x, z }, map.spawn[team], map, true);
     // The first leg must leave from the spot itself, not a step beside it.
-    memo.known.set(key, (ok = path.length > 0 && walkSegment({ x, z }, path[0], map)));
+    memo.known.set(key, (ok = path.length > 0 && walkSegment({ x, z }, path[0], map) && (!front || routesJoin({ x, z }, front, map) !== false)));
   }
   return ok;
 }
@@ -157,7 +161,7 @@ function routed(map: MapDefinition, team: Team, x: number, z: number) {
 // A free place to stand near `at`: not in a wall, wire, the sea or past the
 // play area, not on a flag, beside a tank or on a teammate. Steps back from the
 // enemy first, then sideways. Null when nothing within a few metres is clear.
-export function clearSpawnSpot(g: Game, p: Soldier, at: Vec, back: number, reach = 6): Vec | null {
+export function clearSpawnSpot(g: Game, p: Soldier, at: Vec, back: number, reach = 6, front?: readonly Vec[]): Vec | null {
   const flags: Vec[] = [...g.sectors, ...(g.ctf?.flags.map((f) => f.home) ?? [])];
   const ok = (x: number, z: number) =>
     !blocked(x, z, 0.5, g.map) && beyondPlayArea(x, z, g.map) < -3 && !inWire(x, z, g.map, p.team) &&
@@ -165,7 +169,7 @@ export function clearSpawnSpot(g: Game, p: Soldier, at: Vec, back: number, reach
     !flags.some((f) => dist(f, { x, z }) < spawnFrontRules.flagClearance) &&
     !g.tanks?.list.some((t) => dist(t, { x, z }) < spawnFrontRules.tankClearance) &&
     !g.players.some((q) => q !== p && q.hp > 0 && Math.abs(q.x - x) < 1.4 && Math.abs(q.z - z) < 1.4) &&
-    routed(g.map, p.team, x, z);
+    routed(g.map, p.team, x, z, front);
   for (let r = 0; r <= reach; r++)
     for (const [dx, dz] of r ? [[r, 0], [0, r * 0.6], [0, -r * 0.6], [r, r * 0.6], [r, -r * 0.6], [-r * 0.5, 0]] : [[0, 0]]) {
       const x = at.x + dx * back, z = at.z + dz;
@@ -219,16 +223,29 @@ export function frontSpawn(g: Game, p: Soldier): Vec | null {
   const front = spawnFront(g.map, p.team, teamSpawn(g, p.team));
   const back = -Math.sign(g.map.spawn[p.team === "blue" ? "red" : "blue"].x - front.x) || (p.team === "blue" ? -1 : 1);
   const dug = trenchSlot(front, p.teamIndex, g.teamSize);
+  // The middle of each dug stretch of the side's front trench.
+  const ahead = front.trenches?.at(-1), reaches = ahead?.spans.map(([a, b]) => ({ x: trenchStandX(ahead.line, (a + b) / 2), z: (a + b) / 2 }));
   if (dug) {
     // Search only along the trench floor first, so a crowded spot does not
     // push a soldier up onto the parapet.
     for (const dz of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4]) {
       const z = dug.z + dz;
       if (!dug.trench.spans.some(([a, b]) => z >= a && z <= b)) continue;
-      const spot = clearSpawnSpot(g, p, { x: trenchStandX(dug.trench.line, z), z }, back, 0);
+      const spot = clearSpawnSpot(g, p, { x: trenchStandX(dug.trench.line, z), z }, back, 0, reaches);
       if (spot) return spot;
+    }
+    // Its own trench cut off or full here: the same place in the others,
+    // rear to front.
+    for (const t of front.trenches ?? []) {
+      if (t === dug.trench) continue;
+      for (const dz of [0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4]) {
+        const z = dug.z + dz;
+        if (!t.spans.some(([a, b]) => z >= a && z <= b)) continue;
+        const spot = clearSpawnSpot(g, p, { x: trenchStandX(t.line, z), z }, back, 0, reaches);
+        if (spot) return spot;
+      }
     }
   }
   const slot = frontSlot(front, p.teamIndex, g.teamSize);
-  return clearSpawnSpot(g, p, { x: front.x + back * slot.row * spawnFrontRules.rowGap, z: slot.z }, back);
+  return clearSpawnSpot(g, p, { x: front.x + back * slot.row * spawnFrontRules.rowGap, z: slot.z }, back, 6, reaches);
 }

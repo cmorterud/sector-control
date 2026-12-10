@@ -3437,6 +3437,42 @@ function navigationComponents(graph: { nodes: Vec[]; edges: number[][] }) {
   componentCache.set(graph, component);
   return component;
 }
+// The nearest graph node a soldier at `p` can walk to, or undefined.
+// Planners try several goals from one start, and many soldiers share goals:
+// each point's answer is remembered for this graph and revision.
+function rememberedClosest(available: NavigationGraph, map: MapDefinition, p: Vec): number | undefined {
+  const nodes = available.nodes;
+  let memo = closestMemo.get(available);
+  const revision = map.destruction?.revision ?? 0;
+  if (!memo || memo.revision !== revision) closestMemo.set(available, memo = { revision, found: new Map() });
+  const key = p.x.toFixed(2) + "," + p.z.toFixed(2) + "," + (p.y === undefined ? "" : p.y.toFixed(2));
+  const answers = memo.found;
+  const known = answers.get(key);
+  // Least recently used first: a soldier stuck where no node can be reached
+  // asks about the same spot every few ticks, and that answer is the dearest
+  // (some 13,000 ground samples). Clearing everything at a size cap, with
+  // a hundred soldiers' positions pouring in, lost it every few seconds.
+  if (known) { answers.delete(key); answers.set(key, known); return known.i; }
+  if (answers.size >= closestMemoSize) {
+    let drop = closestMemoSize / 4;
+    for (const old of answers.keys()) { answers.delete(old); if (--drop <= 0) break; }
+  }
+  const found = closestNode(nodes, p, map);
+  found.revision = revision;
+  answers.set(key, found);
+  return found.i;
+}
+// Whether the last finished route graph joins `a` to any of `goals` (one
+// lookup per point and a component compare, no search): undefined while no
+// graph is ready yet.
+export function routesJoin(a: Vec, goals: readonly Vec[], map: MapDefinition): boolean | undefined {
+  const available = navigation.get(map) ?? ((map.destruction?.revision ?? 0) ? undefined : graph(map));
+  if (!available) return undefined;
+  const from = rememberedClosest(available, map, a);
+  if (from === undefined) return false;
+  const component = navigationComponents(available);
+  return goals.some((b) => { const to = rememberedClosest(available, map, b); return to !== undefined && component[to] === component[from]; });
+}
 export function pathfind(
   a: Vec,
   b: Vec,
@@ -3449,29 +3485,7 @@ export function pathfind(
   const available = deferred ? navigation.get(map) ?? ((map.destruction?.revision ?? 0) ? undefined : graph(map)) : graph(map);
   if (!available) return [];
   const { nodes, edges } = available;
-  // Planners try several goals from one start, and many soldiers share goals:
-  // remember each point's nearest reachable node for this graph and revision.
-  let memo = closestMemo.get(available);
-  const revision = map.destruction?.revision ?? 0;
-  if (!memo || memo.revision !== revision) closestMemo.set(available, memo = { revision, found: new Map() });
-  const closest = (p: Vec) => {
-    const key = p.x.toFixed(2) + "," + p.z.toFixed(2) + "," + (p.y === undefined ? "" : p.y.toFixed(2));
-    const answers = memo!.found;
-    const known = answers.get(key);
-    // Least recently used first: a soldier stuck where no node can be reached
-    // asks about the same spot every few ticks, and that answer is the dearest
-    // (some 13,000 ground samples). Clearing everything at a size cap, with
-    // a hundred soldiers' positions pouring in, lost it every few seconds.
-    if (known) { answers.delete(key); answers.set(key, known); return known.i; }
-    if (answers.size >= closestMemoSize) {
-      let drop = closestMemoSize / 4;
-      for (const old of answers.keys()) { answers.delete(old); if (--drop <= 0) break; }
-    }
-    const found = closestNode(nodes, p, map);
-    found.revision = revision;
-    answers.set(key, found);
-    return found.i;
-  };
+  const closest = (p: Vec) => rememberedClosest(available, map, p);
   const start = closest(a),
     goal = closest(b);
   if (start === undefined || goal === undefined) return [];
