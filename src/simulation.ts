@@ -3509,16 +3509,19 @@ export function routesJoin(a: Vec, goals: readonly Vec[], map: MapDefinition): b
 // not be walkable from where he now stands, and a plan that finds its first
 // leg blocked asks for a route again (src/village-tactics.ts).
 export const routeMemoRules = { ticks: 90, moved: 0.1, goal: 0.5, keep: 6 };
-const routeMemos = new WeakMap<Soldier, { x: number; z: number; tick: number; revision: number; routes: { goal: Vec; path: Vec[] }[] }>();
+const routeMemos = new WeakMap<Soldier, { x: number; y: number; z: number; tick: number; revision: number; routes: { goal: Vec; path: Vec[] }[] }>();
 export function rememberedRoute(g: Game, p: Soldier, a: Vec, b: Vec): Vec[] {
   const search = () => pathfind(a, b, g.map, true, dangerCost(g, p.team));
   // Only routes from where the soldier stands are his to remember.
-  if (a !== p) return search();
+  // The memory is for open ground. A goal on a deck or an upper floor, and
+  // every route aboard an airship or inside a fort, is searched afresh.
+  if (a !== p || b.y !== undefined || g.map.zeppelin || g.map.fort) return search();
   const revision = g.map.destruction?.revision ?? 0;
   let memo = routeMemos.get(p);
-  if (!memo || memo.revision !== revision || g.tick - memo.tick > routeMemoRules.ticks || Math.hypot(p.x - memo.x, p.z - memo.z) > routeMemoRules.moved)
-    routeMemos.set(p, memo = { x: p.x, z: p.z, tick: g.tick, revision, routes: [] });
-  const known = memo.routes.find((r) => Math.hypot(r.goal.x - b.x, r.goal.z - b.z) <= routeMemoRules.goal);
+  if (!memo || memo.revision !== revision || g.tick - memo.tick > routeMemoRules.ticks || Math.hypot(p.x - memo.x, p.y - memo.y, p.z - memo.z) > routeMemoRules.moved)
+    routeMemos.set(p, memo = { x: p.x, y: p.y, z: p.z, tick: g.tick, revision, routes: [] });
+  // The same spot on another deck is another goal.
+  const known = memo.routes.find((r) => Math.hypot(r.goal.x - b.x, r.goal.z - b.z) <= routeMemoRules.goal && r.goal.y === b.y);
   // A route whose first leg cannot be walked from here is no use to him: the
   // plan asks again for exactly that reason, and must get a fresh search.
   if (known && walkSegment(p, known.path[0], g.map)) return known.path.map((v) => ({ ...v }));
@@ -3527,7 +3530,7 @@ export function rememberedRoute(g: Game, p: Soldier, a: Vec, b: Vec): Vec[] {
   // No route may only mean the graph was mid-rebuild: that is asked again.
   if (!path.length) return path;
   if (memo.routes.length >= routeMemoRules.keep) memo.routes.shift();
-  memo.routes.push({ goal: { x: b.x, z: b.z }, path: path.map((v) => ({ ...v })) });
+  memo.routes.push({ goal: { x: b.x, z: b.z, ...(b.y === undefined ? {} : { y: b.y }) }, path: path.map((v) => ({ ...v })) });
   return path;
 }
 export function pathfind(
