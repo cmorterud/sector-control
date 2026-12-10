@@ -9,7 +9,10 @@ export function checkBriefing(map, maps, newer = false) {
   if (!armory || armory.textContent.trim() !== 'Armory' || armory.href !== new URL('armory/', location.href).href ||
       !picker || !(armory.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING))
     throw Error('The briefing needs an Armory link above the map picker');
-  const expected = ['rifleman', 'marksman', map === 'gallipoli' ? 'periscope' : 'support', 'emplacement'];
+  // Nimy, Mons 1914 (village) issues no light machine gun: neither army had
+  // one in August 1914 (loadouts.ts lightMachineGuns), so it has no Support kit.
+  const third = map === 'gallipoli' ? ['periscope'] : map === 'village' ? [] : ['support'];
+  const expected = ['rifleman', 'marksman', ...third, 'emplacement'];
   // Builds published before the loadout screen pick the kit from a dropdown.
   const screenId = map === 'training' ? 'training-loadout' : 'loadout';
   const dropdown = document.querySelector(`select#${screenId}`);
