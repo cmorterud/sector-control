@@ -30,7 +30,11 @@ test("the screen shows what the soldier actually spawns with", () => {
       expect(kit.equipment.find(i => i.icon === "grenade")?.count, `${m.id} ${loadout} grenades`).toBe(p.grenades);
     }
   }
-});
+  // A battle on every battlefield, each building its route graph as it places
+  // its soldiers (0.4-1.8 s on the trench and village fields): 3.6 s here,
+  // and 4.5-5.2 s since trench spawns ask for a route to the front, which
+  // has Ypres and the night raid build theirs too.
+}, 20_000);
 
 test("stats come from the weapon tables", () => {
   const rifle = kitDetail(map("trenches"), "rifleman");
