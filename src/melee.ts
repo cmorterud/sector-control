@@ -268,7 +268,7 @@ export function botMeleeIntent(
   c.z = d > reach - 0.15 ? -Math.cos(c.yaw) * 0.65 : 0;
   c.melee =
     g.tick - p.meleeThreat.since >= 18 + (p.id % 13) &&
-    g.tick - p.spottedAt >= Math.max(18, g.botSettings.reactionTicks) &&
+    g.tick - p.spottedAt >= Math.max(18, g.settingsOf(p.team).reactionTicks) &&
     Math.abs(angleDelta(c.yaw, yaw)) < 0.25 &&
     d <= reach &&
     meleeReady(g, p);

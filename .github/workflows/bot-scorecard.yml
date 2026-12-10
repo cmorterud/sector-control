@@ -1,0 +1,115 @@
+name: Bot scorecard
+
+# Plays the bot scorecard's seeded matches and publishes the summary
+# (tools/difficulty-ladder.mjs, tools/bot-scorecard.ts,
+# tools/bot-scorecard-report.mjs, docs/BOT_SCORECARD.md): each bot difficulty
+# against itself and against the next one down, and each scripted stand-in
+# player among bots of each difficulty. Manual only: a full run is a few
+# runner-hours of simulation, so it never runs on main pushes. A pull request
+# that changes the tooling plays a few short matches as a smoke test.
+on:
+  workflow_dispatch:
+    inputs:
+      maps:
+        description: Battlefield ids, comma separated
+        default: spring-offensive,trenches,gallipoli
+      modes:
+        description: Modes to play (default = the map's own scoring)
+        default: default
+      seeds:
+        description: Seed range for the ladder, e.g. 1-6
+        default: 1-6
+      standin_seeds:
+        description: Seed range for the stand-in players
+        default: 1-2
+      size:
+        description: Soldiers a side (blank = the map's own)
+        default: ""
+  pull_request:
+    paths:
+      - '.github/workflows/bot-scorecard.yml'
+      - 'tools/bot-scorecard.ts'
+      - 'tools/bot-scorecard-report.mjs'
+      - 'tools/difficulty-ladder.mjs'
+      - 'src/bot-scorecard.ts'
+      - 'src/stand-in-players.ts'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      maps: ${{ steps.maps.outputs.maps }}
+    steps:
+      - id: maps
+        env:
+          MAPS: ${{ github.event_name == 'workflow_dispatch' && inputs.maps || 'trenches' }}
+        run: echo "maps=$(jq -cn --arg m "$MAPS" '$m | split(",")')" >> "$GITHUB_OUTPUT"
+  matches:
+    needs: plan
+    name: Matches (${{ matrix.map }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        map: ${{ fromJson(needs.plan.outputs.maps) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm ci
+      - name: Play seeded bot matches
+        env:
+          MAP: ${{ matrix.map }}
+          MODES: ${{ github.event_name == 'workflow_dispatch' && inputs.modes || 'default' }}
+          SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.seeds || '1-1' }}
+          STANDIN_SEEDS: ${{ github.event_name == 'workflow_dispatch' && inputs.standin_seeds || '1-1' }}
+          SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.size || '16' }}
+          # A pull request only proves the tooling runs: two short minutes a match.
+          SECONDS_CAP: ${{ github.event_name == 'workflow_dispatch' && '1200' || '120' }}
+          STANDIN_SECONDS: ${{ github.event_name == 'workflow_dispatch' && '300' || '60' }}
+        run: >
+          node tools/difficulty-ladder.mjs --maps "$MAP" --modes "$MODES" --seeds "$SEEDS"
+          --standin-seeds "$STANDIN_SEEDS" ${SIZE:+--size "$SIZE"} --seconds "$SECONDS_CAP"
+          --standin-seconds "$STANDIN_SECONDS" --jobs 4 --out playtest-artifacts/bot-scorecard --no-report
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scorecard-${{ matrix.map }}
+          path: playtest-artifacts/bot-scorecard/*.json
+          retention-days: 14
+  report:
+    needs: matches
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: scorecard-*
+          path: playtest-artifacts/bot-scorecard
+          merge-multiple: true
+      - run: node tools/bot-scorecard-report.mjs playtest-artifacts/bot-scorecard >> "$GITHUB_STEP_SUMMARY"
+      - name: Save summary
+        uses: actions/upload-artifact@v7
+        with:
+          name: bot-scorecard-summary
+          path: |
+            playtest-artifacts/bot-scorecard/summary.md
+            playtest-artifacts/bot-scorecard/summary.json
+          retention-days: 30

@@ -1226,7 +1226,7 @@ function proneZone(victim: Soldier, at: V3, side: number): HitZone {
 }
 export class Game {
   // Optional scenario director; ordinary matches always use the same bot AI.
-  commandOverride?: (game: Game, soldier: Soldier) => Command;
+  commandOverride?: (game: Game, soldier: Soldier) => Command | undefined;
   artilleryAudit = freshArtilleryAudit();
   flames: FlameState = {kits:[]};
   weaponDrops: WeaponDropState = createWeaponDrops();
@@ -1288,6 +1288,9 @@ export class Game {
   readonly scoreLimit: number | null;
   private grenadeCollision: TestCollision;
   botSettings: BotSettings;
+  // A side given its own difficulty (options.sideDifficulty) reads its skill
+  // settings from here; unset, both sides share botSettings as before.
+  sideSettings?: Partial<Record<Team, BotSettings>>;
   readonly teamSize: number;
   // Co-op rooms (src/coop/room.ts) add and remove seats as people join and leave.
   readonly humanPlayerIds: number[];
@@ -1339,6 +1342,10 @@ export class Game {
       // End at the given duration even in attack and defend, whose own clock
       // normally sets the match length: the short rounds of local co-op tests.
       capDuration?: boolean;
+      // A difficulty for one side or both, over the shared one: the ladder
+      // matches of tools/difficulty-ladder.ts. Reaction, aim, grenades, squad
+      // memory, overwatch and hearing follow the side; the rest stay shared.
+      sideDifficulty?: Partial<Record<Team, Difficulty>>;
     } = {},
   ) {
     this.wounds = options.wounds ?? true;
@@ -1368,6 +1375,13 @@ export class Game {
       ...botSettingsFor(this.map, botSettings?.difficulty),
       ...botSettings,
     };
+    if (options.sideDifficulty) {
+      this.sideSettings = {};
+      for (const team of ["blue", "red"] as const) {
+        const level = options.sideDifficulty[team];
+        if (level) this.sideSettings[team] = { ...botSettingsFor(this.map, level), ...botSettings, difficulty: level };
+      }
+    }
     this.teamSize = bots ? resolveTeamSize(this.map, options.teamSize) : 1;
     this.botThinkStride = this.teamSize >= largeBattleTeamSize ? 2 : 1;
     // MapDefinition.homesHeld: each side starts in possession of its own flags.
@@ -1554,6 +1568,10 @@ export class Game {
       offensive: this.offensive,
       world: this.map.destruction,
     });
+  }
+  // The skill settings a soldier of this side fights with.
+  settingsOf(team: Team): BotSettings {
+    return this.sideSettings?.[team] ?? this.botSettings;
   }
   emit(e: EventInput) {
     this.events.push({ ...e, id: ++this.sequence, tick: this.tick } as Event);
@@ -3821,7 +3839,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       g.tick,
       (exposed ? chargeRules.chargerAim : 1) *
       botLongAim(d) *
-      g.botSettings.aimError *
+      g.settingsOf(p.team).aimError *
         (p.weapon === "machineGun" ? 1.35 : 1) *
         (1 +
           p.suppression * 1.5 +
@@ -3871,10 +3889,10 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     c.sprint = false;
     c.fire =
       g.tick - p.spottedAt >=
-        g.botSettings.reactionTicks +
+        g.settingsOf(p.team).reactionTicks +
           Math.floor(
-            (g.botSettings.reactionTicks > 0
-              ? g.botSettings.reactionJitterTicks + 1
+            (g.settingsOf(p.team).reactionTicks > 0
+              ? g.settingsOf(p.team).reactionJitterTicks + 1
               : 0) * botAttentionSample(p, p.spottedAt, 89),
           ) &&
       (g.botSettings.awareness
@@ -3891,7 +3909,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       if (c.fire && g.botSettings.awareness) {
         const scatter =
           maskedBotAim(p) *
-          g.botSettings.aimError *
+          g.settingsOf(p.team).aimError *
           (p.weapon === "machineGun" ? 0.9 : 0.65) *
           (1 + p.suppression);
         c.yaw += (awarenessSample(p, g.tick, 401) * 2 - 1) * scatter;

@@ -255,7 +255,7 @@ export function advanceTactics(g: Game) {
     if (building) t.unsafe[building] = g.tick + squadRules.unsafeTicks;
   }
   for (const s of t.squads) {
-    if (s.contact && !fresh(g, s.contact, g.botSettings.squadMemoryTicks)) {
+    if (s.contact && !fresh(g, s.contact, g.settingsOf(s.team).squadMemoryTicks)) {
       s.contact = null;
       s.called = [];
     }
@@ -263,7 +263,7 @@ export function advanceTactics(g: Game) {
       s.bound = s.bound ? 0 : 1;
       s.boundUntil = g.tick + squadRules.boundTicks;
       const movers = living(g, s).filter((q, i) => i % 2 === s.bound && q.villagePlan && dist(q, q.villagePlan.goal) > 3);
-      if (g.botSettings.overwatch && movers.length) callout(g, movers[0], "moving");
+      if (g.settingsOf(s.team).overwatch && movers.length) callout(g, movers[0], "moving");
     }
   }
   if (g.tick >= t.nextCommand) {
@@ -303,7 +303,7 @@ export function reportContact(g: Game, p: Soldier, q: Soldier) {
 export function squadContact(g: Game, p: Soldier) {
   const s = squadOf(g, p);
   const c = s?.contact;
-  if (!c || !fresh(g, c, g.botSettings.squadMemoryTicks)) return null;
+  if (!c || !fresh(g, c, g.settingsOf(p.team).squadMemoryTicks)) return null;
   const enemy = player(g, c.enemy);
   return enemy && enemy.hp > 0 ? c : null;
 }
@@ -325,7 +325,7 @@ function commandTeam(g: Game, team: Team) {
   const squads = t.squads.filter((s) => s.team === team && s.commanded);
   if (!squads.length) return;
   const contacts = t.squads
-    .filter((s) => s.team === team && s.contact && fresh(g, s.contact, g.botSettings.squadMemoryTicks))
+    .filter((s) => s.team === team && s.contact && fresh(g, s.contact, g.settingsOf(team).squadMemoryTicks))
     .map((s) => s.contact!);
   // Attack and defend: only the open phase's flags are worth sending anyone to.
   const flags = g.sectors.map((s, i) => {
@@ -443,7 +443,7 @@ export function audible(g: Game, p: Soldier, q: Soldier) {
   const d = Math.hypot(q.x - p.x, q.z - p.z);
   const lastShot = q.mountedGun === undefined ? q.lastShotAt : g.emplacements.get(q.mountedGun)?.lastShotAt ?? q.lastShotAt;
   return (
-    (d < g.botSettings.hearingRange && (moving(q) || q.reloadAt > 0)) ||
+    (d < g.settingsOf(p.team).hearingRange && (moving(q) || q.reloadAt > 0)) ||
     (g.tick - lastShot < 20 && d < 40)
   );
 }
@@ -530,7 +530,7 @@ export function collapseEscape(g: Game, p: Soldier): Command | null {
 // Half the squad holds and covers while the other half moves.
 const coverCheck = new WeakMap<Soldier, { tick: number; cover: number }>();
 export function overwatchHold(g: Game, p: Soldier, c: Command, engaged: boolean, cover: (at: Vec) => number) {
-  if (!g.botSettings.overwatch || !squadFeatures.overwatch) return false;
+  if (!g.settingsOf(p.team).overwatch || !squadFeatures.overwatch) return false;
   const s = squadOf(g, p);
   const plan = p.villagePlan;
   if (!s || !s.contact || !plan || dist(p, plan.goal) < 1.4) return false;
@@ -621,7 +621,7 @@ export function suppressiveFire(g: Game, p: Soldier, c: Command) {
   c.sprint = false;
   c.fire = Math.abs(angleDelta(c.yaw, yaw)) < 0.1 && semiAutoIntent(g, p);
   if (c.fire) {
-    const scatter = g.botSettings.aimError * 1.4 * maskedBotAim(p);
+    const scatter = g.settingsOf(p.team).aimError * 1.4 * maskedBotAim(p);
     c.yaw += Math.sin(g.tick * 1.7 + p.id) * scatter;
     c.pitch += Math.cos(g.tick * 2.3 + p.id) * scatter * 0.5;
   }
@@ -635,7 +635,7 @@ export function grenadeCommand(g: Game, p: Soldier, c: Command) {
   const s = squadOf(g, p);
   if (!t || !s || !squadFeatures.grenades || p.grenades <= 0 || p.reloadAt || p.mantle || p.melee) return false;
   if (g.tick < p.nextGrenade || g.tick < p.throwUntil || g.tick < (t.nextFrag[p.id] ?? 0)) return false;
-  if (g.tick - s.lastGrenade < g.botSettings.grenadeGapTicks || g.tick % 3 !== p.id % 3) return false;
+  if (g.tick - s.lastGrenade < g.settingsOf(p.team).grenadeGapTicks || g.tick % 3 !== p.id % 3) return false;
   const contact = squadContact(g, p);
   const own =
     p.awareness.observed && g.tick - p.awareness.seenAt < squadRules.grenadeContactTicks

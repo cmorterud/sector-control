@@ -82,7 +82,7 @@ export function antiTankBotAim(g: Game, p: Soldier, c: Command, soldier?: Soldie
   const ax = dx + Math.sin(t.yaw) * t.speed * flight, az = dz - Math.cos(t.yaw) * t.speed * flight;
   const yaw = Math.atan2(ax, -az);
   const pitch = Math.atan2(t.y + antiTankRules.aimHeight - eye, Math.hypot(ax, az));
-  const error = botAimOffset(p, g.tick, g.botSettings.aimError * 0.45);
+  const error = botAimOffset(p, g.tick, g.settingsOf(p.team).aimError * 0.45);
   c.yaw = turnToward(p.yaw, yaw + error.yaw, 0.06);
   c.pitch = p.pitch + Math.max(-0.03, Math.min(0.03, pitch + error.pitch - p.pitch));
   c.aim = true;
