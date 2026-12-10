@@ -49,6 +49,11 @@ function launch(name, command, args) {
 // deeper rear and German line (PRs 343-347) has gone past 45 s on a guest
 // reload: the page was ready moments after the old limit ran out.
 const briefingLoad = 90_000;
+// A cold Chrome on a fresh runner, started beside the Worker and up to three
+// more browsers, wrote its first log line 18 s after launch and had not yet
+// opened its debugging port when the default 20 s ran out (twice on
+// 2026-12-10: trenches with two browsers, Fort Vaux with four).
+const chromeStart = 60_000;
 async function waitFor(label, check, timeout = 20_000) {
   const until = Date.now() + timeout;
   while (Date.now() < until) {
@@ -178,7 +183,7 @@ try {
     return waitFor(`${player}'s Chrome debugging port`, async () => {
       try { return (await readFile(join(userData, "DevToolsActivePort"), "utf8")).split("\n")[0]; }
       catch { return false; }
-    });
+    }, chromeStart);
   });
   const [hostPort, guestPort, ...waiting] = await Promise.all([
     ...ports,

@@ -1762,12 +1762,27 @@ export class Game {
     });
   }
   private advance(playerIds: readonly number[], commandFor: (id: number) => Command | undefined) {
+    this.stepping = true;
+    try { this.advanceTick(playerIds, commandFor); } finally { this.stepping = false; }
+  }
+  private advanceTick(playerIds: readonly number[], commandFor: (id: number) => Command | undefined) {
     observeTactics(this, this.events);
     observeCharges(this, this.events);
     this.events = [];
     if (this.phase !== "playing") return;
     this.tick++;
     this.scheduler.begin(this.tick);
+    // Last tick's craters settle (src/destruction.ts deformExplosion).
+    if (this.settling.length) {
+      const start = battlePerformance.begin();
+      const settling = this.settling;
+      this.settling = [];
+      for (const { actor, settle } of settling) {
+        const change = settle();
+        if (change) this.applyDestruction(actor, change);
+      }
+      battlePerformance.end("explosionSettle", start);
+    }
     if (this.tick <= this.standTo) {
       // Standing to: the players may look about; nothing else moves.
       for (const id of playerIds) {
@@ -2982,7 +2997,7 @@ export class Game {
     const deformStart = battlePerformance.begin();
     const change = deformExplosion(this.map, at, profile, (a, b) =>
       this.collision.ray(a, b),
-    );
+    this.stepping ? (settle) => this.settling.push({ actor, settle }) : undefined);
     battlePerformance.end("explosionDeform", deformStart);
     const applyStart = battlePerformance.begin();
     if (change) this.applyDestruction(actor, change);
@@ -3012,6 +3027,10 @@ export class Game {
       this.damage(p, collapseDamage, -1, null, { kind: "collapse", weapon: "Falling masonry", from: { ...change.at } });
     }
   }
+  // Craters carved this tick that settle next tick.
+  private settling: { actor: number; settle: () => DestructionChange | null }[] = [];
+  // Inside a tick: a blast set off from outside one (tools, tests) settles at once.
+  private stepping = false;
   private applyDestruction(actor: number, change: DestructionChange) {
     igniteFromChange(this.fires, this.map, change, this.tick);
     if (change.geometry === false) {
@@ -3038,10 +3057,13 @@ export class Game {
     checkEmplacementSupport(this);
     for (const p of this.players) {
       let previous: Vec = p;
-      const affected = !bounds || p.path.some(point => {
+      // A crater settling (src/destruction.ts) only eases the bowl the blast
+      // just cut, and that blast already sent the soldiers over it to plan
+      // again: a second time a tick later held them up twice per shell.
+      const affected = change.kind !== "settle" && (!bounds || p.path.some(point => {
         const touches = navigationSegmentTouches(previous, point, bounds);
         previous = point; return touches;
-      });
+      }));
       if (affected) {
         p.path = [];
         p.nextThink = this.tick + (p.id % 30);
@@ -3415,6 +3437,42 @@ function navigationComponents(graph: { nodes: Vec[]; edges: number[][] }) {
   componentCache.set(graph, component);
   return component;
 }
+// The nearest graph node a soldier at `p` can walk to, or undefined.
+// Planners try several goals from one start, and many soldiers share goals:
+// each point's answer is remembered for this graph and revision.
+function rememberedClosest(available: NavigationGraph, map: MapDefinition, p: Vec): number | undefined {
+  const nodes = available.nodes;
+  let memo = closestMemo.get(available);
+  const revision = map.destruction?.revision ?? 0;
+  if (!memo || memo.revision !== revision) closestMemo.set(available, memo = { revision, found: new Map() });
+  const key = p.x.toFixed(2) + "," + p.z.toFixed(2) + "," + (p.y === undefined ? "" : p.y.toFixed(2));
+  const answers = memo.found;
+  const known = answers.get(key);
+  // Least recently used first: a soldier stuck where no node can be reached
+  // asks about the same spot every few ticks, and that answer is the dearest
+  // (some 13,000 ground samples). Clearing everything at a size cap, with
+  // a hundred soldiers' positions pouring in, lost it every few seconds.
+  if (known) { answers.delete(key); answers.set(key, known); return known.i; }
+  if (answers.size >= closestMemoSize) {
+    let drop = closestMemoSize / 4;
+    for (const old of answers.keys()) { answers.delete(old); if (--drop <= 0) break; }
+  }
+  const found = closestNode(nodes, p, map);
+  found.revision = revision;
+  answers.set(key, found);
+  return found.i;
+}
+// Whether the last finished route graph joins `a` to any of `goals` (one
+// lookup per point and a component compare, no search): undefined while no
+// graph is ready yet.
+export function routesJoin(a: Vec, goals: readonly Vec[], map: MapDefinition): boolean | undefined {
+  const available = navigation.get(map) ?? ((map.destruction?.revision ?? 0) ? undefined : graph(map));
+  if (!available) return undefined;
+  const from = rememberedClosest(available, map, a);
+  if (from === undefined) return false;
+  const component = navigationComponents(available);
+  return goals.some((b) => { const to = rememberedClosest(available, map, b); return to !== undefined && component[to] === component[from]; });
+}
 export function pathfind(
   a: Vec,
   b: Vec,
@@ -3427,29 +3485,7 @@ export function pathfind(
   const available = deferred ? navigation.get(map) ?? ((map.destruction?.revision ?? 0) ? undefined : graph(map)) : graph(map);
   if (!available) return [];
   const { nodes, edges } = available;
-  // Planners try several goals from one start, and many soldiers share goals:
-  // remember each point's nearest reachable node for this graph and revision.
-  let memo = closestMemo.get(available);
-  const revision = map.destruction?.revision ?? 0;
-  if (!memo || memo.revision !== revision) closestMemo.set(available, memo = { revision, found: new Map() });
-  const closest = (p: Vec) => {
-    const key = p.x.toFixed(2) + "," + p.z.toFixed(2) + "," + (p.y === undefined ? "" : p.y.toFixed(2));
-    const answers = memo!.found;
-    const known = answers.get(key);
-    // Least recently used first: a soldier stuck where no node can be reached
-    // asks about the same spot every few ticks, and that answer is the dearest
-    // (some 13,000 ground samples). Clearing everything at a size cap, with
-    // a hundred soldiers' positions pouring in, lost it every few seconds.
-    if (known) { answers.delete(key); answers.set(key, known); return known.i; }
-    if (answers.size >= closestMemoSize) {
-      let drop = closestMemoSize / 4;
-      for (const old of answers.keys()) { answers.delete(old); if (--drop <= 0) break; }
-    }
-    const found = closestNode(nodes, p, map);
-    found.revision = revision;
-    answers.set(key, found);
-    return found.i;
-  };
+  const closest = (p: Vec) => rememberedClosest(available, map, p);
   const start = closest(a),
     goal = closest(b);
   if (start === undefined || goal === undefined) return [];
@@ -3555,15 +3591,16 @@ export function carryCommand(c: Command, keepMoving = true): Command {
   return keepMoving ? { ...kept, grenade: false } : { ...kept, grenade: false, x: 0, z: 0, sprint: false };
 }
 export function botCommand(g: Game, p: Soldier): Command {
-  const worked = botWorkDone();
+  // Whole counts are taken apart before they are turned into units: the
+  // running totals are shared by every game in the process, and a difference
+  // of two large sums in fifths would carry their rounding into the count.
+  const nodes = searchWork.expanded, samples = walkWork.samples;
   const start = battlePerformance.begin();
   try { return pickBotCommand(g,p); } finally {
-    g.scheduler.charge(g.tick, "think", botWorkDone() - worked);
+    g.scheduler.charge(g.tick, "think", searchWork.expanded - nodes + (walkWork.samples - samples) / botWorkRules.samplesPerUnit);
     battlePerformance.end("bots",start);
   }
 }
-// Route nodes searched and ground walked so far, in work units.
-const botWorkDone = () => searchWork.expanded + walkWork.samples / botWorkRules.samplesPerUnit;
 // Down, a bot lies still and fights with the pistol; sent to a downed
 // comrade, it goes to help; lightly wounded and out of the fight, it
 // dresses the wound.

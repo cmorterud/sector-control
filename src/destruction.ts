@@ -317,6 +317,7 @@ export function deformExplosion(
   at: Point,
   profile: ExplosionProfile,
   ray: (a: Point, b: Point) => number,
+  settleLater?: (settle: () => DestructionChange | null) => void,
 ): DestructionChange | null {
   const state = map.destruction;
   if (!state) return null;
@@ -532,7 +533,19 @@ export function deformExplosion(
         if (read(x, z) > previous + 0.0001) { wallSamples++; wallX += wx; wallZ += wz; }
       }
   }
+  // Blasts cut wire belt segments within reach (about 1.8 m for a shell, 1.4 m
+  // for a grenade: shellfire was poor at clearing wire); flame does not.
+  const cutReach = profile.kind === "flame" ? 0 : Math.min(2.5, profile.radius * 0.2), wire: string[] = [];
+  for (const b of map.wireBelts ?? []) {
+    if (state.wire?.[b.id]) continue;
+    const dx = Math.max(0, Math.abs(at.x - b.x) - b.w / 2), dz = Math.max(0, Math.abs(at.z - b.z) - b.d / 2);
+    if (Math.hypot(dx, dz) < cutReach) wire.push(b.id);
+  }
+  for (const id of wire) (state.wire ??= {})[id] = true;
   const directCuts = new Set(edits.keys());
+  // This blast's own carve: still "this blast's cuts" to the traverse
+  // collapse below when the settling runs a tick later (deferred, below).
+  const carveCells = new Set(directCuts);
   // Relax the bowl outward as repeated hits deepen it. Preserve existing steep
   // trench walls, but don't introduce unwalkable slopes on one continuous surface.
   let relaxed = 0;
@@ -589,8 +602,9 @@ export function deformExplosion(
       }
     }
   };
+  const settle = () => {
   relax();
-  if (shape && edits.size) {
+  if (shape && (edits.size || carveCells.size)) {
     // Blast-damaged, narrow earth traverses should slump, rather than leave a
     // tall sheet between two excavated sides. Freeze the eligible footprint:
     // collapse must never march along an untouched trench wall.
@@ -629,8 +643,8 @@ export function deformExplosion(
           // sample or newly lost support on at least one sampled shoulder.
           if (
             read(x, z) < 0.15 &&
-            !edits.has(cellKey(x - dx, z - dz)) &&
-            !edits.has(cellKey(x + dx, z + dz))
+            !edits.has(cellKey(x - dx, z - dz)) && !carveCells.has(cellKey(x - dx, z - dz)) &&
+            !edits.has(cellKey(x + dx, z + dz)) && !carveCells.has(cellKey(x + dx, z + dz))
           )
             continue;
           const before = read(x, z);
@@ -703,90 +717,102 @@ export function deformExplosion(
     for (const { x, z, h } of mound.values())
       if (h > localAt(x, z) - read(x, z) + 0.01) edits.set(cellKey(x, z), localAt(x, z) - h);
   }
-  // Blasts cut wire belt segments within reach (about 1.8 m for a shell, 1.4 m
-  // for a grenade: shellfire was poor at clearing wire); flame does not.
-  const cutReach = profile.kind === "flame" ? 0 : Math.min(2.5, profile.radius * 0.2), wire: string[] = [];
-  for (const b of map.wireBelts ?? []) {
-    if (state.wire?.[b.id]) continue;
-    const dx = Math.max(0, Math.abs(at.x - b.x) - b.w / 2), dz = Math.max(0, Math.abs(at.z - b.z) - b.d / 2);
-    if (Math.hypot(dx, dz) < cutReach) wire.push(b.id);
-  }
-  for (const id of wire) (state.wire ??= {})[id] = true;
-  // A shell into the canal throws up water, not a crater: its bed and quay
-  // edges stay as they are, so a swimmer can always reach the steps.
-  if (map.canal) for (const cell of [...edits.keys()])
-    if (canalDepthInto((Math.floor(cell / cellStride) - cellOffset) * terrainResolution, (cell % cellStride - cellOffset) * terrainResolution, map) > -1.5) edits.delete(cell);
-  if (!edits.size && !objects.length && !wire.length) return null;
-  const patches = new Set<string>();
-  const bounds: [number, number, number, number] = [
-    Infinity,
-    -Infinity,
-    Infinity,
-    -Infinity,
-  ];
-  let reach = r;
-  const terrain = new Map<string, number>();
-  for (const [cell, depth] of edits) {
-    const x = Math.floor(cell / cellStride) - cellOffset,
-      z = (cell % cellStride) - cellOffset,
-      key = `${x},${z}`;
-    terrain.set(key, depth);
-    state.cuts[key] = depth;
-    if (shape)
-      reach = Math.max(
-        reach,
-        Math.hypot(x * terrainResolution - at.x, z * terrainResolution - at.z),
-      );
-    bounds[0] = Math.min(bounds[0], x * terrainResolution);
-    bounds[1] = Math.max(bounds[1], x * terrainResolution);
-    bounds[2] = Math.min(bounds[2], z * terrainResolution);
-    bounds[3] = Math.max(bounds[3], z * terrainResolution);
-    for (const dx of [-terrainResolution, terrainResolution])
-      for (const dz of [-terrainResolution, terrainResolution])
-        patches.add(
-          patchKey(x * terrainResolution + dx, z * terrainResolution + dz),
-        );
-  }
-  if (edits.size) {
-    const previous = state.terrainRevision ?? state.revision;
-    state.terrainRevision = previous + 1;
-    updateTerrainCutGrid(map, previous, terrain);
-  }
-  const failingBefore = new Set(Object.keys(state.failing ?? {}));
-  const collapses = applyCoverChanges(
-    map,
-    objects,
-    at,
-    edits.size ? bounds : undefined,
-  );
-  const failing = Object.keys(state.failing ?? {}).filter((id) => !failingBefore.has(id));
-  const crater = edits.size
-    ? {
-        id: state.craters.length + 1,
-        ...at,
-        radius: reach,
-        depth: shape?.depth ?? profile.craterDepth,
-        ...(shape ? { shape } : {}),
-      }
-    : null;
-  if (crater) state.craters.push(crater);
-  for (const key of patches) state.patches[key] = true;
-  state.revision++;
-  return {
-    revision: state.revision,
-    kind: profile.kind,
-    wallSamples,
-    ...(collapses.length ? { collapses } : {}),
-    ...(failing.length ? { failing } : {}),
-    ...(wire.length ? { wire } : {}),
-    // Cutting wire alone changes no collision geometry.
-    geometry: edits.size > 0 || objects.length > 0,
-    at: { ...at },
-    crater,
-    terrain: [...terrain].map(([key, depth]) => ({ key, depth })),
-    objects,
-    patches: [...patches],
   };
+  const commit = (objects: DestructionChange["objects"], wire: string[], first: boolean): DestructionChange | null => {
+    // A shell into the canal throws up water, not a crater: its bed and quay
+    // edges stay as they are, so a swimmer can always reach the steps.
+    if (map.canal) for (const cell of [...edits.keys()])
+      if (canalDepthInto((Math.floor(cell / cellStride) - cellOffset) * terrainResolution, (cell % cellStride - cellOffset) * terrainResolution, map) > -1.5) edits.delete(cell);
+    if (!edits.size && !objects.length && !wire.length) return null;
+    const patches = new Set<string>();
+    const bounds: [number, number, number, number] = [
+      Infinity,
+      -Infinity,
+      Infinity,
+      -Infinity,
+    ];
+    let reach = r;
+    const terrain = new Map<string, number>();
+    for (const [cell, depth] of edits) {
+      const x = Math.floor(cell / cellStride) - cellOffset,
+        z = (cell % cellStride) - cellOffset,
+        key = `${x},${z}`;
+      terrain.set(key, depth);
+      state.cuts[key] = depth;
+      if (shape)
+        reach = Math.max(
+          reach,
+          Math.hypot(x * terrainResolution - at.x, z * terrainResolution - at.z),
+        );
+      bounds[0] = Math.min(bounds[0], x * terrainResolution);
+      bounds[1] = Math.max(bounds[1], x * terrainResolution);
+      bounds[2] = Math.min(bounds[2], z * terrainResolution);
+      bounds[3] = Math.max(bounds[3], z * terrainResolution);
+      for (const dx of [-terrainResolution, terrainResolution])
+        for (const dz of [-terrainResolution, terrainResolution])
+          patches.add(
+            patchKey(x * terrainResolution + dx, z * terrainResolution + dz),
+          );
+    }
+    if (edits.size) {
+      const previous = state.terrainRevision ?? state.revision;
+      state.terrainRevision = previous + 1;
+      updateTerrainCutGrid(map, previous, terrain);
+    }
+    const failingBefore = new Set(Object.keys(state.failing ?? {}));
+    const collapses = applyCoverChanges(
+      map,
+      objects,
+      at,
+      edits.size ? bounds : undefined,
+    );
+    const failing = Object.keys(state.failing ?? {}).filter((id) => !failingBefore.has(id));
+    const crater = first && edits.size
+      ? {
+          id: state.craters.length + 1,
+          ...at,
+          radius: reach,
+          depth: shape?.depth ?? profile.craterDepth,
+          ...(shape ? { shape } : {}),
+        }
+      : null;
+    if (crater) state.craters.push(crater);
+    for (const key of patches) state.patches[key] = true;
+    state.revision++;
+    return {
+      revision: state.revision,
+      // "settle": the second half of a crater (below), with no blast of its own.
+      kind: first ? profile.kind : "settle",
+      wallSamples: first ? wallSamples : 0,
+      ...(collapses.length ? { collapses } : {}),
+      ...(failing.length ? { failing } : {}),
+      ...(wire.length ? { wire } : {}),
+      // Cutting wire alone changes no collision geometry.
+      geometry: edits.size > 0 || objects.length > 0,
+      at: { ...at },
+      crater,
+      terrain: [...terrain].map(([key, depth]) => ({ key, depth })),
+      objects,
+      patches: [...patches],
+    };
+  };
+  // In a battle a shell's crater settles a tick after it is carved
+  // (settleLater): the slope relaxing and traverse collapse are half the work
+  // of a big crater, 20-70 ms for a stray shell's in all (2026-12-09), and
+  // done on the impact tick together they were a server stall.
+  if (settleLater && queue.length) {
+    const carved = commit(objects, wire, true);
+    edits.clear();
+    stored.clear();
+    settleLater(() => {
+      relaxed = 0;
+      settle();
+      return commit([], [], false);
+    });
+    return carved;
+  }
+  settle();
+  return commit(objects, wire, true);
 }
 
 export function setCoverDamage(map: MapDefinition, object: Destructible, change: DestructionChange["objects"][number]) {

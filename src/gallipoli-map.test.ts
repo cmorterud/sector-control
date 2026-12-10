@@ -113,9 +113,12 @@ it("reaches every flag from both spawns, and keeps every trench route and ramp w
 // Seed 2: with wounded soldiers going down and being bandaged (src/downed.ts)
 // the first spurs fall near the two-minute mark on some seeds (4 of 6 tried).
 it("plays a 100-soldier attack in which both sides climb, fight and capture", () => {
-  const g = new Game(new TestCollision(map), true, 3600, 2, undefined, { map, humanPlayerIds: [], ambientArtillery: false });
+  const g = new Game(new TestCollision(map), true, 150 * 30, 2, undefined, { map, humanPlayerIds: [], ambientArtillery: false });
   let shots = 0, deaths = 0, captures = 0;
-  for (let i = 0; i < 120 * 30; i++) {
+  // The second spur falls between 59 and 129 s over seeds 1-8 (83 s on
+  // average before craters settled a tick after the burst, 81 s after;
+  // 2026-12-10), so two minutes cut it too fine for any one seed.
+  for (let i = 0; i < 150 * 30; i++) {
     g.step(botCommand(g, g.players[0]));
     for (const e of g.events) {
       if (e.type === "fire") shots++;
@@ -126,7 +129,7 @@ it("plays a 100-soldier attack in which both sides climb, fight and capture", ()
   expect(shots).toBeGreaterThan(200);
   expect(deaths).toBeGreaterThan(10);
   expect(captures).toBeGreaterThan(1);
-  // Played as attack and defend, ANZAC takes the first spurs inside two minutes.
+  // Played as attack and defend, ANZAC takes the first spurs inside two and a half minutes.
   expect(g.offensive!.phase).toBeGreaterThanOrEqual(1);
 });
 

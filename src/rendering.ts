@@ -8395,7 +8395,7 @@ export class Renderer implements CollisionWorld {
     }
     if (e.type === "destruction") {
       // Holes go with the walls that held them.
-      if (this.battleFxView) {
+      if (this.battleFxView && e.change.kind !== "settle") {
         this.battleFxView.core.clearHoles(e.change.at, e.change.kind === "rifle" ? 0.6 : 4);
         for (const id of e.change.collapses ?? []) {
           const b = this.map.destruction?.objects[id]?.original;
@@ -8418,6 +8418,8 @@ export class Renderer implements CollisionWorld {
       }
       if (e.change.kind === "rifle") {
         this.spawnDebris(e.change.at, "wood", 2, e.id, true);
+      } else if (e.change.kind === "settle") {
+        // A crater's slopes settling a tick after the blast: no new burst.
       } else if (e.change.kind === "collapse") {
         this.spawnDebris(e.change.at, impactDebris(boxMaterial({ kind: "masonry", x: 0, z: 0, w: 0, d: 0, h: 0 }, this.map)) ?? "stone", 10, e.id);
       } else {

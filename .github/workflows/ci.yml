@@ -200,7 +200,10 @@ jobs:
       ${{ !cancelled() && needs.prior.outputs.run == '' && needs.prior.outputs.superseded != 'true' &&
           !(inputs.deploy_now && inputs.skip_tests && inputs.confirm) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The third shard takes 460 s on an ordinary runner and took 597 s on a
+    # slow one (every file about 30% slower, 2026-12-10): it finished its last
+    # test as a 10 minute limit cancelled it.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
