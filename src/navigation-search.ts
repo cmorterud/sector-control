@@ -73,7 +73,8 @@ const popped = { node: -1, score: 0, seq: 0 };
 
 // Nodes every search has expanded, ever: callers that share a per-tick budget
 // of route searching read it before and after (src/village-tactics.ts).
-export const searchWork = { expanded: 0 };
+// `cut` says the last search stopped at its node cap.
+export const searchWork = { expanded: 0, cut: false };
 
 // The node indices from start to goal, or undefined when the goal cannot be
 // reached. `extra` is an optional non-negative cost added to each edge.
@@ -86,10 +87,15 @@ export function searchGraph(
   // Gives up once no route this short or shorter can exist: the search opens
   // nodes in order of the least a route through them could cost.
   limit = Infinity,
+  // Opens no more than this many nodes. A search cut short sets
+  // searchWork.cut and answers with the route to the opened node nearest the
+  // goal (nothing when that is the start).
+  maxExpanded = Infinity,
 ): number[] | undefined {
   prepare(nodes.length);
   const g = generation, target = nodes[goal];
-  let nextSeq = 0;
+  let nextSeq = 0, opened = 0, nearest = -1;
+  searchWork.cut = false;
   const touch = (v: number) => {
     if (stamp[v] === g) return;
     stamp[v] = g; cost[v] = Infinity; came[v] = -1; sequence[v] = -1;
@@ -109,8 +115,17 @@ export function searchGraph(
       for (let w = came[u]; w >= 0; w = came[w]) route.push(w);
       return route.reverse();
     }
+    if (opened >= maxExpanded) {
+      searchWork.cut = true;
+      if (nearest < 0 || nearest === start) return undefined;
+      const route = [nearest];
+      for (let w = came[nearest]; w >= 0; w = came[w]) route.push(w);
+      return route.reverse();
+    }
     sequence[u] = -1;
     searchWork.expanded++;
+    opened++;
+    if (nearest < 0 || heuristic[u] < heuristic[nearest]) nearest = u;
     const from = nodes[u], out = edges[u];
     for (let k = 0; k < out.length; k++) {
       const v = out[k];

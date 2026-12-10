@@ -445,7 +445,10 @@ describe("capture the flag bots", () => {
     // capture takes most of a match (accepted, Cody 2026-12-07), so the
     // live map is checked for raids reaching a flag in bot-progress instead.
     const map = ctfMap(classicNightRaidMap);
-    const g = new Game(new TestCollision(map), true, 300 * 30, 2, undefined, { map, teamSize: 24, humanPlayerIds: [] });
+    // Seed 4: a fallen flag is taken up again in about four matches of six on
+    // any build (seeds 1-6, 2026-12-10), and seed 2 stopped being one of them
+    // when bots began spreading their decisions over ticks.
+    const g = new Game(new TestCollision(map), true, 300 * 30, 4, undefined, { map, teamSize: 24, humanPlayerIds: [] });
     const actions: Record<string, number> = {}, captured = { blue: 0, red: 0 }, roles = new Set<string>();
     while (g.phase === "playing") {
       g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());

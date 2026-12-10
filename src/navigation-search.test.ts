@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { searchGraph } from "./navigation-search";
+import { searchGraph, searchWork } from "./navigation-search";
 import { dist, type Vec } from "./map";
 
 // The search pathfind used before: the open set is a Set scanned in full for
@@ -87,4 +87,21 @@ it("a length limit gives the same route when it is short enough and stops early 
   expect(searchWork.expanded - start).toBeLessThan(limited);
   // And the next search starts clean.
   expect(searchGraph(walled.nodes, walled.edges, from, to)).toEqual(full);
+});
+it("a search cut at its node cap leads toward the goal as far as it got, and says so", () => {
+  const { nodes, edges } = lattice(24, (x, z) => x === 12 && z !== 22, false);
+  const start = 0, goal = nodes.length - 1;
+  const whole = searchGraph(nodes, edges, start, goal)!;
+  expect(searchWork.cut).toBe(false);
+  const before = searchWork.expanded;
+  const part = searchGraph(nodes, edges, start, goal, undefined, Infinity, 40)!;
+  expect(searchWork.cut).toBe(true);
+  expect(searchWork.expanded - before).toBe(40);
+  expect(part[0]).toBe(start);
+  for (let i = 1; i < part.length; i++) expect(edges[part[i - 1]]).toContain(part[i]);
+  const end = nodes[part[part.length - 1]];
+  expect(dist(end, nodes[goal])).toBeLessThan(dist(nodes[start], nodes[goal]));
+  // A cap the search never reaches changes nothing.
+  expect(searchGraph(nodes, edges, start, goal, undefined, Infinity, 100000)).toEqual(whole);
+  expect(searchWork.cut).toBe(false);
 });
