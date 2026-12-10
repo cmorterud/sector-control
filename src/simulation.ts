@@ -3501,38 +3501,6 @@ export function routesJoin(a: Vec, goals: readonly Vec[], map: MapDefinition): b
   const component = navigationComponents(available);
   return goals.some((b) => { const to = rememberedClosest(available, map, b); return to !== undefined && component[to] === component[from]; });
 }
-// A soldier who has not moved keeps the routes his last plans found for a
-// short while. Pinned in one spot he re-plans every think, and each plan ran
-// the same long danger-weighted search again: one such soldier cost 7,800
-// nodes a second on Spring Offensive.
-// Only from the very spot: a step away, the remembered route's first leg may
-// not be walkable from where he now stands, and a plan that finds its first
-// leg blocked asks for a route again (src/village-tactics.ts).
-export const routeMemoRules = { ticks: 90, moved: 0.1, goal: 0.5, keep: 6 };
-const routeMemos = new WeakMap<Soldier, { x: number; y: number; z: number; tick: number; revision: number; routes: { goal: Vec; path: Vec[] }[] }>();
-export function rememberedRoute(g: Game, p: Soldier, a: Vec, b: Vec): Vec[] {
-  const search = () => pathfind(a, b, g.map, true, dangerCost(g, p.team));
-  // Only routes from where the soldier stands are his to remember.
-  // The memory is for open ground. A goal on a deck or an upper floor, and
-  // every route aboard an airship or inside a fort, is searched afresh.
-  if (a !== p || b.y !== undefined || g.map.zeppelin || g.map.fort) return search();
-  const revision = g.map.destruction?.revision ?? 0;
-  let memo = routeMemos.get(p);
-  if (!memo || memo.revision !== revision || g.tick - memo.tick > routeMemoRules.ticks || Math.hypot(p.x - memo.x, p.y - memo.y, p.z - memo.z) > routeMemoRules.moved)
-    routeMemos.set(p, memo = { x: p.x, y: p.y, z: p.z, tick: g.tick, revision, routes: [] });
-  // The same spot on another deck is another goal.
-  const known = memo.routes.find((r) => Math.hypot(r.goal.x - b.x, r.goal.z - b.z) <= routeMemoRules.goal && r.goal.y === b.y);
-  // A route whose first leg cannot be walked from here is no use to him: the
-  // plan asks again for exactly that reason, and must get a fresh search.
-  if (known && walkSegment(p, known.path[0], g.map)) return known.path.map((v) => ({ ...v }));
-  if (known) memo.routes.splice(memo.routes.indexOf(known), 1);
-  const path = search();
-  // No route may only mean the graph was mid-rebuild: that is asked again.
-  if (!path.length) return path;
-  if (memo.routes.length >= routeMemoRules.keep) memo.routes.shift();
-  memo.routes.push({ goal: { x: b.x, z: b.z, ...(b.y === undefined ? {} : { y: b.y }) }, path: path.map((v) => ({ ...v })) });
-  return path;
-}
 export function pathfind(
   a: Vec,
   b: Vec,
@@ -3742,7 +3710,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
     else if (ordered !== undefined) {
       p.objective = ordered;
       if (usesVillageTactics(g.map))
-        planVillageMove(g, p, (a, b) => rememberedRoute(g, p, a, b));
+        planVillageMove(g, p, (a, b) => pathfind(a, b, g.map, true, dangerCost(g, p.team)));
       else p.path = pathfind(p, g.sectors[p.objective], g.map, true, dangerCost(g, p.team));
     } else {
       const ranks = g.sectors.map((s, i) => ({
@@ -3761,7 +3729,7 @@ function chooseBotCommand(g: Game, p: Soldier): Command {
       const current = ranks.find((rank) => rank.i === p.objective)!;
       if (!current.open || ranks[0].weight + 12 < current.weight) p.objective = ranks[0].i;
       if (usesVillageTactics(g.map))
-        planVillageMove(g, p, (a, b) => rememberedRoute(g, p, a, b));
+        planVillageMove(g, p, (a, b) => pathfind(a, b, g.map, true, dangerCost(g, p.team)));
       else p.path = pathfind(p, g.sectors[p.objective], g.map, true, dangerCost(g, p.team));
     }
   }
