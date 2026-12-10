@@ -610,11 +610,14 @@ export function botArtilleryTarget(g: Game, p: Soldier): Vec | null {
 // third of a second. The side's scheduler now holds the work to unitsPerTick
 // a tick (some 25 ms): past it a soldier takes cover a tick or two later,
 // and one that has tried part of its shelters carries on with the rest.
-// maxWaitTicks is the longest any soldier is put off.
+// Nobody jumps the queue however long it has waited: a release after a
+// fixed wait let forty soldiers caught together plan in one tick, 20,000
+// units. Soldiers are served in the same order every tick, so each gets
+// its turn; forty with no shelter in reach take about a second and a half.
 // A shelter is only worth a route this many times its distance: one 24 m
 // off that takes a 150 m walk round a terrace is no shelter, and finding
 // that walk was the 7,000-node search.
-export const evadePlanRules = { unitsPerTick: 2500, maxWaitTicks: 9, detour: 3 };
+export const evadePlanRules = { unitsPerTick: 2500, detour: 3 };
 const evadePlans = new WeakMap<Soldier, { mission: number; tried: number; since: number }>();
 const evadeWork = () => searchWork.expanded + walkWork.samples / botWorkRules.samplesPerUnit;
 export function evadeArtillery(g: Game, p: Soldier): Command | null {
@@ -632,9 +635,8 @@ export function evadeArtillery(g: Game, p: Soldier): Command | null {
     (!p.artilleryEvade ||
       (p.artilleryEvade.mission !== threat.id &&
         dist(threat.at, p.artilleryEvade.destination) < 10));
-  // The tick's planning is spent: wait, unless this soldier has waited its longest.
-  const mayWait = !plan || g.tick - plan.since < evadePlanRules.maxWaitTicks;
-  const busy = wanted && mayWait && g.scheduler.used(g.tick, "evade") >= evadePlanRules.unitsPerTick;
+  // The tick's planning is spent: wait.
+  const busy = wanted && g.scheduler.used(g.tick, "evade") >= evadePlanRules.unitsPerTick;
   if (busy) {
     if (!plan) evadePlans.set(p, { mission: threat!.id, tried: 0, since: g.tick });
     battlePerformance.count("evadePlansDeferred");
@@ -677,13 +679,19 @@ export function evadeArtillery(g: Game, p: Soldier): Command | null {
     let tried = plan?.tried ?? 0, stopped = false;
     for (; tried < shelters.length; tried++) {
       // Out of this tick's planning with shelters still to try: go on next tick.
-      if (mayWait && g.scheduler.used(g.tick, "evade") >= evadePlanRules.unitsPerTick) { stopped = true; break; }
+      if (g.scheduler.used(g.tick, "evade") >= evadePlanRules.unitsPerTick) { stopped = true; break; }
       const candidate = shelters[tried];
       const before = evadeWork();
       const path = pathfind(p, candidate, g.map, true, undefined, Math.max(20, dist(p, candidate)) * evadePlanRules.detour);
       g.scheduler.charge(g.tick, "evade", evadeWork() - before);
       if (
         path.length &&
+        // Written for a trench garrison, which shelters on its own side of
+        // no man's land, but applied on every map with terrain: an attacker
+        // past mid-map finds no shelter and only steps back. Lifting it for
+        // maps without fire steps made Gallipoli's attack slower (85 s to
+        // 111 s to the second spur over seeds 1-8, 2026-12-10), so it stays
+        // until soldiers weigh shelter against the advance.
         (!g.map.terrain ||
           path.every((v) => (p.team === "blue" ? v.x <= -18 : v.x >= 18)))
       ) {
