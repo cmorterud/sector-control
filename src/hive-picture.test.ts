@@ -32,7 +32,7 @@ test("the battle's axis runs from blue's spawn to red's", () => {
 test("a side believes what its soldiers see, hear and are shot from, and nothing else", () => {
   const g = hive();
   const { blue, red } = sides(g);
-  const beliefs = g.picture!.sides.blue.beliefs;
+  const beliefs = g.picture!.sides.blue!.beliefs;
   expect(beliefs.size).toBe(0);
   put(red[0], 30, 4);
   reportSighting(g, blue[1], red[0]);
@@ -51,7 +51,7 @@ test("a side believes what its soldiers see, hear and are shot from, and nothing
   // Its own soldiers are never beliefs, and red's picture heard none of this.
   reportSighting(g, blue[1], blue[2]);
   expect(beliefs.has(blue[2].id)).toBe(false);
-  expect(g.picture!.sides.red.beliefs.size).toBe(0);
+  expect(g.picture!.sides.red!.beliefs.size).toBe(0);
   // The unseen enemies are unknown, wherever they truly stand.
   expect(beliefs.size).toBe(2);
   // A death the side can see ends the belief.
@@ -79,7 +79,7 @@ test("the map shows each side's ground, and the front lies where its own strengt
   for (const q of red.slice(1, 4)) reportSighting(g, blue[0], q);
   g.tick = pictureRules.refreshTicks - 1;
   g.step(idle());
-  const side = g.picture!.sides.blue;
+  const side = g.picture!.sides.blue!;
   expect(side.drawnAt).toBe(g.tick);
   // Strong where it stands, the enemy's where it believes them, nothing far off.
   expect(control(g, "blue", blue[2].x, blue[2].z)).toBeGreaterThan(1);
@@ -100,7 +100,7 @@ test("the map shows each side's ground, and the front lies where its own strengt
   // Red's front, measured its own way forward, mirrors it.
   g.tick = pictureRules.refreshTicks + pictureRules.refreshTicks / 2 - 1;
   g.step(idle());
-  for (const l of g.picture!.sides.red.lanes.filter((l) => l.front !== null)) expect(l.front!).toBeLessThan(20 + pictureRules.cell);
+  for (const l of g.picture!.sides.red!.lanes.filter((l) => l.front !== null)) expect(l.front!).toBeLessThan(20 + pictureRules.cell);
   expect(believedNear(g, "blue", red[2], 6).map((b) => b.enemy)).toContain(red[2].id);
   expect(drawPicture(g, "blue").split("\n")).toHaveLength(g.picture!.rows);
 });
@@ -118,7 +118,7 @@ test("a seeded battle is the same with the picture on, and the picture is close 
   expect(withPicture.hash).toBe(legacy.hash);
   const g = withPicture.g;
   for (const team of ["blue", "red"] as const) {
-    const side = g.picture!.sides[team];
+    const side = g.picture!.sides[team]!;
     expect(side.drawnAt).toBeGreaterThan(g.tick - pictureRules.refreshTicks - 1);
     const errors: number[] = [];
     for (const b of side.beliefs.values()) {
@@ -135,3 +135,15 @@ test("a seeded battle is the same with the picture on, and the picture is close 
   expect(extra).toBeGreaterThan(0);
   expect(extra).toBeLessThan(legacy.g.scheduler.summary().total * 0.05);
 }, 120_000);
+
+test("one side can run the hive brain against the other's legacy brain", () => {
+  const g = new Game(new TestCollision(verdunMap), true, 900, 7, undefined,
+    { map: verdunMap, teamSize: 4, humanPlayerIds: [], sideBrain: { red: "hive" } });
+  expect(g.settingsOf("red").brain).toBe("hive");
+  expect(g.settingsOf("blue").brain).toBe("legacy");
+  expect(g.settingsOf("red").difficulty).toBe(g.botSettings.difficulty);
+  expect(g.picture!.sides.red).toBeDefined();
+  expect(g.picture!.sides.blue).toBeUndefined();
+  for (let i = 0; i < 60; i++) g.step(idle());
+  expect(g.picture!.sides.red!.drawnAt).toBeGreaterThan(0);
+});

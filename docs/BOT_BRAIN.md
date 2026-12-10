@@ -7,8 +7,9 @@ The bots are being rebuilt as a chain of command over a shared picture, one laye
 | Layer | File | State |
 | --- | --- | --- |
 | Scheduler and work count | `src/bot-scheduler.ts` | On for every bot. One place for the id stagger of periodic jobs, the every-other-tick thinking of big battles, and a count of each tick's bot work in units that are the same on every machine. |
-| Shared picture | `src/hive-picture.ts` | Built for `brain: "hive"` only. Read by nothing yet, so a seeded round is identical with it on or off. |
-| Commander, section leaders, soldier scoring, morale | | Not built. `"hive"` bots still decide by the legacy cascade in `src/simulation.ts`. |
+| Shared picture | `src/hive-picture.ts` | Built for `brain: "hive"` only. |
+| Commander and intent board | `src/hive-command.ts` | Plans for a `"hive"` side wherever squads are commanded: fields with three squads or more a side, more than one flag, and no trench fire steps. Not in capture the flag. |
+| Section leaders, soldier scoring, morale | | Not built. A `"hive"` soldier still decides by the legacy cascade in `src/simulation.ts`; only its squad's flag, reserve and massed assault come from the new commander. |
 
 ## The shared picture
 
@@ -22,10 +23,38 @@ Nothing in it names a map. Fort Vaux and the Zeppelin have several floors and th
 
 Each side's map is redrawn once a second, the two sides half a second apart, and the cost is counted with the rest of the bots' work.
 
+## The commander
+
+Every two seconds each hive side plans as a whole, from what it believes:
+
+1. **Hold what is threatened.** A flag of its own that is contested, slipping, or has enemies believed within 30 m gets the nearest squads, 1.2 soldiers for each enemy believed there.
+2. **One main effort.** The flag that is cheapest to take: few believed defenders, a short approach, nobody's rather than the enemy's. It gets at least 8 soldiers, at least half of those free to attack, and 1.5 for each defender believed on it. It stays the main effort for 20 s whatever happens, and after that changes only for a flag that is clearly better, or when it falls.
+3. **Pin the rest.** One squad to each other enemy flag, so its garrison stays put, while the main effort keeps its mass.
+4. **A reserve.** With four squads or more, one waits at the side's own flag nearest the main effort.
+
+The plan is the side's intent board (`picture.sides[team].board`): the main effort and one mission a squad (`assault`, `fix`, `hold` or `reserve`). The legacy commander it replaces sends each squad to whatever is cheapest for that squad alone.
+
+Either side of a battle can run either brain (`sideBrain` in the Game options), which is how the two are compared:
+
+```
+npx esbuild tools/bot-scorecard.ts --bundle --platform=node --format=esm --outfile=/tmp/bot-scorecard.mjs
+node /tmp/bot-scorecard.mjs <map> <mode> <seconds> <seed> --blue-brain hive --red-brain legacy
+```
+
+First comparison, Gallipoli attack and defend, 50 a side with tanks, seeds 1 to 6, each seed played three ways (2026-12-10):
+
+| | Attackers won | Defenders won | Unfinished at 10 min |
+| --- | --- | --- | --- |
+| Legacy attacks legacy | 1 | 3 | 2 |
+| Hive attacks legacy | 3 | 3 | 0 |
+| Legacy attacks hive | 0 | 5 | 1 |
+
+Six seeds is an early sign, not a result. On Verdun domination (two seeds) the commander made no difference to who won or by how much.
+
 ## Looking at it
 
 ```
 npm run picture -- <map> [seconds] [seed] [teamSize]
 ```
 
-plays a seeded all-bot battle with the hive brain and prints each side's map (letters for its own ground, digits for the enemy's believed ground), how many living enemies it knows of and how far its beliefs are from the truth, the lanes, and the bot work count.
+plays a seeded all-bot battle with the hive brain and prints each side's map (letters for its own ground, digits for the enemy's believed ground), how many living enemies it knows of and how far its beliefs are from the truth, the lanes, the commander's plan, and the bot work count.

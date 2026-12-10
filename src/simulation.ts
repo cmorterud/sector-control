@@ -1359,6 +1359,9 @@ export class Game {
       // matches of tools/difficulty-ladder.ts. Reaction, aim, grenades, squad
       // memory, overwatch and hearing follow the side; the rest stay shared.
       sideDifficulty?: Partial<Record<Team, Difficulty>>;
+      // One side on another bot brain than botSettings.brain, to pit the
+      // two against each other.
+      sideBrain?: Partial<Record<Team, BotSettings["brain"]>>;
     } = {},
   ) {
     this.wounds = options.wounds ?? true;
@@ -1388,11 +1391,14 @@ export class Game {
       ...botSettingsFor(this.map, botSettings?.difficulty),
       ...botSettings,
     };
-    if (options.sideDifficulty) {
+    if (options.sideDifficulty || options.sideBrain) {
       this.sideSettings = {};
       for (const team of ["blue", "red"] as const) {
-        const level = options.sideDifficulty[team];
-        if (level) this.sideSettings[team] = { ...botSettingsFor(this.map, level), ...botSettings, difficulty: level };
+        const level = options.sideDifficulty?.[team], brain = options.sideBrain?.[team];
+        if (level || brain) this.sideSettings[team] = {
+          ...botSettingsFor(this.map, level ?? this.botSettings.difficulty), ...botSettings,
+          difficulty: level ?? this.botSettings.difficulty, ...(brain ? { brain } : {}),
+        };
       }
     }
     this.teamSize = bots ? resolveTeamSize(this.map, options.teamSize) : 1;

@@ -4,6 +4,7 @@
 //
 // Bots only use what their team could know: what a member saw or heard, where
 // fire came from, and public flag state. No hidden enemy position is read.
+import { commandHive } from "./hive-command";
 import { reportHeard } from "./hive-picture";
 import { dist, walkSegment, type Box, type Vec } from "./map";
 import { insideCrushZone, kitCrushZone, kitFall, type KitFall } from "./kit-fall";
@@ -269,7 +270,14 @@ export function advanceTactics(g: Game) {
   }
   if (g.tick >= t.nextCommand) {
     t.nextCommand = g.tick + squadRules.commandTicks;
-    for (const team of ["blue", "red"] as const) commandTeam(g, team);
+    for (const team of ["blue", "red"] as const) {
+      // A side on the hive brain plans from its shared picture.
+      // (Capture the flag keeps the legacy plan: its raids are not flags to hold.)
+      const hive = g.settingsOf(team).brain === "hive" && squadFeatures.commander && g.scoring !== "ctf" &&
+        commandHive(g, team, t.squads.filter((s) => s.team === team && s.commanded));
+      if (hive) t.assault[team] = null;
+      else commandTeam(g, team);
+    }
     for (const team of ["blue", "red"] as const)
       for (const [key, cell] of t.danger[team])
         if (cell.v * Math.exp(-(g.tick - cell.t) / squadRules.dangerFadeTicks) < 0.05) t.danger[team].delete(key);
