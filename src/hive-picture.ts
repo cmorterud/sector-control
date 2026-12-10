@@ -21,6 +21,7 @@
 // otherwise. Nothing acts on it yet: it reads the battle and changes none of
 // it, so a seeded round is the same with it on or off.
 import { dist, playArea, type MapDefinition, type Vec } from "./map";
+import type { IntentBoard } from "./hive-command";
 import type { Event, Game, Soldier, Team } from "./simulation";
 
 export const pictureRules = {
@@ -83,6 +84,8 @@ export interface SidePicture {
   foe: Float32Array;
   lanes: Lane[];
   drawnAt: number;
+  // The side's plan (src/hive-command.ts), once its commander has made one.
+  board?: IntentBoard;
 }
 export interface Picture {
   cols: number;
@@ -92,21 +95,23 @@ export interface Picture {
   // Unit vector from blue's spawn towards red's, and the one across it.
   axis: Vec;
   across: Vec;
-  sides: Record<Team, SidePicture>;
+  // A side on the legacy brain keeps no picture.
+  sides: Partial<Record<Team, SidePicture>>;
 }
 
 const other = (team: Team): Team => (team === "blue" ? "red" : "blue");
 const soldier = (g: Game, id: number) => (g.players[id]?.id === id ? g.players[id] : g.players.find((p) => p.id === id));
 
 export function createPicture(g: Game): Picture | undefined {
-  if (!g.bots || g.botSettings.brain !== "hive") return undefined;
+  const hive = (["blue", "red"] as const).filter((team) => g.settingsOf(team).brain === "hive");
+  if (!g.bots || !hive.length) return undefined;
   const area = playArea(g.map), cell = pictureRules.cell;
   const cols = Math.ceil(area.width / cell), rows = Math.ceil(area.depth / cell);
   const a = battleAxis(g.map);
   const side = (team: Team): SidePicture => ({
     team, beliefs: new Map(), own: new Float32Array(cols * rows), foe: new Float32Array(cols * rows), lanes: [], drawnAt: -1,
   });
-  return { cols, rows, minX: -cols * cell / 2, minZ: -rows * cell / 2, axis: a, across: { x: -a.z, z: a.x }, sides: { blue: side("blue"), red: side("red") } };
+  return { cols, rows, minX: -cols * cell / 2, minZ: -rows * cell / 2, axis: a, across: { x: -a.z, z: a.x }, sides: Object.fromEntries(hive.map((team) => [team, side(team)])) };
 }
 
 // From blue's spawn towards red's. Spawns that coincide (a test map) fall
@@ -144,7 +149,7 @@ export function observePicture(g: Game, events: readonly Event[]) {
       if (victim && source && source.team !== victim.team) believe(g, victim.team, source, e.from, "shot", victim.id);
     } else if (e.type === "death") {
       const victim = soldier(g, e.actor);
-      if (victim) picture.sides[other(victim.team)].beliefs.delete(victim.id);
+      if (victim) picture.sides[other(victim.team)]?.beliefs.delete(victim.id);
     }
   }
 }
@@ -161,8 +166,8 @@ export function advancePicture(g: Game) {
   const picture = g.picture;
   if (!picture) return;
   const half = pictureRules.refreshTicks / 2;
-  if (g.tick % pictureRules.refreshTicks === 0) draw(g, picture, picture.sides.blue);
-  else if (g.tick % pictureRules.refreshTicks === half) draw(g, picture, picture.sides.red);
+  const side = g.tick % pictureRules.refreshTicks === 0 ? picture.sides.blue : g.tick % pictureRules.refreshTicks === half ? picture.sides.red : undefined;
+  if (side) draw(g, picture, side);
 }
 
 function stamp(picture: Picture, into: Float32Array, x: number, z: number, reach: number, weight: number) {
@@ -235,7 +240,7 @@ export function control(g: Game, team: Team, x: number, z: number): number {
   const picture = g.picture, i = picture && cellAt(picture, x, z);
   if (!picture || i === undefined) return 0;
   const side = picture.sides[team];
-  return side.own[i] - side.foe[i];
+  return side ? side.own[i] - side.foe[i] : 0;
 }
 // The enemies `team` believes are near a spot, freshest first.
 export function believedNear(g: Game, team: Team, at: Vec, radius: number): Belief[] {
@@ -251,6 +256,7 @@ export function drawPicture(g: Game, team: Team): string {
   const picture = g.picture;
   if (!picture) return "";
   const side = picture.sides[team], { cols, rows } = picture, lines: string[] = [];
+  if (!side) return "";
   const level = (v: number) => Math.min(3, Math.floor(Math.log2(1 + v)));
   for (let r = 0; r < rows; r++) {
     let line = "";
