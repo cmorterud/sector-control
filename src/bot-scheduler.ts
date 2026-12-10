@@ -32,7 +32,7 @@ export const botWorkRules = {
   // (pathfind, src/simulation.ts); Infinity leaves searches whole.
   tickBudget: 3000,
   maxCarry: 6,
-  searchNodes: Infinity,
+  searchNodes: 3000,
 };
 
 export type BotWorkKind =
