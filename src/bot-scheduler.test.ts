@@ -72,3 +72,19 @@ test("no tick of a 32-a-side Spring Offensive opening does more bot work than th
   expect(average).toBeLessThan(900);
   expect(peak).toBeLessThan(10_000);
 }, 120_000);
+
+test("once a tick has spent its share, bots that decided lately carry their order, but none for long", () => {
+  const s = new BotScheduler();
+  s.thoughtOn(10, 1);
+  s.thoughtOn(4, 2);
+  expect(s.crowded(11, 1)).toBe(false);
+  s.charge(11, "think", botWorkRules.tickBudget);
+  expect(s.crowded(11, 1)).toBe(true);
+  // Never decided, or carried as long as allowed: decides whatever the tick has spent.
+  expect(s.crowded(11, 3)).toBe(false);
+  expect(s.crowded(11, 2)).toBe(false);
+  expect(s.crowded(10 + botWorkRules.maxCarry, 2)).toBe(false);
+  // Other kinds of work have their own queues and do not hold decisions back.
+  s.charge(12, "villageReplan", botWorkRules.tickBudget * 2);
+  expect(s.crowded(12, 1)).toBe(false);
+});

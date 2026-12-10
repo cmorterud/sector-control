@@ -1892,7 +1892,7 @@ export class Game {
       }
       // An override that returns nothing leaves that soldier to its bot.
       else if (this.commandOverride && (override = this.commandOverride(this, p))) p.command = override;
-      else if (!this.scheduler.thinksOn(this.tick, p.id, this.botThinkStride))
+      else if (!this.scheduler.thinksOn(this.tick, p.id, this.botThinkStride) || this.scheduler.crowded(this.tick, p.id))
         // Bandaging and dressing (src/downed.ts) hold Interact, so it carries too.
         p.command = { ...carryCommand(p.command, !(p.path.length === 1 && dist(p, p.path[0]) <= 0.6)),
           ...(p.tending || p.dressing ? { interact: p.command.interact } : {}) };
@@ -3529,10 +3529,14 @@ export function pathfind(
     const x = (u.x + v.x) / 2, z = (u.z + v.z) / 2;
     return swimmingAt(x, z, groundHeight(x, z, map), map) ? dist(u, v) * (swimRules.routeCost - 1) : 0;
   } : undefined;
-  const found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra, limit);
+  // Bots' searches (the deferred ones) open at most botWorkRules.searchNodes
+  // nodes. One cut short leads toward the goal as far as it got, and the
+  // walker asks again from there.
+  const cap = deferred ? botWorkRules.searchNodes : Infinity;
+  let found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra, limit, cap);
   if (!found) return [];
   const route: Vec[] = found.map((i) => nodes[i]);
-  route.push({ ...b });
+  if (!searchWork.cut) route.push({ ...b });
   // Do not walk back to a nearby lattice anchor when the next one is clear.
   while (route.length > 1 && walkSegment(a, route[1], map)) route.shift();
   return route;

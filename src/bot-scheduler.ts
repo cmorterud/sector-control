@@ -24,6 +24,15 @@ export const botWorkRules = {
   // how often they happen says more than the one worst tick of a match.
   busy: 3300,
   stall: 6600,
+  // The two limits that keep a tick's bot work under a stall. Once the tick
+  // has spent `tickBudget` on bots' decisions, the bots still to decide carry
+  // their last order to the next tick (no bot more than `maxCarry` ticks
+  // running). And one route search by a bot opens at most `searchNodes`
+  // nodes before it settles for the way toward the goal it has found so far
+  // (pathfind, src/simulation.ts); Infinity leaves searches whole.
+  tickBudget: 3000,
+  maxCarry: 6,
+  searchNodes: Infinity,
 };
 
 export type BotWorkKind =
@@ -105,6 +114,13 @@ export class BotScheduler {
   // else) decides now whatever its turn.
   thinksOn(tick: number, id: number, stride: number): boolean {
     return stride <= 1 || (tick + id) % stride === 0 || this.thought.get(id) !== tick - 1;
+  }
+  // The tick has spent its share on bots' decisions, and this bot decided
+  // recently enough to carry its order once more.
+  crowded(tick: number, id: number): boolean {
+    if (this.used(tick, "think") < botWorkRules.tickBudget) return false;
+    const last = this.thought.get(id);
+    return last !== undefined && tick - last <= botWorkRules.maxCarry;
   }
   thoughtOn(tick: number, id: number) {
     this.thought.set(id, tick);
