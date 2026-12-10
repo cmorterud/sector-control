@@ -58,6 +58,8 @@ it("reserves distinct reachable capture and covering positions instead of sendin
     soldiers = g.players.filter((p) => p.team === "blue").slice(0, 12);
   for (const p of soldiers) {
     p.objective = 1;
+    // A tick each: one tick's planning budget does not cover twelve new posts.
+    g.tick++;
     plan(g, p);
     expect(p.villagePlan, "soldier " + p.id).toBeTruthy();
   }

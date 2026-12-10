@@ -21,15 +21,20 @@ import { battlePerformance } from "./battle-performance";
 // A new post costs up to ten route searches. When a flag falls, a whole side
 // wants a new post in the same tick, and those searches ran 100-450 ms in one
 // tick (2026-12-09). Once this many graph nodes have gone on new posts in a
-// tick (about 25 ms), a soldier who already has a post keeps it a tick longer
-// and asks again next tick; a soldier with none still plans at once.
+// tick (about 25 ms), a soldier keeps the post it has, or stays as it is with
+// none, and asks again next tick. Nobody plans past the budget however long
+// it has waited: a release after six ticks, and at once for a soldier with
+// no post, let two or three 5,000-node searches land in one tick (13,500
+// and 16,300 units in the worst ticks of two Gallipoli battles, 8,400 and
+// 9,600 with the queue kept; 2026-12-10). Soldiers are served in the same
+// order each tick.
 // Walk checks count too, five ground samples to a node. Finding the nearest
 // route node to a post in a fresh shell hole, where no node can be walked to
 // from it, takes some 13,000 samples (25-48 ms); a soldier whose shortlist
-// held several such posts spent 100 ms in one replan. Past the budget, one
-// who has a post stops looking and carries on next tick: the answers it
+// held several such posts spent 100 ms in one replan. Past the budget, a
+// soldier stops looking and carries on next tick: the answers it
 // found are remembered, so it picks up where it stopped.
-export const villageReplanRules = { nodesPerTick: 3000, samplesPerNode: 5, maxWaitTicks: 6 };
+export const villageReplanRules = { nodesPerTick: 3000, samplesPerNode: 5 };
 const replanCost = () => searchWork.expanded + walkWork.samples / villageReplanRules.samplesPerNode;
 const waitingSince = new WeakMap<Soldier, number>();
 
@@ -228,11 +233,8 @@ export function planVillageMove(
   const due = !old || old.objective !== p.objective || old.until <= g.tick || stalled || unsafe || invalid;
   // This tick's replan work so far, kept by the side's one scheduler.
   const spent = g.scheduler.used(g.tick, "villageReplan");
-  // Waited its longest: plans now whatever the budget says, so a soldier is
-  // never put off for good by a run of busy ticks.
   const waiting = waitingSince.get(p);
-  const mayWait = !!old && (waiting === undefined || g.tick - waiting < villageReplanRules.maxWaitTicks);
-  const deferred = due && mayWait && spent >= villageReplanRules.nodesPerTick;
+  const deferred = due && spent >= villageReplanRules.nodesPerTick;
   if (deferred) {
     if (waiting === undefined) waitingSince.set(p, g.tick);
     battlePerformance.count("villageReplansDeferred");
@@ -352,7 +354,7 @@ export function planVillageMove(
     // Reachability matters more than a cover score. Only a bounded shortlist
     // needs full A*: the shared catalog uses cheap footprint/height checks.
     for (const { at } of candidates.slice(0, 10)) {
-      if (mayWait && spent + replanCost() - searched >= villageReplanRules.nodesPerTick) { stopped = true; break; }
+      if (spent + replanCost() - searched >= villageReplanRules.nodesPerTick) { stopped = true; break; }
       if (at.y !== undefined ? bodyBlocked(at.x,at.z,at.y,.65,g.map) : blocked(at.x, at.z, 0.65, g.map)) continue;
       if (
         capture &&

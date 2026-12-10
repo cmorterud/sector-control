@@ -96,7 +96,7 @@ test("when a whole side wants new posts in one tick, some wait a few ticks for a
       const far = g.sectors.length - 1, sent = g.players.filter(p => p.villagePlan && p.hp > 0);
       for (const p of sent) { p.villagePlan!.until = g.tick + 1; p.objective = far; }
       const start = g.tick;
-      while (g.tick < start + villageReplanRules.maxWaitTicks * 2 + 4) g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
+      while (g.tick < start + 45) g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
       const replanned = sent.filter(p => p.hp > 0 && p.objective === far && p.villagePlan?.objective === far).length;
       return { replanned, deferred: battlePerformance.summary().counters.villageReplansDeferred ?? 0 };
     } finally {
