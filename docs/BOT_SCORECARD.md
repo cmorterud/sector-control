@@ -51,7 +51,13 @@ measurements and the time limit start at zero hour.
 
 Per side, from `src/bot-scorecard.ts`:
 
-- **Hits per shot**: enemy soldiers struck by bullets, over rounds fired.
+- **Aimed hits per aimed shot**: marksmanship. Of the rounds a bot fires with
+  an enemy in sight as its target, the share that hit that man.
+- **Aimed share of shots**: the rest of a side's fire goes at remembered or
+  heard positions and seldom hits anyone. The share differs a lot between
+  levels, which is why marksmanship is counted apart from all fire.
+- **All hits per shot**: enemy soldiers struck by bullets, over all rounds
+  fired, aimed or not.
 - **Kill range**: median distance between killer and victim.
 - **Flank or rear kills**: share of bullet kills that struck the victim from
   more than 60 degrees off the way he faced.
@@ -68,10 +74,11 @@ Per match: winner, scores, length, first capture, and the bots' cost per tick.
 The difficulty levels should mean something without making bots deadlier:
 
 - a higher level wins 65 to 80% of finished matches against the level below;
-- its hits per shot are at most 1.2 times the lower level's.
+- its aimed hits per aimed shot are at most 1.2 times the lower level's.
 
 The second mark is the test of "smarter, not deadlier". A level that wins by
-shooting straighter fails it.
+shooting straighter fails it. Only bots keep a target, so a stand-in's own
+shots count as unaimed in his side's tally.
 
 A match that reaches the time limit has no winner and is left out of the win
 share. Maps lean to one side, so each pair is played with the sides both ways

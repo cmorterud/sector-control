@@ -51,6 +51,11 @@ describe("bot scorecard", () => {
     expect(sides.red.kills).toBeLessThanOrEqual(sides.blue.deaths);
     for (const side of [sides.blue, sides.red]) {
       expect(side.bulletHits).toBeLessThanOrEqual(side.shots);
+      // Aimed fire is part of all fire, and a hit on the man aimed at is one of the hits.
+      expect(side.aimedShots).toBeGreaterThan(0);
+      expect(side.aimedShots).toBeLessThanOrEqual(side.shots);
+      expect(side.aimedHits).toBeLessThanOrEqual(side.bulletHits);
+      expect(side.aimedHits).toBeLessThanOrEqual(side.aimedShots);
       expect(side.hitsPerShot).toBeGreaterThanOrEqual(0);
       expect(side.hitsPerShot).toBeLessThanOrEqual(1);
       expect(side.squadSpread).toBeGreaterThan(0);

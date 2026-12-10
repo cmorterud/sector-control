@@ -33,7 +33,9 @@ export const scorecardRules = {
 
 interface SideTally {
   shots: number;
+  aimedShots: number;
   bulletHits: number;
+  aimedHits: number;
   kills: number;
   deaths: number;
   killKinds: Record<string, number>;
@@ -71,8 +73,17 @@ export interface TrackedResult {
 }
 export interface SideResult {
   shots: number;
+  // Rounds fired with an enemy in sight as the soldier's target. The rest is
+  // fire at a remembered or heard position, which seldom hits anyone, so a
+  // side that lays down more of it shows fewer hits per shot for the same aim.
+  aimedShots: number;
   bulletHits: number;
+  // Bullet hits on the very man the shooter had as his target.
+  aimedHits: number;
   hitsPerShot: number;
+  // Marksmanship proper: aimed hits over aimed rounds. Only bots keep a
+  // target, so a stand-in's own shots count as unaimed in his side's tally.
+  hitsPerAimedShot: number;
   kills: number;
   deaths: number;
   killKinds: Record<string, number>;
@@ -97,7 +108,7 @@ export interface ScorecardResult {
 }
 
 const emptySide = (): SideTally => ({
-  shots: 0, bulletHits: 0, kills: 0, deaths: 0, killKinds: {}, bulletKillSides: { front: 0, flank: 0, rear: 0 },
+  shots: 0, aimedShots: 0, bulletHits: 0, aimedHits: 0, kills: 0, deaths: 0, killKinds: {}, bulletKillSides: { front: 0, flank: 0, rear: 0 },
   killRanges: [], spreadSum: 0, spreadSamples: 0, stalled: 0, stallChecks: 0,
 });
 const round = (n: number, places = 3) => +n.toFixed(places);
@@ -105,7 +116,7 @@ const round = (n: number, places = 3) => +n.toFixed(places);
 export function createScorecard(g: Game) {
   const sides: Record<Team, SideTally> = { blue: emptySide(), red: emptySide() };
   const tracked = new Map<number, Tracked>();
-  const prior = new Map<number, { x: number; z: number; yaw: number; hp: number; suppression: number }>();
+  const prior = new Map<number, { x: number; z: number; yaw: number; hp: number; suppression: number; target: number }>();
   const stallFrom = new Map<number, { tick: number; x: number; z: number; clean: boolean }>();
   const startTick = g.tick;
   let samples = 0, mixedFlags = 0, captures = 0, firstCapture: number | null = null;
@@ -118,7 +129,7 @@ export function createScorecard(g: Game) {
     },
     // Call before each step: where everyone stood and faced.
     before() {
-      for (const p of g.players) prior.set(p.id, { x: p.x, z: p.z, yaw: p.yaw, hp: p.hp, suppression: p.suppression });
+      for (const p of g.players) prior.set(p.id, { x: p.x, z: p.z, yaw: p.yaw, hp: p.hp, suppression: p.suppression, target: p.target });
     },
     // Call after each step: reads the step's events.
     after() {
@@ -127,13 +138,21 @@ export function createScorecard(g: Game) {
         if (e.type === "damage") {
           blow.set(e.actor, { kind: e.kind ?? "other", from: e.from, source: e.source });
           const attacker = soldier(e.source), victim = soldier(e.actor);
-          if (e.kind === "bullet" && attacker && victim && attacker.team !== victim.team) sides[attacker.team].bulletHits++;
+          if (e.kind === "bullet" && attacker && victim && attacker.team !== victim.team) {
+            sides[attacker.team].bulletHits++;
+            // His target going into the step, or coming out of it: a hit that
+            // kills clears the target within the step.
+            if (prior.get(attacker.id)?.target === victim.id || attacker.target === victim.id) sides[attacker.team].aimedHits++;
+          }
         }
       }
       for (const e of g.events) {
         if (e.type === "fire") {
           const p = soldier(e.actor);
-          if (p) sides[p.team].shots++;
+          if (p) {
+            sides[p.team].shots++;
+            if (p.target >= 0) sides[p.team].aimedShots++;
+          }
         } else if (e.type === "capture" || e.type === "neutralized") {
           captures++;
           firstCapture ??= (g.tick - startTick) / 30;
@@ -208,7 +227,9 @@ export function createScorecard(g: Game) {
         const ranges = [...t.killRanges].sort((a, b) => a - b);
         const bulletKills = t.bulletKillSides.front + t.bulletKillSides.flank + t.bulletKillSides.rear;
         return {
-          shots: t.shots, bulletHits: t.bulletHits, hitsPerShot: t.shots ? round(t.bulletHits / t.shots) : 0,
+          shots: t.shots, aimedShots: t.aimedShots, bulletHits: t.bulletHits, aimedHits: t.aimedHits,
+          hitsPerShot: t.shots ? round(t.bulletHits / t.shots) : 0,
+          hitsPerAimedShot: t.aimedShots ? round(t.aimedHits / t.aimedShots) : 0,
           kills: t.kills, deaths: t.deaths, killKinds: t.killKinds,
           killRangeMedian: ranges.length ? round(ranges[Math.floor(ranges.length / 2)], 1) : null,
           flankOrRearKillShare: bulletKills ? round((t.bulletKillSides.flank + t.bulletKillSides.rear) / bulletKills) : null,

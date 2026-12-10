@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { markdown, summarize } from "./bot-scorecard-report.mjs";
 
-const side = (over = {}) => ({ shots: 100, bulletHits: 5, hitsPerShot: 0.05, kills: 10, deaths: 12, killKinds: {}, killRangeMedian: 20, flankOrRearKillShare: 0.3, squadSpread: 25, stalledShare: 0.05, ...over });
+const side = (over = {}) => ({ shots: 100, aimedShots: 60, bulletHits: 5, aimedHits: 3, hitsPerShot: 0.05, hitsPerAimedShot: 0.05, kills: 10, deaths: 12, killKinds: {}, killRangeMedian: 20, flankOrRearKillShare: 0.3, squadSpread: 25, stalledShare: 0.05, ...over });
 const match = (blue, red, winner, over = {}) => ({
   map: "trenches", mode: "default", seed: 1, levels: { blue, red }, standIn: null, winner, seconds: 600, mixedFlagShare: 0.02, botsMsPerTick: 2,
   sides: { blue: side(), red: side() }, tracked: [], ...over,
@@ -25,11 +25,14 @@ test("a higher level's wins are pooled whichever side it took", () => {
   assert.equal(row.winsInBand, true);
 });
 
-test("hits per shot are compared between the two levels of a pair", () => {
-  const sharp = { sides: { blue: side({ hitsPerShot: 0.09 }), red: side({ hitsPerShot: 0.05 }) } };
+test("marksmanship, not all fire, is compared between the two levels of a pair", () => {
+  // The veterans fire far more rounds at remembered positions, so fewer of all
+  // their shots hit; of their aimed shots, more do.
+  const sharp = { sides: { blue: side({ hitsPerShot: 0.03, hitsPerAimedShot: 0.09 }), red: side({ hitsPerShot: 0.05, hitsPerAimedShot: 0.05 }) } };
   const s = summarize([match("veteran", "regular", "blue", sharp)]);
   assert.equal(s.ladder[0].hitsRatio, 1.8);
   assert.equal(s.ladder[0].hitsWithinMark, false);
+  assert.deepEqual([s.ladder[0].hitsPerShotHigher, s.ladder[0].hitsPerShotLower], [0.03, 0.05]);
   assert.equal(s.ladder[0].winsInBand, false);
 });
 
@@ -38,6 +41,7 @@ test("matches with both sides at one level describe that level and the map's lea
   assert.equal(s.mirrors.length, 1);
   assert.deepEqual([s.mirrors[0].level, s.mirrors[0].matches, s.mirrors[0].blueWins, s.mirrors[0].redWins], ["regular", 3, 2, 1]);
   assert.equal(s.mirrors[0].hitsPerShot, 0.05);
+  assert.equal(s.mirrors[0].aimedShare, 0.6);
   assert.equal(s.mirrors[0].deathsPerMinute, 2.4);
 });
 
