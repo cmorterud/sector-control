@@ -123,3 +123,5 @@ plan). Those counters arrive with the parts of the revamp that add that data.
 
 Bot matches show flow, balance and tactics. They do not show whether a fight
 feels fair or fun; that still takes a person playing.
+
+A manual run with `size` left blank plays each map at its own size. Until 2026-12-10 a blank size fell through to the pull request's 16 a side, so every workflow run before then (the baseline and the first hive brackets) measured 16-a-side battles.
