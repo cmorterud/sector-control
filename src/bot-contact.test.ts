@@ -99,7 +99,7 @@ describe("posts round a flag", () => {
     const flag = g.sectors[1];
     Object.assign(flag, { owner: "blue", control: 1, contested: true });
     const soldiers = g.players.filter((p) => p.team === "blue" && p.weapon !== "machineGun").slice(0, 6);
-    for (const p of soldiers) { p.objective = 1; plan(g, p); }
+    for (const p of soldiers) { p.objective = 1; g.tick++; plan(g, p); }
     expect(soldiers.filter((p) => p.villagePlan?.capture)).toHaveLength(1);
   });
 
@@ -110,7 +110,8 @@ describe("posts round a flag", () => {
     const flag = g.sectors[1];
     Object.assign(flag, { owner: "red", control: -1, contested: false });
     const soldiers = g.players.filter((p) => p.team === "blue").slice(0, 10);
-    for (const p of soldiers) { p.objective = 1; plan(g, p); }
+    // A tick each: one tick's planning budget does not cover ten new posts.
+    for (const p of soldiers) { p.objective = 1; g.tick++; plan(g, p); }
     const planned = soldiers.filter((p) => p.villagePlan);
     expect(planned.length).toBeGreaterThan(5);
     expect(g.map.terrain).toBeTruthy();
