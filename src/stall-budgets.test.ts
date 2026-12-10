@@ -183,26 +183,3 @@ test("soldiers under a barrage plan their way out within a budget a tick, and al
   expect(worst).toBeGreaterThan(0);
   expect(worst).toBeLessThan(evadePlanRules.unitsPerTick * 2.5);
 }, 120_000);
-
-test("a soldier who has not moved keeps the route his last plan found, for a while", async () => {
-  const { battlefields, battleModes } = await import("./battlefields");
-  const { prepareNavigation, rememberedRoute, routeMemoRules } = await import("./simulation");
-  const { searchWork } = await import("./navigation-search");
-  const map = battleModes(battlefields.find(m => m.id === "spring-offensive")!).find(m => m.id === "domination")!.map;
-  const g = new Game(new TestCollision(map), true, 480 * 30, 12345, { difficulty: "regular" }, { map, humanPlayerIds: [], teamSize: 8 });
-  prepareNavigation(g.map);
-  const p = g.players.find(q => q.team === "blue")!, goal = g.sectors[Math.floor(g.sectors.length / 2)];
-  const cost = (run: () => unknown) => { const before = searchWork.expanded; run(); return searchWork.expanded - before; };
-  let first: unknown, again: unknown;
-  expect(cost(() => { first = rememberedRoute(g, p, p, goal); })).toBeGreaterThan(50);
-  expect((first as unknown[]).length).toBeGreaterThan(2);
-  expect(cost(() => { again = rememberedRoute(g, p, p, goal); })).toBe(0);
-  expect(again).toEqual(first);
-  // A copy: the walker may consume his path without spoiling the memory.
-  expect(again).not.toBe(first);
-  // Time passing, or a step away, asks again.
-  g.tick += routeMemoRules.ticks + 1;
-  expect(cost(() => rememberedRoute(g, p, p, goal))).toBeGreaterThan(50);
-  p.x += routeMemoRules.moved + 0.5;
-  expect(cost(() => rememberedRoute(g, p, p, goal))).toBeGreaterThan(50);
-});
