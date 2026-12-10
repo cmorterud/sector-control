@@ -7,13 +7,15 @@ import {artilleryExplosionProfile} from '../src/destruction';
 import {kitWarningMaxTicks} from '../src/kit-collapse';
 import {dominationRules,flagContains} from '../src/domination';
 const destructionOnly=process.argv.includes('--destruction-only');
+// The manor is the Mons station on Nimy; read its site instead of assuming the map centre.
+const manorSite=villageMap.buildings!.find(building=>building.id==='manor')!;
 const g=new Game(new TestCollision(villageMap),true,120*30,12345,undefined,{map:villageMap,humanPlayerIds:[]});
 let shots=0,deaths=0,captures=0,impacts=0;const upstairs=new Set<number>(),visits=new Set<string>(),began=performance.now();
 while(!destructionOnly&&g.phase==='playing') {
   g.step(g.players[0].hp>0?botCommand(g,g.players[0]):idle());
   for(const p of g.players){
     if(!Number.isFinite(p.x+p.y+p.z+p.hp))throw Error('Nonfinite soldier state');
-    if(p.hp>0&&p.y>5.65&&Math.abs(p.x)<15&&Math.abs(p.z)<13)upstairs.add(p.id);
+    if(p.hp>0&&p.y>5.65&&Math.abs(p.x-manorSite.x)<15&&Math.abs(p.z-manorSite.z)<13)upstairs.add(p.id);
     if(p.hp>0&&Math.abs(p.x)<60)visits.add(p.team);
   }
   for(const e of g.events){if(e.type==='fire')shots++;if(e.type==='death')deaths++;if(e.type==='capture')captures++;if(e.type==='artilleryImpact')impacts++;}
@@ -32,7 +34,7 @@ const settle=()=>{
 };
 const strikes=[];const points=[[-10,-10],[10,-10],[-10,10],[10,10],[0,0],[-14,-4],[14,4]];
 for(let n=0;n<35;n++) {
-  const [x,z]=points[n%points.length],from={x,y:30,z},to={x,y:groundHeight(x,z,d.map)-.05,z};
+  const [dx,dz]=points[n%points.length],x=manorSite.x+dx,z=manorSite.z+dz,from={x,y:30,z},to={x,y:groundHeight(x,z,d.map)-.05,z};
   const fraction=d.collision.ray(from,to),at={x,y:from.y+(to.y-from.y)*fraction+.03,z};
   const start=performance.now();d.explode(at,-1,null,{...artilleryExplosionProfile,damage:0});
   const remaining=d.map.boxes.filter(b=>b.architecture?.building==='manor').length;
