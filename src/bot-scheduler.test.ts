@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { BotScheduler, dueOn } from "./bot-scheduler";
+import { BotScheduler, botWorkRules, dueOn } from "./bot-scheduler";
 import { Game, TestCollision, botCommand, idle } from "./simulation";
 import { springOffensiveMap } from "./spring-offensive-map";
 import { trenchMap } from "./trench-map";
@@ -41,9 +41,15 @@ test("the ledger starts fresh each tick and keeps the round's total and busiest 
   s.begin(2);
   expect(s.used(2, "villageReplan")).toBe(0);
   s.charge(2, "think", 30);
-  expect(s.summary()).toEqual({ ticks: 2, total: 170, average: 85, peak: 140, peakTick: 1 });
+  expect(s.summary()).toEqual({ ticks: 2, total: 170, average: 85, peak: 140, peakTick: 1, busy: 0, stalls: 0 });
   s.charge(3, "think", 500);
   expect(s.summary()).toMatchObject({ ticks: 3, total: 670, peak: 500, peakTick: 3 });
+  // Ticks at or past a whole tick's worth of bot work, and at or past two, are counted.
+  s.charge(4, "think", botWorkRules.busy);
+  s.charge(5, "think", botWorkRules.stall);
+  expect(s.summary()).toMatchObject({ ticks: 5, busy: 2, stalls: 1 });
+  s.begin(6);
+  expect(s.summary()).toMatchObject({ ticks: 6, busy: 2, stalls: 1 });
 });
 
 const play = (map: typeof trenchMap, teamSize: number, ticks: number) => {

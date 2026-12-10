@@ -18,6 +18,12 @@
 export const botWorkRules = {
   samplesPerUnit: 5,
   unitsPerTankCheck: 2,
+  // A tick whose bot work reaches `busy` has spent about a whole 33 ms tick
+  // on bots alone; one that reaches `stall` about two, which a player feels
+  // as a hitch (docs: stalls are ticks over 66 ms). The ledger counts both:
+  // how often they happen says more than the one worst tick of a match.
+  busy: 3300,
+  stall: 6600,
 };
 
 export type BotWorkKind =
@@ -50,6 +56,8 @@ export class BotScheduler {
   total = 0;
   peak = 0;
   peakTick = -1;
+  busy = 0;
+  stalls = 0;
 
   // Starts a tick's ledger. Asking about another tick starts it too, so code
   // that runs outside Game.step (tests, tools) still sees a fresh count.
@@ -65,6 +73,8 @@ export class BotScheduler {
     this.ticks++;
     this.total += units;
     if (units > this.peak) { this.peak = units; this.peakTick = this.at; }
+    if (units >= botWorkRules.busy) this.busy++;
+    if (units >= botWorkRules.stall) this.stalls++;
   }
   charge(tick: number, kind: BotWorkKind, units: number) {
     this.begin(tick);
@@ -85,7 +95,8 @@ export class BotScheduler {
     const ticks = this.ticks + (this.at >= 0 ? 1 : 0);
     const peak = Math.max(this.peak, units);
     return { ticks, total: this.total + units, average: (this.total + units) / Math.max(1, ticks), peak,
-      peakTick: units > this.peak ? this.at : this.peakTick };
+      peakTick: units > this.peak ? this.at : this.peakTick,
+      busy: this.busy + (units >= botWorkRules.busy ? 1 : 0), stalls: this.stalls + (units >= botWorkRules.stall ? 1 : 0) };
   }
 
   // In big battles each bot decides every `stride` ticks, the ids spread over

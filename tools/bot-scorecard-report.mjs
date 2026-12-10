@@ -120,6 +120,9 @@ export function summarize(matches) {
 // against how the same side does with the legacy brain in the control, on
 // the same seeds. "Better" and "worse" count seeds, by result first (a win
 // over unfinished over a loss) and by score margin when the result is the same.
+const per10Min = (count, ticks) => (count === undefined || !ticks ? undefined : (count / ticks) * 18000);
+const stallRate = (m) => per10Min(m.botWork?.stalls, m.botWork?.ticks);
+const busyRate = (m) => per10Min(m.botWork?.busy, m.botWork?.ticks);
 export function brainRows(matches) {
   const fields = {};
   for (const m of matches) {
@@ -154,6 +157,9 @@ export function brainRows(matches) {
         stalledHive: fix(of("hive", (m) => m.sides[side].stalledShare), 3), stalledLegacy: fix(of("control", (m) => m.sides[side].stalledShare), 3),
         workPeakHive: fix(of("hive", (m) => m.botWork?.peak), 0), workPeakLegacy: fix(of("control", (m) => m.botWork?.peak), 0),
         workAverageHive: fix(of("hive", (m) => m.botWork?.average), 0), workAverageLegacy: fix(of("control", (m) => m.botWork?.average), 0),
+        // Ticks with two ticks' worth of bot work, for each ten minutes of battle.
+        stallsHive: fix(of("hive", stallRate), 1), stallsLegacy: fix(of("control", stallRate), 1),
+        busyHive: fix(of("hive", busyRate), 1), busyLegacy: fix(of("control", busyRate), 1),
       });
     }
   return rows;
@@ -180,9 +186,9 @@ export function markdown(summary) {
       summary.standIns.map((r) => [r.kind, r.level, r.runs, r.meanLifeSeconds, r.killsPerLife, r.killsPerDeath, r.diedSuppressedShare, r.objectiveShare, causes(r.deathCauses)])),
     ...(summary.brains?.length ? [
       `## Hive brain against legacy`,
-      `Each row is one side of one field over the same seeds: that side on the hive brain against legacy bots, beside the same side on the legacy brain against legacy bots. Better and worse count seeds (result first, score margin when the result is the same). Work is bot work units a tick for the whole match, both sides.`,
-      table(["Map", "Mode", "Side", "Seeds", "Hive W-L-unfinished", "Legacy W-L-unfinished", "Seeds better", "Worse", "Same", "Score margin hive", "Legacy", "Kills/death hive", "Legacy", "Squad spread hive (m)", "Legacy", "Stalled hive", "Legacy", "Work peak hive", "Legacy", "Work average hive", "Legacy"],
-        summary.brains.map((r) => [r.map, r.mode, r.side, r.seeds, `${r.hiveWins}-${r.hiveLosses}-${r.hiveUnfinished}`, `${r.legacyWins}-${r.legacyLosses}-${r.legacyUnfinished}`, r.better, r.worse, r.same, r.marginHive, r.marginLegacy, r.killsPerDeathHive, r.killsPerDeathLegacy, r.squadSpreadHive, r.squadSpreadLegacy, r.stalledHive, r.stalledLegacy, r.workPeakHive, r.workPeakLegacy, r.workAverageHive, r.workAverageLegacy])),
+      `Each row is one side of one field over the same seeds: that side on the hive brain against legacy bots, beside the same side on the legacy brain against legacy bots. Better and worse count seeds (result first, score margin when the result is the same). Work is bot work units a tick for the whole match, both sides. A stall tick has two ticks' worth of bot work (6,600 units, some 66 ms) and a busy tick one; both are given for each ten minutes of battle.`,
+      table(["Map", "Mode", "Side", "Seeds", "Hive W-L-unfinished", "Legacy W-L-unfinished", "Seeds better", "Worse", "Same", "Score margin hive", "Legacy", "Kills/death hive", "Legacy", "Squad spread hive (m)", "Legacy", "Stalled hive", "Legacy", "Work peak hive", "Legacy", "Work average hive", "Legacy", "Stall ticks per 10 min hive", "Legacy", "Busy ticks per 10 min hive", "Legacy"],
+        summary.brains.map((r) => [r.map, r.mode, r.side, r.seeds, `${r.hiveWins}-${r.hiveLosses}-${r.hiveUnfinished}`, `${r.legacyWins}-${r.legacyLosses}-${r.legacyUnfinished}`, r.better, r.worse, r.same, r.marginHive, r.marginLegacy, r.killsPerDeathHive, r.killsPerDeathLegacy, r.squadSpreadHive, r.squadSpreadLegacy, r.stalledHive, r.stalledLegacy, r.workPeakHive, r.workPeakLegacy, r.workAverageHive, r.workAverageLegacy, r.stallsHive, r.stallsLegacy, r.busyHive, r.busyLegacy])),
     ] : []),
   ].join("\n\n") + "\n";
 }

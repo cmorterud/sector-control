@@ -125,3 +125,5 @@ Bot matches show flow, balance and tactics. They do not show whether a fight
 feels fair or fun; that still takes a person playing.
 
 A manual run with `size` left blank plays each map at its own size. Until 2026-12-10 a blank size fell through to the pull request's 16 a side, so every workflow run before then (the baseline and the first hive brackets) measured 16-a-side battles.
+
+The hive bracket also gives stall ticks and busy ticks for each ten minutes of battle. A busy tick is one whose bot work reaches about a whole 33 ms tick (`botWorkRules.busy`, 3,300 units); a stall tick reaches two (`botWorkRules.stall`, 6,600 units), which is what a player feels as a hitch. Judge a stall fix on these rates over many seeds: the single worst tick of a match swings by thousands of units from one battle to the next.
