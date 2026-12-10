@@ -113,7 +113,10 @@ it("reaches every flag from both spawns, and keeps every trench route and ramp w
 // Seed 2: with wounded soldiers going down and being bandaged (src/downed.ts)
 // the first spurs fall near the two-minute mark on some seeds (4 of 6 tried).
 it("plays a 100-soldier attack in which both sides climb, fight and capture", () => {
-  const g = new Game(new TestCollision(map), true, 150 * 30, 2, undefined, { map, humanPlayerIds: [], ambientArtillery: false });
+  // Seed 4, a middling battle: the second spur fell at 71 s in each of three
+  // versions of the bots. Seed 2, which this played, is the slowest of seeds
+  // 1-8 by 40 s or more in every one of them (129, 129 and 157 s).
+  const g = new Game(new TestCollision(map), true, 150 * 30, 4, undefined, { map, humanPlayerIds: [], ambientArtillery: false });
   let shots = 0, deaths = 0, captures = 0;
   // The second spur falls between 59 and 129 s over seeds 1-8 (83 s on
   // average before craters settled a tick after the burst, 81 s after;

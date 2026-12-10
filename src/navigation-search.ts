@@ -83,6 +83,9 @@ export function searchGraph(
   start: number,
   goal: number,
   extra?: (a: Vec, b: Vec) => number,
+  // Gives up once no route this short or shorter can exist: the search opens
+  // nodes in order of the least a route through them could cost.
+  limit = Infinity,
 ): number[] | undefined {
   prepare(nodes.length);
   const g = generation, target = nodes[goal];
@@ -100,6 +103,7 @@ export function searchGraph(
     const u = popped.node;
     // Stale: closed since, or re-scored with a lower cost.
     if (sequence[u] !== popped.seq || cost[u] + heuristic[u] !== popped.score) continue;
+    if (popped.score > limit) return undefined;
     if (u === goal) {
       const route = [u];
       for (let w = came[u]; w >= 0; w = came[w]) route.push(w);

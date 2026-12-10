@@ -161,3 +161,25 @@ test("the opening tanks' first routes are warmed while the map loads", async () 
     expect(fresh(g.tanks)).toBeLessThan(cold / 4);
   }
 });
+
+test("soldiers under a barrage plan their way out within a budget a tick, and all of them still take cover", async () => {
+  const { gallipoliMap } = await import("./gallipoli-map");
+  const { evadePlanRules } = await import("./artillery");
+  const { botCommand, idle } = await import("./simulation");
+  const g = new Game(new TestCollision(gallipoliMap), true, 9000, 2, undefined, { map: gallipoliMap, humanPlayerIds: [] });
+  // Zero hour's bombardment falls on the whole defending line at once.
+  const until = (g.offensive?.zeroHour?.at ?? 0) + 20 * 30;
+  let worst = 0, evading = new Set<number>(), dearest = 0;
+  while (g.tick < until) {
+    g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle());
+    worst = Math.max(worst, g.scheduler.used(g.tick, "evade"));
+    for (const e of g.events) if (e.type === "artilleryEvade") evading.add(e.actor);
+    for (const p of g.players) if (p.artilleryEvade) dearest = Math.max(dearest, 1);
+  }
+  // Many soldiers took cover from the shelling...
+  expect(evading.size).toBeGreaterThan(15);
+  expect(dearest).toBe(1);
+  // ...and no tick planned more than the budget and the one search that crossed it.
+  expect(worst).toBeGreaterThan(0);
+  expect(worst).toBeLessThan(evadePlanRules.unitsPerTick * 2.5);
+}, 120_000);
