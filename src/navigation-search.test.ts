@@ -105,3 +105,18 @@ it("a search cut at its node cap leads toward the goal as far as it got, and say
   expect(searchGraph(nodes, edges, start, goal, undefined, Infinity, 100000)).toEqual(whole);
   expect(searchWork.cut).toBe(false);
 });
+it("a leaning search opens fewer nodes and still joins start and goal", () => {
+  const { nodes, edges } = lattice(30, (x, z) => (x === 12 && z !== 3 && z !== 25) || (z === 18 && x > 4 && x < 26), true);
+  const danger = (a: Vec, b: Vec) => ((a.x + b.x) / 2 > 0 ? 3 : 0);
+  const start = 0, goal = nodes.length - 1;
+  let before = searchWork.expanded;
+  const best = searchGraph(nodes, edges, start, goal, danger)!;
+  const plain = searchWork.expanded - before;
+  before = searchWork.expanded;
+  const leaning = searchGraph(nodes, edges, start, goal, danger, Infinity, Infinity, 1.5)!;
+  expect(searchWork.expanded - before).toBeLessThan(plain);
+  expect(leaning[0]).toBe(start);
+  expect(leaning[leaning.length - 1]).toBe(goal);
+  const price = (r: number[]) => r.slice(1).reduce((sum, v, i) => sum + dist(nodes[r[i]], nodes[v]) + danger(nodes[r[i]], nodes[v]), 0);
+  expect(price(leaning)).toBeLessThanOrEqual(price(best) * 1.5 + 1e-9);
+});

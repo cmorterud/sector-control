@@ -3529,11 +3529,13 @@ export function pathfind(
     const x = (u.x + v.x) / 2, z = (u.z + v.z) / 2;
     return swimmingAt(x, z, groundHeight(x, z, map), map) ? dist(u, v) * (swimRules.routeCost - 1) : 0;
   } : undefined;
+  // A bot's search for a far goal leans toward it (botWorkRules.farLean):
+  // weighing danger on every edge makes a long search wander wide.
   // Bots' searches (the deferred ones) open at most botWorkRules.searchNodes
   // nodes. One cut short leads toward the goal as far as it got, and the
   // walker asks again from there.
   const cap = deferred ? botWorkRules.searchNodes : Infinity;
-  let found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra, limit, cap);
+  let found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra, limit, cap, deferred && limit === Infinity && dist(a, b) > botWorkRules.farSearch ? botWorkRules.farLean : 1);
   if (!found) return [];
   const route: Vec[] = found.map((i) => nodes[i]);
   if (!searchWork.cut) route.push({ ...b });

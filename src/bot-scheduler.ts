@@ -33,6 +33,11 @@ export const botWorkRules = {
   tickBudget: 3000,
   maxCarry: 6,
   searchNodes: 3000,
+  // A bot's search for a goal more than `farSearch` metres off leans toward
+  // it by `farLean` (searchGraph's `lean`): the last phase of Spring
+  // Offensive, with posts 70 m off, cost 1,000-1,400 nodes a search.
+  farSearch: 40,
+  farLean: 1.5,
 };
 
 export type BotWorkKind =

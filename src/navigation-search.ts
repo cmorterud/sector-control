@@ -91,6 +91,10 @@ export function searchGraph(
   // searchWork.cut and answers with the route to the opened node nearest the
   // goal (nothing when that is the start).
   maxExpanded = Infinity,
+  // Above 1 the search leans toward the goal: it opens far fewer nodes and
+  // may answer with a route up to this many times the best one's cost. Not
+  // for use with `limit`, which counts on scores that never overestimate.
+  lean = 1,
 ): number[] | undefined {
   prepare(nodes.length);
   const g = generation, target = nodes[goal];
@@ -99,7 +103,7 @@ export function searchGraph(
   const touch = (v: number) => {
     if (stamp[v] === g) return;
     stamp[v] = g; cost[v] = Infinity; came[v] = -1; sequence[v] = -1;
-    heuristic[v] = dist(nodes[v], target);
+    heuristic[v] = lean * dist(nodes[v], target);
   };
   touch(start);
   cost[start] = 0; sequence[start] = nextSeq++;
