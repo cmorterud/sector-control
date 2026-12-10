@@ -3591,15 +3591,16 @@ export function carryCommand(c: Command, keepMoving = true): Command {
   return keepMoving ? { ...kept, grenade: false } : { ...kept, grenade: false, x: 0, z: 0, sprint: false };
 }
 export function botCommand(g: Game, p: Soldier): Command {
-  const worked = botWorkDone();
+  // Whole counts are taken apart before they are turned into units: the
+  // running totals are shared by every game in the process, and a difference
+  // of two large sums in fifths would carry their rounding into the count.
+  const nodes = searchWork.expanded, samples = walkWork.samples;
   const start = battlePerformance.begin();
   try { return pickBotCommand(g,p); } finally {
-    g.scheduler.charge(g.tick, "think", botWorkDone() - worked);
+    g.scheduler.charge(g.tick, "think", searchWork.expanded - nodes + (walkWork.samples - samples) / botWorkRules.samplesPerUnit);
     battlePerformance.end("bots",start);
   }
 }
-// Route nodes searched and ground walked so far, in work units.
-const botWorkDone = () => searchWork.expanded + walkWork.samples / botWorkRules.samplesPerUnit;
 // Down, a bot lies still and fights with the pistol; sent to a downed
 // comrade, it goes to help; lightly wounded and out of the fight, it
 // dresses the wound.
