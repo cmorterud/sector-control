@@ -104,7 +104,11 @@ jobs:
           pattern: scorecard-*
           path: playtest-artifacts/bot-scorecard
           merge-multiple: true
-      - run: node tools/bot-scorecard-report.mjs playtest-artifacts/bot-scorecard >> "$GITHUB_STEP_SUMMARY"
+      # Also printed to the log: the log can be read through the API where
+      # the step summary and the artifact store cannot.
+      - run: node tools/bot-scorecard-report.mjs playtest-artifacts/bot-scorecard | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Print the summary's numbers
+        run: node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync("playtest-artifacts/bot-scorecard/summary.json", "utf8"))))'
       - name: Save summary
         uses: actions/upload-artifact@v7
         with:
