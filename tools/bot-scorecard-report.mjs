@@ -18,7 +18,7 @@ const present = (xs) => xs.filter((x) => x !== null && x !== undefined);
 export const ladderMarks = { winLow: 0.65, winHigh: 0.8, hitsRatioMax: 1.2 };
 
 export function summarize(matches) {
-  const ladder = matches.filter((m) => !m.standIn);
+  const ladder = matches.filter((m) => !m.standIn && m.bracket !== "brains");
   // Higher against lower, whichever side each took.
   const pairs = {};
   for (const m of ladder) {
@@ -86,7 +86,7 @@ export function summarize(matches) {
   // Each scripted player against each level (both sides' bots at that level).
   const standIns = {};
   for (const m of matches) {
-    if (!m.standIn) continue;
+    if (!m.standIn || m.bracket === "brains") continue;
     const t = m.tracked[0];
     const key = `${m.standIn.kind} ${m.levels.blue}`;
     const g = (standIns[key] ??= { kind: m.standIn.kind, level: m.levels.blue, runs: 0, lives: 0, lifeSeconds: 0, kills: 0, deaths: 0, diedSuppressed: 0, objectiveSeconds: 0, seconds: 0, causes: {} });
@@ -111,7 +111,52 @@ export function summarize(matches) {
     deathCauses: g.causes,
   })).sort((a, b) => a.kind.localeCompare(b.kind) || levels.indexOf(a.level) - levels.indexOf(b.level));
 
-  return { matches: matches.length, ladder: ladderRows, mirrors: mirrorRows, standIns: standInRows };
+  return { matches: matches.length, ladder: ladderRows, mirrors: mirrorRows, standIns: standInRows, brains: brainRows(matches.filter((m) => m.bracket === "brains")) };
+}
+
+// The hive brain against the legacy one. Each seed of a field is played
+// three ways: legacy on both sides (the control), hive as blue, hive as red.
+// A row is one side of one field: how that side does with the hive brain
+// against how the same side does with the legacy brain in the control, on
+// the same seeds. "Better" and "worse" count seeds, by result first (a win
+// over unfinished over a loss) and by score margin when the result is the same.
+export function brainRows(matches) {
+  const fields = {};
+  for (const m of matches) {
+    const f = (fields[`${m.map} ${m.mode}`] ??= { map: m.map, mode: m.mode, seeds: {} });
+    (f.seeds[m.seed] ??= {})[`${m.brains.blue}-${m.brains.red}`] = m;
+  }
+  const result = (m, side) => (!m.winner ? 0 : m.winner === side ? 1 : -1);
+  const margin = (m, side) => m.scores[side] - m.scores[side === "blue" ? "red" : "blue"];
+  const rows = [];
+  for (const f of Object.values(fields).sort((a, b) => a.map.localeCompare(b.map) || a.mode.localeCompare(b.mode)))
+    for (const side of ["blue", "red"]) {
+      const key = side === "blue" ? "hive-legacy" : "legacy-hive";
+      const pairs = Object.values(f.seeds).filter((s) => s[key] && s["legacy-legacy"]).map((s) => ({ hive: s[key], control: s["legacy-legacy"] }));
+      if (!pairs.length) continue;
+      const count = (which, value) => pairs.filter((p) => result(p[which], side) === value).length;
+      let better = 0, worse = 0;
+      for (const p of pairs) {
+        const d = result(p.hive, side) - result(p.control, side) || Math.sign(margin(p.hive, side) - margin(p.control, side));
+        if (d > 0) better++;
+        else if (d < 0) worse++;
+      }
+      const of = (which, pick) => mean(present(pairs.map((p) => pick(p[which]))));
+      rows.push({
+        map: f.map, mode: f.mode, side, seeds: pairs.length,
+        hiveWins: count("hive", 1), hiveLosses: count("hive", -1), hiveUnfinished: count("hive", 0),
+        legacyWins: count("control", 1), legacyLosses: count("control", -1), legacyUnfinished: count("control", 0),
+        better, worse, same: pairs.length - better - worse,
+        marginHive: fix(of("hive", (m) => margin(m, side)), 1), marginLegacy: fix(of("control", (m) => margin(m, side)), 1),
+        killsPerDeathHive: fix(of("hive", (m) => m.sides[side].kills / Math.max(1, m.sides[side].deaths))),
+        killsPerDeathLegacy: fix(of("control", (m) => m.sides[side].kills / Math.max(1, m.sides[side].deaths))),
+        squadSpreadHive: fix(of("hive", (m) => m.sides[side].squadSpread), 1), squadSpreadLegacy: fix(of("control", (m) => m.sides[side].squadSpread), 1),
+        stalledHive: fix(of("hive", (m) => m.sides[side].stalledShare), 3), stalledLegacy: fix(of("control", (m) => m.sides[side].stalledShare), 3),
+        workPeakHive: fix(of("hive", (m) => m.botWork?.peak), 0), workPeakLegacy: fix(of("control", (m) => m.botWork?.peak), 0),
+        workAverageHive: fix(of("hive", (m) => m.botWork?.average), 0), workAverageLegacy: fix(of("control", (m) => m.botWork?.average), 0),
+      });
+    }
+  return rows;
 }
 
 const cell = (v) => (v === null || v === undefined ? "n/a" : typeof v === "boolean" ? (v ? "yes" : "no") : String(v));
@@ -133,11 +178,18 @@ export function markdown(summary) {
     `Scripted yardsticks, not people: compare rows, don't read them as a real player's score.`,
     table(["Stand-in", "Bots", "Runs", "Mean life (s)", "Kills per life", "Kills per death", "Died pinned", "Time on objective", "Deaths by cause"],
       summary.standIns.map((r) => [r.kind, r.level, r.runs, r.meanLifeSeconds, r.killsPerLife, r.killsPerDeath, r.diedSuppressedShare, r.objectiveShare, causes(r.deathCauses)])),
+    ...(summary.brains?.length ? [
+      `## Hive brain against legacy`,
+      `Each row is one side of one field over the same seeds: that side on the hive brain against legacy bots, beside the same side on the legacy brain against legacy bots. Better and worse count seeds (result first, score margin when the result is the same). Work is bot work units a tick for the whole match, both sides.`,
+      table(["Map", "Mode", "Side", "Seeds", "Hive W-L-unfinished", "Legacy W-L-unfinished", "Seeds better", "Worse", "Same", "Score margin hive", "Legacy", "Kills/death hive", "Legacy", "Squad spread hive (m)", "Legacy", "Stalled hive", "Legacy", "Work peak hive", "Legacy", "Work average hive", "Legacy"],
+        summary.brains.map((r) => [r.map, r.mode, r.side, r.seeds, `${r.hiveWins}-${r.hiveLosses}-${r.hiveUnfinished}`, `${r.legacyWins}-${r.legacyLosses}-${r.legacyUnfinished}`, r.better, r.worse, r.same, r.marginHive, r.marginLegacy, r.killsPerDeathHive, r.killsPerDeathLegacy, r.squadSpreadHive, r.squadSpreadLegacy, r.stalledHive, r.stalledLegacy, r.workPeakHive, r.workPeakLegacy, r.workAverageHive, r.workAverageLegacy])),
+    ] : []),
   ].join("\n\n") + "\n";
 }
 
 export function readMatches(dir) {
-  return readdirSync(dir).filter((f) => /^(ladder|standin)\..*\.json$/.test(f)).sort().map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+  return readdirSync(dir).filter((f) => /^(ladder|standin|brains)\..*\.json$/.test(f)).sort()
+    .map((f) => ({ ...JSON.parse(readFileSync(join(dir, f), "utf8")), bracket: f.split(".")[0] }));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

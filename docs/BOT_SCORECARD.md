@@ -17,6 +17,7 @@ npm run scorecard -- --modes default,domination,ctf  # every mode a map offers
 npm run scorecard -- --size 24 --jobs 2              # smaller rosters, fewer parallel matches
 npm run scorecard -- --all-pairs                     # also recruit against veteran
 npm run scorecard -- --no-standins                   # the ladder only
+npm run scorecard -- --no-ladder --no-standins --brains --brain-seeds 1-12 --maps gallipoli   # hive brain against legacy
 npm run scorecard:report playtest-artifacts/bot-scorecard   # rebuild the summary only
 ```
 
@@ -46,6 +47,12 @@ one job per map, and puts the summary on the run page.
 
 Attack and defend opens with a bombardment that the attackers wait out. The
 measurements and the time limit start at zero hour.
+
+## Hive brain against legacy
+
+`--brains` (in the workflow, `brackets: brains`) plays each seed of each field three ways at one level: legacy bots on both sides, the hive brain as blue, the hive brain as red. The report sets each side on the hive brain beside the same side on the legacy brain, over the same seeds: wins, losses and unfinished matches for each, how many seeds went better and worse (by result first, by score margin when the result is the same), and the side's score margin, kills per death, squad spread, stalled share and the match's bot work.
+
+Results swing a great deal between seeds. Eight matches on Gallipoli gave the hive side 7 wins with one build and 2 with the next (2026-12-10), so read this bracket at 12 seeds or more and look at "better" against "worse" before the win counts. The commander only runs where squads are commanded (see [BOT_BRAIN.md](BOT_BRAIN.md)); on other fields the three matches of a seed should come out the same.
 
 ## The numbers
 
