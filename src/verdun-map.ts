@@ -368,7 +368,9 @@ export const verdunOffensiveMap: MapDefinition = {
     // of men short of Souville in all 8 audits; with two, once the living
     // Souville woods gave it cover, it took Souville in 4 of 4.
     pool: { perSoldier: 2, perPhase: 1.5 },
-    clock: { start: 240, perPhase: 180 },
+    // 220 s a line taken: at 180, with two of three needed on the village
+    // line, the attack won 12 of 36 under the new brain, mostly out of time.
+    clock: { start: 240, perPhase: 220 },
     defenderRespawn: 10,
     // The barrage walks quicker here: Thiaumont lies 60 m out.
     zeroHour: { bombardSeconds: 25, creep: { liftMetres: 8, liftSeconds: 4 } },
