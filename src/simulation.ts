@@ -3532,8 +3532,12 @@ export function pathfind(
   // Bots' searches (the deferred ones) open at most botWorkRules.searchNodes
   // nodes. One cut short leads toward the goal as far as it got, and the
   // walker asks again from there.
-  const cap = deferred ? botWorkRules.searchNodes : Infinity;
-  let found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra, limit, cap);
+  // Nor does a search take the tick past botWorkRules.ceiling: it gets what
+  // room the tick has left, and never less than `searchFloor`.
+  const cap = deferred ? Math.min(botWorkRules.searchNodes, Math.max(botWorkRules.searchFloor, searchWork.room)) : Infinity;
+  const opened = searchWork.expanded;
+  const found = searchGraph(nodes, edges, start, goal, swim && extra ? (u, v) => swim(u, v) + extra(u, v) : swim ?? extra, limit, cap);
+  if (deferred) searchWork.room -= searchWork.expanded - opened;
   if (!found) return [];
   const route: Vec[] = found.map((i) => nodes[i]);
   if (!searchWork.cut) route.push({ ...b });
@@ -3631,7 +3635,9 @@ export function botCommand(g: Game, p: Soldier): Command {
   // of two large sums in fifths would carry their rounding into the count.
   const nodes = searchWork.expanded, samples = walkWork.samples;
   const start = battlePerformance.begin();
+  searchWork.room = botWorkRules.ceiling - g.scheduler.used(g.tick, "think");
   try { return pickBotCommand(g,p); } finally {
+    searchWork.room = Infinity;
     g.scheduler.charge(g.tick, "think", searchWork.expanded - nodes + (walkWork.samples - samples) / botWorkRules.samplesPerUnit);
     battlePerformance.end("bots",start);
   }

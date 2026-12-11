@@ -74,7 +74,9 @@ const popped = { node: -1, score: 0, seq: 0 };
 // Nodes every search has expanded, ever: callers that share a per-tick budget
 // of route searching read it before and after (src/village-tactics.ts).
 // `cut` says the last search stopped at its node cap.
-export const searchWork = { expanded: 0, cut: false };
+// `room` is how many nodes bots' searches may still open this tick (see
+// botWorkRules.ceiling); Infinity outside a bot's decision.
+export const searchWork = { expanded: 0, cut: false, room: Infinity };
 
 // The node indices from start to goal, or undefined when the goal cannot be
 // reached. `extra` is an optional non-negative cost added to each edge.

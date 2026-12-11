@@ -46,6 +46,8 @@ export const botProgressRules = {
   leave: 12,
   // A live enemy within this of a soldier puts it in the fight.
   inContact: 40,
+  // Seconds since a soldier's last shot within which it counts as fighting.
+  firedWithin: 10,
   // ...and it must do so within this long of appearing, unless it dies first.
   within: 35,
 };
@@ -82,6 +84,12 @@ function atPost(g: Game, p: Game["players"][number]) {
   // being stuck. Over six seeds on main every soldier but a handful that this
   // check called stranded was one of these (2026-12-10).
   if (g.players.some((q) => q.team !== p.team && q.hp > 0 && dist(p, q) < botProgressRules.inContact)) return true;
+  // So is one that has fired in the last ten seconds: bots open fire out to
+  // 60 m, beyond `inContact`, and a German holding a fire step of the reserve
+  // trench he spawned in, shooting at the British in the line ahead, was
+  // called stranded when a change moved which tick bots decide on
+  // (2026-12-11).
+  if (g.tick - p.lastShotAt <= botProgressRules.firedWithin * 30) return true;
   const role = g.ctf?.roles[p.id];
   const flag = role?.kind === "guard" ? g.ctf!.flags.find((f) => f.id === role.flag) : undefined;
   const at = flag && flagPosition(g, flag);
