@@ -349,6 +349,9 @@ for(const r of terrain.ramps.filter(r=>r.low===1.5))
 // falls back behind the next.
 export const verdunOffensiveMap: MapDefinition = {
   ...verdunMap,
+  // The attack is fought by the new bot brain on both sides (docs/BOT_BRAIN.md):
+  // measured at 19 attacker wins of 36 against itself, with next to no hitches.
+  botBrain: "hive",
   sectors: [
     flag("thiaumont", "A", "blue"), flag("cheminees", "B", "blue"),
     flag("fleury", "C", "blue"), flag("poudriere", "D", "blue"), flag("chapitre", "E", "blue"),
