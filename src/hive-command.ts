@@ -217,8 +217,13 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
     // take every open flag and the others lie too far to be reached from it
     // in turn: then the rest go at those, each squad to the nearest, so the
     // whole front is pressed at once.
-    const far = others.filter((f) => dist(f.s, main!.s) > commandRules.broadFront);
-    const broad = !!g.offensive && g.offensive.attacker === team && !g.map.offensive?.breakIn && far.length > 0;
+    // Where one flag is enough (a break-in), the attack does not throw
+    // everything at that one flag either: the squads its main effort does not
+    // need press the other flags, so the defence cannot be beaten in detail
+    // by one mass moving from flag to flag.
+    const attacking = !!g.offensive && g.offensive.attacker === team;
+    const far = g.map.offensive?.breakIn ? others : others.filter((f) => dist(f.s, main!.s) > commandRules.broadFront);
+    const broad = attacking && far.length > 0;
     for (const u of free()) {
       if (!broad) { give(u, "assault", main.i); continue; }
       const to = far.reduce((a, b) => (dist(u.at, b.s) < dist(u.at, a.s) || (dist(u.at, b.s) === dist(u.at, a.s) && b.i < a.i) ? b : a));
