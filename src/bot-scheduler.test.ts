@@ -85,9 +85,14 @@ test("once a tick has spent its share, bots that decided lately carry their orde
   expect(s.crowded(11, 3)).toBe(false);
   expect(s.crowded(11, 2)).toBe(false);
   expect(s.crowded(10 + botWorkRules.maxCarry, 2)).toBe(false);
-  // Other kinds of work have their own queues and do not hold decisions back.
+  // A village replan is counted inside the thinking that ran it, so its own tally adds nothing.
   s.charge(12, "villageReplan", botWorkRules.tickBudget * 2);
   expect(s.crowded(12, 1)).toBe(false);
+  // A tank's route plan and the picture share the tick with the soldiers: their work counts.
+  s.charge(13, "tankRoute", botWorkRules.tickBudget / 2);
+  s.charge(13, "picture", botWorkRules.tickBudget / 2);
+  s.thoughtOn(12, 1);
+  expect(s.crowded(13, 1)).toBe(true);
 });
 
 test("a bot's search takes only the room the tick has left, and never less than the floor", () => {
