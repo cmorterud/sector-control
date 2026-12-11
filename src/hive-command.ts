@@ -47,6 +47,15 @@ export const commandRules = {
   // An attacker that must take every open flag presses a flag farther than
   // this from its main effort with the squads the main effort does not need.
   broadFront: 40,
+  // A defender keeping one flag holds back at least this many squads for it
+  // before any go to outposts.
+  keepSquads: 3,
+  // Against a break-in, this share of the squads garrisons the flags, evenly;
+  // the rest are the reserve, which moves only for a flag with
+  // `switchMargin` more enemy believed near it, and not within
+  // `reserveCommitTicks` of its last move.
+  garrisonShare: 0.6,
+  reserveCommitTicks: 10 * 30,
 };
 
 export type MissionKind = "assault" | "fix" | "hold" | "reserve";
@@ -94,13 +103,59 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
   // Nothing open to take: a pure defence. The side garrisons its flags evenly
   // and keeps each squad on its own (src/squads.ts commandTeam); moving
   // squads between threatened flags plan by plan left them out of position.
-  if (flags.every((f) => f.owned)) {
+  const defending = !!g.offensive && g.offensive.attacker !== team && flags.length > 1 && flags.some((f) => f.owned);
+  const breakIn = !!g.map.offensive?.breakIn;
+  const keeping = defending;
+  if (!keeping && flags.every((f) => f.owned)) {
     board.missions = {};
     board.main = -1;
     return false;
   }
   const units = squads.map((s) => { const alive = living(g, s); return { s, alive, n: alive.length, at: centre(g, s, alive), taken: false }; });
   for (const u of units) { u.s.reserve = false; }
+  // A defence reads what the attack needs. An attack that must take every
+  // open flag is beaten by holding one: the defender masses on a keep, the
+  // flag farthest from the attacker's start line, and leaves an outpost on
+  // each other flag it holds, so the attack's whole weight meets the
+  // defence's whole weight where the defence chose to stand. An attack that
+  // needs only one flag (a break-in) masses on one at a time: the defender
+  // garrisons every flag and holds the rest back as a reserve, which stands
+  // on the flag the side believes most enemy are near.
+  if (keeping) {
+    const held = flags.filter((f) => f.owned);
+    const from = g.map.spawn[g.offensive!.attacker];
+    const missions: Record<number, Mission> = {};
+    const post = (u: (typeof units)[number], flag: number, kind: MissionKind = "hold") => {
+      const old = board.missions[u.s.id];
+      missions[u.s.id] = { squad: u.s.id, kind, flag, since: old && old.kind === kind && old.flag === flag ? old.since : g.tick };
+      u.taken = true;
+      u.s.objective = flag;
+      u.s.assault = null;
+    };
+    // The squad already bound for a flag stays; otherwise the nearest.
+    const nearestFree = (f: (typeof flags)[number]) => units.filter((u) => !u.taken && u.n > 0)
+      .sort((a, b) => dist(a.at, f.s) - (a.s.objective === f.i ? commandRules.keep : 0) - (dist(b.at, f.s) - (b.s.objective === f.i ? commandRules.keep : 0)) || a.s.id - b.s.id);
+    const fit = units.filter((u) => u.n > 0).length;
+    let stand: (typeof flags)[number];
+    if (breakIn) {
+      const each = Math.max(1, Math.floor(fit * commandRules.garrisonShare / held.length));
+      for (const f of held) for (const u of nearestFree(f).slice(0, each)) post(u, f.i);
+      const worst = held.reduce((a, b) => (b.foe > a.foe || (b.foe === a.foe && b.i < a.i) ? b : a));
+      const now = held.find((f) => f.i === board.main);
+      const committed = !!now && g.tick - board.mainSince < commandRules.reserveCommitTicks;
+      stand = !now || (!committed && worst.foe > now.foe + commandRules.switchMargin) ? worst : now;
+    } else {
+      stand = held.find((f) => f.i === board.main) ?? held.reduce((a, b) => (dist(b.s, from) > dist(a.s, from) || (dist(b.s, from) === dist(a.s, from) && b.i < a.i) ? b : a));
+      const spare = Math.max(0, fit - commandRules.keepSquads);
+      for (const f of held.filter((f) => f !== stand).slice(0, spare)) { const u = nearestFree(f)[0]; if (u) post(u, f.i); }
+    }
+    if (stand.i !== board.main) board.mainSince = g.tick;
+    board.main = stand.i;
+    for (const u of units) if (!u.taken) post(u, stand.i, breakIn ? "reserve" : "hold");
+    board.missions = missions;
+    board.plannedAt = g.tick;
+    return true;
+  }
   const missions: Record<number, Mission> = {};
   const give = (u: (typeof units)[number], kind: MissionKind, flag: number) => {
     const old = board.missions[u.s.id];
