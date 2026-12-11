@@ -746,6 +746,7 @@ export function botSettingsFor(map: MapDefinition, difficulty: Difficulty = "reg
   const profile = difficultyProfiles[difficulty] ?? difficultyProfiles.regular;
   return {
     ...base,
+    brain: map.botBrain ?? base.brain,
     difficulty,
     reactionTicks: Math.round(base.reactionTicks * profile.reaction),
     reactionJitterTicks: Math.round(base.reactionJitterTicks * profile.reaction),
