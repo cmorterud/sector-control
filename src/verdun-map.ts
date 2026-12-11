@@ -358,13 +358,19 @@ export const verdunOffensiveMap: MapDefinition = {
     attacker: "red",
     phases: [
       { flags: ["A", "B"], spawn: { red: { x: 63, z: 0 }, blue: { x: -86, z: 0 } } },
-      { flags: ["C", "D", "E"], spawn: { red: { x: 14, z: 0 }, blue: { x: -100, z: 0 } } },
+      // The village line is three works wide: it falls once two of them are
+      // taken. One was too few against a commander that masses on a single
+      // flag (the attack won 33 of 36), all three too many (0 of 8).
+      { flags: ["C", "D", "E"], take: 2, spawn: { red: { x: 14, z: 0 }, blue: { x: -100, z: 0 } } },
       { flags: ["F", "G"], spawn: { red: { x: -84, z: 0 }, blue: { x: -146, z: 0 } } },
     ],
     // Three phases deep: with one respawn a man per phase the attack ran out
     // of men short of Souville in all 8 audits; with two, once the living
     // Souville woods gave it cover, it took Souville in 4 of 4.
-    pool: { perSoldier: 2, perPhase: 1.5 },
+    // 2.25 a man for each line taken: at 1.5, with two of three needed on
+    // the village line, the attack won 12 of 36 under the new brain and ran
+    // out of men there (40 s more on the clock changed no result).
+    pool: { perSoldier: 2, perPhase: 2.25 },
     clock: { start: 240, perPhase: 180 },
     defenderRespawn: 10,
     // The barrage walks quicker here: Thiaumont lies 60 m out.

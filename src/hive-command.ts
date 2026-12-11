@@ -19,7 +19,7 @@
 // levers squads already have: the squad's flag, the reserve, and the massed
 // assault that waits short of the flag until enough have gathered.
 import { dist, type Vec } from "./map";
-import { objectiveOpen } from "./offensive";
+import { flagsToTake, objectiveOpen } from "./offensive";
 import { beliefWeight, type SidePicture } from "./hive-picture";
 import type { Game, Soldier, Team } from "./simulation";
 import type { Squad } from "./squads";
@@ -56,6 +56,9 @@ export const commandRules = {
   // `reserveCommitTicks` of its last move.
   garrisonShare: 0.6,
   reserveCommitTicks: 10 * 30,
+  // What a flag that is slipping from the side counts for when the reserve
+  // chooses where to stand, in believed enemy soldiers.
+  slipping: 100,
 };
 
 export type MissionKind = "assault" | "fix" | "hold" | "reserve";
@@ -103,8 +106,14 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
   // Nothing open to take: a pure defence. The side garrisons its flags evenly
   // and keeps each squad on its own (src/squads.ts commandTeam); moving
   // squads between threatened flags plan by plan left them out of position.
-  const defending = !!g.offensive && g.offensive.attacker !== team && flags.length > 1 && flags.some((f) => f.owned);
-  const breakIn = !!g.map.offensive?.breakIn;
+  // A flag the attack has stripped but not yet taken (nobody's) is still the
+  // defence's to fight for: it is the one about to fall.
+  const standing = (f: (typeof flags)[number]) => f.s.owner !== g.offensive!.attacker;
+  const defending = !!g.offensive && g.offensive.attacker !== team && flags.length > 1 && flags.some(standing);
+  // An attack that may leave some of the line's flags untaken (a break-in)
+  // makes the defence hold more than one of them.
+  const need = g.offensive && g.map.offensive ? flagsToTake(g.map.offensive, g.offensive.phase, flags.length) : flags.length;
+  const breakIn = need < flags.length;
   const keeping = defending;
   if (!keeping && flags.every((f) => f.owned)) {
     board.missions = {};
@@ -122,7 +131,7 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
   // garrisons every flag and holds the rest back as a reserve, which stands
   // on the flag the side believes most enemy are near.
   if (keeping) {
-    const held = flags.filter((f) => f.owned);
+    const held = flags.filter(standing);
     const from = g.map.spawn[g.offensive!.attacker];
     const missions: Record<number, Mission> = {};
     const post = (u: (typeof units)[number], flag: number, kind: MissionKind = "hold") => {
@@ -140,10 +149,15 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
     if (breakIn) {
       const each = Math.max(1, Math.floor(fit * commandRules.garrisonShare / held.length));
       for (const f of held) for (const u of nearestFree(f).slice(0, each)) post(u, f.i);
-      const worst = held.reduce((a, b) => (b.foe > a.foe || (b.foe === a.foe && b.i < a.i) ? b : a));
+      // A flag that is slipping (no longer the side's own, or fought over)
+      // comes before any count of enemy believed near, and is answered at
+      // once: one lost flag loses the line.
+      const slipping = (f: (typeof flags)[number]) => !f.owned || f.s.contested;
+      const need = (f: (typeof flags)[number]) => f.foe + (slipping(f) ? commandRules.slipping : 0);
+      const worst = held.reduce((a, b) => (need(b) > need(a) || (need(b) === need(a) && b.i < a.i) ? b : a));
       const now = held.find((f) => f.i === board.main);
-      const committed = !!now && g.tick - board.mainSince < commandRules.reserveCommitTicks;
-      stand = !now || (!committed && worst.foe > now.foe + commandRules.switchMargin) ? worst : now;
+      const committed = !!now && g.tick - board.mainSince < commandRules.reserveCommitTicks && !(slipping(worst) && !slipping(now));
+      stand = !now || (!committed && need(worst) > need(now) + commandRules.switchMargin) ? worst : now;
     } else {
       stand = held.find((f) => f.i === board.main) ?? held.reduce((a, b) => (dist(b.s, from) > dist(a.s, from) || (dist(b.s, from) === dist(a.s, from) && b.i < a.i) ? b : a));
       const spare = Math.max(0, fit - commandRules.keepSquads);
@@ -222,7 +236,7 @@ export function commandHive(g: Game, team: Team, squads: Squad[]): boolean {
     // need press the other flags, so the defence cannot be beaten in detail
     // by one mass moving from flag to flag.
     const attacking = !!g.offensive && g.offensive.attacker === team;
-    const far = g.map.offensive?.breakIn ? others : others.filter((f) => dist(f.s, main!.s) > commandRules.broadFront);
+    const far = breakIn ? others : others.filter((f) => dist(f.s, main!.s) > commandRules.broadFront);
     const broad = attacking && far.length > 0;
     for (const u of free()) {
       if (!broad) { give(u, "assault", main.i); continue; }

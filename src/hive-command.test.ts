@@ -215,3 +215,17 @@ test("against a break-in the defender garrisons every flag and its reserve goes 
   expect(moved.missions.filter((m) => m.kind === "reserve").map((m) => m.flag)).toEqual(reserve.map(() => other));
   for (const flag of held) expect(moved.on(flag, "hold")).toBe(each);
 });
+
+test("a flag stripped but not yet taken is still fought for, and the reserve goes to it at once", () => {
+  const { g, held, look } = attackOn("verdun", 50);
+  const first = look();
+  const other = held.find((i) => i !== first.board.main)!;
+  const each = first.on(other, "hold");
+  Object.assign(g.sectors[other], { owner: null, control: 0 });
+  g.tick += 30;
+  const next = look();
+  // Its garrison stays and the reserve comes, though its last move is fresh.
+  expect(next.on(other, "hold")).toBe(each);
+  expect(next.board.main).toBe(other);
+  expect(next.missions.filter((m) => m.kind === "reserve").every((m) => m.flag === other)).toBe(true);
+});

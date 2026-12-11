@@ -179,3 +179,12 @@ describe("attack and defend", () => {
     expect(modeChoice(gallipoliMap, "domination", new URLSearchParams("map=gallipoli&mode=domination"))).toContain('href="?map=gallipoli"');
   });
 });
+
+it("counts the flags a line needs: one on a break-in, all otherwise, or what the phase says", async () => {
+  const { flagsToTake } = await import("./offensive");
+  const plan = (breakIn: boolean, take?: number) => ({ breakIn, phases: [{ flags: ["A", "B", "C"], ...(take ? { take } : {}) }] }) as never;
+  expect(flagsToTake(plan(true), 0, 3)).toBe(1);
+  expect(flagsToTake(plan(false), 0, 3)).toBe(3);
+  expect(flagsToTake(plan(true, 2), 0, 3)).toBe(2);
+  expect(flagsToTake(plan(false, 5), 0, 3)).toBe(3);
+});
