@@ -37,6 +37,8 @@ export const botWorkRules = {
   // several searches (a soldier weighing new posts). So each search also
   // gets only the room the tick has left under `ceiling`, and at least
   // `searchFloor` nodes: enough to find a way round the next corner.
+  // Both limits count every kind of bot work the tick has done (soldiers'
+  // decisions, tank route plans, the shared picture).
   ceiling: 5500,
   searchFloor: 300,
 };
@@ -99,6 +101,10 @@ export class BotScheduler {
     this.begin(tick);
     return this.spent[kind];
   }
+  usedAll(tick: number): number {
+    this.begin(tick);
+    return this.unitsThisTick();
+  }
   // All bot work of the current tick. A village replan is part of a bot's
   // thinking, so it isn't added twice.
   unitsThisTick(): number {
@@ -124,7 +130,9 @@ export class BotScheduler {
   // The tick has spent its share on bots' decisions, and this bot decided
   // recently enough to carry its order once more.
   crowded(tick: number, id: number): boolean {
-    if (this.used(tick, "think") < botWorkRules.tickBudget) return false;
+    // All of the tick's bot work counts, a tank's route plan and the picture
+    // too: they share the tick with the soldiers' thinking.
+    if (this.usedAll(tick) < botWorkRules.tickBudget) return false;
     const last = this.thought.get(id);
     return last !== undefined && tick - last <= botWorkRules.maxCarry;
   }

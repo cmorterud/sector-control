@@ -3639,7 +3639,7 @@ export function botCommand(g: Game, p: Soldier): Command {
   // of two large sums in fifths would carry their rounding into the count.
   const nodes = searchWork.expanded, samples = walkWork.samples;
   const start = battlePerformance.begin();
-  searchWork.room = botWorkRules.ceiling - g.scheduler.used(g.tick, "think");
+  searchWork.room = botWorkRules.ceiling - g.scheduler.usedAll(g.tick);
   try { return pickBotCommand(g,p); } finally {
     searchWork.room = Infinity;
     g.scheduler.charge(g.tick, "think", searchWork.expanded - nodes + (walkWork.samples - samples) / botWorkRules.samplesPerUnit);
