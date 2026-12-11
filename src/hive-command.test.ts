@@ -147,3 +147,71 @@ test("an attacker that must take every flag presses the far ones with what the m
   }
   expect(on(board.main)).toBeLessThan(missions.length * 0.7);
 });
+
+const attackOn = (id: string, size: number) => {
+  const field = battleModes(battlefields.find((m) => m.id === id)!).find((m) => m.id === "default")!.map;
+  const g = new Game(new TestCollision(field), true, 9000, 7, { brain: "hive", linkDelayTicks: 0 }, { map: field, teamSize: size, humanPlayerIds: [], ambientArtillery: false });
+  const team: Team = g.offensive!.attacker === "blue" ? "red" : "blue";
+  const held = g.offensive!.phases[g.offensive!.phase].filter((i) => g.sectors[i].owner === team);
+  const look = () => {
+    expect(commandHive(g, team, squadsOf(g, team))).toBe(true);
+    const board = g.picture!.sides[team]!.board!;
+    const missions = Object.values(board.missions) as Mission[];
+    return { board, missions, on: (flag: number, kind?: Mission["kind"]) => missions.filter((m) => m.flag === flag && (!kind || m.kind === kind)).length };
+  };
+  // The defender learns of `count` attackers standing at a flag.
+  const seen = (flag: number, count: number) => {
+    const own = g.players.find((p) => p.team === team)!;
+    g.players.filter((p) => p.team !== team).slice(0, count).forEach((q, k) => {
+      q.x = g.sectors[flag].x + (k % 3) * 2; q.z = g.sectors[flag].z + Math.floor(k / 3) * 2;
+      reportSighting(g, own, q);
+    });
+  };
+  return { g, team, held, look, seen };
+};
+
+test("against an attack that must take every flag the defender masses on one keep and leaves outposts", () => {
+  const { g, team, held, look, seen } = attackOn("spring-offensive", 64);
+  expect(g.map.offensive!.breakIn).toBeFalsy();
+  expect(held.length).toBeGreaterThan(1);
+  const first = look();
+  const from = g.map.spawn[g.offensive!.attacker];
+  const far = (i: number) => Math.hypot(g.sectors[i].x - from.x, g.sectors[i].z - from.z);
+  // The keep is the held flag farthest from where the attack starts.
+  expect(first.board.main).toBe(held.reduce((a, b) => (far(b) > far(a) ? b : a)));
+  expect(first.missions.every((m) => m.kind === "hold")).toBe(true);
+  for (const flag of held) expect(first.on(flag)).toBe(flag === first.board.main ? first.missions.length - (held.length - 1) : 1);
+  expect(first.on(first.board.main)).toBeGreaterThanOrEqual(commandRules.keepSquads);
+  // Enemy seen at an outpost does not pull the keep away.
+  const outpost = held.find((i) => i !== first.board.main)!;
+  seen(outpost, 12);
+  g.tick += commandRules.reserveCommitTicks + 1;
+  const later = look();
+  expect(later.board.main).toBe(first.board.main);
+  expect(later.missions.map((m) => [m.squad, m.flag])).toEqual(first.missions.map((m) => [m.squad, m.flag]));
+});
+
+test("against a break-in the defender garrisons every flag and its reserve goes where the enemy is believed", () => {
+  const { g, held, look, seen } = attackOn("verdun", 50);
+  expect(g.map.offensive!.breakIn).toBe(true);
+  expect(held.length).toBeGreaterThan(1);
+  const first = look();
+  const each = first.on(held[0], "hold");
+  expect(each).toBeGreaterThanOrEqual(1);
+  for (const flag of held) expect(first.on(flag, "hold")).toBe(each);
+  const reserve = first.missions.filter((m) => m.kind === "reserve");
+  expect(reserve.length).toBeGreaterThanOrEqual(1);
+  expect(reserve.length).toBeLessThanOrEqual(Math.ceil(first.missions.length * (1 - commandRules.garrisonShare)) + held.length - 1);
+  expect(reserve.every((m) => m.flag === first.board.main)).toBe(true);
+  // The attack shows at another flag: the reserve stays put while its last
+  // move is fresh, then goes there. The garrisons do not move.
+  const other = held.find((i) => i !== first.board.main)!;
+  seen(other, 12);
+  g.tick += 30;
+  expect(look().board.main).toBe(first.board.main);
+  g.tick += commandRules.reserveCommitTicks;
+  const moved = look();
+  expect(moved.board.main).toBe(other);
+  expect(moved.missions.filter((m) => m.kind === "reserve").map((m) => m.flag)).toEqual(reserve.map(() => other));
+  for (const flag of held) expect(moved.on(flag, "hold")).toBe(each);
+});
