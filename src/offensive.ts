@@ -43,7 +43,9 @@ const other = (t: Team): Team => (t === "blue" ? "red" : "blue");
 export function dominationMap(map: MapDefinition): MapDefinition {
   if (!map.offensive) return map;
   if (map.offensive.even) return map.offensive.even();
-  const { offensive: _, ...rest } = map;
+  // The map's brain switch (MapDefinition.botBrain) covers the mode it was
+  // measured in, the attack; another mode's layout carries its own.
+  const { offensive: _, botBrain: _brain, ...rest } = map;
   return rest;
 }
 

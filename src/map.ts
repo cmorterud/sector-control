@@ -231,6 +231,8 @@ export interface MapDefinition {
   // Which brain this map's soldiers use by default, both sides (BotSettings.brain
   // in src/simulation.ts). Unset = "legacy". The rollout switch for the hive
   // brain: a map is flagged only once its scorecard passes (docs/BOT_BRAIN.md).
+  // It covers this layout's own mode: the domination and capture the flag
+  // layouts made from an attack map do not inherit it.
   botBrain?: "legacy" | "hive";
   name: string;
   width: number;

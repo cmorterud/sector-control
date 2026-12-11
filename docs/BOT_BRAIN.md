@@ -13,7 +13,7 @@ The bots are being rebuilt as a chain of command over a shared picture, one laye
 
 ## Which maps play it
 
-A map says which brain its soldiers start on with `botBrain` in its definition (`src/map.ts`); `botSettingsFor` reads it, so solo and co-op follow it alike, for both sides and every mode. No map sets it yet, so every map plays `"legacy"`. Flag a map only with its scorecard in hand: hive against legacy, hive against hive for the balance between the sides, and the hitch rate. `src/bot-brain-default.test.ts` lists the flagged maps so the change is always deliberate. A match can still choose for itself (`sideBrain`, or `brain` in the bot settings handed to `Game`), which is how the scorecard sets one brain against the other.
+A map says which brain its soldiers start on with `botBrain` in its definition (`src/map.ts`); `botSettingsFor` reads it, so solo and co-op follow it alike, for both sides. The flag covers the mode the map is declared in, which is the mode the scorecard measured: the domination and capture the flag layouts made from an attack map do not inherit it and stay on `"legacy"` until they are measured and flagged themselves. No map sets it yet, so every map plays `"legacy"`. Flag a map only with its scorecard in hand: hive against legacy, hive against hive for the balance between the sides, and the hitch rate. `src/bot-brain-default.test.ts` lists the flagged maps so the change is always deliberate. A match can still choose for itself (`sideBrain`, or `brain` in the bot settings handed to `Game`), which is how the scorecard sets one brain against the other.
 
 ## The shared picture
 
