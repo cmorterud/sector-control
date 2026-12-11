@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { BotScheduler, botWorkRules, dueOn } from "./bot-scheduler";
-import { Game, TestCollision, botCommand, idle } from "./simulation";
+import { Game, TestCollision, botCommand, idle, pathfind, prepareNavigation } from "./simulation";
+import { searchWork } from "./navigation-search";
 import { springOffensiveMap } from "./spring-offensive-map";
 import { trenchMap } from "./trench-map";
 
@@ -87,4 +88,28 @@ test("once a tick has spent its share, bots that decided lately carry their orde
   // Other kinds of work have their own queues and do not hold decisions back.
   s.charge(12, "villageReplan", botWorkRules.tickBudget * 2);
   expect(s.crowded(12, 1)).toBe(false);
+});
+
+test("a bot's search takes only the room the tick has left, and never less than the floor", () => {
+  prepareNavigation(springOffensiveMap);
+  const a = { x: -60, z: 0 }, b = { x: 60, z: 10 };
+  // A cost on every edge, as a danger map lays, makes the search spread wide.
+  const danger = (u: { x: number; z: number }, v: { x: number; z: number }) => 4 * Math.hypot(u.x - v.x, u.z - v.z);
+  const count = (room: number) => {
+    const before = searchWork.expanded;
+    searchWork.room = room;
+    try { pathfind(a, b, springOffensiveMap, true, danger); } finally { searchWork.room = Infinity; }
+    return searchWork.expanded - before;
+  };
+  const whole = count(Infinity);
+  expect(whole).toBeGreaterThan(botWorkRules.searchFloor * 2);
+  expect(whole).toBeLessThanOrEqual(botWorkRules.searchNodes);
+  expect(count(botWorkRules.searchFloor * 2)).toBe(botWorkRules.searchFloor * 2);
+  expect(count(0)).toBe(botWorkRules.searchFloor);
+  expect(count(-4000)).toBe(botWorkRules.searchFloor);
+  // The player's and the tools' searches are never cut.
+  const before = searchWork.expanded;
+  searchWork.room = 0;
+  try { pathfind(a, b, springOffensiveMap, false, danger); } finally { searchWork.room = Infinity; }
+  expect(searchWork.expanded - before).toBeGreaterThanOrEqual(whole);
 });

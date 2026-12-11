@@ -33,6 +33,12 @@ export const botWorkRules = {
   tickBudget: 3000,
   maxCarry: 6,
   searchNodes: 3000,
+  // The gate alone lets one decision that starts just under the budget run
+  // several searches (a soldier weighing new posts). So each search also
+  // gets only the room the tick has left under `ceiling`, and at least
+  // `searchFloor` nodes: enough to find a way round the next corner.
+  ceiling: 5500,
+  searchFloor: 300,
 };
 
 export type BotWorkKind =
