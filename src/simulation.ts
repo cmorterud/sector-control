@@ -718,11 +718,14 @@ export interface BotSettings {
 export type Difficulty = "recruit" | "regular" | "veteran";
 // Profiles scale the map's own settings: reaction time and aim error are
 // multiplied, the rest replace the defaults.
+// Recruit reaction, measured on the full-size ladder (48 matches each,
+// 2026-12-11): at 1.35 a Regular side beat a Recruit side in 60% of matches,
+// at 1.5 in 65%, at 1.7 in 85%. The band aimed for is 65 to 80%.
 export const difficultyProfiles: Record<Difficulty, {
   reaction: number; aim: number; grenadeGapTicks: number; squadMemoryTicks: number; overwatch: boolean; hearingRange: number;
   linkDelayTicks: number; pictureMemoryTicks: number;
 }> = {
-  recruit: { reaction: 1.5, aim: 1.35, grenadeGapTicks: 600, squadMemoryTicks: 75, overwatch: false, hearingRange: 10, linkDelayTicks: 90, pictureMemoryTicks: 300 },
+  recruit: { reaction: 1.6, aim: 1.35, grenadeGapTicks: 600, squadMemoryTicks: 75, overwatch: false, hearingRange: 10, linkDelayTicks: 90, pictureMemoryTicks: 300 },
   regular: { reaction: 1, aim: 1, grenadeGapTicks: 240, squadMemoryTicks: 150, overwatch: true, hearingRange: 15, linkDelayTicks: 15, pictureMemoryTicks: 600 },
   veteran: { reaction: 0.75, aim: 0.8, grenadeGapTicks: 150, squadMemoryTicks: 240, overwatch: true, hearingRange: 20, linkDelayTicks: 0, pictureMemoryTicks: 900 },
 };
