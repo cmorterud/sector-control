@@ -228,6 +228,10 @@ export interface MapDefinition {
   // A night map (src/night.ts): an unlit soldier is seen only within `sight`
   // metres. Light from lamps, flares and bursts restores the usual range.
   night?: { sight: number };
+  // Which brain this map's soldiers use by default, both sides (BotSettings.brain
+  // in src/simulation.ts). Unset = "legacy". The rollout switch for the hive
+  // brain: a map is flagged only once its scorecard passes (docs/BOT_BRAIN.md).
+  botBrain?: "legacy" | "hive";
   name: string;
   width: number;
   depth: number;
