@@ -177,7 +177,10 @@ export interface OffensivePlan {
   // Each phase's flags, opened together. A spawn listed on a phase is where
   // that side deploys while the phase is open; otherwise the last one listed
   // before it, or the map's spawn.
-  phases: { flags: string[]; spawn?: Partial<Record<"blue" | "red", Vec>> }[];
+  // `take`: how many of the phase's flags the attacker must hold for the line
+  // to fall (the rest are rolled up with it). Unset: one on a `breakIn` plan,
+  // otherwise all of them.
+  phases: { flags: string[]; spawn?: Partial<Record<"blue" | "red", Vec>>; take?: number }[];
   // The attacker's respawns: perSoldier for each man at the start, perPhase
   // more for each man as each phase falls. The defender's are unlimited.
   pool: { perSoldier: number; perPhase: number };
