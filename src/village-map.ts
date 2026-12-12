@@ -309,7 +309,10 @@ export const villageOffensiveMap: MapDefinition = {
     attacker: "red",
     phases: [
       { flags: ["A", "B", "C"], spawn: { red: { x: 148, z: 0 }, blue: { x: 28, z: 4 } } },
-      { flags: ["D", "E", "F"], spawn: { red: { x: 80, z: 2 }, blue: { x: -40, z: 4 } } },
+      // The town line falls once two of its three flags are taken. With one
+      // enough, the new brain's attack took it in a minute or two; with two
+      // needed on the canal line as well, the attack died at the bridges.
+      { flags: ["D", "E", "F"], take: 2, spawn: { red: { x: 80, z: 2 }, blue: { x: -40, z: 4 } } },
       { flags: ["G", "H"], spawn: { red: { x: 2, z: 4 }, blue: { x: -116, z: 2 } } },
     ],
     pool: { perSoldier: 2.2, perPhase: 1.1 },
