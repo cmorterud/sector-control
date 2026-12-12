@@ -7,13 +7,15 @@ import { Game, TestCollision, botCommand, idle, type Event, type Soldier } from 
 import { trenchMap } from "./trench-map";
 import { verdunMap } from "./verdun-map";
 
+// Maps that start on the new brain, without that choice: these checks set the brain themselves.
+const plainVerdun = { ...verdunMap, botBrain: undefined }, plainTrench = { ...trenchMap, botBrain: undefined };
 const hive = (map = verdunMap, teamSize = 6) =>
   new Game(new TestCollision(map), true, 9000, 7, { brain: "hive" }, { map, teamSize, humanPlayerIds: [], ambientArtillery: false });
 const sides = (g: Game) => ({ blue: g.players.filter((p) => p.team === "blue"), red: g.players.filter((p) => p.team === "red") });
 const put = (p: Soldier, x: number, z: number) => { p.x = x; p.z = z; };
 
 test("the picture exists only for the hive brain", () => {
-  const legacy = new Game(new TestCollision(verdunMap), true, 900, 7, undefined, { map: verdunMap, teamSize: 4, humanPlayerIds: [] });
+  const legacy = new Game(new TestCollision(plainVerdun), true, 900, 7, undefined, { map: plainVerdun, teamSize: 4, humanPlayerIds: [] });
   expect(legacy.botSettings.brain).toBe("legacy");
   expect(legacy.picture).toBeUndefined();
   const g = hive();
@@ -107,7 +109,7 @@ test("the map shows each side's ground, and the front lies where its own strengt
 
 test("a seeded battle is the same with the picture on, and the picture is close to the truth", () => {
   const play = (brain: "legacy" | "hive") => {
-    const g = new Game(new TestCollision(trenchMap), true, 9000, 12345, { brain }, { map: trenchMap, teamSize: 16, humanPlayerIds: [] });
+    const g = new Game(new TestCollision(plainTrench), true, 9000, 12345, { brain }, { map: plainTrench, teamSize: 16, humanPlayerIds: [] });
     const hash = createHash("sha256");
     const until = (g.offensive?.zeroHour?.at ?? 0) + 60 * 30;
     while (g.tick < until) { g.step(g.players[0].hp > 0 ? botCommand(g, g.players[0]) : idle()); hash.update(JSON.stringify(g.events)); }
@@ -137,8 +139,8 @@ test("a seeded battle is the same with the picture on, and the picture is close 
 }, 120_000);
 
 test("one side can run the hive brain against the other's legacy brain", () => {
-  const g = new Game(new TestCollision(verdunMap), true, 900, 7, undefined,
-    { map: verdunMap, teamSize: 4, humanPlayerIds: [], sideBrain: { red: "hive" } });
+  const g = new Game(new TestCollision(plainVerdun), true, 900, 7, undefined,
+    { map: plainVerdun, teamSize: 4, humanPlayerIds: [], sideBrain: { red: "hive" } });
   expect(g.settingsOf("red").brain).toBe("hive");
   expect(g.settingsOf("blue").brain).toBe("legacy");
   expect(g.settingsOf("red").difficulty).toBe(g.botSettings.difficulty);
