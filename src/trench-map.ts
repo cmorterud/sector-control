@@ -645,7 +645,9 @@ export const ypresRise = (x: number, z: number) => frezenbergRise(x, z) + railwa
 
 // Ypres as played: no man's land about 90 m across, and the German rear
 // reaching back to Frezenberg.
-export const trenchMap = buildTrenchMap(ypresWiden, ypresRear);
+// Ypres domination, and the night raid built on it (src/night-map.ts), are
+// fought by the new bot brain on both sides (docs/BOT_BRAIN.md).
+export const trenchMap: MapDefinition = { ...buildTrenchMap(ypresWiden, ypresRear), botBrain: "hive" };
 // The front-trench flags the layout is built round (Plum Farm, Stump Wood,
 // Potsdam, Vampir): attack and defend opens on the German pair.
 const frontFlags = trenchMap.sectors.map((s) => ({ ...s }));
@@ -688,6 +690,8 @@ trenchMap.wireBelts = trenchMap.wireBelts?.filter(ringClear);
 // the next.
 export const ypresMap: MapDefinition = {
   ...trenchMap,
+  // The attack stays on today's bots until its own hitches are down.
+  botBrain: "legacy",
   // The attack sets its own owners and raids (src/offensive.ts).
   homesHeld: false,
   sectors: [...frontFlags.filter((s) => s.home === "red"), flagAt("E", "E", "red"), flagAt("F", "F", "red"), flagAt("G", "G", "red")],

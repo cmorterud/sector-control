@@ -45,8 +45,8 @@ export function dominationMap(map: MapDefinition): MapDefinition {
   if (map.offensive.even) return map.offensive.even();
   // The map's brain switch (MapDefinition.botBrain) covers the mode it was
   // measured in, the attack; another mode's layout carries its own.
-  const { offensive: _, botBrain: _brain, ...rest } = map;
-  return rest;
+  const { offensive: _, botBrain: _brain, modeBrain, ...rest } = map;
+  return modeBrain?.domination ? { ...rest, botBrain: modeBrain.domination } : rest;
 }
 
 export const offensiveTicks = (plan: OffensivePlan, taken: number) =>
