@@ -32,6 +32,7 @@ export const botWorkRules = {
   // (pathfind, src/simulation.ts); Infinity leaves searches whole.
   tickBudget: 3000,
   maxCarry: 6,
+  hardCarry: 15,
   searchNodes: 3000,
   // The gate alone lets one decision that starts just under the budget run
   // several searches (a soldier weighing new posts). So each search also
@@ -132,9 +133,13 @@ export class BotScheduler {
   crowded(tick: number, id: number): boolean {
     // All of the tick's bot work counts, a tank's route plan and the picture
     // too: they share the tick with the soldiers' thinking.
-    if (this.usedAll(tick) < botWorkRules.tickBudget) return false;
+    const used = this.usedAll(tick);
+    if (used < botWorkRules.tickBudget) return false;
     const last = this.thought.get(id);
-    return last !== undefined && tick - last <= botWorkRules.maxCarry;
+    // Past the ceiling the tick is full: only a bot that has waited
+    // `hardCarry` ticks still decides, so a crowd of small decisions cannot
+    // pile onto a tick two big searches already filled.
+    return last !== undefined && tick - last <= (used >= botWorkRules.ceiling ? botWorkRules.hardCarry : botWorkRules.maxCarry);
   }
   thoughtOn(tick: number, id: number) {
     this.thought.set(id, tick);

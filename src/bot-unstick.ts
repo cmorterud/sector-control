@@ -13,12 +13,18 @@ export const unstickRules = {
   ticks: 45,
   // How long the side step lasts.
   stepTicks: 15,
+  // A station further off than this is somewhere to go, not where the bot stands.
+  stationFar: 8,
 };
 
 // Where a routeless bot still means to go: its post, or on a village-tactics
 // map with no post found, its flag (not a firing-step station).
 function wantedGoal(g: Game, p: Soldier): Vec | undefined {
   if (p.villagePlan) return dist(p, p.villagePlan.goal) > 3 ? p.villagePlan.goal : undefined;
+  // A firing-step station still far off with no route to it (a soldier put
+  // down in a pocket the shelling closed stood there for the rest of his life).
+  const station = firingPosition(g, p);
+  if (station && !g.ctf && dist(p, station) > unstickRules.stationFar) return station;
   const flag = g.sectors[p.objective];
   if (!flag || !usesVillageTactics(g.map) || dist(p, flag) <= 6 || g.ctf || firingPosition(g, p)) return undefined;
   return flag;

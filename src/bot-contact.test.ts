@@ -139,6 +139,23 @@ describe("unstick", () => {
     expect(next.z).toBeCloseTo(c.z);
   });
 
+  it("steps a routeless defender off toward a firing step still far away, and leaves one at its step alone", async () => {
+    const { trenchMap } = await import("./trench-map");
+    const { firingPosition } = await import("./simulation");
+    const g = new Game(new TestCollision(trenchMap), true, 1800, 12345, undefined, { map: trenchMap, humanPlayerIds: [], ambientArtillery: false, zeroHour: false });
+    const p = g.players.find((q) => q.team === "red" && firingPosition(g, q))!;
+    const station = firingPosition(g, p)!;
+    // At the step with no route: that is his post.
+    Object.assign(p, { x: station.x, z: station.z, path: [], target: -1, mode: "Firing step" });
+    for (let i = 0; i <= unstickRules.ticks * 2; i++) { g.tick++; expect(unstick(g, p, idle())).toEqual(idle()); }
+    // Far from it with no route: he steps off rather than stand for good.
+    Object.assign(p, { x: station.x + 30, z: station.z, path: [], target: -1, mode: "Firing step" });
+    expect(dist(p, station)).toBeGreaterThan(unstickRules.stationFar);
+    let c = idle();
+    for (let i = 0; i <= unstickRules.ticks + 4; i++) { g.tick++; c = unstick(g, p, idle()); }
+    expect(Math.hypot(c.x, c.z)).toBeGreaterThan(0.5);
+  });
+
   it("leaves a bot alone that is meant to stand still", () => {
     const g = open(undefined, 1);
     const p = g.players[1];
