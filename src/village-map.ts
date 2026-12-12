@@ -297,6 +297,8 @@ for (const r of landingSteps) for (let x = -r.w / 2 - 2; x <= r.w / 2 + 3; x += 
 // heap in front of Mons. Britain falls back a line each time.
 export const villageOffensiveMap: MapDefinition = {
   ...villageMap,
+  // The attack is fought by the new bot brain on both sides (docs/BOT_BRAIN.md).
+  botBrain: "hive",
   canal: { ...villageCanal, crossings: villageCanal.crossings.map((c) => c.swing ? { ...c, swing: { ...c.swing, start: "open" as const } } : c) },
   sectors: [
     site("railwayBridge", "A", "blue"), site("swingBridge", "B", "blue"), site("lock", "C", "blue"),
