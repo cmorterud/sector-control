@@ -5,7 +5,7 @@ import { Game, TestCollision, botSettingsFor } from "./simulation";
 // The rollout switch: a map's `botBrain` is the brain both its sides start on.
 // Flagging a map changes how the live game plays there, so this list is
 // changed on purpose, with the map's scorecard in hand (docs/BOT_BRAIN.md).
-const onHive: string[] = ["verdun", "village", "gallipoli"];
+const onHive: string[] = ["verdun", "village", "gallipoli", "spring-offensive"];
 
 test("every battlefield plays the brain the rollout list says", () => {
   for (const field of battlefields)
