@@ -237,6 +237,10 @@ export interface MapDefinition {
   // It covers this layout's own mode: the domination and capture the flag
   // layouts made from an attack map do not inherit it.
   botBrain?: "legacy" | "hive";
+  // The same for the domination layout made from this attack map by dropping
+  // its plan (src/offensive.ts dominationMap). A map with an even layout of
+  // its own sets `botBrain` on that layout instead.
+  modeBrain?: { domination?: "legacy" | "hive" };
   name: string;
   width: number;
   depth: number;

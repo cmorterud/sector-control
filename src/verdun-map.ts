@@ -113,6 +113,8 @@ export const verdunSites={
 const flag=(site:keyof typeof verdunSites,id:string,home?:"blue"|"red")=>{const l=verdunSites[site];return {id,name:l.name,x:l.x,z:l.z,...(home?{home}:{})};};
 const allSites:Site[]=Object.values(verdunSites);
 export const verdunMap:MapDefinition={
+ // Domination here is fought by the new bot brain on both sides (docs/BOT_BRAIN.md).
+ botBrain:"hive",
  id:"verdun", name:"Verdun sector",width,depth,navSpacing:4,scoring:"domination",
  playArea:{width:playWidth,depth:playDepth}, boundary:{warningTicks:5*30,wireDepth:3}, backdrop:true,
  navigationPoints:[],

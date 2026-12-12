@@ -5,20 +5,33 @@ import { Game, TestCollision, botSettingsFor } from "./simulation";
 // The rollout switch: a map's `botBrain` is the brain both its sides start on.
 // Flagging a map changes how the live game plays there, so this list is
 // changed on purpose, with the map's scorecard in hand (docs/BOT_BRAIN.md).
-const onHive: string[] = ["verdun", "village", "gallipoli", "spring-offensive"];
+const onHive: Record<string, string[]> = {
+  verdun: ["default", "domination"],
+  village: ["default"],
+  gallipoli: ["default", "domination"],
+  "spring-offensive": ["default", "domination"],
+  trenches: ["domination"],
+  "night-raid": ["default"],
+  headland: ["default"],
+};
 
 test("every battlefield plays the brain the rollout list says", () => {
   for (const field of battlefields)
     for (const mode of battleModes(field))
-      expect([mode.map.id, mode.id, botSettingsFor(mode.map).brain]).toEqual([mode.map.id, mode.id, mode.id === "default" && onHive.includes(field.id) ? "hive" : "legacy"]);
+      expect([mode.map.id, mode.id, botSettingsFor(mode.map).brain]).toEqual([mode.map.id, mode.id, onHive[field.id]?.includes(mode.id) ? "hive" : "legacy"]);
 });
 
 test("a flagged map starts both sides on the hive brain at every level, and a match can still say otherwise", () => {
   const verdun = battlefields.find((m) => m.id === "verdun")!;
   const map = { ...verdun, botBrain: "hive" as const };
   for (const level of ["recruit", "regular", "veteran"] as const) expect(botSettingsFor(map, level).brain).toBe("hive");
-  // Only the mode the map was measured in: Verdun's domination and capture the flag stay as they are.
-  for (const mode of battleModes(map)) expect([mode.id, botSettingsFor(mode.map).brain]).toEqual([mode.id, mode.id === "default" ? "hive" : "legacy"]);
+  // A flag covers the mode it is set for. An attack map without an even
+  // layout of its own names its domination separately (modeBrain); capture
+  // the flag never inherits.
+  const spring = battlefields.find((m) => m.id === "spring-offensive")!;
+  const brains = (m: typeof spring) => Object.fromEntries(battleModes(m).map((mode) => [mode.id, botSettingsFor(mode.map).brain]));
+  expect(brains({ ...spring, botBrain: "hive", modeBrain: undefined })).toEqual({ default: "hive", domination: "legacy", ctf: "legacy" });
+  expect(brains({ ...spring, botBrain: "legacy", modeBrain: { domination: "hive" } })).toEqual({ default: "legacy", domination: "hive", ctf: "legacy" });
   const options = { map, teamSize: 8, humanPlayerIds: [], ambientArtillery: false };
   const g = new Game(new TestCollision(map), true, 9000, 7, undefined, options);
   expect([g.settingsOf("blue").brain, g.settingsOf("red").brain]).toEqual(["hive", "hive"]);
