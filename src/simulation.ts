@@ -3405,29 +3405,36 @@ const componentCache = new WeakMap<object, Int32Array>();
 // elsewhere keeps it: only answers whose checks the blast's cells touch go.
 type ClosestFound = { at: Vec; i: number | undefined; revision?: number; minX: number; maxX: number; minZ: number; maxZ: number };
 const closestMemoSize = 4096;
-const closestMemo = new WeakMap<object, { revision: number; found: Map<string, ClosestFound> }>();
-function closestNode(nodes: Vec[], p: Vec, map: MapDefinition): ClosestFound {
-  const box: ClosestFound = { at: { x: p.x, z: p.z, ...(p.y === undefined ? {} : { y: p.y }) }, i: undefined, minX: p.x - .4, maxX: p.x + .4, minZ: p.z - .4, maxZ: p.z + .4 };
+const closestMemo = new WeakMap<object, { revision: number; found: Map<string, ClosestFound>; unfinished?: Map<string, ClosestProgress> }>();
+// A lookup from a spot no node can be walked to from is the dearest thing a
+// bot does (every candidate from the spot and from sixteen spots round it,
+// some 13,000 ground samples, 2,600 units of work). `limit` ground samples
+// are spent on it in one call; a lookup that needs more hands back its place
+// (`resume`) and the next call carries on from there.
+export type ClosestProgress = { box: ClosestFound; stage: number; index: number };
+export function closestNode(nodes: Vec[], p: Vec, map: MapDefinition, limit = Infinity, resume?: ClosestProgress): ClosestFound | ClosestProgress {
+  const box: ClosestFound = resume?.box ?? { at: { x: p.x, z: p.z, ...(p.y === undefined ? {} : { y: p.y }) }, i: undefined, minX: p.x - .4, maxX: p.x + .4, minZ: p.z - .4, maxZ: p.z + .4 };
   const walk = (from: Vec, node: Vec) => {
     box.minX = Math.min(box.minX, node.x); box.maxX = Math.max(box.maxX, node.x);
     box.minZ = Math.min(box.minZ, node.z); box.maxZ = Math.max(box.maxZ, node.z);
     return walkSegment(from, node, map);
   };
   const candidates = nearestCandidates(nodes, p);
-  let i = candidates.find(({ i }) => walk(p, nodes[i]))?.i;
-  // A soldier can stand nearer a wall than the planner's clearance allows,
-  // and then no route leaves its feet. Plan from the nearest clear spot
-  // beside it instead; it walks there on the way to the first node. The
-  // airship's narrow stairs and catwalks need it, and so does a soldier
-  // pressed against the corner of a prop on open ground.
-  for (const reach of i === undefined ? [0.2, 0.4] : []) {
-    for (let k = 0; k < 8 && i === undefined; k++) {
-      const q = { ...p, x: p.x + Math.cos(k * Math.PI / 4) * reach, z: p.z + Math.sin(k * Math.PI / 4) * reach };
-      i = candidates.find(({ i }) => walk(q, nodes[i]))?.i;
+  const began = walkWork.samples;
+  // Stage 0 looks from the spot itself. A soldier can stand nearer a wall
+  // than the planner's clearance allows, and then no route leaves its feet:
+  // stages 1 to 16 plan from the nearest clear spot beside it instead (eight
+  // round it at 0.2 m, then eight at 0.4 m); it walks there on the way to the
+  // first node. The airship's narrow stairs and catwalks need it, and so
+  // does a soldier pressed against the corner of a prop on open ground.
+  for (let stage = resume?.stage ?? 0, index = resume?.index ?? 0; stage <= 16; stage++, index = 0) {
+    const k = (stage - 1) % 8, reach = stage <= 8 ? 0.2 : 0.4;
+    const from = stage === 0 ? p : { ...p, x: p.x + Math.cos(k * Math.PI / 4) * reach, z: p.z + Math.sin(k * Math.PI / 4) * reach };
+    for (; index < candidates.length; index++) {
+      if (walkWork.samples - began >= limit) return { box, stage, index };
+      if (walk(from, nodes[candidates[index].i])) { box.i = candidates[index].i; return box; }
     }
-    if (i !== undefined) break;
   }
-  box.i = i;
   return box;
 }
 // Every nearest node remembered for the map's graph, against a fresh search
@@ -3439,7 +3446,7 @@ export function staleClosestAnswers(map: MapDefinition) {
   if (memo && memo.revision === (map.destruction?.revision ?? 0))
     for (const [key, f] of memo.found) {
       if (f.revision !== memo.revision) carried++;
-      const now = closestNode(available.nodes, f.at, map).i;
+      const now = (closestNode(available.nodes, f.at, map) as ClosestFound).i;
       checked++;
       if (now !== f.i) stale.push({ key, kept: f.i, now });
     }
@@ -3489,7 +3496,18 @@ function rememberedClosest(available: NavigationGraph, map: MapDefinition, p: Ve
     let drop = closestMemoSize / 4;
     for (const old of answers.keys()) { answers.delete(old); if (--drop <= 0) break; }
   }
-  const found = closestNode(nodes, p, map);
+  // A bot's decision spends on this only what its tick has left (botCommand).
+  const limit = Number.isFinite(searchWork.room) ? Math.max(botWorkRules.searchFloor, searchWork.room) * botWorkRules.samplesPerUnit : Infinity;
+  const began = walkWork.samples;
+  const result = closestNode(nodes, p, map, limit, memo.unfinished?.get(key));
+  if (Number.isFinite(limit)) searchWork.room -= (walkWork.samples - began) / botWorkRules.samplesPerUnit;
+  if ("stage" in result) {
+    if ((memo.unfinished ??= new Map()).size >= closestMemoSize) memo.unfinished.clear();
+    memo.unfinished.set(key, result);
+    return undefined;
+  }
+  memo.unfinished?.delete(key);
+  const found = result;
   found.revision = revision;
   answers.set(key, found);
   return found.i;

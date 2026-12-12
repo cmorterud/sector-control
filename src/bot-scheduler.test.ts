@@ -118,3 +118,29 @@ test("a bot's search takes only the room the tick has left, and never less than 
   try { pathfind(a, b, springOffensiveMap, false, danger); } finally { searchWork.room = Infinity; }
   expect(searchWork.expanded - before).toBeGreaterThanOrEqual(whole);
 });
+
+test("the lookup of the nearest route point can be cut short and taken up again, and ends the same", async () => {
+  const { walkWork } = await import("./map");
+  const { villageMap } = await import("./village-map");
+  const { closestNode } = await import("./simulation");
+  // A scatter of points to stand for route nodes, the same every run.
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const nodes = Array.from({ length: 400 }, () => ({ x: (random() - 0.5) * 120, z: (random() - 0.5) * 120 }));
+  let cut = 0;
+  for (let k = 0; k < 40; k++) {
+    const p = { x: (random() - 0.5) * 120, z: (random() - 0.5) * 120 };
+    const whole = closestNode(nodes, p, villageMap);
+    let part = closestNode(nodes, p, villageMap, 60), calls = 1;
+    while ("stage" in part) {
+      const began = walkWork.samples;
+      part = closestNode(nodes, p, villageMap, 60, part);
+      // A call overruns its share by one walk to a candidate at most.
+      expect(walkWork.samples - began).toBeLessThan(60 + 400);
+      expect(++calls).toBeLessThan(2000);
+    }
+    if (calls > 1) cut++;
+    expect(part).toEqual(whole);
+  }
+  expect(cut).toBeGreaterThan(0);
+});
