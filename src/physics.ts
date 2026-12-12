@@ -15,6 +15,18 @@ export function createPhysicsWorld() {
   return new AmmoPhysicsWorld();
 }
 
+// The physics engine's heap cannot grow (tools/physics-heap-plugin.ts sets its
+// size at build time), and running out aborts the whole engine for good: the
+// game loop then dies with "Aborted(OOM)". The ground is its big tenant: some
+// 82 bytes a collision triangle measured, 40 MB for Spring Offensive at load,
+// and each shell crater adds about 370 triangles. So the ground may take only
+// `share` of the heap; past that a changed patch keeps its last collision
+// shape (the drawn ground still changes) and ragdolls, debris and rays there
+// meet the older surface.
+export const terrainPhysicsRules = { bytesPerTriangle: 90, share: 0.75 };
+export function terrainTriangleBudget(heapBytes: number = Ammo.HEAP8.length) {
+  return Math.floor((heapBytes * terrainPhysicsRules.share) / terrainPhysicsRules.bytesPerTriangle);
+}
 // Terrain changes replace geometry permanently. Own its native mesh data rather
 // than putting each revision in the engine's lifetime geometry-source cache.
 export class TerrainPhysics {
@@ -25,10 +37,21 @@ export class TerrainPhysics {
       body: ReturnType<AmmoPhysicsWorld["createBody"]>;
       shape: object;
       triangles: object;
+      count: number;
     }
   >();
-  setPatch(key: string, data: TerrainGeometry, entity: Entity) {
-    const old = this.patches.get(key);
+  /** Collision triangles held now, and patch changes refused for want of room. */
+  triangles = 0;
+  refused = 0;
+  budget = terrainTriangleBudget();
+  /** False when the patch kept its last shape because the heap has no room for the new one. */
+  setPatch(key: string, data: TerrainGeometry, entity: Entity): boolean {
+    const old = this.patches.get(key), count = data.indices.length / 3;
+    if (this.triangles - (old?.count ?? 0) + count > this.budget && count > (old?.count ?? 0)) {
+      if (this.refused++ === 0) console.warn(`Ground collision is full (${this.triangles} triangles): new craters keep their old collision shape`);
+      return false;
+    }
+    this.triangles += count - (old?.count ?? 0);
     if (old) {
       this.world.removeBody(old.body);
       this.world.destroyBody(old.body);
@@ -69,7 +92,8 @@ export class TerrainPhysics {
       entity,
     });
     this.world.addBody(body, BODYGROUP_STATIC, BODYMASK_ALL);
-    this.patches.set(key, { body, shape, triangles });
+    this.patches.set(key, { body, shape, triangles, count });
+    return true;
   }
   ray(
     a: { x: number; y: number; z: number },
@@ -88,6 +112,7 @@ export class TerrainPhysics {
       Ammo.destroy(triangles);
     }
     this.patches.clear();
+    this.triangles = 0;
     this.world.destroy();
   }
 }
