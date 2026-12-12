@@ -2395,7 +2395,19 @@ function updateTrainingMarker(){
   trainingMarker?.update(renderer,game,cue);
 }
 
+// An error thrown anywhere in a frame must not end the loop: the picture kept
+// drawing (the engine has its own loop) while the battle stood still for good.
+// The next frame is asked for first; the error is still reported.
+let frameErrors = 0;
 function frame(now: number) {
+  requestAnimationFrame(frame);
+  try { runFrame(now); }
+  catch (error) {
+    if (frameErrors++ < 5) console.error("Frame failed", error);
+    last = Math.max(last, now);
+  }
+}
+function runFrame(now: number) {
   battlePerformance.frame(now, game?.tick ?? 0, !started || paused);
   rawFrameMs = now - last;
   renderer?.resolutionFrame(rawFrameMs, (started ? !paused : !!showcase?.running) && !renderReview && !(qualityChoice === "auto" && !autoQualityStored));
@@ -2508,7 +2520,6 @@ function frame(now: number) {
       uiTime = now;
     }
   } else showcase?.frame(dt);
-  requestAnimationFrame(frame);
 }
 try {
   // Explicit diagnostic mode: advance the real simulation and presentation

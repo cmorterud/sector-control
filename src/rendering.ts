@@ -1205,7 +1205,7 @@ export class Renderer implements CollisionWorld {
       this.terrainPatches.set(key, patch);
     }
     const physicsStart = battlePerformance.begin();
-    this.terrainPhysics.setPatch(key, data, patch.entity);
+    if (!this.terrainPhysics.setPatch(key, data, patch.entity)) battlePerformance.count("terrainCollisionFull");
     battlePerformance.end("terrainCollision", physicsStart);
     battlePerformance.count("terrainPatches");
     if (deferVisual) {
