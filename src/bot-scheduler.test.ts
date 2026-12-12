@@ -95,6 +95,24 @@ test("once a tick has spent its share, bots that decided lately carry their orde
   expect(s.crowded(13, 1)).toBe(true);
 });
 
+test("once a tick is past its ceiling, a bot carries its order longer before it may decide there", () => {
+  const s = new BotScheduler();
+  s.thoughtOn(10, 1);
+  const waited = 10 + botWorkRules.maxCarry + 1;
+  // Past the share but under the ceiling: a bot that has carried its order long enough decides.
+  s.charge(waited, "think", botWorkRules.ceiling - 1);
+  expect(s.crowded(waited, 1)).toBe(false);
+  // Past the ceiling the tick is full: it waits on, though never past the longer limit.
+  s.charge(waited, "think", 1);
+  expect(s.crowded(waited, 1)).toBe(true);
+  s.charge(10 + botWorkRules.hardCarry, "think", botWorkRules.ceiling);
+  expect(s.crowded(10 + botWorkRules.hardCarry, 1)).toBe(true);
+  s.charge(11 + botWorkRules.hardCarry, "think", botWorkRules.ceiling * 3);
+  expect(s.crowded(11 + botWorkRules.hardCarry, 1)).toBe(false);
+  expect(s.crowded(11 + botWorkRules.hardCarry, 7)).toBe(false);
+  expect(botWorkRules.hardCarry).toBeGreaterThan(botWorkRules.maxCarry);
+});
+
 test("a bot's search takes only the room the tick has left, and never less than the floor", () => {
   prepareNavigation(springOffensiveMap);
   const a = { x: -60, z: 0 }, b = { x: 60, z: 10 };
