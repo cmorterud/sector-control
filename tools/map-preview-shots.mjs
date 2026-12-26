@@ -7,7 +7,8 @@ export const previewShots = {
   "fort-vaux": { view: "third", ticks: 30, survey: "yard" },
   zeppelin: { view: "third", ticks: 420, survey: "top" },
   training: { view: "third", ticks: 60, survey: true },
-  verdun: { view: "third", ticks: 60 },
+  // At the wood's edge, looking into the sun: following the soldier put the camera in among the trees.
+  verdun: { view: "third", ticks: 60, survey: true },
   // Late enough that the morning fog has mostly lifted off the field. The
   // survey viewpoint stands behind a British trench looking into the ruined
   // village; following the autoplay soldier left the camera against a wall.

@@ -124,8 +124,9 @@ export const setPieces = [
     fps: 15,
     frames: 60,
     ticks: 2,
-    warm: 600,
-    shot: () => ({ x: 2, y: 2.6, z: -4, tx: -14, ty: 0.6, tz: 0, fov: 55, follow: { soldier: 70, fixed: true } }),
+    // As the whistle goes and the line sets off, so there are men in the shot wherever each one stands.
+    warm: 780,
+    shot: () => ({ x: 8, y: 3.4, z: 5, tx: -14, ty: 0.6, tz: 0, fov: 55, follow: { soldier: 74, fixed: true } }),
   },
   {
     // Beersheba at sunset: over the three lines at the gallop, then low beside
